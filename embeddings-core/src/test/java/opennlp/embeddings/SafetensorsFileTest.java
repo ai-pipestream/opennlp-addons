@@ -460,4 +460,44 @@ class SafetensorsFileTest {
     assertArrayEquals(new float[] {1f, 2f}, parsed.readFloats("w"), 1e-3f);
     assertThrows(InvalidFormatException.class, () -> parsed.readFloat32("w"));
   }
+
+  // Model2Vec saves tables as float64 or int8 as well (its quantize step). An int8 table holds
+  // the rounded values without their scale, and the vectors are compared by direction, so the
+  // reader widens the raw values.
+  @Test
+  void testReadsF64TensorNarrowedToFloat(@TempDir Path dir) throws IOException {
+    final ByteBuffer data = ByteBuffer.allocate(3 * Double.BYTES).order(ByteOrder.LITTLE_ENDIAN);
+    data.putDouble(1.5).putDouble(-0.25).putDouble(1e300);
+    final Path file = writeFile(dir, MODEL_FILE_NAME,
+        singleTensorHeader("w", "F64", "[3]", 0, data.capacity()), data.array());
+
+    final SafetensorsFile parsed = SafetensorsFile.read(file);
+
+    assertArrayEquals(new float[] {1.5f, -0.25f, Float.POSITIVE_INFINITY}, parsed.readFloats("w"));
+  }
+
+  @Test
+  void testReadsI8TensorWidenedToFloat(@TempDir Path dir) throws IOException {
+    final byte[] data = {1, -2, 127, -128};
+    final Path file = writeFile(dir, MODEL_FILE_NAME,
+        singleTensorHeader("embeddings", "I8", "[2,2]", 0, data.length), data);
+
+    final SafetensorsFile parsed = SafetensorsFile.read(file);
+
+    assertEquals("embeddings", parsed.singleMatrixTensorName());
+    assertArrayEquals(new float[] {1f, -2f, 127f, -128f}, parsed.readFloats("embeddings"));
+  }
+
+  @Test
+  void testReadFloatsRejectsAnIntegerTypeOtherThanI8(@TempDir Path dir) throws IOException {
+    final byte[] data = new byte[8];
+    final Path file = writeFile(dir, MODEL_FILE_NAME,
+        singleTensorHeader("w", "I64", "[1]", 0, data.length), data);
+
+    final SafetensorsFile parsed = SafetensorsFile.read(file);
+    final InvalidFormatException e =
+        assertThrows(InvalidFormatException.class, () -> parsed.readFloats("w"));
+    assertEquals("Tensor 'w' has dtype I64, not a type that decodes to float "
+        + "(F32, F16, BF16, F64, I8)", e.getMessage());
+  }
 }
