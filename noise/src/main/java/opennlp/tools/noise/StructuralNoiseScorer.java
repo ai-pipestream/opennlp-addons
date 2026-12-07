@@ -40,7 +40,11 @@ import opennlp.tools.util.StringUtil;
  * an OCR substitution producing a dictionary word results in
  * {@link NoiseSpan#SEVERITY_MISSPELLED}. This category requires a dictionary.</p>
  *
- * <p>Technical identifiers can produce false positives. Damaged text with ordinary
+ * <p>Cores shaped like a URL or an e-mail address are skipped: a scheme followed by
+ * {@code ://}, a {@code www.} prefix, or a dot-atom local part, a single {@code @} and a
+ * dotted domain, optionally in angle brackets.</p>
+ *
+ * <p>Other technical identifiers can produce false positives. Damaged text with ordinary
  * letter patterns can produce false negatives. Tokens overlapping an exclusion are
  * omitted. Results separated by whitespace are merged unless that whitespace is
  * excluded.</p>
@@ -174,14 +178,14 @@ public final class StructuralNoiseScorer implements NoiseScorer {
    * @return The finding, or {@code null} for a clean token.
    */
   private NoiseSpan scoreToken(CharSequence text, int start, int end) {
-    final String token = text.subSequence(start, end).toString();
-    final int from = leadingPunctuation(token);
-    final String core = trimPunctuation(token, from);
-    if (core.length() < MIN_CORE_LENGTH || !isAscii(core)) {
+    final int coreStart = WordCore.start(text, start, end);
+    final int coreEnd = WordCore.end(text, coreStart, end);
+    if (coreEnd - coreStart < MIN_CORE_LENGTH || !isAscii(text, coreStart, coreEnd)
+        || Addresses.isAddress(text, coreStart, coreEnd)) {
       return null;
     }
-    final int coreStart = start + from;
-    final Span span = new Span(coreStart, coreStart + core.length());
+    final String core = text.subSequence(coreStart, coreEnd).toString();
+    final Span span = new Span(coreStart, coreEnd);
     final String lower = StringUtil.toLowerCase(core);
     if (dictionary != null && dictionary.test(lower)) {
       return null;
@@ -423,68 +427,16 @@ public final class StructuralNoiseScorer implements NoiseScorer {
   }
 
   /**
-   * Counts the surrounding punctuation a token starts with.
+   * Whether every character in a region is ASCII.
    *
-   * @param token The whitespace-delimited token.
-   * @return The index of the first character that is not surrounding punctuation, or
-   *         the token length when the token is punctuation throughout.
-   */
-  private int leadingPunctuation(String token) {
-    int start = 0;
-    while (start < token.length() && isSurroundingPunctuation(token.charAt(start))) {
-      start++;
-    }
-    return start;
-  }
-
-  /**
-   * Strips trailing surrounding punctuation, keeping the word core.
-   *
-   * @param token The whitespace-delimited token.
-   * @param from The index {@link #leadingPunctuation(String)} returned for the token.
-   * @return The core, possibly empty.
-   */
-  private String trimPunctuation(String token, int from) {
-    int end = token.length();
-    while (end > from && isSurroundingPunctuation(token.charAt(end - 1))) {
-      end--;
-    }
-    return token.substring(from, end);
-  }
-
-  /**
-   * Whether the character is punctuation that surrounds words. In ASCII these are the
-   * sentence marks, quotes and brackets, deliberately excluding the base64 alphabet's
-   * {@code +}, {@code /}, and {@code =}. Outside ASCII, which no base64 character is,
-   * every opening, closing, quote and other punctuation character counts, such as
-   * curly quotes, guillemets, CJK corner brackets or the horizontal ellipsis.
-   *
-   * @param c The character.
-   * @return {@code true} for surrounding punctuation.
-   */
-  private boolean isSurroundingPunctuation(char c) {
-    if (c <= 0x7F) {
-      return c == '.' || c == ',' || c == ';' || c == ':' || c == '!' || c == '?'
-          || c == '"' || c == '\'' || c == '(' || c == ')' || c == '[' || c == ']'
-          || c == '{' || c == '}';
-    }
-    return switch (Character.getType(c)) {
-      case Character.START_PUNCTUATION, Character.END_PUNCTUATION,
-           Character.INITIAL_QUOTE_PUNCTUATION, Character.FINAL_QUOTE_PUNCTUATION,
-           Character.OTHER_PUNCTUATION -> true;
-      default -> false;
-    };
-  }
-
-  /**
-   * Whether every character is ASCII.
-   *
-   * @param token The token.
+   * @param text The text.
+   * @param from The region start.
+   * @param to The exclusive region end.
    * @return {@code true} when no character exceeds 0x7F.
    */
-  private boolean isAscii(String token) {
-    for (int i = 0; i < token.length(); i++) {
-      if (token.charAt(i) > 0x7F) {
+  private boolean isAscii(CharSequence text, int from, int to) {
+    for (int i = from; i < to; i++) {
+      if (text.charAt(i) > 0x7F) {
         return false;
       }
     }

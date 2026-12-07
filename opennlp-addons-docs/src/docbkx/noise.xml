@@ -33,7 +33,12 @@
 			It examines whitespace-delimited tokens after trimming surrounding punctuation:
 			ASCII sentence marks, quotes and brackets, and any quote, bracket or other
 			punctuation outside ASCII, such as curly quotes or guillemets.
-			Cores shorter than 3 characters or containing non-ASCII characters are skipped.
+			Cores shorter than 3 characters or containing non-ASCII characters are skipped,
+			and so are cores shaped like a URL or an e-mail address, whose random-looking
+			paths and local parts are not damaged text: a scheme followed by
+			<code>://</code>, a <code>www.</code> prefix, or a local part, a single
+			<code>@</code> and a dotted domain, optionally after <code>mailto:</code> or in
+			angle brackets.
 			The rules count consonant runs, repeated letters, vowel proportions, and
 			letter-digit transitions. Repeated digits are not a signal, so round numbers
 			such as <code>10000</code> stay clean. Binary-content detection also checks
@@ -76,6 +81,38 @@ gibberish [19..31)]]>
 			Exclusions must fit within the text. Empty exclusions have no effect. A token
 			that overlaps an exclusion is omitted, and results are not merged across
 			excluded whitespace. Returned spans use UTF-16 offsets into the original text.
+		</para>
+	</section>
+
+	<section xml:id="tools.noise.stats">
+		<title>Document statistics</title>
+		<para>
+			<code>NoiseStats</code> measures a whole text in the manner of the quality
+			filters used to build the Gopher corpus (Rae et al. 2021, "Scaling Language
+			Models: Methods, Analysis and Insights from Training Gopher") and the C4 corpus
+			(Raffel et al. 2020, "Exploring the Limits of Transfer Learning with a Unified
+			Text-to-Text Transformer"). It counts code points, words, non-blank lines,
+			<code>#</code> and ellipsis symbols, lines that end in terminal punctuation, and
+			lines that repeat an earlier line exactly:
+			<programlisting language="java">
+<![CDATA[NoiseStats stats = NoiseStats.of("Buy now!\nBuy now!\nRead the report.\nThanks");
+System.out.println(stats.lines() + " lines, " + stats.duplicateLineFraction()
+    + " repeated, " + stats.terminalPunctuationFraction() + " terminal");]]>
+			</programlisting>
+			This prints <code>4 lines, 0.25 repeated, 0.75 terminal</code>.
+		</para>
+		<para>
+			No threshold is applied. For reference, Gopher drops documents whose mean word
+			length is outside 3 to 10, whose symbol-to-word ratio is above 0.1, or whose
+			repeated lines hold more than 20 percent of the characters, and C4 keeps only
+			lines that end in terminal punctuation. Gopher applies the symbol ratio to the
+			number sign and the ellipsis separately, while <code>symbols()</code> counts
+			both. Words are whitespace-delimited tokens with a non-empty core, as the scorer
+			trims them, and lines end at the mandatory breaks of Unicode Standard Annex #14.
+			Terminal punctuation includes common non-ASCII forms such as the ideographic
+			full stop, the right guillemet and the Devanagari danda. The record keeps the
+			counts, so results can be stored and compared, and the ratio methods return 0
+			when their denominator is 0.
 		</para>
 	</section>
 

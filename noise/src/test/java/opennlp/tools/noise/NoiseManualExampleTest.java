@@ -29,7 +29,7 @@ import opennlp.tools.document.Document;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
- * Tests the scoring and document examples in {@code noise.xml}.
+ * Tests the scoring, statistics and document examples in {@code noise.xml}.
  */
 public class NoiseManualExampleTest {
 
@@ -54,6 +54,28 @@ public class NoiseManualExampleTest {
     final List<NoiseSpan> noise = new StructuralNoiseScorer().score(TEXT, List.of());
     assertEquals(1, noise.size());
     assertEquals(NoiseSpan.SEVERITY_GIBBERISH, noise.get(0).severity());
+  }
+
+  /** The statistics example prints the stated line. */
+  @Test
+  void testStatisticsExample() {
+    NoiseStats stats = NoiseStats.of("Buy now!\nBuy now!\nRead the report.\nThanks");
+    String printed = stats.lines() + " lines, " + stats.duplicateLineFraction()
+        + " repeated, " + stats.terminalPunctuationFraction() + " terminal";
+
+    assertEquals("4 lines, 0.25 repeated, 0.75 terminal", printed);
+    assertEquals(8, stats.words());
+    assertEquals(31.0 / 8, stats.meanWordLength());
+  }
+
+  /** URL paths and e-mail local parts are not reported. */
+  @Test
+  void testAddressesAreSkipped() {
+    String text = "see https://example.com/aB3dE5fG7hJ9kL1mN3pQ5 or zxkcvbnmsdfg";
+    List<NoiseSpan> noise = new StructuralNoiseScorer().score(text, List.of());
+
+    assertEquals(1, noise.size());
+    assertEquals("zxkcvbnmsdfg", noise.get(0).span().getCoveredText(text).toString());
   }
 
   /** Exercises the asset-aware manual example. */

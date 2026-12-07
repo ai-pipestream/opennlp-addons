@@ -34,6 +34,7 @@ import opennlp.tools.util.WhitespaceMode;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Tests noise categories, exclusions, and dictionary-based repairs.
@@ -383,5 +384,38 @@ public class StructuralNoiseScorerTest {
     assertEquals(1, found.size());
     assertEquals(NoiseSpan.SEVERITY_BINARYISH, found.get(0).severity());
     assertEquals(1.0, found.get(0).score());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {
+      "https://example.com/aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3zA5",
+      "see <http://cdn.example.org/x/Qm9vazEyMzQ1Njc4OTAxMjM0NTY3ODkw>.",
+      "www.Example.com/xK9qZ2vB7nM4pL8wR3tY6",
+      "mail aB3dE5fG7hJ9kL1mN3pQ5rS7@example.com today",
+      "(mailto:aB3dE5fG7hJ9kL1mN3pQ5rS7@mail.example.co.uk)",
+  })
+  void testAddressesAreNotNoise(String text) {
+    assertTrue(new StructuralNoiseScorer().score(text, List.of()).isEmpty(), text);
+  }
+
+  @Test
+  void testTokensThatOnlyResembleAddressesAreScored() {
+    for (final String text : List.of("aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3@@",
+        "aB3dE5fG7hJ9kL1mN3pQ5rS7://", "1aB3dE5fG7hJ9kL1mN3pQ5rS7://x", "wwwaB3dE5fG7hJ9kL1mN3pQ5rS7.example",
+        "aB3dE5fG7hJ9kL1mN3pQ5rS7@localhost", "aB3dE5fG7hJ9kL1mN3pQ5rS7@example..com",
+        "a..B3dE5fG7hJ9kL1mN3pQ5rS7@example.com", "aB3dE5fG7hJ9kL1mN3pQ5rS7@example.com_")) {
+      assertEquals(1, new StructuralNoiseScorer().score(text, List.of()).size(), text);
+    }
+  }
+
+  @Test
+  void testSupplementaryPunctuationIsTrimmed() {
+    final String text = "\uD804\uDC47bcdfghjklm\uD804\uDC47";
+
+    final List<NoiseSpan> scored = new StructuralNoiseScorer().score(text, List.of());
+
+    assertEquals(1, scored.size());
+    assertEquals(2, scored.getFirst().span().getStart());
+    assertEquals(text.length() - 2, scored.getFirst().span().getEnd());
   }
 }
