@@ -25,7 +25,7 @@ Build and run the module tests from the repository root:
 mvn -pl noise -am verify -Dopennlp.forkCount=1
 ```
 
-The module builds against core `3.0.0-SNAPSHOT`. Use exact versions when consuming
+The module builds against core `3.0.1-SNAPSHOT`. Use exact versions when consuming
 snapshots; Maven version ranges may select branch snapshots ahead of releases.
 
 ## Contents
