@@ -25,13 +25,14 @@ Build and run the module tests from the repository root:
 mvn -pl dehyphenation -am verify -Dopennlp.forkCount=1
 ```
 
-The module builds against core `3.0.0-SNAPSHOT`. Use exact versions when consuming
+The module builds against core `3.0.1-SNAPSHOT`. Use exact versions when consuming
 snapshots; Maven version ranges may select branch snapshots ahead of releases.
 
 ## Contents
 
 `DehyphenationCharSequenceNormalizer` joins a word that a hyphen and a line break split,
-such as `litiga-` and `tion`, and maps the joined word back to the original text.
+such as `litiga-` and `tion`, and maps the joined word back to the original text. An
+optional lexicon decides whether a hyphen at a break is kept, as in `well-known`.
 `RetokenizingTermVectorAnnotator` tokenizes the normalized text and writes the
 `opennlp:term-vectors` layer, so a joined word becomes one term. The manual chapter
 "De-hyphenation" lists the hyphens, line breaks and the cases that keep the hyphen.

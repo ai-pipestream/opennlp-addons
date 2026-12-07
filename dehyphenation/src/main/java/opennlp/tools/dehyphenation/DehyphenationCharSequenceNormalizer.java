@@ -17,8 +17,12 @@
 package opennlp.tools.dehyphenation;
 
 import java.io.Serial;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Predicate;
 
 import opennlp.tools.util.ParamChecks;
+import opennlp.tools.util.Span;
 import opennlp.tools.util.StringUtil;
 import opennlp.tools.util.normalizer.AlignedText;
 import opennlp.tools.util.normalizer.Alignment;
@@ -57,7 +61,23 @@ import opennlp.tools.util.normalizer.UnicodeWhitespace;
  * <p>Han, Hiragana, Katakana and Hangul text breaks lines between characters without
  * hyphenation, so a hyphen next to a letter of these scripts is kept.</p>
  *
- * <p>No dictionary is used: {@code "well-\nknown"} becomes {@code "wellknown"}.
+ * <p>By default no dictionary is used: {@code "well-\nknown"} becomes
+ * {@code "wellknown"}. A normalizer built with a lexicon decides per break instead, and
+ * removes the line break and indentation in every case. The lexicon is asked about whole
+ * words, and about their lowercase form when that differs. Consecutive breaks in one
+ * word, as in {@code "mother-\nin-\nlaw"}, are decided together:</p>
+ * <ol>
+ *   <li>When the word without the hyphens at the breaks is known, they are all deleted,
+ *   as in {@code "litiga-\ntion"} or {@code "Mc-\nDonald"}.</li>
+ *   <li>Otherwise the fewest hyphens are kept for which every hyphen-separated part is
+ *   known, as in {@code "well-\nknown"}.</li>
+ *   <li>Otherwise the fewest hyphens are kept for which the hyphenated word is known, as
+ *   in {@code "co-\nop"}.</li>
+ *   <li>Otherwise, and for chains of more than eight breaks, each hyphen is kept when the
+ *   hyphenated pair or both of its parts are known, or when the word after the break is
+ *   capitalized.</li>
+ * </ol>
+ * <p>A soft hyphen is always deleted. A kept hyphen is kept as written.
  * Text without a matching break is returned without copying. Aligned normalization
  * maps joined-word spans back to the original text, including the deleted break.
  * Use {@link opennlp.tools.dehyphenation.RetokenizingTermVectorAnnotator} to build
@@ -79,18 +99,49 @@ public class DehyphenationCharSequenceNormalizer implements OffsetAwareNormalize
 
   private static final CodePointSet LINE_BREAKS = UnicodeWhitespace.lineBreakCodePointSet();
 
+  /** The longest chain of breaks in one word whose hyphens are searched together. */
+  private static final int MAX_CHAIN_SEARCH = 8;
+
   private static final DehyphenationCharSequenceNormalizer INSTANCE =
       new DehyphenationCharSequenceNormalizer();
+
+  /**
+   * The words that decide whether a hyphen is kept, or {@code null} for the default rules.
+   * The normalizer is serializable when this predicate is.
+   */
+  @SuppressWarnings("serial")
+  private final Predicate<CharSequence> lexicon;
+
+  /** One qualifying break: the hyphen offset and the offset of the continuing letter. */
+  private record Break(int hyphen, int end) {
+  }
+
+  /** Initializes a normalizer that applies the default rules, without a lexicon. */
+  public DehyphenationCharSequenceNormalizer() {
+    lexicon = null;
+  }
+
+  /**
+   * Initializes a normalizer whose lexicon decides whether a hyphen at a line break is
+   * kept. A lexicon such as a Hunspell or Morfologik dictionary, or a word list, fits.
+   *
+   * @param lexicon The test for known words. Must not be {@code null}. It must be safe
+   *                for concurrent use if the normalizer is shared between threads.
+   * @throws IllegalArgumentException Thrown if {@code lexicon} is {@code null}.
+   */
+  public DehyphenationCharSequenceNormalizer(Predicate<CharSequence> lexicon) {
+    this.lexicon = ParamChecks.requireNonNullArg(lexicon, "lexicon");
+  }
 
   /** {@return the shared, stateless instance} */
   public static DehyphenationCharSequenceNormalizer getInstance() {
     return INSTANCE;
   }
 
-  /** {@return the shared instance after deserialization} */
+  /** {@return the shared instance after deserialization, unless a lexicon is set} */
   @Serial
   private Object readResolve() {
-    return INSTANCE;
+    return lexicon == null ? INSTANCE : this;
   }
 
   /**
@@ -101,23 +152,17 @@ public class DehyphenationCharSequenceNormalizer implements OffsetAwareNormalize
   @Override
   public CharSequence normalize(CharSequence text) {
     ParamChecks.requireNonNullArg(text, "text");
-    final int length = text.length();
-    StringBuilder out = null;
-    int cursor = 0;
-    int i = 0;
-    while (i < length) {
-      final int joinEnd = joinEditEnd(text, i);
-      if (joinEnd >= 0) {
-        if (out == null) {
-          out = new StringBuilder(length);
-        }
-        out.append(text, cursor, i);
-        cursor = i = joinEnd;
-      } else {
-        i++;
-      }
+    final List<Span> deletions = deletions(text);
+    if (deletions.isEmpty()) {
+      return text;
     }
-    return out == null ? text : out.append(text, cursor, length).toString();
+    final StringBuilder out = new StringBuilder(text.length());
+    int cursor = 0;
+    for (final Span deletion : deletions) {
+      out.append(text, cursor, deletion.getStart());
+      cursor = deletion.getEnd();
+    }
+    return out.append(text, cursor, text.length()).toString();
   }
 
   /**
@@ -132,21 +177,291 @@ public class DehyphenationCharSequenceNormalizer implements OffsetAwareNormalize
     final StringBuilder out = new StringBuilder(length);
     final Alignment.Builder alignment = new Alignment.Builder(length);
     int cursor = 0;
-    int i = 0;
-    while (i < length) {
-      final int joinEnd = joinEditEnd(text, i);
-      if (joinEnd >= 0) {
-        out.append(text, cursor, i);
-        alignment.equal(i - cursor);
-        alignment.replace(joinEnd - i, 0);
-        cursor = i = joinEnd;
-      } else {
-        i++;
-      }
+    for (final Span deletion : deletions(text)) {
+      out.append(text, cursor, deletion.getStart());
+      alignment.equal(deletion.getStart() - cursor);
+      alignment.replace(deletion.length(), 0);
+      cursor = deletion.getEnd();
     }
     out.append(text, cursor, length);
     alignment.equal(length - cursor);
     return new AlignedText(text, out.toString(), alignment.build(length));
+  }
+
+  /**
+   * Finds the text to delete: each hyphen with its line break and indentation, or only
+   * the break and indentation when the hyphen is kept.
+   *
+   * @param text The input text.
+   * @return The deletions in text order, possibly empty.
+   */
+  private List<Span> deletions(CharSequence text) {
+    List<Span> deletions = List.of();
+    int i = 0;
+    while (i < text.length()) {
+      final int end = breakEnd(text, i);
+      if (end < 0) {
+        i++;
+        continue;
+      }
+      if (deletions.isEmpty()) {
+        deletions = new ArrayList<>();
+      }
+      if (lexicon != null) {
+        i = resolveChain(text, i, end, deletions);
+      } else if (Character.codePointAt(text, i) != SOFT_HYPHEN && isCompound(text, i, end)) {
+        i++;
+      } else {
+        deletions.add(new Span(i, end));
+        i = end;
+      }
+    }
+    return deletions;
+  }
+
+  /**
+   * Decides the chain of breaks in the word that continues after a break and records
+   * its deletions.
+   *
+   * @param text The input text.
+   * @param hyphen The first hyphen of the chain.
+   * @param end The offset of the letter after the first break.
+   * @param deletions The list to add the deletions to.
+   * @return The offset of the letter after the last break of the chain.
+   */
+  private int resolveChain(CharSequence text, int hyphen, int end, List<Span> deletions) {
+    final List<Break> breaks = new ArrayList<>();
+    final List<String> segments = new ArrayList<>();
+    segments.add(text.subSequence(wordStart(text, hyphen), hyphen).toString());
+    Break last = new Break(hyphen, end);
+    while (true) {
+      breaks.add(last);
+      final int segmentEnd = wordEnd(text, last.end());
+      segments.add(text.subSequence(last.end(), segmentEnd).toString());
+      final int next = segmentEnd < text.length() ? breakEnd(text, segmentEnd) : -1;
+      if (next < 0) {
+        break;
+      }
+      last = new Break(segmentEnd, next);
+    }
+    final boolean[] keep = keptHyphens(text, breaks, segments);
+    for (int b = 0; b < breaks.size(); b++) {
+      final int at = breaks.get(b).hyphen();
+      final int from = keep[b] ? at + Character.charCount(Character.codePointAt(text, at)) : at;
+      deletions.add(new Span(from, breaks.get(b).end()));
+    }
+    return last.end();
+  }
+
+  /**
+   * Chooses the hyphens to keep in one chain of breaks, in the order the class
+   * documentation lists.
+   *
+   * @param text The input text.
+   * @param breaks The breaks of the chain.
+   * @param segments The word parts around the breaks, one more than the breaks.
+   * @return Whether each hyphen is kept.
+   */
+  private boolean[] keptHyphens(CharSequence text, List<Break> breaks, List<String> segments) {
+    final int count = breaks.size();
+    final String joined = String.join("", segments);
+    if (joined.indexOf('-') < 0 && isKnown(joined)) {
+      return new boolean[count];
+    }
+    if (count <= MAX_CHAIN_SEARCH) {
+      int keepable = 0;
+      for (int b = 0; b < count; b++) {
+        if (Character.codePointAt(text, breaks.get(b).hyphen()) != SOFT_HYPHEN) {
+          keepable |= 1 << b;
+        }
+      }
+      int mask = search(segments, keepable, 0, false);
+      if (mask < 0) {
+        mask = search(segments, keepable, 1, true);
+      }
+      if (mask >= 0) {
+        final boolean[] keep = new boolean[count];
+        for (int b = 0; b < count; b++) {
+          keep[b] = (mask & 1 << b) != 0;
+        }
+        return keep;
+      }
+    }
+    final boolean[] keep = new boolean[count];
+    for (int b = 0; b < count; b++) {
+      final Break at = breaks.get(b);
+      if (Character.codePointAt(text, at.hyphen()) == SOFT_HYPHEN) {
+        continue;
+      }
+      final String left = segments.get(b);
+      final String right = segments.get(b + 1);
+      final String leftPart = left.substring(left.lastIndexOf('-') + 1);
+      final int rightHyphen = right.indexOf('-');
+      final String rightPart = rightHyphen < 0 ? right : right.substring(0, rightHyphen);
+      keep[b] = isKnown(leftPart + "-" + rightPart)
+          || (isKnown(leftPart) && isKnown(rightPart))
+          || isCompound(text, at.hyphen(), at.end());
+    }
+    return keep;
+  }
+
+  /**
+   * Searches the kept-hyphen choices in order of the number kept.
+   *
+   * @param segments The word parts around the breaks.
+   * @param keepable The bit mask of hyphens that may be kept.
+   * @param fewest The fewest hyphens to keep.
+   * @param whole {@code true} to require the hyphenated word to be known, {@code false}
+   *              to require each of its hyphen-separated parts to be known.
+   * @return The first mask of kept hyphens that satisfies the test, or {@code -1}.
+   */
+  private int search(List<String> segments, int keepable, int fewest, boolean whole) {
+    final int breaks = segments.size() - 1;
+    for (int kept = fewest; kept <= breaks; kept++) {
+      for (int mask = 0; mask < 1 << breaks; mask++) {
+        if ((mask & ~keepable) != 0 || Integer.bitCount(mask) != kept) {
+          continue;
+        }
+        final String candidate = candidate(segments, mask);
+        if (whole ? isKnown(candidate) : allPartsKnown(candidate)) {
+          return mask;
+        }
+      }
+    }
+    return -1;
+  }
+
+  /**
+   * Joins the word parts, with a hyphen-minus at each kept break.
+   *
+   * @param segments The word parts around the breaks.
+   * @param mask The bit mask of kept hyphens.
+   * @return The candidate word.
+   */
+  private String candidate(List<String> segments, int mask) {
+    final StringBuilder word = new StringBuilder(segments.getFirst());
+    for (int b = 1; b < segments.size(); b++) {
+      if ((mask & 1 << (b - 1)) != 0) {
+        word.append('-');
+      }
+      word.append(segments.get(b));
+    }
+    return word.toString();
+  }
+
+  /**
+   * Tests whether every hyphen-separated part of a word is known.
+   *
+   * @param word The word.
+   * @return {@code true} if no part is empty or unknown.
+   */
+  private boolean allPartsKnown(String word) {
+    int start = 0;
+    while (true) {
+      final int hyphen = word.indexOf('-', start);
+      final int end = hyphen < 0 ? word.length() : hyphen;
+      if (!isKnown(word.substring(start, end))) {
+        return false;
+      }
+      if (hyphen < 0) {
+        return true;
+      }
+      start = hyphen + 1;
+    }
+  }
+
+  /**
+   * Asks the lexicon about a word and, when it differs, its lowercase form.
+   *
+   * @param word The word.
+   * @return {@code true} if the word is known.
+   */
+  private boolean isKnown(String word) {
+    if (word.isEmpty()) {
+      return false;
+    }
+    if (lexicon.test(word)) {
+      return true;
+    }
+    final String lower = StringUtil.toLowerCase(word);
+    return !lower.equals(word) && lexicon.test(lower);
+  }
+
+  /**
+   * Finds where the word that ends at a hyphen starts, including hyphen-minus characters
+   * between letters on the same line.
+   *
+   * @param text The input text.
+   * @param end The hyphen offset.
+   * @return The word start.
+   */
+  private int wordStart(CharSequence text, int end) {
+    int start = end;
+    while (start > 0) {
+      final int codePoint = Character.codePointBefore(text, start);
+      final int previous = start - Character.charCount(codePoint);
+      if (isWordCodePoint(codePoint) || codePoint == '-' && start < end
+          && endsWithLetter(text, previous) && Character.isLetter(Character.codePointAt(text, start))) {
+        start = previous;
+      } else {
+        break;
+      }
+    }
+    return start;
+  }
+
+  /**
+   * Finds where the word that starts after a break ends, including hyphen-minus characters
+   * between letters on the same line.
+   *
+   * @param text The input text.
+   * @param start The offset of the first letter.
+   * @return The word end.
+   */
+  private int wordEnd(CharSequence text, int start) {
+    int end = start;
+    while (end < text.length()) {
+      final int codePoint = Character.codePointAt(text, end);
+      if (isWordCodePoint(codePoint)) {
+        end += Character.charCount(codePoint);
+      } else if (codePoint == '-' && endsWithLetter(text, end) && end + 1 < text.length()
+          && Character.isLetter(Character.codePointAt(text, end + 1))) {
+        end++;
+      } else {
+        break;
+      }
+    }
+    return end;
+  }
+
+  /**
+   * Tests whether the text before an offset ends with a letter, allowing combining marks.
+   *
+   * @param text The input text.
+   * @param end The offset.
+   * @return {@code true} if a letter, optionally followed by marks, ends there.
+   */
+  private boolean endsWithLetter(CharSequence text, int end) {
+    final int letterEnd = skipMarksBackward(text, end);
+    return letterEnd > 0 && Character.isLetter(Character.codePointBefore(text, letterEnd));
+  }
+
+  private boolean isWordCodePoint(int codePoint) {
+    return Character.isLetter(codePoint) || isMark(codePoint);
+  }
+
+  /**
+   * Tests whether a break joins the parts of a compound, by the capitalization of the
+   * word after it.
+   *
+   * @param text The input text.
+   * @param hyphen The hyphen offset.
+   * @param end The offset of the letter after the break.
+   * @return {@code true} if the hyphen joins a compound.
+   */
+  private boolean isCompound(CharSequence text, int hyphen, int end) {
+    final int before = Character.codePointBefore(text, skipMarksBackward(text, hyphen));
+    return isCapitalized(text, before, end, Character.codePointAt(text, end));
   }
 
   /**
@@ -155,9 +470,11 @@ public class DehyphenationCharSequenceNormalizer implements OffsetAwareNormalize
    *
    * @param text The input text.
    * @param hyphen The candidate hyphen offset.
-   * @return The offset after the deletion, or {@code -1} if no join is possible.
+   * @return The offset of the letter after the break, or {@code -1} if the hyphen does
+   *         not end a line inside a word. The capitalization of the next word is not
+   *         checked here.
    */
-  private int joinEditEnd(CharSequence text, int hyphen) {
+  private int breakEnd(CharSequence text, int hyphen) {
     final int codePoint = Character.codePointAt(text, hyphen);
     if (!HYPHENS.contains(codePoint)) {
       return -1;
@@ -188,8 +505,7 @@ public class DehyphenationCharSequenceNormalizer implements OffsetAwareNormalize
       return -1;
     }
     final int after = Character.codePointAt(text, end);
-    if (!Character.isLetter(after) || breaksWithoutHyphen(before) || breaksWithoutHyphen(after)
-        || (codePoint != SOFT_HYPHEN && isCapitalized(text, before, end, after))) {
+    if (!Character.isLetter(after) || breaksWithoutHyphen(before) || breaksWithoutHyphen(after)) {
       return -1;
     }
     return end;

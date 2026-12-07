@@ -48,8 +48,32 @@
 			word, so it joins before a capital as well. Han, Hiragana, Katakana and Hangul
 			text breaks lines between characters without hyphenation, so a hyphen next
 			to a letter of these scripts is kept.
-			No dictionary is used: a lower-case compound split at a hyphen, such as
-			<code>"well-\nknown"</code>, becomes <code>"wellknown"</code>.
+			By default no dictionary is used: a lower-case compound split at a hyphen, such
+			as <code>"well-\nknown"</code>, becomes <code>"wellknown"</code>.
+		</para>
+		<para>
+			A lexicon tells broken words from compounds. Any
+			<code>Predicate&lt;CharSequence&gt;</code> fits, such as a word list or a Hunspell
+			or Morfologik dictionary:
+			<programlisting language="java">
+<![CDATA[Set<String> words = Set.of("well", "known", "litigation");
+DehyphenationCharSequenceNormalizer normalizer =
+    new DehyphenationCharSequenceNormalizer(words::contains);
+
+String joined = normalizer.normalize("a well-\nknown litiga-\ntion").toString();
+// joined: "a well-known litigation"]]>
+			</programlisting>
+			With a lexicon the line break and indentation are always removed, and the
+			lexicon decides about the hyphen. It is deleted when the joined word is known,
+			as <code>litigation</code> is. Otherwise the fewest hyphens are kept for which
+			each part is known, as for <code>well-known</code>, or for which the hyphenated
+			word is listed, as <code>co-op</code> might be. A word broken over several lines,
+			such as <code>"mother-\nin-\nlaw"</code>, is decided as a whole. When nothing
+			matches, a hyphen is kept if the pair or both of its parts are known or the next
+			word is capitalized, so <code>"Anglo-\nAmerican"</code> becomes
+			<code>Anglo-American</code>. The lexicon is asked about the word as written and
+			about its lowercase form. A soft hyphen is always deleted.
+			<code>DehyphenationLexiconTest</code> verifies this example.
 		</para>
 		<para>
 			In a <code>TextNormalizer</code> pipeline, add the de-hyphenation step first.
