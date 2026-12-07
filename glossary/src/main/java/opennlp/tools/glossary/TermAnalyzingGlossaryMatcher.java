@@ -17,13 +17,9 @@
 
 package opennlp.tools.glossary;
 
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Deque;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 
 import opennlp.tools.util.Span;
 import opennlp.tools.util.StringUtil;
@@ -66,9 +62,6 @@ import opennlp.tools.util.normalizer.TermAnalyzer;
  */
 public final class TermAnalyzingGlossaryMatcher implements GlossaryMatcher {
 
-  /** The index of the automaton's root state, from which every scan starts. */
-  private static final int ROOT = 0;
-
   /** The registered entries in registration order; raw hits index into this list. */
   private final List<GlossaryEntry> entries;
 
@@ -78,17 +71,8 @@ public final class TermAnalyzingGlossaryMatcher implements GlossaryMatcher {
   /** Optional whole-text fold applied before tokenization, with source alignment. */
   private final OffsetAwareNormalizer preTokenizerNormalizer;
 
-  /** The normalized token count of each entry, aligned with {@link #entries} by index. */
-  private final int[] patternLengths;
-
-  /** The goto function: each state maps a normalized token to its target state. */
-  private final List<Map<String, Integer>> transitions;
-
-  /** The failure function: per state, the state to fall back to on a token miss. */
-  private final int[] fail;
-
-  /** Per state, the indexes into {@link #entries} of the patterns ending there. */
-  private final int[][] outputs;
+  /** The automaton over the normalized tokens of every entry, by registration index. */
+  private final TokenPhraseAutomaton automaton;
 
   /**
    * Builds a token-normalized matcher for a glossary.
@@ -163,58 +147,17 @@ public final class TermAnalyzingGlossaryMatcher implements GlossaryMatcher {
     this.entries = List.copyOf(glossary);
     this.analyzer = analyzer;
     this.preTokenizerNormalizer = preTokenizerNormalizer;
-    this.patternLengths = new int[entries.size()];
-    this.transitions = new ArrayList<>();
-    transitions.add(new HashMap<>());
-    final List<List<Integer>> nodeOutputs = new ArrayList<>();
-    nodeOutputs.add(new ArrayList<>());
-
-    for (int pattern = 0; pattern < entries.size(); pattern++) {
-      final List<String> tokens = normalizedTokens(entries.get(pattern).term());
+    final List<List<String>> patterns = new ArrayList<>(entries.size());
+    for (final GlossaryEntry entry : entries) {
+      final List<String> tokens = normalizedTokens(entry.term());
       if (tokens.isEmpty()) {
         throw new IllegalArgumentException(
             "glossary term must yield at least one token after analysis: \""
-                + entries.get(pattern).term() + "\"");
+                + entry.term() + "\"");
       }
-      patternLengths[pattern] = tokens.size();
-      int state = ROOT;
-      for (final String token : tokens) {
-        Integer next = transitions.get(state).get(token);
-        if (next == null) {
-          next = transitions.size();
-          transitions.add(new HashMap<>());
-          nodeOutputs.add(new ArrayList<>());
-          transitions.get(state).put(token, next);
-        }
-        state = next;
-      }
-      nodeOutputs.get(state).add(pattern);
+      patterns.add(tokens);
     }
-
-    this.fail = new int[transitions.size()];
-    final Deque<Integer> queue = new ArrayDeque<>();
-    for (final int child : transitions.get(ROOT).values()) {
-      fail[child] = ROOT;
-      queue.add(child);
-    }
-    while (!queue.isEmpty()) {
-      final int state = queue.remove();
-      nodeOutputs.get(state).addAll(nodeOutputs.get(fail[state]));
-      for (final Map.Entry<String, Integer> edge : transitions.get(state).entrySet()) {
-        final int child = edge.getValue();
-        fail[child] = step(fail[state], edge.getKey());
-        queue.add(child);
-      }
-    }
-
-    this.outputs = new int[transitions.size()][];
-    for (int state = 0; state < transitions.size(); state++) {
-      final List<Integer> patterns = nodeOutputs.get(state);
-      outputs[state] = new int[patterns.size()];
-      for (int i = 0; i < patterns.size(); i++) {
-        outputs[state][i] = patterns.get(i);
-      }
-    }
+    this.automaton = new TokenPhraseAutomaton(patterns);
   }
 
   /**
@@ -228,31 +171,20 @@ public final class TermAnalyzingGlossaryMatcher implements GlossaryMatcher {
     final AlignedText aligned = preTokenizerNormalizer == null
         ? null : preTokenizerNormalizer.normalizeAligned(text);
     final CharSequence analysisText = aligned == null ? text : aligned.normalized();
-    final List<AnalyzedTerm> terms = new ArrayList<>();
+    final List<String> values = new ArrayList<>();
+    final List<Span> spans = new ArrayList<>();
     for (final Term term : analyzer.analyze(analysisText)) {
       if (term.span() == null) {
         throw new IllegalStateException(
             "TermAnalyzingGlossaryMatcher requires Terms with original spans");
       }
       if (!StringUtil.isUnicodeBlank(term.normalized())) {
-        final Span span = aligned == null ? term.span()
-            : aligned.toOriginalSpan(term.span().getStart(), term.span().getEnd());
-        terms.add(new AnalyzedTerm(term.normalized(), span));
+        values.add(term.normalized());
+        spans.add(aligned == null ? term.span()
+            : aligned.toOriginalSpan(term.span().getStart(), term.span().getEnd()));
       }
     }
-    final List<int[]> hits = new ArrayList<>();
-    int state = ROOT;
-    for (int i = 0; i < terms.size(); i++) {
-      state = step(state, terms.get(i).normalized());
-      for (final int pattern : outputs[state]) {
-        final int startToken = i - patternLengths[pattern] + 1;
-        final int endToken = i;
-        final int start = terms.get(startToken).span().getStart();
-        final int end = terms.get(endToken).span().getEnd();
-        hits.add(new int[] {start, end, pattern, patternLengths[pattern]});
-      }
-    }
-    return resolveOverlaps(hits);
+    return automaton.match(values, spans, entries);
   }
 
   /**
@@ -276,48 +208,5 @@ public final class TermAnalyzingGlossaryMatcher implements GlossaryMatcher {
       tokens.add(normalized);
     }
     return tokens;
-  }
-
-  /** One normalized token and its span in the original, pre-fold source text. */
-  private record AnalyzedTerm(String normalized, Span span) {
-  }
-
-  /**
-   * Advances by one normalized token, following failure links on a miss.
-   *
-   * @param state The current state.
-   * @param token The normalized token.
-   * @return The next state.
-   */
-  private int step(int state, String token) {
-    Integer next = transitions.get(state).get(token);
-    while (next == null && state != ROOT) {
-      state = fail[state];
-      next = transitions.get(state).get(token);
-    }
-    return next == null ? ROOT : next;
-  }
-
-  /**
-   * Selects matches by earliest start, longest source span, greatest token count,
-   * then registration order.
-   *
-   * @param hits The raw hits as {@code {start, end, pattern, tokenLength}} tuples.
-   * @return The accepted matches in text order.
-   */
-  private List<GlossaryMatch> resolveOverlaps(List<int[]> hits) {
-    hits.sort((a, b) -> {
-      if (a[0] != b[0]) {
-        return Integer.compare(a[0], b[0]);
-      }
-      if (a[1] != b[1]) {
-        return Integer.compare(b[1], a[1]);
-      }
-      if (a[3] != b[3]) {
-        return Integer.compare(b[3], a[3]);
-      }
-      return Integer.compare(a[2], b[2]);
-    });
-    return GlossaryMatchSelection.select(hits, entries);
   }
 }
