@@ -321,7 +321,8 @@ Document document = NumericPacks.temporal(LocalDate.of(2021, 1, 1))
 		</para>
 		<para>
 			Week values use the ISO week-based year, which can differ from the calendar
-			year near January 1. Relative counts from 0 to 99 support days, weeks, months,
+			year near January 1. Relative counts of 1 to 9 digits, as in
+			<code>in 100 days</code> or <code>1000 years ago</code>, support days, weeks, months,
 			quarters, and years. Reference and resolved dates support the full
 			<code>LocalDate</code> range. If a shift exceeds that range, the expression has
 			no result and extraction continues. Absolute dates written in text remain
