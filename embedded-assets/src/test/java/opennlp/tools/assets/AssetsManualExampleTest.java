@@ -131,4 +131,18 @@ public class AssetsManualExampleTest {
             annotation.value().mediaType())).fold(document);
     assertEquals("An image described image/png follows.", described.normalizedString());
   }
+
+  @Test
+  void testHexDumpExample() {
+    final String dump =
+        "png = 89504e470d0a1a0a0000000d4948445200000280000001e00806000000e9bd4d2b;";
+
+    final EmbeddedAsset image = new CursorAssetDetector().withHexDumps().detect(dump).get(0);
+
+    assertEquals("png", image.format());
+    assertEquals(EmbeddedAsset.Encoding.HEX, image.encoding());
+    assertEquals(640, image.width());
+    assertEquals(480, image.height());
+    assertEquals(33, image.decode(dump).length);
+  }
 }
