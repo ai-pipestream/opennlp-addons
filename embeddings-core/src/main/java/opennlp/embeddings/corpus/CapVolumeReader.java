@@ -32,6 +32,7 @@ import java.util.zip.ZipFile;
 
 import opennlp.embeddings.JsonText;
 import opennlp.tools.util.InvalidFormatException;
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.StringUtil;
 
 /**
@@ -54,8 +55,21 @@ public final class CapVolumeReader {
   /** The hard cut for a single paragraph longer than any passage should be. */
   public static final int HARD_MAX_CHARS = 2400;
 
+  private static final String ZIP_EXTENSION = ".zip";
+
   /** Prevents construction of this utility class. */
   private CapVolumeReader() {
+  }
+
+  /**
+   * {@return whether a file name names a volume zip, by its {@code .zip} extension}
+   *
+   * @param fileName The file name. Must not be {@code null}.
+   * @throws IllegalArgumentException Thrown if {@code fileName} is {@code null}.
+   */
+  public static boolean isVolumeZip(String fileName) {
+    ParamChecks.requireNonNullArg(fileName, "fileName");
+    return fileName.endsWith(ZIP_EXTENSION);
   }
 
   /**
@@ -74,8 +88,8 @@ public final class CapVolumeReader {
       throw new IllegalArgumentException("zip must not be null");
     }
     final String fileName = zip.getFileName().toString();
-    final String volume = fileName.endsWith(".zip")
-        ? fileName.substring(0, fileName.length() - 4) : fileName;
+    final String volume = isVolumeZip(fileName)
+        ? fileName.substring(0, fileName.length() - ZIP_EXTENSION.length()) : fileName;
     final List<CasePassage> passages = new ArrayList<>();
     try (ZipFile file = new ZipFile(zip.toFile())) {
       final TreeSet<String> names = new TreeSet<>();

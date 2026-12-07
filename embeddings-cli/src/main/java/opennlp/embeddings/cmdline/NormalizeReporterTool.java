@@ -57,7 +57,7 @@ public class NormalizeReporterTool extends BasicCmdLineTool {
     final List<CasePassage> passages = new ArrayList<>();
     try {
       final File[] zips = params.getRawDir()
-          .listFiles((dir, name) -> name.endsWith(".zip"));
+          .listFiles((dir, name) -> CapVolumeReader.isVolumeZip(name));
       if (zips == null || zips.length == 0) {
         throw new TerminateToolException(1, "No .zip files in " + params.getRawDir());
       }
