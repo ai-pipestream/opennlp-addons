@@ -151,7 +151,7 @@ public final class PiiAllowList {
    * Returns a list that applies only to mentions of the given types.
    *
    * @param only The mention types, such as {@link PiiMention#TYPE_EMAIL}. Must not be
-   *             {@code null} or empty or contain blank types.
+   *             {@code null} or empty or contain blank types. A repeated type counts once.
    * @return The new list.
    * @throws IllegalArgumentException Thrown if {@code only} is {@code null}, empty, or
    *         contains a {@code null} or blank type.
@@ -162,7 +162,7 @@ public final class PiiAllowList {
     for (final String type : only) {
       ParamChecks.requireNonBlank(type, "type");
     }
-    return new PiiAllowList(terms, patterns, Set.of(only), ignoreCase);
+    return new PiiAllowList(terms, patterns, Set.copyOf(Arrays.asList(only)), ignoreCase);
   }
 
   /**

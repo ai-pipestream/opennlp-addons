@@ -182,6 +182,34 @@ class AllowListPiiExtractorTest {
     Assertions.assertFalse(list.allows(mention, "1d-123"));
   }
 
+  /** Checks that a repeated type in the scope counts once instead of failing. */
+  @Test
+  void testRepeatedScopeTypesCountOnce() {
+    final PiiAllowList list = PiiAllowList.of().withGlob("*")
+        .forTypes(PiiMention.TYPE_EMAIL, PiiMention.TYPE_EMAIL);
+
+    Assertions.assertEquals(List.of("555-0100"),
+        covered(new AllowListPiiExtractor(delegate(), list)));
+  }
+
+  /**
+   * Checks that a delegate result is validated as {@link CompositePiiExtractor} and
+   * {@link PiiAnnotator} validate it, with an {@link IllegalArgumentException}.
+   */
+  @Test
+  void testRejectsInvalidDelegateResults() {
+    final PiiAllowList list = PiiAllowList.of("x");
+    final List<PiiExtractor> invalid = List.of(
+        text -> null,
+        text -> java.util.Arrays.asList((PiiMention) null),
+        new Fixed(List.of(new PiiMention(new Span(0, TEXT.length() + 1),
+            PiiMention.TYPE_EMAIL, "x"))));
+    for (final PiiExtractor delegate : invalid) {
+      final PiiExtractor extractor = new AllowListPiiExtractor(delegate, list);
+      Assertions.assertThrows(IllegalArgumentException.class, () -> extractor.extract(TEXT));
+    }
+  }
+
   @Test
   void testRejectsInvalidArguments() {
     Assertions.assertThrows(IllegalArgumentException.class, () -> PiiAllowList.of((String) null));

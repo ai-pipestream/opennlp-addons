@@ -37,7 +37,8 @@ import opennlp.tools.util.ParamChecks;
  */
 public final class AllowListPiiExtractor implements PiiExtractor {
 
-  private final PiiExtractor delegate;
+  /** The delegate, with its results validated before filtering. */
+  private final PiiExtraction delegate;
   private final List<PiiAllowList> lists;
 
   /**
@@ -56,14 +57,15 @@ public final class AllowListPiiExtractor implements PiiExtractor {
     for (final PiiAllowList list : lists) {
       ParamChecks.requireNonNullArg(list, "list");
     }
-    this.delegate = delegate;
+    this.delegate = new PiiExtraction(delegate);
     this.lists = List.of(lists);
   }
 
   /**
    * {@inheritDoc}
    *
-   * @throws IllegalArgumentException Thrown if {@code text} is {@code null}.
+   * @throws IllegalArgumentException Thrown if {@code text} is {@code null}, or the delegate
+   *         returns a null result, a null mention or a mention outside the input text.
    */
   @Override
   public List<PiiMention> extract(CharSequence text) {
