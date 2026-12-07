@@ -32,7 +32,8 @@ import opennlp.tools.util.Span;
  *
  * <p>Replacement labels can change text length. Use {@link #mapOffset(int)},
  * {@link #mapSpan(Span)} or {@link #remap(List)} to map original annotations to the
- * output text. {@link Masker} instead preserves text length.</p>
+ * output text, and {@link #isExact(Span)} to find spans that mapping widens.
+ * {@link Masker} instead preserves text length.</p>
  *
  * <p>Produced by {@link Pseudonymizer} and {@link HmacTokenizer}. Instances are immutable
  * and safe to share between threads.</p>
@@ -236,6 +237,37 @@ public final class PiiRewrite {
   }
 
   /**
+   * Tests whether {@link #mapSpan(Span)} maps a span without widening it.
+   *
+   * <p>A span is exact when neither of its offsets lies strictly inside a replaced value.
+   * A span that starts or ends inside a replacement maps to the complete label, so its
+   * mapped span covers text the original did not.</p>
+   *
+   * @param span The span in the original text. Must not be {@code null} and must lie
+   *             within the original text.
+   * @return {@code true} if both offsets lie outside or on the edges of every replacement.
+   * @throws IllegalArgumentException Thrown if {@code span} is {@code null}.
+   * @throws IndexOutOfBoundsException Thrown if {@code span} lies outside the original
+   *         text.
+   */
+  public boolean isExact(Span span) {
+    ParamChecks.requireNonNullArg(span, "span");
+    return !insideReplacement(span.getStart()) && !insideReplacement(span.getEnd());
+  }
+
+  /**
+   * Tests whether an offset lies strictly inside a replaced value.
+   *
+   * @param offset The source offset.
+   * @return {@code true} if a replacement starts before and ends after {@code offset}.
+   * @throws IndexOutOfBoundsException Thrown if the offset is outside the original text.
+   */
+  private boolean insideReplacement(int offset) {
+    final int preceding = precedingReplacement(offset);
+    return preceding >= 0 && offset < originalEnds[preceding];
+  }
+
+  /**
    * Maps annotation spans to the output text without changing annotation values.
    *
    * <p>A non-empty annotation that intersects a replacement includes the complete label.
@@ -277,6 +309,24 @@ public final class PiiRewrite {
    * @throws IndexOutOfBoundsException Thrown if the offset is outside the original text.
    */
   private int map(int offset, boolean towardsStart) {
+    final int preceding = precedingReplacement(offset);
+    if (preceding < 0) {
+      return offset;
+    }
+    if (offset < originalEnds[preceding]) {
+      return towardsStart ? rewrittenStarts[preceding] : rewrittenEnds[preceding];
+    }
+    return offset + cumulativeShifts[preceding];
+  }
+
+  /**
+   * Finds the last replacement that starts before an offset.
+   *
+   * @param offset The source offset.
+   * @return The replacement index, or {@code -1} if none starts before {@code offset}.
+   * @throws IndexOutOfBoundsException Thrown if the offset is outside the original text.
+   */
+  private int precedingReplacement(int offset) {
     if (offset < 0 || offset > originalLength) {
       throw new IndexOutOfBoundsException("offset out of range: " + offset);
     }
@@ -290,13 +340,6 @@ public final class PiiRewrite {
         high = middle;
       }
     }
-    final int preceding = low - 1;
-    if (preceding < 0) {
-      return offset;
-    }
-    if (offset < originalEnds[preceding]) {
-      return towardsStart ? rewrittenStarts[preceding] : rewrittenEnds[preceding];
-    }
-    return offset + cumulativeShifts[preceding];
+    return low - 1;
   }
 }

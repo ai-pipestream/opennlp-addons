@@ -565,7 +565,10 @@ String numbered = new Pseudonymizer().rewrite("a b", custom).text();
 		<para>
 			<code>mapSpan</code> expands a non-empty span intersecting a replacement
 			to include its complete label. Empty spans remain empty at their mapped
-			position. <code>remap</code> omits empty annotations and changes only the
+			position. <code>isExact</code> reports whether a span keeps its extent:
+			it returns <code>false</code> when the span starts or ends inside a
+			replaced value, so the mapped span covers more than the original did.
+			<code>remap</code> omits empty annotations and changes only the
 			spans of positional annotations. Their values are copied unchanged,
 			including any original text or offsets in those values. Build a new PII
 			layer from <code>rewrite.mentions()</code>, as above, to store the labels

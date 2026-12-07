@@ -103,6 +103,8 @@ class PiiRewriteTest {
         final Span expected = new Span(mappedStart, mappedEnd, ANNOTATION_TYPE, PROBABILITY);
         final Span actual = rewrite.mapSpan(source);
         Assertions.assertEquals(expected, actual, () -> "source " + source);
+        Assertions.assertEquals(!cutsInto(source, spans), rewrite.isExact(source),
+            () -> "exactness of " + source);
         Assertions.assertEquals(PROBABILITY, actual.getProb());
 
         final Object value = new Object();
@@ -116,6 +118,26 @@ class PiiRewriteTest {
         }
       }
     }
+  }
+
+  /**
+   * Tests whether a span starts or ends strictly inside a replaced value.
+   *
+   * @param source The original span.
+   * @param spans The replacement locations.
+   * @return {@code true} if mapping {@code source} moves one of its offsets to a label edge.
+   */
+  private boolean cutsInto(Span source, List<Span> spans) {
+    for (final Span replaced : spans) {
+      if (inside(source.getStart(), replaced) || inside(source.getEnd(), replaced)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private boolean inside(int offset, Span replaced) {
+    return replaced.getStart() < offset && offset < replaced.getEnd();
   }
 
   /**
@@ -215,6 +237,22 @@ class PiiRewriteTest {
     Assertions.assertEquals(8, rewrite.mapOffset(8));
     Assertions.assertEquals(new Span(2, 6), rewrite.mentions().getFirst().span());
     Assertions.assertThrows(UnsupportedOperationException.class, () -> rewrite.mentions().clear());
+  }
+
+  /** Checks that a span cutting into a replaced value is reported as widened. */
+  @Test
+  void testReportsSpansThatCutIntoAReplacement() {
+    final PiiRewrite rewrite = rewrite("call 555-0100 now", List.of(
+        new PiiMention(new Span(5, 13), TYPE, "555-0100")), Mode.NUMBERED);
+
+    Assertions.assertTrue(rewrite.isExact(new Span(0, 4)));
+    Assertions.assertTrue(rewrite.isExact(new Span(5, 13)));
+    Assertions.assertTrue(rewrite.isExact(new Span(0, 17)));
+    Assertions.assertFalse(rewrite.isExact(new Span(9, 17)));
+    Assertions.assertFalse(rewrite.isExact(new Span(0, 9)));
+    Assertions.assertFalse(rewrite.isExact(new Span(7, 7)));
+    Assertions.assertThrows(IllegalArgumentException.class, () -> rewrite.isExact(null));
+    Assertions.assertThrows(IndexOutOfBoundsException.class, () -> rewrite.isExact(new Span(0, 18)));
   }
 
   /** Checks the positional-only annotation contract of remap. */
