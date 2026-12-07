@@ -182,6 +182,20 @@ final class TermTable {
     return matches;
   }
 
+  /**
+   * {@return the case-folded letter-or-digit word runs of a text, the words a term is made of}
+   *
+   * @param text The text to split.
+   */
+  static List<String> foldedWords(String text) {
+    final List<Run> runs = wordRuns(text);
+    final List<String> words = new ArrayList<>(runs.size());
+    for (final Run run : runs) {
+      words.add(run.folded());
+    }
+    return words;
+  }
+
   /** A word run of the matched text: its character range and its case-folded form. */
   private record Run(int start, int end, String folded) {
   }
