@@ -41,6 +41,9 @@ import opennlp.tools.util.StringUtil;
  * only that a {@code 9} marks a temporary resident. Normalization removes numeric
  * separators.</p>
  *
+ * <p>A {@link PiiLabelWindow} passed to the constructor relaxes the label rule: the label
+ * may then appear within a number of words before or after the value.</p>
+ *
  * <p>Instances have no per-call state and may be shared between threads.</p>
  *
  * @since 3.0.0
@@ -59,8 +62,23 @@ public final class CaIdentityPiiExtractor implements PiiExtractor {
   private static final int DIGITS = 9;
   private static final int GROUP_DIGITS = 3;
 
-  /** Initializes an extractor for Canadian Social Insurance Numbers. */
+  /** The label window, or {@code null} when the label must directly precede the value. */
+  private final PiiLabelWindow window;
+
+  /** Initializes an extractor for Canadian Social Insurance Numbers that follow their label. */
   public CaIdentityPiiExtractor() {
+    window = null;
+  }
+
+  /**
+   * Initializes an extractor for Canadian Social Insurance Numbers that accepts its label
+   * within a word window before or after the value.
+   *
+   * @param window The label window. Must not be {@code null}.
+   * @throws IllegalArgumentException Thrown if {@code window} is {@code null}.
+   */
+  public CaIdentityPiiExtractor(PiiLabelWindow window) {
+    this.window = ParamChecks.requireNonNullArg(window, "window");
   }
 
   /**
@@ -75,12 +93,13 @@ public final class CaIdentityPiiExtractor implements PiiExtractor {
     final Hits hits = new Hits();
     for (int i = 0; i < text.length(); i++) {
       if (!StringUtil.isAsciiDigit(text.charAt(i)) || !boundaries.onNumberStart(i)
-          || !boundaries.precededByLabel(i, LABELS, LABEL_PUNCTUATION)) {
+          || window == null && !boundaries.precededByLabel(i, LABELS, LABEL_PUNCTUATION)) {
         continue;
       }
       final StringBuilder normalized = new StringBuilder(DIGITS);
       final int end = readDigits(text, boundaries, i, normalized);
-      if (end < 0 || !Luhn.valid(normalized, DIGITS)) {
+      if (end < 0 || !Luhn.valid(normalized, DIGITS)
+          || window != null && !window.near(text, i, end, LABELS)) {
         continue;
       }
       hits.add(i, end, PiiMention.TYPE_CA_SIN, normalized.toString());

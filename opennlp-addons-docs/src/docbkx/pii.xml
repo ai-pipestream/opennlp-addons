@@ -430,6 +430,19 @@ String masked = new Masker('*').mask(identifiers, PiiAnnotator.PII);
 			</programlisting>
 		</para>
 		<para>
+			Passing a <code>PiiLabelWindow</code> to either constructor relaxes the
+			label rule: the label may appear within a number of words before or after
+			the value, and the window can add labels such as <code>NAS</code>. Words
+			are runs of Unicode letters and digits, compared ignoring case. The window
+			measures distance only, so a smaller window keeps labels of nearby numbers
+			from counting:
+			<programlisting language="java"><![CDATA[
+PiiExtractor sins = new CaIdentityPiiExtractor(PiiLabelWindow.of(3).withLabels("NAS"));
+List<PiiMention> found = sins.extract("My SIN is 046 454 286, the NAS 130 692 544.");
+// ca-sin "046 454 286", ca-sin "130 692 544"]]>
+			</programlisting>
+		</para>
+		<para>
 			This synthetic routing number illustrates extraction and masking without
 			using a bank-directory entry:
 			<programlisting language="java"><![CDATA[

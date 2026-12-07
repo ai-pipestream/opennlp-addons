@@ -282,4 +282,16 @@ public class PiiUsageExampleTest {
     Assertions.assertEquals(List.of("jane@corp.org", "Bluebird"), mentions.stream()
         .map(m -> text.substring(m.span().getStart(), m.span().getEnd())).toList());
   }
+
+  /** Runs the label window example of the manual. */
+  @Test
+  void testLabelWindow() {
+    final PiiExtractor sins =
+        new CaIdentityPiiExtractor(PiiLabelWindow.of(3).withLabels("NAS"));
+
+    final List<PiiMention> found = sins.extract("My SIN is 046 454 286, the NAS 130 692 544.");
+
+    Assertions.assertEquals(List.of("046454286", "130692544"),
+        found.stream().map(PiiMention::normalized).toList());
+  }
 }
