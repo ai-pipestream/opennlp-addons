@@ -29,7 +29,7 @@
 
 	<artifactId>dependency-annotations</artifactId>
 	<name>Apache OpenNLP dependency-annotations</name>
-	<description>dependency-annotations components for OpenNLP documents.</description>
+	<description>Adds a dependency parse layer to OpenNLP documents from a core dependency parser.</description>
 	<packaging>jar</packaging>
 
 	<dependencies>
