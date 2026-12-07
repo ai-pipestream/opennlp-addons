@@ -63,8 +63,8 @@ import opennlp.tools.util.java.Experimental;
  * zero vector.</p>
  *
  * <p>A model directory may additionally carry a {@code terms.txt}: whole words and multi-word
- * phrases distilled through the teacher as units, owning the matrix rows after the subword rows
- * (see {@link ModelDistiller}). Embedding then matches the text against these terms greedily
+ * phrases distilled through the teacher as units, owning the matrix rows after the subword
+ * rows. Embedding then matches the text against these terms greedily
  * longest-first, pools a matched term's single row in place of its words' subword pieces, and
  * tokenizes only the text between matches. Without the file, all text uses subword tokenization.
  * Term matching is case-insensitive regardless of the subword tokenizer's casing.</p>

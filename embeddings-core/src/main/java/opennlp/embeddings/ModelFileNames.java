@@ -21,8 +21,8 @@ import java.nio.file.Path;
 import java.util.List;
 
 /**
- * The file names of a static embedding model directory, shared by
- * {@link StaticEmbeddingModel}'s loader and {@link ModelAssembler}. A WordPiece directory holds
+ * The file names of a static embedding model directory, shared by the code that loads, writes
+ * and completes one. A WordPiece directory holds
  * {@link #SAFETENSORS}, {@link #CONFIG}, {@link #VOCABULARY}, and {@link #TOKENIZER_CONFIG}; a
  * Unigram directory holds {@link #SAFETENSORS}, {@link #CONFIG}, and
  * {@link #TOKENIZER_JSON}. A separate-file SentencePiece directory additionally holds one of

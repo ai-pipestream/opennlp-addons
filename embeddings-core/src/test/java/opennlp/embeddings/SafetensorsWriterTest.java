@@ -40,6 +40,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class SafetensorsWriterTest {
 
+  /** The name of the file each test writes. */
+  private static final String SAFETENSORS = "model.safetensors";
+
   /** More floats than fit in one encoding chunk, so the streaming loop runs more than once. */
   private static final int MULTI_CHUNK_ROWS = 400;
 
@@ -49,7 +52,7 @@ class SafetensorsWriterTest {
   @Test
   void testRoundTripsThroughTheReader(@TempDir Path dir) throws IOException {
     final float[] values = {1.5f, -2.25f, 3e8f, 0, -0.5f, 42};
-    final Path file = dir.resolve(ModelFileNames.SAFETENSORS);
+    final Path file = dir.resolve(SAFETENSORS);
 
     SafetensorsWriter.writeMatrix(file, 2, 3, values);
 
@@ -66,7 +69,7 @@ class SafetensorsWriterTest {
     for (int i = 0; i < values.length; i++) {
       values[i] = i * 0.5f;
     }
-    final Path file = dir.resolve(ModelFileNames.SAFETENSORS);
+    final Path file = dir.resolve(SAFETENSORS);
 
     SafetensorsWriter.writeMatrix(file, MULTI_CHUNK_ROWS, MULTI_CHUNK_COLS, values);
 
@@ -84,7 +87,7 @@ class SafetensorsWriterTest {
   @Test
   void testWritesTheSafetensorsByteLayout(@TempDir Path dir) throws IOException {
     final float[] values = {1, -2, 0.5f, 0, 7, -0.25f};
-    final Path file = dir.resolve(ModelFileNames.SAFETENSORS);
+    final Path file = dir.resolve(SAFETENSORS);
 
     SafetensorsWriter.writeMatrix(file, 3, 2, values);
 
@@ -113,7 +116,7 @@ class SafetensorsWriterTest {
   @ParameterizedTest
   @CsvSource({"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "99", "100", "1000"})
   void testPadsTheHeaderToAnEightByteBoundary(int cols, @TempDir Path dir) throws IOException {
-    final Path file = dir.resolve(ModelFileNames.SAFETENSORS);
+    final Path file = dir.resolve(SAFETENSORS);
 
     SafetensorsWriter.writeMatrix(file, 1, cols, new float[cols]);
 
@@ -126,7 +129,7 @@ class SafetensorsWriterTest {
   @Test
   void testCreatesTheMissingParentDirectory(@TempDir Path dir) throws IOException {
     final Path file = dir.resolve("nested").resolve("deeper")
-        .resolve(ModelFileNames.SAFETENSORS);
+        .resolve(SAFETENSORS);
 
     SafetensorsWriter.writeMatrix(file, 1, 2, new float[] {1, 2});
 
@@ -135,7 +138,7 @@ class SafetensorsWriterTest {
 
   @Test
   void testReplacesAnExistingFile(@TempDir Path dir) throws IOException {
-    final Path file = dir.resolve(ModelFileNames.SAFETENSORS);
+    final Path file = dir.resolve(SAFETENSORS);
     SafetensorsWriter.writeMatrix(file, 2, 3, new float[6]);
 
     SafetensorsWriter.writeMatrix(file, 1, 2, new float[] {7, 8});
@@ -156,7 +159,7 @@ class SafetensorsWriterTest {
   @Test
   void testRejectsNullValues(@TempDir Path dir) {
     assertEquals("values must not be null", assertThrows(IllegalArgumentException.class,
-        () -> SafetensorsWriter.writeMatrix(dir.resolve(ModelFileNames.SAFETENSORS), 1, 1, null))
+        () -> SafetensorsWriter.writeMatrix(dir.resolve(SAFETENSORS), 1, 1, null))
         .getMessage());
   }
 
@@ -171,7 +174,7 @@ class SafetensorsWriterTest {
   })
   void testRejectsAShapeThatDoesNotMatchTheValues(int rows, int cols, int valueCount,
                                                   String expectedMessage, @TempDir Path dir) {
-    final Path file = dir.resolve(ModelFileNames.SAFETENSORS);
+    final Path file = dir.resolve(SAFETENSORS);
 
     final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
         () -> SafetensorsWriter.writeMatrix(file, rows, cols, new float[valueCount]));
