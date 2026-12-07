@@ -50,7 +50,9 @@ import opennlp.tools.util.StringUtil;
  * width with CRLF or LF separators. The
  * <a href="https://www.rfc-editor.org/rfc/rfc4648.html#section-5">base64url</a>
  * alphabet is accepted for unwrapped payloads. PEM labels and end boundaries are
- * verified before an envelope is reported.
+ * verified before an envelope is reported. Envelope lines end in CRLF or LF, boundary
+ * and body lines may end in spaces or tabs, blank lines may precede the body, and body
+ * lines hold at most 64 characters.
  * A compact JWT is reported only when it has three base64url segments, a UTF-8 JSON
  * object header with a non-empty {@code alg} member, and a UTF-8 JSON object claims
  * set. Signature encoding must be unpadded base64url; cryptographic signatures are
@@ -513,12 +515,15 @@ public final class CursorAssetDetector implements AssetDetector {
   }
 
   /**
-   * Recognizes one RFC 7468 textual envelope with a supported label.
+   * Recognizes one RFC 7468 textual envelope with a supported label. The boundary lines
+   * and the body lines may end in spaces or tabs, and blank lines may precede the body, as
+   * the {@code textualmsg} grammar permits.
    *
    * @param text The text being scanned.
    * @param start The candidate boundary marker start.
    * @param assets The list to add a finding to.
    * @return The end of the envelope, or {@code start} when none begins here.
+   * @see <a href="https://www.rfc-editor.org/rfc/rfc7468.html#section-3">RFC 7468 section 3</a>
    */
   private int tryPem(CharSequence text, int start, List<EmbeddedAsset> assets) {
     if (!lineBoundaryBefore(text, start)) {
@@ -528,10 +533,11 @@ public final class CursorAssetDetector implements AssetDetector {
       if (!matches(text, start, type.begin())) {
         continue;
       }
-      final int bodyStart = lineBreakEnd(text, start + type.begin().length());
-      if (bodyStart == start + type.begin().length()) {
+      final int beginEnd = skipSpacesAndTabs(text, start + type.begin().length());
+      if (lineBreakEnd(text, beginEnd) == beginEnd) {
         return start;
       }
+      final int bodyStart = skipBlankLines(text, beginEnd);
       int i = bodyStart;
       int encodedLength = 0;
       int padding = 0;
@@ -540,7 +546,7 @@ public final class CursorAssetDetector implements AssetDetector {
       while (i < text.length()) {
         if (matches(text, i, type.end())) {
           final int spanEnd = i + type.end().length();
-          if (!sawBody || !lineBoundaryAfter(text, spanEnd)
+          if (!sawBody || !lineBoundaryAfter(text, skipSpacesAndTabs(text, spanEnd))
               || encodedLength % 4 != 0) {
             return start;
           }
@@ -558,12 +564,16 @@ public final class CursorAssetDetector implements AssetDetector {
           return start;
         }
         final int lineEnd = lineEnd(text, i);
-        final int lineLength = lineEnd - i;
+        int contentEnd = lineEnd;
+        while (contentEnd > i && isSpaceOrTab(text.charAt(contentEnd - 1))) {
+          contentEnd--;
+        }
+        final int lineLength = contentEnd - i;
         if (lineLength == 0 || lineLength > 64) {
           return start;
         }
         boolean paddedLine = false;
-        for (int at = i; at < lineEnd; at++) {
+        for (int at = i; at < contentEnd; at++) {
           final char c = text.charAt(at);
           if (isBase64Char(c) && !paddedLine) {
             encodedLength++;
@@ -576,7 +586,7 @@ public final class CursorAssetDetector implements AssetDetector {
           }
         }
         sawBody = true;
-        payloadEnd = lineEnd;
+        payloadEnd = contentEnd;
         final int next = lineBreakEnd(text, lineEnd);
         if (next == lineEnd || (paddedLine && !matches(text, next, type.end()))) {
           return start;
@@ -586,6 +596,50 @@ public final class CursorAssetDetector implements AssetDetector {
       return start;
     }
     return start;
+  }
+
+  /**
+   * Skips spaces and tabs.
+   *
+   * @param text The text.
+   * @param at The index to start at.
+   * @return The index of the first other character, or the text length.
+   */
+  private int skipSpacesAndTabs(CharSequence text, int at) {
+    int i = at;
+    while (i < text.length() && isSpaceOrTab(text.charAt(i))) {
+      i++;
+    }
+    return i;
+  }
+
+  /**
+   * Skips the line break that ends a PEM begin line and any blank lines after it, made of
+   * spaces, tabs and CRLF or LF line breaks.
+   *
+   * @param text The text.
+   * @param at The index of the line break that ends the begin line.
+   * @return The index of the first character of the body.
+   */
+  private int skipBlankLines(CharSequence text, int at) {
+    int i = at;
+    while (true) {
+      final int next = skipSpacesAndTabs(text, lineBreakEnd(text, i));
+      if (next == i) {
+        return i;
+      }
+      i = next;
+    }
+  }
+
+  /**
+   * Whether the character is a space or a tab, the {@code WSP} of RFC 5234.
+   *
+   * @param c The character.
+   * @return {@code true} for a space or a tab.
+   */
+  private boolean isSpaceOrTab(char c) {
+    return c == ' ' || c == '\t';
   }
 
   /**

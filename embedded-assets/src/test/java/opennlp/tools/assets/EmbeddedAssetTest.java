@@ -199,6 +199,16 @@ public class EmbeddedAssetTest {
     assertArrayEquals("ABCDEF".getBytes(StandardCharsets.US_ASCII), asset.decode(encoded));
   }
 
+  /** Spaces and tabs at the end of a wrapped line, as RFC 7468 permits, are skipped. */
+  @Test
+  void testDecodeSkipsSpacesBeforeALineBreak() {
+    final String encoded = "QUJD \t \r\nREVG\t\nR0hJ";
+    final EmbeddedAsset asset = new EmbeddedAsset(new Span(0, encoded.length()),
+        new Span(0, encoded.length()), "bin", "application/octet-stream", 9, -1, -1);
+
+    assertArrayEquals("ABCDEFGHI".getBytes(StandardCharsets.US_ASCII), asset.decode(encoded));
+  }
+
   /** Unpadded base64url decodes without conversion to the standard alphabet. */
   @Test
   void testDecodeAcceptsUnpaddedBase64Url() {
@@ -282,6 +292,8 @@ public class EmbeddedAssetTest {
         Arguments.of("+_AA", "payload mixes base64 and base64url alphabets"),
         Arguments.of("-_\r\nAA", "wrapped base64url payloads are not supported"),
         Arguments.of("AA A", "payload contains a non-base64 character"),
+        Arguments.of("QUJD ", "payload contains a non-base64 character"),
+        Arguments.of("QU \tJD\n", "payload contains a non-base64 character"),
         Arguments.of("AA\u00e9A", "payload contains a non-base64 character"));
   }
 

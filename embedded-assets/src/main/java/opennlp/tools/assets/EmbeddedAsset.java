@@ -194,10 +194,11 @@ public record EmbeddedAsset(Span span, Span payload, String format, String media
   /**
    * Decodes the payload from the text the asset was detected in.
    *
-   * <p>For {@link Encoding#BASE64}, standard base64, CR/LF-wrapped MIME base64, and the
-   * base64url alphabet are accepted, and a quoted-printable soft line break ({@code =}
-   * before CRLF or LF, followed by more payload) is skipped. The alphabets may not be
-   * mixed. For {@link Encoding#HEX}, the hexadecimal digit pairs are read and their
+   * <p>For {@link Encoding#BASE64}, standard base64, base64 wrapped with CR or LF line
+   * breaks, and the base64url alphabet are accepted. Spaces and tabs before a line break
+   * and a quoted-printable soft line break ({@code =} before CRLF or LF, followed by more
+   * payload) are skipped. The alphabets may not be mixed, and base64url may not be
+   * wrapped. For {@link Encoding#HEX}, the hexadecimal digit pairs are read and their
    * {@code 0x} prefixes, separators and line breaks skipped. The result holds the bytes
    * the payload encodes; {@link #decodedLength()} is not consulted.</p>
    *
@@ -228,8 +229,20 @@ public record EmbeddedAsset(Span span, Span payload, String format, String media
       } else if (c == '-' || c == '_') {
         urlOnly = true;
       } else if (c == '\r' || c == '\n') {
-        // MIME base64 (RFC 2045) wraps encoded lines with CRLF only.
+        // Wrapped lines: MIME base64 (RFC 2045) uses CRLF, text files often LF.
         wrapped = true;
+      } else if (c == ' ' || c == '\t') {
+        // RFC 7468 permits spaces and tabs at the end of a line.
+        int next = i + 1;
+        while (next < encoded.length() && (encoded.charAt(next) == ' '
+            || encoded.charAt(next) == '\t')) {
+          next++;
+        }
+        if (next == encoded.length() || (encoded.charAt(next) != '\r'
+            && encoded.charAt(next) != '\n')) {
+          throw new IllegalArgumentException("payload contains a non-base64 character");
+        }
+        i = next - 1;
       } else if (!StringUtil.isAsciiLetter(c) && !StringUtil.isAsciiDigit(c) && c != '=') {
         // RFC 4648: the letters and digits are shared by both alphabets.
         throw new IllegalArgumentException("payload contains a non-base64 character");
