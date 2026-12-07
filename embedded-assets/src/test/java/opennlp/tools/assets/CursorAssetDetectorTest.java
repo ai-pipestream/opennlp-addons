@@ -27,8 +27,11 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
+
+import opennlp.tools.util.Span;
 
 import static opennlp.tools.assets.AssetTestSupport.gif;
 import static opennlp.tools.assets.AssetTestSupport.png;
@@ -615,6 +618,70 @@ public class CursorAssetDetectorTest {
     assertEquals(text.length(), assets.get(1).span().getEnd());
     assertArrayEquals(bytes.toByteArray(), assets.get(0).decode(text));
     assertArrayEquals(bytes.toByteArray(), assets.get(1).decode(text));
+  }
+
+  /**
+   * A declared media type is kept when it names a type and a subtype made of token
+   * characters before any parameter; otherwise the media type of the recognized header is
+   * reported.
+   *
+   * @param declared The media type written in the URI.
+   * @param mediaType The reported media type.
+   */
+  @ParameterizedTest
+  @CsvSource({
+      "image/png, image/png",
+      "image/png;name=a.png, image/png;name=a.png",
+      "image/svg+xml, image/svg+xml",
+      "application/vnd.ms-excel, application/vnd.ms-excel",
+      "IMAGE/PNG, IMAGE/PNG",
+      "image/, image/png",
+      "/png, image/png",
+      "image/p{ng, image/png",
+      "text;x=a/b, image/png",
+      ";charset=UTF-8, image/png"})
+  void testDeclaredMediaTypeNeedsTypeAndSubtype(String declared, String mediaType) {
+    final String text = "data:" + declared + ";base64,"
+        + Base64.getEncoder().encodeToString(png(2, 3));
+
+    final List<EmbeddedAsset> assets = detector.detect(text);
+
+    assertEquals(1, assets.size());
+    assertEquals(EmbeddedAsset.FORMAT_PNG, assets.get(0).format());
+    assertEquals(mediaType, assets.get(0).mediaType());
+    assertEquals(new Span(0, text.length()), assets.get(0).span());
+  }
+
+  /**
+   * A URI whose payload has no recognized header is reported only with a declared type and
+   * subtype, and its format is the subtype in lower case, since media types are compared
+   * without regard to case.
+   */
+  @Test
+  void testDeclaredSubtypeIsTheFormatInLowerCase() {
+    final String upper = "data:TEXT/PLAIN;base64,SGVsbG8=";
+    final List<EmbeddedAsset> assets = detector.detect(upper);
+    assertEquals(1, assets.size());
+    assertEquals("plain", assets.get(0).format());
+    assertEquals("TEXT/PLAIN", assets.get(0).mediaType());
+
+    assertEquals(List.of(), detector.detect("data:text;x=a/b;base64,SGVsbG8="));
+    assertEquals(List.of(), detector.detect("data:text/;base64,SGVsbG8="));
+  }
+
+  /**
+   * RFC 2397 ends the media type at the first comma, so a later {@code ;base64,} belongs to
+   * the data of a URI that is not base64 encoded.
+   */
+  @Test
+  void testCommaEndsTheDataUriMediaType() {
+    assertEquals(List.of(), detector.detect("data:text/plain,see;base64,SGVsbG8="));
+    final String png = Base64.getEncoder().encodeToString(png(2, 3));
+    final String text = "data:text/plain,see;base64," + png;
+    final List<EmbeddedAsset> assets = detector.detect(text);
+    assertEquals(1, assets.size());
+    assertEquals(text.indexOf(png), assets.get(0).span().getStart());
+    assertEquals("image/png", assets.get(0).mediaType());
   }
 
   /**

@@ -39,9 +39,12 @@ import opennlp.tools.util.StringUtil;
  * <p>Bare runs require at least 32 encoded characters and a recognized file signature
  * in the decoded header. Explicitly typed {@code data:} URIs accept non-empty payloads
  * of any length; the scheme and the {@code ;base64} extension are matched without
- * regard to ASCII letter case. Format detection uses the decoded header when recognized; otherwise,
- * the declared media subtype is used. File signatures identify possible formats, not
- * complete or safe files.</p>
+ * regard to ASCII letter case, and a comma before {@code ;base64,} ends the media type
+ * of a URI that is not base64 encoded. A declared media type is reported when it names a
+ * type and a subtype of token characters; otherwise the media type of the recognized
+ * signature is reported, and a URI with neither is not reported. Format detection uses
+ * the decoded header when recognized; otherwise, the declared subtype in lower case is
+ * the format. File signatures identify possible formats, not complete or safe files.</p>
  *
  * <p>Bare standard-base64 payloads may use the 76-column MIME or 64-column PEM line
  * width with CRLF or LF separators. The
@@ -329,10 +332,11 @@ public final class CursorAssetDetector implements AssetDetector {
     final int length = text.length();
     while (i < length && !matchesIgnoringAsciiCase(text, i, BASE64_MARKER)) {
       final char c = text.charAt(i);
-      // A media type with optional parameters; anything else, including any Unicode
-      // whitespace, means this is not a base64 data URI and the scheme text is left to
+      // A media type with optional parameters. A comma ends the media type of RFC 2397,
+      // so a later ;base64, belongs to the data of a URI that is not base64 encoded.
+      // Whitespace and quotes mean this is not a data URI; the scheme text is left to
       // ordinary scanning.
-      if (c <= ' ' || StringUtil.isUnicodeWhitespace(c) || c == '"' || c == '\''
+      if (c <= ' ' || c == ',' || StringUtil.isUnicodeWhitespace(c) || c == '"' || c == '\''
           || i - mediaTypeStart > 127) {
         return start;
       }
@@ -353,7 +357,7 @@ public final class CursorAssetDetector implements AssetDetector {
     }
     final KnownMagics.Format sniffed = formatOf(header, text, payload);
     final String inferredType = sniffed == null ? null : sniffed.mediaType();
-    final String mediaType = declared.indexOf('/') > 0 ? declared : inferredType;
+    final String mediaType = hasTypeAndSubtype(declared) ? declared : inferredType;
     if (mediaType == null) {
       return start;
     }
@@ -1171,17 +1175,56 @@ public final class CursorAssetDetector implements AssetDetector {
   }
 
   /**
-   * Takes the subtype of a media type as the format name for a declared type the
-   * header does not identify.
+   * Takes the subtype of a declared media type, in lower case, as the format name when
+   * the header does not identify the format. Media types are compared without regard to
+   * case, as <a href="https://www.rfc-editor.org/rfc/rfc2045.html#section-5.1">RFC 2045</a>
+   * specifies.
    *
-   * @param mediaType The media type.
-   * @return The subtype.
+   * @param mediaType The declared media type, checked by {@link #hasTypeAndSubtype(String)}.
+   * @return The subtype in lower case.
    */
   private String subtype(String mediaType) {
     final int slash = mediaType.indexOf('/');
     final int parameter = mediaType.indexOf(';', slash + 1);
     final int end = parameter >= 0 ? parameter : mediaType.length();
-    return slash >= 0 && slash + 1 < end ? mediaType.substring(slash + 1, end) : mediaType;
+    return StringUtil.toLowerCase(mediaType.substring(slash + 1, end));
+  }
+
+  /**
+   * Tests whether a declared media type starts with a type and a subtype, each a
+   * non-empty run of
+   * <a href="https://www.rfc-editor.org/rfc/rfc9110.html#section-5.6.2">token characters</a>,
+   * before any parameter.
+   *
+   * @param mediaType The media type written in a data URI.
+   * @return {@code true} if the media type names a type and a subtype.
+   */
+  private boolean hasTypeAndSubtype(String mediaType) {
+    final int parameter = mediaType.indexOf(';');
+    final int end = parameter >= 0 ? parameter : mediaType.length();
+    final int slash = mediaType.indexOf('/');
+    if (slash <= 0 || slash + 1 >= end) {
+      return false;
+    }
+    for (int i = 0; i < end; i++) {
+      if (i != slash && !isTokenChar(mediaType.charAt(i))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Whether a character is an RFC 9110 {@code tchar}.
+   *
+   * @param c The character.
+   * @return {@code true} for an ASCII letter, digit or one of {@code !#$%&'*+-.^_`|~}.
+   */
+  private boolean isTokenChar(char c) {
+    return StringUtil.isAsciiLetter(c) || StringUtil.isAsciiDigit(c) || switch (c) {
+      case '!', '#', '$', '%', '&', '\'', '*', '+', '-', '.', '^', '_', '`', '|', '~' -> true;
+      default -> false;
+    };
   }
 
   /**
