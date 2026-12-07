@@ -728,6 +728,9 @@ public final class CursorAssetDetector implements AssetDetector {
     int lineLength = 0;
     int wrapWidth = 0;
     int padding = 0;
+    // The payload ends behind its last character; beforeLast is where it ends without it.
+    int lastEnd = start;
+    int beforeLast = start;
     boolean urlSafe = false;
     boolean standardOnly = false;
     while (i < length) {
@@ -745,7 +748,9 @@ public final class CursorAssetDetector implements AssetDetector {
         standardOnly |= c == '+' || c == '/';
         encodedLength++;
         lineLength++;
+        beforeLast = lastEnd;
         i++;
+        lastEnd = i;
         continue;
       }
       if (c == '=' && padding < 2) {
@@ -767,14 +772,16 @@ public final class CursorAssetDetector implements AssetDetector {
       }
       break;
     }
+    final boolean thirdPadding = i < length && text.charAt(i) == '=';
     if (encodedLength % 4 == 1 && padding == 0) {
-      i--;
+      // No base64 text ends here: drop the last character with any line break before it.
+      i = beforeLast;
       encodedLength--;
     }
     final boolean valid = encodedLength >= 2
         && !(urlSafe && (standardOnly || wrapWidth > 0))
         && (padding == 0 || encodedLength % 4 == 0)
-        && (i == length || text.charAt(i) != '=');
+        && !thirdPadding;
     return new Payload(start, i, encodedLength, padding, urlSafe, valid);
   }
 

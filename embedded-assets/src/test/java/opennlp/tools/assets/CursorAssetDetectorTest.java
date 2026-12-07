@@ -527,6 +527,27 @@ public class CursorAssetDetectorTest {
   }
 
   /**
+   * A wrapped payload whose last line holds a single character ends behind the last full
+   * line: the dropped character takes its line break along, so the span ends at a payload
+   * character and the payload decodes.
+   */
+  @Test
+  void testDroppedLastCharacterTakesItsLineBreakAlong() {
+    final byte[] bytes = new byte[114];
+    System.arraycopy(png(4, 4), 0, bytes, 0, 45);
+    final String encoded = wrapped(bytes, 76);
+    final String text = "x " + encoded + "\r\nA end";
+
+    final List<EmbeddedAsset> assets = detector.detect(text);
+
+    assertEquals(1, assets.size());
+    assertEquals(encoded, assets.get(0).span().getCoveredText(text).toString());
+    assertEquals(encoded, assets.get(0).payload().getCoveredText(text).toString());
+    assertEquals(bytes.length, assets.get(0).decodedLength());
+    assertArrayEquals(bytes, assets.get(0).decode(text));
+  }
+
+  /**
    * A data URI declaring GIF but carrying a PNG payload: the sniffed format wins over
    * the declaration, while the media type stays as declared.
    */

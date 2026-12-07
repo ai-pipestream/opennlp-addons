@@ -146,6 +146,25 @@ class AssetDetectorOptionsTest {
         plain.withUnknownBase64().detect(encoded).getFirst().format());
   }
 
+  /**
+   * A soft line break followed by one character, which no base64 text can end with, stays
+   * outside the payload together with that character, so the payload decodes.
+   */
+  @Test
+  void testSoftBreakBeforeADroppedCharacterStaysOutsideThePayload() {
+    final byte[] bytes = new byte[96];
+    System.arraycopy(PNG, 0, bytes, 0, PNG.length);
+    final String encoded = Base64.getEncoder().encodeToString(bytes);
+    final String text = "img " + encoded + "=\nA end";
+
+    final List<EmbeddedAsset> assets = plain.withSoftLineBreaks().detect(text);
+
+    Assertions.assertEquals(1, assets.size());
+    Assertions.assertEquals(encoded, assets.getFirst().span().getCoveredText(text).toString());
+    Assertions.assertEquals(96, assets.getFirst().decodedLength());
+    Assertions.assertArrayEquals(bytes, assets.getFirst().decode(text));
+  }
+
   @Test
   void testQuotedPrintableSoftLineBreaks() {
     final byte[] bytes = new byte[96];
