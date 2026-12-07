@@ -27,6 +27,10 @@ import java.util.List;
  * Unigram directory holds {@link #SAFETENSORS}, {@link #CONFIG}, and
  * {@link #TOKENIZER_JSON}. A separate-file SentencePiece directory additionally holds one of
  * {@link #SENTENCEPIECE_MODELS}.
+ *
+ * <p>{@link #ONNX_MODEL} and {@link #ONNX_MODEL_DATA} name files of a <em>teacher</em> directory
+ * rather than of a model directory; {@link ModelDistiller} and {@link HuggingFaceModelCache} share
+ * them.</p>
  */
 final class ModelFileNames {
 
@@ -51,6 +55,12 @@ final class ModelFileNames {
   /** The file names SentencePiece models ship their trained {@code .model} under, in try order. */
   static final List<String> SENTENCEPIECE_MODELS =
       List.of("sentencepiece.bpe.model", "spiece.model", "tokenizer.model");
+
+  /** The ONNX graph of a teacher, relative to the teacher directory's root. */
+  static final String ONNX_MODEL = "onnx/model.onnx";
+
+  /** The external weights an ONNX export splits out of {@link #ONNX_MODEL}, if it splits them. */
+  static final String ONNX_MODEL_DATA = "onnx/model.onnx_data";
 
   /** Not instantiable. */
   private ModelFileNames() {

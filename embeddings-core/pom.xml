@@ -73,10 +73,26 @@
   <build>
     <plugins>
       <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-jar-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>embedding-test-fixtures</id>
+            <phase>process-test-classes</phase>
+            <goals><goal>test-jar</goal></goals>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
         <groupId>de.thetaphi</groupId>
         <artifactId>forbiddenapis</artifactId>
         <configuration>
+          <!-- HuggingFaceModelCacheTest serves its fixtures from the JDK's own HTTP server
+               (module jdk.httpserver) on the loopback interface, so that the teacher downloader
+               can be tested without the network. That server is a com.sun.* type, which the
+               jdk-non-portable signatures reject. -->
           <excludes>
+            <exclude>opennlp/embeddings/HuggingFaceModelCacheTest*.class</exclude>
             <!-- JMH generates reflection calls to manage its benchmark state. -->
             <exclude>opennlp/embeddings/jmh_generated/**</exclude>
           </excludes>

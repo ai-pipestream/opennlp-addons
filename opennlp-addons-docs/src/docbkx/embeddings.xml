@@ -23,7 +23,7 @@
 			The <code>embeddings-core</code> module produces sentence and word
 			embedding vectors from a static (non-contextual) embedding table: a per-token vector
 				matrix plus WordPiece or SentencePiece tokenization. The module loads Model2Vec
-				layouts.
+				layouts and can distill a sentence-transformer into the same flat-table form.
 				Embedding uses table lookups, mean pooling, and optional normalization, without a
 				model forward pass or native runtime.
 			SentencePiece support covers multilingual tables distilled from encoders of the
@@ -48,8 +48,8 @@
 		<para>
 			The public API of this module
 			(<code>StaticEmbeddingModel</code>, <code>SafetensorsFile</code>,
-			<code>TensorInfo</code>, and <code>Neighbor</code>), together with the
-			<code>TextEmbedder</code> interface
+			<code>TensorInfo</code>, <code>Neighbor</code>, <code>ModelDistiller</code>, and
+			<code>ModelAssembler</code>), together with the <code>TextEmbedder</code> interface
 			in <code>opennlp-api</code>, is experimental and may change in a later release.
 		</para>
 	</section>
@@ -58,7 +58,9 @@
 		<title>Dependencies and provider selection</title>
 		<para>
 			Static inference needs only <code>embeddings-core</code>; it does not depend on ONNX
-			Runtime or any other native library.
+			Runtime or any other native library. Distillation runs the teacher through a
+			<code>TeacherEncoderProvider</code>; <code>embeddings-onnx</code> supplies the default
+			one, built on ONNX Runtime, and is needed only to distill.
 		</para>
 		<programlisting language="xml"><![CDATA[<dependency>
   <groupId>org.apache.opennlp.addons</groupId>
@@ -81,6 +83,18 @@
 			when finished. Direct <code>StaticEmbeddingModel.load</code> calls remain
 			available, including for directory names ending in <code>.onnx</code>, which
 			registry routing reserves for ONNX models.
+		</para>
+		<para>
+			Distillation uses <code>TeacherEncoderProvider</code>, whose encoders accept prepared
+			token ids and return mean-pooled vectors without L2 normalization.
+			<code>Providers.of(TeacherEncoderProvider.class)</code> picks the provider for a spec
+			naming the teacher's ONNX file the same way, pinned by the system property
+			<code>opennlp.provider.opennlp.embeddings.spi.TeacherEncoderProvider</code>. A
+			<code>ModelDistiller</code> created with its own <code>Providers</code> instance uses
+			that lookup instead, for example one with the application's class loader. Providers
+			register through
+			<code>META-INF/services/opennlp.embeddings.spi.TeacherEncoderProvider</code>.
+			Changing the backend does not change the required tokenization or pooling semantics.
 		</para>
 	</section>
 
@@ -169,6 +183,56 @@ results.sort(Comparator.comparingDouble(Scored::score).reversed());]]>
 			For a corpus too large to score per query, embed each document once with
 			<code>embed</code>, keep the vectors in any vector index, and embed only the query
 			at search time. Any index that accepts float vectors can store these embeddings.
+		</para>
+	</section>
+
+	<section xml:id="tools.embeddings.distill">
+		<title>Distilling a Static Model</title>
+		<para>
+			<code>ModelDistiller</code> compresses a sentence-transformer teacher into a static
+			embedding table in Java, following the Model2Vec recipe: it runs every cleaned
+			vocabulary token through the teacher, projects the vectors onto their top principal
+			components, scales each row by its Zipf weight, and writes a model directory that
+			<code>StaticEmbeddingModel.load</code> opens. The teacher is a Hugging Face model id or a
+			local directory holding the teacher's <code>tokenizer.json</code> and
+			<code>onnx/model.onnx</code>.
+		</para>
+		<para>
+			Java applications can distill a local teacher and load the saved table directly:
+		</para>
+		<programlisting language="java"><![CDATA[Path teacher = Path.of("teacher");
+Path output = Path.of("static-model");
+new ModelDistiller(2, null).distill(teacher, output, List.of("coffee espresso"));
+StaticEmbeddingModel model = StaticEmbeddingModel.load(output);
+float[] vector = model.embed("coffee espresso");
+List<Neighbor> related = model.mostSimilar("coffee espresso", 3);]]></programlisting>
+		<para>
+			This small example requests 2 PCA components. Select the dimension using
+			retrieval quality on application data. The executable
+			<code>ModelDistillerExampleTest</code> uses an original ONNX lookup table to
+			check inference, PCA, weighting, saved files and search. That test is not a
+			language-quality evaluation.
+		</para>
+		<para>
+			The teacher must return the same vector length for all batches, including
+			phrase batches with different sequence lengths. An inconsistent length causes
+			an <code>EmbeddingException</code> before output files are written.
+		</para>
+		<para>
+			The <code>distill</code> overloads that take a list of terms add domain terms to the
+			table.
+			Each term, a whole word or a multi-word phrase such as a domain vocabulary entry, is
+			segmented by the teacher's own tokenizer, encoded through the teacher as one
+			sequence, and appended to the table as an extra row, recorded in the model directory
+			as <code>terms.txt</code>. When such a model embeds text, it first matches the text
+			against its terms greedily longest-first, case-insensitively, and pools a matched
+			term's single row instead of the subword pieces of its words; text between matches
+			is tokenized as usual. A model without a term file uses subword pieces throughout.
+			Terms should arrive sorted by descending corpus frequency, because the Zipf
+			weighting treats the subword rows and the term rows as one frequency ranking. A
+			term that equals a vocabulary token is dropped as a duplicate row, and terms are
+			also returned by the similarity search of <code>mostSimilar</code> like any
+			vocabulary token.
 		</para>
 	</section>
 
