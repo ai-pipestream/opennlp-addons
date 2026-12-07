@@ -69,7 +69,8 @@ lemmatizer.lemmatize(new String[] {"psa"}, new String[] {"adj:sg:nom:m2:pos"}); 
 				Loading expands every entry into an in-memory lookup map. Subsequent
 				lookups use that map, not the compressed automaton. Allow heap for decoded
 				forms, tags and lemmas, plus temporary collections during loading.
-				Compressed file size alone does not indicate the heap required.
+				Compressed file size alone does not indicate the heap required. To look
+				words up in the automaton instead, use <code>MorfologikDictionary</code>.
 			</para>
 			<para>
 				The metadata file is UTF-8, regardless of the dictionary's encoding.
@@ -130,6 +131,38 @@ lemmatizer.lemmatize(new String[] {"mice"}, new String[] {"NN"});  // ["mouse"]]
 			<para>
 				Use <code>PoliMorfDictionaryReader</code> to load a tab-separated
 				PoliMorf table into a <code>DictionaryLemmatizer</code>.
+			</para>
+		</section>
+		<section xml:id="tools.lemmatizer.morfologik.lookup">
+			<title>Looking words up in the automaton</title>
+			<para>
+				<code>MorfologikDictionary</code> reads the same <code>.dict</code> and
+				<code>.info</code> files but keeps only the automaton bytes. A lookup walks the
+				form and the separator arc by arc and decodes only that form's entries, so the
+				heap does not grow with the number of entries. This suits large dictionaries
+				such as PoliMorf. <code>lookup</code> returns every lemma and tag of a form as
+				<code>MorfologikWordData</code>, in the stored order; an entry stored without a
+				tag has an empty tag. Forms are compared as written, after any
+				<code>fsa.dict.input-conversion</code> rules. A form holding the separator, or
+				one the dictionary charset cannot encode, has no entries.
+			</para>
+			<para>
+				<code>MorfologikLemmatizer</code> implements <code>Lemmatizer</code> over a
+				<code>MorfologikDictionary</code>. It looks a token up as written, then
+				lower-cased, then lower-cased with a title-case first letter, so
+				<code>MICE</code> finds <code>mice</code> and <code>warszawy</code> finds the
+				proper noun form <code>Warszawy</code>. A token without a lemma for its tag gets
+				<code>O</code>. <code>lemmas(String)</code> lists the lemmas of a word under
+				every tag, for pipelines without part-of-speech tags. Both classes are
+				immutable and may be shared by threads.
+				<programlisting language="java"><![CDATA[
+// dict is a .dict automaton stream, info is its .info metadata stream
+MorfologikLemmatizer lemmatizer =
+    new MorfologikLemmatizer(MorfologikDictionary.read(dict, info));
+
+lemmatizer.lemmatize(new String[] {"Mice"}, new String[] {"NN"});  // ["mouse"]
+lemmatizer.lemmas("axes");                                         // ["axe", "axis"]]]>
+				</programlisting>
 			</para>
 		</section>
 </chapter>
