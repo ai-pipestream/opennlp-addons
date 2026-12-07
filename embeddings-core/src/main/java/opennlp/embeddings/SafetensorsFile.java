@@ -82,6 +82,12 @@ public final class SafetensorsFile {
   /** The header's dtype marker for signed 8-bit integers. */
   private static final String DTYPE_I8 = "I8";
 
+  /** The header's dtype marker for signed 32-bit integers. */
+  private static final String DTYPE_I32 = "I32";
+
+  /** The header's dtype marker for signed 64-bit integers. */
+  private static final String DTYPE_I64 = "I64";
+
   /** The dtypes {@link #readFloats(String)} decodes, as listed in its error messages. */
   private static final String FLOAT_DTYPES = String.join(", ",
       DTYPE_F32, DTYPE_F16, DTYPE_BF16, DTYPE_F64, DTYPE_I8);
@@ -241,23 +247,8 @@ public final class SafetensorsFile {
   public float[] readFloats(String name) throws IOException {
     final TensorInfo info = tensorInfo(name);
     final int elementBytes = floatElementBytes(info.dtype(), name);
-    final long elementCount;
-    try {
-      elementCount = info.elementCount();
-    } catch (IllegalArgumentException e) {
-      throw new InvalidFormatException(e.getMessage(), e);
-    }
-    if (elementCount < 0 || elementCount > MAX_ARRAY_LENGTH) {
-      throw new InvalidFormatException("Tensor '" + name + "' declares " + elementCount
-          + " elements, more than a Java array can hold (" + MAX_ARRAY_LENGTH
-          + "); decoding to a float[] is capped there");
-    }
+    final float[] values = new float[checkedElementCount(info, elementBytes)];
     final long byteLength = info.dataOffsetEnd() - info.dataOffsetBegin();
-    if (byteLength != elementCount * elementBytes) {
-      throw new InvalidFormatException("Tensor '" + name + "' declares " + elementCount + " "
-          + info.dtype() + " elements but its data range is " + byteLength + " bytes");
-    }
-    final float[] values = new float[(int) elementCount];
     final String dtype = info.dtype();
     try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ)) {
       final ByteBuffer chunk = ByteBuffer.allocate((int) Math.min(READ_CHUNK_BYTES, byteLength))
@@ -279,6 +270,92 @@ public final class SafetensorsFile {
       }
       return values;
     }
+  }
+
+  /**
+   * Decodes an integer tensor's data to {@code int[]}, such as the {@code mapping} tensor that
+   * points a quantized Model2Vec table's token ids at its rows. Accepts the {@code I32} and
+   * {@code I64} dtypes.
+   *
+   * @param name The tensor's name. Must not be {@code null}.
+   * @return The tensor's elements in row-major (shape outermost-first) order.
+   * @throws IllegalArgumentException Thrown if {@code name} is {@code null} or not a tensor in
+   *     this file.
+   * @throws InvalidFormatException Thrown if the tensor is neither {@code I32} nor {@code I64},
+   *     holds a value outside the {@code int} range, its data range disagrees with its shape,
+   *     or it is larger than a Java array can hold.
+   * @throws EOFException Thrown if the file has been truncated since {@link #read(Path)}
+   *     validated the tensor's byte range.
+   * @throws IOException Thrown if reading the file fails.
+   */
+  public int[] readInts(String name) throws IOException {
+    final TensorInfo info = tensorInfo(name);
+    final String dtype = info.dtype();
+    final int elementBytes = switch (dtype) {
+      case DTYPE_I32 -> Integer.BYTES;
+      case DTYPE_I64 -> Long.BYTES;
+      default -> throw new InvalidFormatException("Tensor '" + name + "' has dtype " + dtype
+          + ", not a type that decodes to int (" + DTYPE_I32 + ", " + DTYPE_I64 + ")");
+    };
+    final int[] values = new int[checkedElementCount(info, elementBytes)];
+    final long byteLength = info.dataOffsetEnd() - info.dataOffsetBegin();
+    try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ)) {
+      final ByteBuffer chunk = ByteBuffer.allocate((int) Math.min(READ_CHUNK_BYTES, byteLength))
+          .order(ByteOrder.LITTLE_ENDIAN);
+      long position = dataStart + info.dataOffsetBegin();
+      int decoded = 0;
+      while (decoded < values.length) {
+        chunk.clear();
+        final long remainingBytes = byteLength - (long) decoded * elementBytes;
+        if (remainingBytes < chunk.capacity()) {
+          chunk.limit((int) remainingBytes);
+        }
+        readFully(channel, chunk, position, file);
+        chunk.flip();
+        final int count = chunk.remaining() / elementBytes;
+        for (int i = 0; i < count; i++) {
+          final long value = elementBytes == Integer.BYTES ? chunk.getInt() : chunk.getLong();
+          if (value < Integer.MIN_VALUE || value > Integer.MAX_VALUE) {
+            throw new InvalidFormatException("Tensor '" + name + "' holds " + value
+                + " at index " + (decoded + i) + ", outside the int range");
+          }
+          values[decoded + i] = (int) value;
+        }
+        decoded += count;
+        position += (long) count * elementBytes;
+      }
+      return values;
+    }
+  }
+
+  /**
+   * {@return the tensor's element count, checked against its byte range and the Java array
+   * limit}
+   *
+   * @param info         The tensor to decode.
+   * @param elementBytes The width of one element of its dtype.
+   * @throws InvalidFormatException Thrown if the element count overflows, exceeds what a Java
+   *     array can hold, or disagrees with the tensor's byte range.
+   */
+  private int checkedElementCount(TensorInfo info, int elementBytes)
+      throws InvalidFormatException {
+    final long elementCount;
+    try {
+      elementCount = info.elementCount();
+    } catch (IllegalArgumentException e) {
+      throw new InvalidFormatException(e.getMessage(), e);
+    }
+    if (elementCount < 0 || elementCount > MAX_ARRAY_LENGTH) {
+      throw new InvalidFormatException("Tensor '" + info.name() + "' declares " + elementCount
+          + " elements, more than a Java array can hold (" + MAX_ARRAY_LENGTH
+          + "); decoding to an array is capped there");
+    }
+    final long byteLength = info.dataOffsetEnd() - info.dataOffsetBegin();
+    if (byteLength != elementCount * elementBytes) {
+      throw new InvalidFormatException("Tensor '" + info.name() + "' declares " + elementCount
+          + " " + info.dtype() + " elements but its data range is " + byteLength + " bytes");
+    }
+    return (int) elementCount;
   }
 
   /**
