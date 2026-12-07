@@ -312,4 +312,32 @@ typer.type("organism");   // Optional.empty, the walk is upward only]]>
 			</programlisting>
 		</para>
 	</section>
+
+	<section xml:id="tools.wordnet.annotator">
+		<title>Senses and expansions in a document</title>
+		<para>
+			<code>WordNetAnnotator</code> adds the WordNet senses of each token to a
+			document as the <code>wordnet-senses</code> layer, and, with a
+			<code>LexicalExpander</code>, the expansions of each token as the
+			<code>lexical-expansions</code> layer. It needs tokens. A token is looked
+			up as its lemma when the document has a lemma layer, otherwise as written,
+			or as the lemma of the configured lemmatizer when the lexicon does not know
+			the written form. With part-of-speech tags, the tag picks the one WordNet
+			part of speech to look up, and tokens such as determiners get no senses.
+			Without tags every part of speech is tried. Each token keeps at most three
+			senses per part of speech by default, in the lexicon's sense order. The
+			example is checked by <code>WordNetAnnotatorTest</code>.
+			<programlisting language="java"><![CDATA[
+WordNetAnnotator annotator = WordNetAnnotator.builder(lexicon)
+    .lemmatizer(new MorphyLemmatizer(lexicon, exceptions))
+    .expander(LexicalExpander.builder(lexicon).build())
+    .build();
+
+// tokens "dogs ran", tags NNS VBD
+Document annotated = annotator.annotate(document);
+annotated.get(WordNetAnnotator.SENSES);     // dog/NOUN sense 0, run/VERB sense 0
+annotated.get(WordNetAnnotator.EXPANSIONS); // the expansions of dog, on "dogs"]]>
+			</programlisting>
+		</para>
+	</section>
 </chapter>
