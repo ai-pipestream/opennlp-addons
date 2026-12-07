@@ -29,7 +29,7 @@
 
 	<artifactId>coref-dl</artifactId>
 	<name>Apache OpenNLP coref-dl</name>
-	<description>coref-dl components for OpenNLP documents.</description>
+	<description>Contextual token vectors from an ONNX encoder for the OpenNLP coreference add-on.</description>
 	<packaging>jar</packaging>
 
 	<dependencies>

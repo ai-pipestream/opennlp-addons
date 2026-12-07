@@ -29,7 +29,7 @@
 
 	<artifactId>coref</artifactId>
 	<name>Apache OpenNLP coref</name>
-	<description>coref components for OpenNLP documents.</description>
+	<description>Coreference resolution for OpenNLP documents: mention detection, sieves, a mention-pair ranker and scorers.</description>
 	<packaging>jar</packaging>
 
 	<dependencies>

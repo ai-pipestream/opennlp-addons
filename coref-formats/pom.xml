@@ -29,7 +29,7 @@
 
 	<artifactId>coref-formats</artifactId>
 	<name>Apache OpenNLP coref-formats</name>
-	<description>coref-formats components for OpenNLP documents.</description>
+	<description>Readers for coreference corpora such as CoNLL-U with the Entity attribute.</description>
 	<packaging>jar</packaging>
 
 	<dependencies>
