@@ -120,7 +120,7 @@ public final class StaticEmbeddingModel implements TextEmbedder {
   // Shared with ModelQuantizer, which copies this tensor into the quantized file.
   static final String WEIGHTS_TENSOR_NAME = "weights";
   // Model2Vec's vocabulary quantization: the matrix row of every token id.
-  private static final String MAPPING_TENSOR_NAME = "mapping";
+  static final String MAPPING_TENSOR_NAME = "mapping";
   // The only pooling this model implements; the value the distiller writes into config.json.
   private static final String MEAN_POOLING = "mean";
   // Model2Vec's token limit when config.json has no max_length; a JSON null means no limit.
@@ -864,10 +864,19 @@ public final class StaticEmbeddingModel implements TextEmbedder {
       }
     }
 
-    final float[] modelRows = mapped
-        ? mappedRows(tensors, embeddings, matrixName, matrixInfo.shape()[0], dimension,
-            expectedRows, safetensorsFile)
-        : embeddings;
+    final float[] modelRows;
+    if (mapped) {
+      final int[] mapping = readMapping(tensors, safetensorsFile);
+      if (mapping.length != expectedRows) {
+        throw new InvalidFormatException("Tensor '" + MAPPING_TENSOR_NAME + "' in "
+            + safetensorsFile + " has " + mapping.length + " elements but the model has "
+            + expectedRows + " rows");
+      }
+      modelRows = expandMappedRows(mapping, embeddings, matrixName, matrixInfo.shape()[0],
+          dimension, safetensorsFile);
+    } else {
+      modelRows = embeddings;
+    }
 
     float[] weights = null;
     if (tensors.tensorNames().contains(WEIGHTS_TENSOR_NAME)) {
@@ -895,41 +904,46 @@ public final class StaticEmbeddingModel implements TextEmbedder {
   }
 
   /**
-   * Expands a matrix with a token mapping into one row per model row, so pooling and the
-   * neighbor scan index rows by token id as for an unmapped matrix.
+   * Reads the 1-D token mapping tensor of a safetensors file: the matrix row of every token.
    *
-   * @param tensors         The open safetensors file.
-   * @param matrix          The decoded matrix, row-major.
-   * @param matrixName      The matrix tensor's name, for error messages.
-   * @param matrixRows      The matrix's row count.
-   * @param dimension       The matrix's column count.
-   * @param expectedRows    The model's row count, which the mapping must cover.
+   * @param tensors         The open safetensors file, which must contain the mapping tensor.
    * @param safetensorsFile The file, for error messages.
-   * @return The expanded matrix, row-major, {@code expectedRows} by {@code dimension}.
-   * @throws InvalidFormatException Thrown if the mapping is not 1-D, its length differs from
-   *     {@code expectedRows}, or it names a row outside the matrix.
+   * @return The matrix row of every token, indexed by token id.
+   * @throws InvalidFormatException Thrown if the mapping is not 1-D or not an integer tensor.
    * @throws IOException Thrown if reading the file fails.
    */
-  private static float[] mappedRows(SafetensorsFile tensors, float[] matrix, String matrixName,
-                                    int matrixRows, int dimension, int expectedRows,
-                                    Path safetensorsFile) throws IOException {
+  static int[] readMapping(SafetensorsFile tensors, Path safetensorsFile) throws IOException {
     if (tensors.tensorInfo(MAPPING_TENSOR_NAME).shape().length != 1) {
       throw new InvalidFormatException("Tensor '" + MAPPING_TENSOR_NAME + "' in "
           + safetensorsFile + " must be 1-D, but its shape is "
           + Arrays.toString(tensors.tensorInfo(MAPPING_TENSOR_NAME).shape()));
     }
-    final int[] mapping = tensors.readInts(MAPPING_TENSOR_NAME);
-    if (mapping.length != expectedRows) {
+    return tensors.readInts(MAPPING_TENSOR_NAME);
+  }
+
+  /**
+   * Expands a matrix through a token mapping into one row per token, so pooling and the
+   * neighbor scan index rows by token id as for an unmapped matrix.
+   *
+   * @param mapping         The matrix row of every token.
+   * @param matrix          The decoded matrix, row-major.
+   * @param matrixName      The matrix tensor's name, for error messages.
+   * @param matrixRows      The matrix's row count.
+   * @param dimension       The matrix's column count.
+   * @param safetensorsFile The file, for error messages.
+   * @return The expanded matrix, row-major, {@code mapping.length} by {@code dimension}.
+   * @throws InvalidFormatException Thrown if the expanded matrix does not fit a Java array or
+   *     the mapping names a row outside the matrix.
+   */
+  static float[] expandMappedRows(int[] mapping, float[] matrix, String matrixName,
+                                  int matrixRows, int dimension, Path safetensorsFile)
+      throws InvalidFormatException {
+    if ((long) mapping.length * dimension > Integer.MAX_VALUE - 8) {
       throw new InvalidFormatException("Tensor '" + MAPPING_TENSOR_NAME + "' in "
-          + safetensorsFile + " has " + mapping.length + " elements but the model has "
-          + expectedRows + " rows");
+          + safetensorsFile + " expands to " + mapping.length + " rows of dimension "
+          + dimension + ", more than a Java array can hold");
     }
-    if ((long) expectedRows * dimension > Integer.MAX_VALUE - 8) {
-      throw new InvalidFormatException("Tensor '" + MAPPING_TENSOR_NAME + "' in "
-          + safetensorsFile + " expands to " + expectedRows + " rows of dimension " + dimension
-          + ", more than a Java array can hold");
-    }
-    final float[] rows = new float[expectedRows * dimension];
+    final float[] rows = new float[mapping.length * dimension];
     for (int token = 0; token < mapping.length; token++) {
       final int row = mapping[token];
       if (row < 0 || row >= matrixRows) {

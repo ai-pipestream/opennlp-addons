@@ -29,6 +29,8 @@ import opennlp.tools.util.java.Experimental;
  * requested bit width (see {@link QuantizedEmbeddingMatrix}), and writes
  * {@code model.quantized} next to it. Delete the safetensors before loading the quantized
  * deployment; a model directory containing both matrix files is ambiguous and is rejected.
+ * A Model2Vec {@code mapping} tensor, which points tokens at shared matrix rows, is expanded so
+ * the quantized file has one row per token.
  *
  * <p>The written file is verified by reading it back and measuring the mean cosine between the
  * original and reconstructed rows over a deterministic sample, so a completed run reports the
@@ -105,9 +107,19 @@ public final class ModelQuantizer {
     }
     final String matrixName = tensors.singleMatrixTensorName();
     final TensorInfo matrixInfo = tensors.tensorInfo(matrixName);
-    final int rowCount = matrixInfo.shape()[0];
     final int dimension = matrixInfo.shape()[1];
-    final float[] matrix = tensors.readFloats(matrixName);
+    final float[] storedMatrix = tensors.readFloats(matrixName);
+    // A Model2Vec token mapping shares stored rows between tokens; the quantized file holds one
+    // row per token, as the loader expects.
+    final boolean mapped =
+        tensors.tensorNames().contains(StaticEmbeddingModel.MAPPING_TENSOR_NAME);
+    final int[] mapping =
+        mapped ? StaticEmbeddingModel.readMapping(tensors, safetensorsFile) : null;
+    final int rowCount = mapped ? mapping.length : matrixInfo.shape()[0];
+    final float[] matrix = mapped
+        ? StaticEmbeddingModel.expandMappedRows(mapping, storedMatrix, matrixName,
+            matrixInfo.shape()[0], dimension, safetensorsFile)
+        : storedMatrix;
     float[] weights = null;
     if (hasWeights) {
       weights = tensors.readFloats(StaticEmbeddingModel.WEIGHTS_TENSOR_NAME);
