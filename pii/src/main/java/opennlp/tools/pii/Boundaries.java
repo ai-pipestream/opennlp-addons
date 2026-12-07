@@ -178,6 +178,68 @@ final class Boundaries {
   }
 
   /**
+   * Tests whether an offset separates words, for matching caller-supplied terms and labels.
+   *
+   * <p>Letters, digits and combining marks form words. A combining mark belongs to the
+   * character before it, and a Han ideograph or a Hiragana character is a word of its own,
+   * as in the default word boundaries of
+   * <a href="https://www.unicode.org/reports/tr29/">Unicode Standard Annex #29</a>. An
+   * offset between the surrogates of a supplementary character is not a boundary.</p>
+   *
+   * @param text The text.
+   * @param offset An offset from {@code 0} to the text length.
+   * @return {@code true} if a word does not continue across {@code offset}.
+   */
+  static boolean isWordBoundary(CharSequence text, int offset) {
+    if (offset <= 0 || offset >= text.length()) {
+      return true;
+    }
+    if (splitsSurrogatePair(text, offset)) {
+      return false;
+    }
+    final int before = Character.codePointBefore(text, offset);
+    final int after = Character.codePointAt(text, offset);
+    if (!isWordPart(before) || !isWordPart(after)) {
+      return true;
+    }
+    return !isMark(after) && (isSingleCharacterWord(before) || isSingleCharacterWord(after));
+  }
+
+  /**
+   * Tests for a character that forms words: a Unicode letter, digit or combining mark.
+   *
+   * @param codePoint The code point.
+   * @return {@code true} for a letter, a digit, or a mark of category Mn, Mc or Me.
+   */
+  static boolean isWordPart(int codePoint) {
+    return Character.isLetterOrDigit(codePoint) || isMark(codePoint);
+  }
+
+  /**
+   * Tests for a combining mark, such as an accent or a Devanagari vowel sign.
+   *
+   * @param codePoint The code point.
+   * @return {@code true} for general category Mn, Mc or Me.
+   */
+  private static boolean isMark(int codePoint) {
+    final int type = Character.getType(codePoint);
+    return type == Character.NON_SPACING_MARK || type == Character.COMBINING_SPACING_MARK
+        || type == Character.ENCLOSING_MARK;
+  }
+
+  /**
+   * Tests for a character that is a word of its own: a Han ideograph or a Hiragana
+   * character, which are written without spaces between words.
+   *
+   * @param codePoint The code point.
+   * @return {@code true} for the Han and Hiragana scripts.
+   */
+  private static boolean isSingleCharacterWord(int codePoint) {
+    final Character.UnicodeScript script = Character.UnicodeScript.of(codePoint);
+    return script == Character.UnicodeScript.HAN || script == Character.UnicodeScript.HIRAGANA;
+  }
+
+  /**
    * Moves an offset that lies between the surrogates of a supplementary character back to
    * the start of that character.
    *

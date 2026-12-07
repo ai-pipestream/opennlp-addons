@@ -82,6 +82,36 @@ class PiiLabelWindowTest {
         extractor.extract("IMEI " + IMEI).stream().map(PiiMention::type).toList());
   }
 
+  /**
+   * Checks that a combining mark continues a word, so a Devanagari label counts as one
+   * word of the window and matches the same word in the text.
+   */
+  @Test
+  void testCombiningMarksContinueAWord() {
+    final PiiExtractor extractor = new CaIdentityPiiExtractor(
+        PiiLabelWindow.of(2).withLabels("पहचान"));
+
+    Assertions.assertEquals(1, sins(extractor, "पहचान संख्या " + SIN));
+    Assertions.assertEquals(0, sins(extractor, "पहचानें " + SIN));
+  }
+
+  /**
+   * Checks that each ideograph or Hiragana character is a word of its own, so a Chinese
+   * label written without spaces is found when the window covers all of its characters.
+   *
+   * @param words The window size.
+   * @param expected The number of reported SINs.
+   */
+  @ParameterizedTest
+  @CsvSource({"5, 1", "4, 0"})
+  void testIdeographsAreWordsOfTheirOwn(int words, int expected) {
+    final PiiExtractor extractor = new CaIdentityPiiExtractor(
+        PiiLabelWindow.of(words).withLabels("社会保险号"));
+
+    Assertions.assertEquals(expected, sins(extractor, "社会保险号 " + SIN));
+    Assertions.assertEquals(expected, sins(extractor, "我的社会保险号：" + SIN));
+  }
+
   @Test
   void testRejectsInvalidArguments() {
     Assertions.assertThrows(IllegalArgumentException.class, () -> PiiLabelWindow.of(0));

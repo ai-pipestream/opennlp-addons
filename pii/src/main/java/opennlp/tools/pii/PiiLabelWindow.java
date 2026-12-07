@@ -29,7 +29,12 @@ import opennlp.tools.util.StringUtil;
  * directly before it, as in {@code My SIN is 046 454 286} or
  * {@code 046 454 286 is my SIN}.
  *
- * <p>Words are maximal runs of Unicode letters and digits. A label phrase is found when
+ * <p>Words are runs of Unicode letters, digits and combining marks; a combining mark
+ * belongs to the character before it, and a Han ideograph or a Hiragana character is a
+ * word of its own, as in the default word boundaries of
+ * <a href="https://www.unicode.org/reports/tr29/">Unicode Standard Annex #29</a>. A
+ * Chinese label of 5 ideographs therefore needs a window of at least 5 words. A label
+ * phrase is found when
  * all of its words appear in order, as consecutive words, among the given number of words
  * before the value or after it. Words compare after code-point lower-casing, independent
  * of the locale. The window counts distance only and does not parse clauses, so a label
@@ -117,16 +122,16 @@ public final class PiiLabelWindow {
     final List<String> found = new ArrayList<>(words);
     int p = start;
     while (found.size() < words) {
-      while (p > 0 && !Character.isLetterOrDigit(Character.codePointBefore(text, p))) {
+      while (p > 0 && !Boundaries.isWordPart(Character.codePointBefore(text, p))) {
         p -= Character.charCount(Character.codePointBefore(text, p));
       }
       if (p == 0) {
         break;
       }
       final int wordEnd = p;
-      while (p > 0 && Character.isLetterOrDigit(Character.codePointBefore(text, p))) {
+      do {
         p -= Character.charCount(Character.codePointBefore(text, p));
-      }
+      } while (!Boundaries.isWordBoundary(text, p));
       found.add(0, StringUtil.toLowerCase(text.subSequence(p, wordEnd)));
     }
     return found;
@@ -136,16 +141,16 @@ public final class PiiLabelWindow {
     final List<String> found = new ArrayList<>();
     int p = end;
     while (found.size() < limit) {
-      while (p < text.length() && !Character.isLetterOrDigit(Character.codePointAt(text, p))) {
+      while (p < text.length() && !Boundaries.isWordPart(Character.codePointAt(text, p))) {
         p += Character.charCount(Character.codePointAt(text, p));
       }
       if (p == text.length()) {
         break;
       }
       final int wordStart = p;
-      while (p < text.length() && Character.isLetterOrDigit(Character.codePointAt(text, p))) {
+      do {
         p += Character.charCount(Character.codePointAt(text, p));
-      }
+      } while (!Boundaries.isWordBoundary(text, p));
       found.add(StringUtil.toLowerCase(text.subSequence(wordStart, p)));
     }
     return found;

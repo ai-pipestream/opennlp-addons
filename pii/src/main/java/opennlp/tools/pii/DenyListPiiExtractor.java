@@ -31,10 +31,19 @@ import opennlp.tools.util.StringUtil;
  * Reports configured terms, such as project code names, customer names or internal host
  * names, as mentions of one caller-chosen type.
  *
- * <p>A term is reported where it starts and ends on a word boundary: the characters
- * before and after it are not Unicode letters or digits. Where terms overlap, the
- * leftmost match wins, then the longest; matches do not overlap. Each mention's
- * {@link PiiMention#normalized() normalized value} is the term as configured.</p>
+ * <p>A term is reported where it does not split a word of the text. Letters, digits and
+ * combining marks form words; a combining mark belongs to the character before it, and a
+ * Han ideograph or a Hiragana character is a word of its own, as in the default word
+ * boundaries of <a href="https://www.unicode.org/reports/tr29/">Unicode Standard Annex
+ * #29</a>. So {@code Bluebird} is not found in {@code Bluebirds}, a Devanagari term is
+ * not found at the start of a longer word, and a name is found in Chinese or Japanese text
+ * written without spaces. A term that starts or ends with punctuation, such as
+ * {@code @example.com}, matches next to a word at that edge. Thai and other scripts whose
+ * words need a dictionary to find are matched only where the term is delimited.</p>
+ *
+ * <p>Where terms overlap, the leftmost match wins, then the longest; matches do not
+ * overlap. Each mention's {@link PiiMention#normalized() normalized value} is the term as
+ * configured.</p>
  *
  * <p>Matching is case-sensitive by default. When ignoring case, terms and text are
  * lower-cased code point by code point, independent of the locale; this mapping keeps
@@ -110,11 +119,10 @@ public final class DenyListPiiExtractor implements PiiExtractor {
   public List<PiiMention> extract(CharSequence text) {
     ParamChecks.requireNonNullArg(text, "text");
     final String scanned = fold(text);
-    final Boundaries boundaries = new Boundaries(text);
     final List<PiiMention> mentions = new ArrayList<>();
     int i = 0;
     while (i < scanned.length()) {
-      final int end = boundaries.onWordStart(i) ? longestMatchEnd(scanned, boundaries, i) : -1;
+      final int end = Boundaries.isWordBoundary(text, i) ? longestMatchEnd(scanned, text, i) : -1;
       if (end > i) {
         mentions.add(new PiiMention(new Span(i, end), type,
             termEndingAt(scanned, i, end)));
@@ -126,7 +134,7 @@ public final class DenyListPiiExtractor implements PiiExtractor {
     return mentions;
   }
 
-  private int longestMatchEnd(String scanned, Boundaries boundaries, int start) {
+  private int longestMatchEnd(String scanned, CharSequence text, int start) {
     Node node = root;
     int best = -1;
     for (int p = start; p < scanned.length(); p++) {
@@ -134,7 +142,7 @@ public final class DenyListPiiExtractor implements PiiExtractor {
       if (node == null) {
         break;
       }
-      if (node.term != null && boundaries.onEnd(p + 1)) {
+      if (node.term != null && Boundaries.isWordBoundary(text, p + 1)) {
         best = p + 1;
       }
     }
