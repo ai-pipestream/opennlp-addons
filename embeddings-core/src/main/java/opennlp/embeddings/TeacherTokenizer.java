@@ -29,6 +29,7 @@ import java.util.Map;
 import java.util.Set;
 
 import opennlp.tools.util.InvalidFormatException;
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.StringUtil;
 
 /**
@@ -55,8 +56,6 @@ import opennlp.tools.util.StringUtil;
 final class TeacherTokenizer {
 
   private static final String TRAILING_CONTENT = "Trailing content after the top-level object";
-
-  private static final String HEX_DIGITS = "0123456789abcdef";
 
   /** The prefix of the BERT-style placeholder tokens Model2Vec's cleaning drops. */
   private static final String UNUSED_TOKEN_PREFIX = "[unused";
@@ -123,9 +122,7 @@ final class TeacherTokenizer {
    */
   static TeacherTokenizer read(Path tokenizerJsonFile, Path tokenizerConfigFile)
       throws IOException {
-    if (tokenizerJsonFile == null) {
-      throw new IllegalArgumentException("tokenizerJsonFile must not be null");
-    }
+    ParamChecks.requireNonNullArg(tokenizerJsonFile, "tokenizerJsonFile");
     if (!Files.isRegularFile(tokenizerJsonFile)) {
       throw new IllegalArgumentException("File does not exist or is not a regular file: "
           + tokenizerJsonFile);
@@ -135,8 +132,7 @@ final class TeacherTokenizer {
     final String json = Files.readString(tokenizerJsonFile);
     final String inputName = tokenizerJsonFile.getFileName().toString();
     final JsonCursor cursor = new JsonCursor(json, inputName);
-    cursor.skipWhitespace();
-    cursor.expect('{');
+    final JsonReader reader = new JsonReader(cursor);
     cursor.skipWhitespace();
     String modelType = null;
     List<String> tokensById = null;
@@ -149,59 +145,41 @@ final class TeacherTokenizer {
     boolean seenAddedTokens = false;
     boolean seenPostProcessor = false;
     boolean seenNormalizer = false;
-    if (cursor.peek() == '}') {
-      cursor.consume();
-    } else {
-      while (true) {
-        cursor.skipWhitespace();
-        final String key = cursor.parseString();
-        cursor.skipWhitespace();
-        cursor.expect(':');
-        cursor.skipWhitespace();
-        switch (key) {
-          case "model" -> {
-            if (seenModel) {
-              throw cursor.malformed("Field 'model' appears more than once");
-            }
-            seenModel = true;
-            final ModelSection model = parseModel(cursor);
-            modelType = model.type();
-            tokensById = model.tokensById();
-            unkToken = model.unkToken();
-            unkId = model.unkId();
+    for (String key = cursor.firstKey(); key != null; key = cursor.nextKey("after a field")) {
+      switch (key) {
+        case "model" -> {
+          if (seenModel) {
+            throw cursor.malformed("Field 'model' appears more than once");
           }
-          case "added_tokens" -> {
-            if (seenAddedTokens) {
-              throw cursor.malformed("Field 'added_tokens' appears more than once");
-            }
-            seenAddedTokens = true;
-            addedContents = parseAddedTokenContents(cursor);
-          }
-          case "post_processor" -> {
-            if (seenPostProcessor) {
-              throw cursor.malformed("Field 'post_processor' appears more than once");
-            }
-            seenPostProcessor = true;
-            postProcessor = parsePostProcessor(cursor);
-          }
-          case "normalizer" -> {
-            if (seenNormalizer) {
-              throw cursor.malformed("Field 'normalizer' appears more than once");
-            }
-            seenNormalizer = true;
-            lowerCase = parseNormalizerLowercase(cursor);
-          }
-          default -> cursor.skipValue();
+          seenModel = true;
+          final ModelSection model = reader.parseModel();
+          modelType = model.type();
+          tokensById = model.tokensById();
+          unkToken = model.unkToken();
+          unkId = model.unkId();
         }
-        cursor.skipWhitespace();
-        final char next = cursor.consume();
-        if (next == ',') {
-          continue;
+        case "added_tokens" -> {
+          if (seenAddedTokens) {
+            throw cursor.malformed("Field 'added_tokens' appears more than once");
+          }
+          seenAddedTokens = true;
+          addedContents = reader.parseAddedTokenContents();
         }
-        if (next == '}') {
-          break;
+        case "post_processor" -> {
+          if (seenPostProcessor) {
+            throw cursor.malformed("Field 'post_processor' appears more than once");
+          }
+          seenPostProcessor = true;
+          postProcessor = reader.parsePostProcessor();
         }
-        throw cursor.malformed("Expected ',' or '}' after a field, got '" + next + "'");
+        case "normalizer" -> {
+          if (seenNormalizer) {
+            throw cursor.malformed("Field 'normalizer' appears more than once");
+          }
+          seenNormalizer = true;
+          lowerCase = reader.parseNormalizerLowercase();
+        }
+        default -> cursor.skipValue();
       }
     }
     cursor.requireEnd(TRAILING_CONTENT);
@@ -267,62 +245,6 @@ final class TeacherTokenizer {
     return new TeacherTokenizer(json, inputName, modelType, tokensById, idByToken,
         kept.stream().mapToInt(Integer::intValue).toArray(), originalUnkId, unkToken, padToken,
         padTokenId, bosIds, eosIds, lowerCase);
-  }
-
-  /**
-   * Reads the flat {@code lowercase} boolean of a {@code normalizer} object, for the BERT
-   * normalizer a WordPiece tokenizer carries. Shared with {@link ModelAssembler}, which derives
-   * a distilled directory's {@code do_lower_case} from the same flag.
-   *
-   * @param cursor The cursor, positioned at the normalizer value.
-   * @return The {@code lowercase} flag, or {@code null} when the value is JSON null or the flag
-   *     is absent (for example a nested normalizer with no flat flag).
-   * @throws InvalidFormatException Thrown if the normalizer object is malformed.
-   */
-  static Boolean parseNormalizerLowercase(JsonCursor cursor) throws InvalidFormatException {
-    if (cursor.peek() != '{') {
-      cursor.skipValue();
-      return null;
-    }
-    cursor.expect('{');
-    cursor.skipWhitespace();
-    Boolean lowerCase = null;
-    boolean seenLowerCase = false;
-    if (cursor.peek() == '}') {
-      cursor.consume();
-      return null;
-    }
-    while (true) {
-      cursor.skipWhitespace();
-      final String key = cursor.parseString();
-      cursor.skipWhitespace();
-      cursor.expect(':');
-      cursor.skipWhitespace();
-      if ("lowercase".equals(key)) {
-        if (seenLowerCase) {
-          throw cursor.malformed("Field 'normalizer.lowercase' appears more than once");
-        }
-        seenLowerCase = true;
-        if (cursor.consumeLiteral("true")) {
-          lowerCase = Boolean.TRUE;
-        } else if (cursor.consumeLiteral("false")) {
-          lowerCase = Boolean.FALSE;
-        } else {
-          throw cursor.malformed("Field 'normalizer.lowercase' must be a boolean");
-        }
-      } else {
-        cursor.skipValue();
-      }
-      cursor.skipWhitespace();
-      final char next = cursor.consume();
-      if (next == ',') {
-        continue;
-      }
-      if (next == '}') {
-        return lowerCase;
-      }
-      throw cursor.malformed("Expected ',' or '}' after a normalizer field, got '" + next + "'");
-    }
   }
 
   /**
@@ -455,9 +377,7 @@ final class TeacherTokenizer {
    *     {@code null}.
    */
   long[] inputSequence(List<String> pieces) {
-    if (pieces == null) {
-      throw new IllegalArgumentException("pieces must not be null");
-    }
+    ParamChecks.requireNonNullArg(pieces, "pieces");
     final long[] sequence = new long[bosIds.length + pieces.size() + eosIds.length];
     int i = 0;
     for (final int id : bosIds) {
@@ -510,9 +430,7 @@ final class TeacherTokenizer {
    * @throws IOException Thrown if writing fails.
    */
   void writeCleaned(Path file) throws IOException {
-    if (file == null) {
-      throw new IllegalArgumentException("file must not be null");
-    }
+    ParamChecks.requireNonNullArg(file, "file");
     final Map<Integer, Integer> newIdByOriginal = new HashMap<>(keptOriginalIds.length * 2);
     for (int row = 0; row < keptOriginalIds.length; row++) {
       newIdByOriginal.put(keptOriginalIds[row], row);
@@ -520,47 +438,25 @@ final class TeacherTokenizer {
     final JsonCursor cursor = new JsonCursor(json, inputName);
     final StringBuilder out = new StringBuilder(json.length());
     cursor.skipWhitespace();
-    cursor.expect('{');
     out.append('{');
-    cursor.skipWhitespace();
-    if (cursor.peek() == '}') {
-      cursor.consume();
-    } else {
-      boolean first = true;
-      while (true) {
-        cursor.skipWhitespace();
-        final int keyStart = cursor.position();
-        final String key = cursor.parseString();
-        final String rawKey = json.substring(keyStart, cursor.position());
-        cursor.skipWhitespace();
-        cursor.expect(':');
-        cursor.skipWhitespace();
-        if (!first) {
-          out.append(',');
+    boolean first = true;
+    for (String key = cursor.firstKey(); key != null; key = cursor.nextKey("after a field")) {
+      if (!first) {
+        out.append(',');
+      }
+      first = false;
+      out.append(cursor.rawKey()).append(':');
+      switch (key) {
+        case "model" -> rewriteModel(cursor, out, newIdByOriginal);
+        case "added_tokens" -> {
+          cursor.skipValue();
+          out.append(rewrittenAddedTokens(newIdByOriginal));
         }
-        first = false;
-        out.append(rawKey).append(':');
-        switch (key) {
-          case "model" -> rewriteModel(cursor, out, newIdByOriginal);
-          case "added_tokens" -> {
-            cursor.skipValue();
-            out.append(rewrittenAddedTokens(newIdByOriginal));
-          }
-          case "post_processor" -> {
-            cursor.skipValue();
-            out.append("null");
-          }
-          default -> out.append(copyRawValue(cursor));
+        case "post_processor" -> {
+          cursor.skipValue();
+          out.append("null");
         }
-        cursor.skipWhitespace();
-        final char next = cursor.consume();
-        if (next == ',') {
-          continue;
-        }
-        if (next == '}') {
-          break;
-        }
-        throw cursor.malformed("Expected ',' or '}' after a field, got '" + next + "'");
+        default -> out.append(copyRawValue(cursor));
       }
     }
     cursor.requireEnd(TRAILING_CONTENT);
@@ -579,28 +475,14 @@ final class TeacherTokenizer {
   private void rewriteModel(JsonCursor cursor, StringBuilder out,
                             Map<Integer, Integer> newIdByOriginal)
       throws InvalidFormatException {
-    cursor.expect('{');
     out.append('{');
-    cursor.skipWhitespace();
-    if (cursor.peek() == '}') {
-      cursor.consume();
-      out.append('}');
-      return;
-    }
     boolean first = true;
-    while (true) {
-      cursor.skipWhitespace();
-      final int keyStart = cursor.position();
-      final String key = cursor.parseString();
-      final String rawKey = json.substring(keyStart, cursor.position());
-      cursor.skipWhitespace();
-      cursor.expect(':');
-      cursor.skipWhitespace();
+    for (String key = cursor.firstKey(); key != null; key = cursor.nextKey("after a model field")) {
       if (!first) {
         out.append(',');
       }
       first = false;
-      out.append(rawKey).append(':');
+      out.append(cursor.rawKey()).append(':');
       switch (key) {
         case "vocab" -> out.append(rewrittenVocab(cursor, newIdByOriginal));
         case "unk_id" -> {
@@ -609,15 +491,6 @@ final class TeacherTokenizer {
         }
         default -> out.append(copyRawValue(cursor));
       }
-      cursor.skipWhitespace();
-      final char next = cursor.consume();
-      if (next == ',') {
-        continue;
-      }
-      if (next == '}') {
-        break;
-      }
-      throw cursor.malformed("Expected ',' or '}' after a model field, got '" + next + "'");
     }
     out.append('}');
   }
@@ -633,80 +506,43 @@ final class TeacherTokenizer {
   private String rewrittenVocab(JsonCursor cursor, Map<Integer, Integer> newIdByOriginal)
       throws InvalidFormatException {
     final StringBuilder out = new StringBuilder();
+    boolean first = true;
     if (cursor.peek() == '{') {
-      cursor.consume();
       out.append('{');
-      cursor.skipWhitespace();
-      if (cursor.peek() == '}') {
-        cursor.consume();
-      } else {
-        boolean first = true;
-        while (true) {
-          cursor.skipWhitespace();
-          final int keyStart = cursor.position();
-          cursor.parseString();
-          final String rawKey = json.substring(keyStart, cursor.position());
-          cursor.skipWhitespace();
-          cursor.expect(':');
-          cursor.skipWhitespace();
-          final long originalId = cursor.parseLong();
-          final Integer row = newIdByOriginal.get((int) originalId);
-          if (row != null) {
-            if (!first) {
-              out.append(',');
-            }
-            first = false;
-            out.append(rawKey).append(':').append(row);
+      for (String key = cursor.firstKey(); key != null;
+           key = cursor.nextKey("after a vocab entry")) {
+        final long originalId = cursor.parseLong();
+        final Integer row = newIdByOriginal.get((int) originalId);
+        if (row != null) {
+          if (!first) {
+            out.append(',');
           }
-          cursor.skipWhitespace();
-          final char next = cursor.consume();
-          if (next == ',') {
-            continue;
-          }
-          if (next == '}') {
-            break;
-          }
-          throw cursor.malformed("Expected ',' or '}' after a vocab entry, got '" + next + "'");
+          first = false;
+          out.append(cursor.rawKey()).append(':').append(row);
         }
       }
       out.append('}');
     } else {
-      cursor.expect('[');
       out.append('[');
-      cursor.skipWhitespace();
-      if (cursor.peek() == ']') {
-        cursor.consume();
-      } else {
-        boolean first = true;
-        int originalId = 0;
-        while (true) {
-          cursor.skipWhitespace();
-          final int entryStart = cursor.position();
-          cursor.expect('[');
-          cursor.skipWhitespace();
-          cursor.parseString();
-          cursor.skipWhitespace();
-          cursor.expect(',');
-          cursor.skipWhitespace();
-          cursor.skipValue();
-          cursor.skipWhitespace();
-          cursor.expect(']');
-          if (newIdByOriginal.containsKey(originalId++)) {
-            if (!first) {
-              out.append(',');
-            }
-            first = false;
-            out.append(json, entryStart, cursor.position());
+      int originalId = 0;
+      for (boolean more = cursor.firstElement(); more;
+           more = cursor.nextElement("after a vocab entry")) {
+        final int entryStart = cursor.position();
+        cursor.expect('[');
+        cursor.skipWhitespace();
+        cursor.parseString();
+        cursor.skipWhitespace();
+        cursor.expect(',');
+        cursor.skipWhitespace();
+        cursor.skipValue();
+        cursor.skipWhitespace();
+        cursor.expect(']');
+        if (newIdByOriginal.containsKey(originalId++)) {
+          if (!first) {
+            out.append(',');
           }
-          cursor.skipWhitespace();
-          final char next = cursor.consume();
-          if (next == ',') {
-            continue;
-          }
-          if (next == ']') {
-            break;
-          }
-          throw cursor.malformed("Expected ',' or ']' after a vocab entry, got '" + next + "'");
+          first = false;
+          out.append(json, entryStart, cursor.position());
         }
       }
       out.append(']');
@@ -746,7 +582,7 @@ final class TeacherTokenizer {
       }
       first = false;
       out.append("{\"id\":").append(added.id())
-          .append(",\"content\":").append(quoted(added.content()))
+          .append(",\"content\":").append(JsonStrings.quote(added.content()))
           .append(",\"single_word\":").append(added.pad())
           .append(",\"lstrip\":").append(added.pad())
           .append(",\"rstrip\":").append(added.pad())
@@ -754,33 +590,6 @@ final class TeacherTokenizer {
           .append(",\"special\":true}");
     }
     return out.append(']').toString();
-  }
-
-  /**
-   * {@return the JSON string literal for the given content, escaping the quote, the backslash,
-   * and control characters}
-   *
-   * @param content The string to quote.
-   */
-  private String quoted(String content) {
-    final StringBuilder out = new StringBuilder(content.length() + 2).append('"');
-    for (int i = 0; i < content.length(); i++) {
-      final char c = content.charAt(i);
-      switch (c) {
-        case '"' -> out.append("\\\"");
-        case '\\' -> out.append("\\\\");
-        default -> {
-          if (c < 0x20) {
-            out.append("\\u00")
-                .append(HEX_DIGITS.charAt(c >>> 4))
-                .append(HEX_DIGITS.charAt(c & 0x0f));
-          } else {
-            out.append(c);
-          }
-        }
-      }
-    }
-    return out.append('"').toString();
   }
 
   /**
@@ -798,185 +607,174 @@ final class TeacherTokenizer {
   private record ModelSection(String type, List<String> tokensById, String unkToken, Long unkId) {
   }
 
-  /**
-   * Parses the {@code model} object for its type, its vocabulary in id order, and its unknown
-   * token (by name for WordPiece, by id for Unigram).
-   *
-   * @param cursor The cursor, positioned at the object's opening brace.
-   * @return The parsed section.
-   */
-  private static ModelSection parseModel(JsonCursor cursor) throws InvalidFormatException {
-    cursor.expect('{');
-    cursor.skipWhitespace();
-    String type = null;
-    List<String> tokensById = null;
-    String unkToken = null;
-    Long unkId = null;
-    boolean seenType = false;
-    boolean seenUnkToken = false;
-    boolean seenUnkId = false;
-    boolean seenVocabulary = false;
-    if (cursor.peek() == '}') {
-      cursor.consume();
-      return new ModelSection(null, null, null, null);
-    }
-    while (true) {
-      cursor.skipWhitespace();
-      final String key = cursor.parseString();
-      cursor.skipWhitespace();
-      cursor.expect(':');
-      cursor.skipWhitespace();
-      switch (key) {
-        case "type" -> {
-          if (seenType) {
-            throw cursor.malformed("Field 'model.type' appears more than once");
-          }
-          seenType = true;
-          type = cursor.parseString();
-        }
-        case "unk_token" -> {
-          if (seenUnkToken) {
-            throw cursor.malformed("Field 'model.unk_token' appears more than once");
-          }
-          seenUnkToken = true;
-          unkToken = cursor.parseString();
-        }
-        case "unk_id" -> {
-          if (seenUnkId) {
-            throw cursor.malformed("Field 'model.unk_id' appears more than once");
-          }
-          seenUnkId = true;
-          if (!cursor.consumeLiteral("null")) {
-            unkId = cursor.parseLong();
-          }
-        }
-        case "vocab" -> {
-          if (seenVocabulary) {
-            throw cursor.malformed("Field 'model.vocab' appears more than once");
-          }
-          seenVocabulary = true;
-          tokensById = parseVocab(cursor);
-        }
-        default -> cursor.skipValue();
-      }
-      cursor.skipWhitespace();
-      final char next = cursor.consume();
-      if (next == ',') {
-        continue;
-      }
-      if (next == '}') {
-        return new ModelSection(type, tokensById, unkToken, unkId);
-      }
-      throw cursor.malformed("Expected ',' or '}' after a model field, got '" + next + "'");
-    }
+  /** The wrapper names or ids of a post-processor, plus its special-token id table. */
+  private record PostProcessor(List<String> bosNames, List<String> eosNames, Long clsId,
+                               Long sepId, Map<String, Long> specialTokenIds) {
   }
 
   /**
-   * {@return the vocabulary in id order, either from a WordPiece {@code "token": id} dictionary
-   * or from a Unigram {@code [piece, score]} list; dictionary ids must form a gapless range}
-   *
-   * @param cursor The cursor, positioned at the vocabulary's opening character.
+   * Reads the parts of a {@code tokenizer.json} under one cursor, the state every method shares.
+   * Each method reads the value that starts at the cursor. The model assembler reads the
+   * normalizer flag with it too.
    */
-  private static List<String> parseVocab(JsonCursor cursor) throws InvalidFormatException {
-    if (cursor.peek() == '{') {
-      cursor.consume();
-      cursor.skipWhitespace();
-      final Map<Long, String> tokenById = new HashMap<>();
-      if (cursor.peek() == '}') {
-        cursor.consume();
-      } else {
-        while (true) {
-          cursor.skipWhitespace();
-          final String token = cursor.parseString();
-          cursor.skipWhitespace();
-          cursor.expect(':');
-          cursor.skipWhitespace();
+  static final class JsonReader {
+
+    private final JsonCursor cursor;
+
+    /**
+     * Creates a reader over a cursor.
+     *
+     * @param cursor The cursor to read from.
+     */
+    JsonReader(JsonCursor cursor) {
+      this.cursor = cursor;
+    }
+
+    /**
+     * Reads the flat {@code lowercase} boolean of a {@code normalizer} object, for the BERT
+     * normalizer a WordPiece tokenizer carries. Shared with {@link ModelAssembler}, which derives
+     * a distilled directory's {@code do_lower_case} from the same flag.
+     *
+     * @return The {@code lowercase} flag, or {@code null} when the value is JSON null or the flag
+     *     is absent (for example a nested normalizer with no flat flag).
+     * @throws InvalidFormatException Thrown if the normalizer object is malformed.
+     */
+    Boolean parseNormalizerLowercase() throws InvalidFormatException {
+      if (cursor.peek() != '{') {
+        cursor.skipValue();
+        return null;
+      }
+      Boolean lowerCase = null;
+      boolean seenLowerCase = false;
+      for (String key = cursor.firstKey(); key != null;
+           key = cursor.nextKey("after a normalizer field")) {
+        if ("lowercase".equals(key)) {
+          if (seenLowerCase) {
+            throw cursor.malformed("Field 'normalizer.lowercase' appears more than once");
+          }
+          seenLowerCase = true;
+          if (cursor.consumeLiteral("true")) {
+            lowerCase = Boolean.TRUE;
+          } else if (cursor.consumeLiteral("false")) {
+            lowerCase = Boolean.FALSE;
+          } else {
+            throw cursor.malformed("Field 'normalizer.lowercase' must be a boolean");
+          }
+        } else {
+          cursor.skipValue();
+        }
+      }
+      return lowerCase;
+    }
+
+    /**
+     * Parses the {@code model} object for its type, its vocabulary in id order, and its unknown
+     * token (by name for WordPiece, by id for Unigram).
+     *
+     * @return The parsed section.
+     */
+    private ModelSection parseModel() throws InvalidFormatException {
+      String type = null;
+      List<String> tokensById = null;
+      String unkToken = null;
+      Long unkId = null;
+      boolean seenType = false;
+      boolean seenUnkToken = false;
+      boolean seenUnkId = false;
+      boolean seenVocabulary = false;
+      for (String key = cursor.firstKey(); key != null; key = cursor.nextKey("after a model field")) {
+        switch (key) {
+          case "type" -> {
+            if (seenType) {
+              throw cursor.malformed("Field 'model.type' appears more than once");
+            }
+            seenType = true;
+            type = cursor.parseString();
+          }
+          case "unk_token" -> {
+            if (seenUnkToken) {
+              throw cursor.malformed("Field 'model.unk_token' appears more than once");
+            }
+            seenUnkToken = true;
+            unkToken = cursor.parseString();
+          }
+          case "unk_id" -> {
+            if (seenUnkId) {
+              throw cursor.malformed("Field 'model.unk_id' appears more than once");
+            }
+            seenUnkId = true;
+            if (!cursor.consumeLiteral("null")) {
+              unkId = cursor.parseLong();
+            }
+          }
+          case "vocab" -> {
+            if (seenVocabulary) {
+              throw cursor.malformed("Field 'model.vocab' appears more than once");
+            }
+            seenVocabulary = true;
+            tokensById = parseVocab();
+          }
+          default -> cursor.skipValue();
+        }
+      }
+      return new ModelSection(type, tokensById, unkToken, unkId);
+    }
+
+    /**
+     * {@return the vocabulary in id order, either from a WordPiece {@code "token": id} dictionary
+     * or from a Unigram {@code [piece, score]} list; dictionary ids must form a gapless range}
+     *
+     */
+    private List<String> parseVocab() throws InvalidFormatException {
+      if (cursor.peek() == '{') {
+        final Map<Long, String> tokenById = new HashMap<>();
+        for (String token = cursor.firstKey(); token != null;
+             token = cursor.nextKey("after a vocab entry")) {
           final long id = cursor.parseLong();
           if (tokenById.putIfAbsent(id, token) != null) {
             throw cursor.malformed("Vocabulary id " + id + " is assigned more than once");
           }
-          cursor.skipWhitespace();
-          final char next = cursor.consume();
-          if (next == ',') {
-            continue;
-          }
-          if (next == '}') {
-            break;
-          }
-          throw cursor.malformed("Expected ',' or '}' after a vocab entry, got '" + next + "'");
         }
-      }
-      final List<Map.Entry<Long, String>> entries = new ArrayList<>(tokenById.entrySet());
-      entries.sort(Comparator.comparingLong(Map.Entry::getKey));
-      final List<String> ordered = new ArrayList<>(entries.size());
-      for (int row = 0; row < entries.size(); row++) {
-        if (entries.get(row).getKey() != row) {
-          throw cursor.malformed("Vocabulary ids are not a gapless range: expected id " + row
-              + " but found " + entries.get(row).getKey());
+        final List<Map.Entry<Long, String>> entries = new ArrayList<>(tokenById.entrySet());
+        entries.sort(Comparator.comparingLong(Map.Entry::getKey));
+        final List<String> ordered = new ArrayList<>(entries.size());
+        for (int row = 0; row < entries.size(); row++) {
+          if (entries.get(row).getKey() != row) {
+            throw cursor.malformed("Vocabulary ids are not a gapless range: expected id " + row
+                + " but found " + entries.get(row).getKey());
+          }
+          ordered.add(entries.get(row).getValue());
         }
-        ordered.add(entries.get(row).getValue());
+        return ordered;
       }
-      return ordered;
-    }
-    cursor.expect('[');
-    cursor.skipWhitespace();
-    final List<String> pieces = new ArrayList<>();
-    if (cursor.peek() == ']') {
-      cursor.consume();
+      final List<String> pieces = new ArrayList<>();
+      for (boolean more = cursor.firstElement(); more;
+           more = cursor.nextElement("after a vocab entry")) {
+        cursor.expect('[');
+        cursor.skipWhitespace();
+        pieces.add(cursor.parseString());
+        cursor.skipWhitespace();
+        cursor.expect(',');
+        cursor.skipWhitespace();
+        cursor.skipValue();
+        cursor.skipWhitespace();
+        cursor.expect(']');
+      }
       return pieces;
     }
-    while (true) {
-      cursor.skipWhitespace();
-      cursor.expect('[');
-      cursor.skipWhitespace();
-      pieces.add(cursor.parseString());
-      cursor.skipWhitespace();
-      cursor.expect(',');
-      cursor.skipWhitespace();
-      cursor.skipValue();
-      cursor.skipWhitespace();
-      cursor.expect(']');
-      cursor.skipWhitespace();
-      final char next = cursor.consume();
-      if (next == ',') {
-        continue;
-      }
-      if (next == ']') {
-        return pieces;
-      }
-      throw cursor.malformed("Expected ',' or ']' after a vocab entry, got '" + next + "'");
-    }
-  }
 
-  /**
-   * {@return the contents of the {@code added_tokens} overlay}
-   *
-   * @param cursor The cursor, positioned at the list's opening bracket.
-   */
-  private static Set<String> parseAddedTokenContents(JsonCursor cursor)
-      throws InvalidFormatException {
-    cursor.expect('[');
-    cursor.skipWhitespace();
-    final Set<String> contents = new HashSet<>();
-    if (cursor.peek() == ']') {
-      cursor.consume();
-      return contents;
-    }
-    while (true) {
-      cursor.skipWhitespace();
-      cursor.expect('{');
-      cursor.skipWhitespace();
-      String content = null;
-      boolean seenContent = false;
-      if (cursor.peek() == '}') {
-        cursor.consume();
-      } else {
-        while (true) {
-          cursor.skipWhitespace();
-          final String key = cursor.parseString();
-          cursor.skipWhitespace();
-          cursor.expect(':');
-          cursor.skipWhitespace();
+    /**
+     * {@return the contents of the {@code added_tokens} overlay}
+     *
+     */
+    private Set<String> parseAddedTokenContents() throws InvalidFormatException {
+      final Set<String> contents = new HashSet<>();
+      for (boolean more = cursor.firstElement(); more;
+           more = cursor.nextElement("after an added token")) {
+        String content = null;
+        boolean seenContent = false;
+        for (String key = cursor.firstKey(); key != null;
+             key = cursor.nextKey("after an added token field")) {
           if ("content".equals(key)) {
             if (seenContent) {
               throw cursor.malformed("Field 'added_tokens[].content' appears more than once");
@@ -986,75 +784,40 @@ final class TeacherTokenizer {
           } else {
             cursor.skipValue();
           }
-          cursor.skipWhitespace();
-          final char next = cursor.consume();
-          if (next == ',') {
-            continue;
-          }
-          if (next == '}') {
-            break;
-          }
-          throw cursor.malformed("Expected ',' or '}' after an added token field, got '" + next
-              + "'");
+        }
+        if (content != null) {
+          contents.add(content);
         }
       }
-      if (content != null) {
-        contents.add(content);
-      }
-      cursor.skipWhitespace();
-      final char next = cursor.consume();
-      if (next == ',') {
-        continue;
-      }
-      if (next == ']') {
-        return contents;
-      }
-      throw cursor.malformed("Expected ',' or ']' after an added token, got '" + next + "'");
+      return contents;
     }
-  }
 
-  /** The wrapper names or ids of a post-processor, plus its special-token id table. */
-  private record PostProcessor(List<String> bosNames, List<String> eosNames, Long clsId,
-                               Long sepId, Map<String, Long> specialTokenIds) {
-  }
-
-  /**
-   * Parses the {@code post_processor} for the wrapper a single-sequence encoding adds. Supports
-   * the {@code TemplateProcessing} form (string or structured template) and the
-   * {@code BertProcessing}/{@code RobertaProcessing} forms with their {@code cls}/{@code sep}
-   * pairs; a {@code null} post-processor means no wrapper.
-   *
-   * @param cursor The cursor, positioned at the value.
-   * @return The parsed post-processor.
-   * @throws InvalidFormatException Thrown if the type is not one of the supported forms.
-   */
-  private static PostProcessor parsePostProcessor(JsonCursor cursor)
-      throws InvalidFormatException {
-    if (cursor.consumeLiteral("null")) {
-      return new PostProcessor(List.of(), List.of(), null, null, Map.of());
-    }
-    cursor.expect('{');
-    cursor.skipWhitespace();
-    String type = null;
-    List<String> bosNames = List.of();
-    List<String> eosNames = List.of();
-    Map<String, Long> specialTokenIds = Map.of();
-    Long clsId = null;
-    Long sepId = null;
-    boolean seenType = false;
-    boolean seenSingle = false;
-    boolean seenSpecialTokens = false;
-    boolean seenCls = false;
-    boolean seenSep = false;
-    if (cursor.peek() == '}') {
-      cursor.consume();
-    } else {
-      while (true) {
-        cursor.skipWhitespace();
-        final String key = cursor.parseString();
-        cursor.skipWhitespace();
-        cursor.expect(':');
-        cursor.skipWhitespace();
+    /**
+     * Parses the {@code post_processor} for the wrapper a single-sequence encoding adds. Supports
+     * the {@code TemplateProcessing} form (string or structured template) and the
+     * {@code BertProcessing}/{@code RobertaProcessing} forms with their {@code cls}/{@code sep}
+     * pairs; a {@code null} post-processor means no wrapper.
+     *
+     * @return The parsed post-processor.
+     * @throws InvalidFormatException Thrown if the type is not one of the supported forms.
+     */
+    private PostProcessor parsePostProcessor() throws InvalidFormatException {
+      if (cursor.consumeLiteral("null")) {
+        return new PostProcessor(List.of(), List.of(), null, null, Map.of());
+      }
+      String type = null;
+      List<String> bosNames = List.of();
+      List<String> eosNames = List.of();
+      Map<String, Long> specialTokenIds = Map.of();
+      Long clsId = null;
+      Long sepId = null;
+      boolean seenType = false;
+      boolean seenSingle = false;
+      boolean seenSpecialTokens = false;
+      boolean seenCls = false;
+      boolean seenSep = false;
+      for (String key = cursor.firstKey(); key != null;
+           key = cursor.nextKey("after a post-processor field")) {
         switch (key) {
           case "type" -> {
             if (seenType) {
@@ -1068,7 +831,7 @@ final class TeacherTokenizer {
               throw cursor.malformed("Field 'post_processor.single' appears more than once");
             }
             seenSingle = true;
-            final List<List<String>> wrapper = parseTemplate(cursor);
+            final List<List<String>> wrapper = parseTemplate();
             bosNames = wrapper.get(0);
             eosNames = wrapper.get(1);
           }
@@ -1078,129 +841,101 @@ final class TeacherTokenizer {
                   "Field 'post_processor.special_tokens' appears more than once");
             }
             seenSpecialTokens = true;
-            specialTokenIds = parseSpecialTokenIds(cursor);
+            specialTokenIds = parseSpecialTokenIds();
           }
           case "cls" -> {
             if (seenCls) {
               throw cursor.malformed("Field 'post_processor.cls' appears more than once");
             }
             seenCls = true;
-            clsId = parseTokenIdPair(cursor);
+            clsId = parseTokenIdPair();
           }
           case "sep" -> {
             if (seenSep) {
               throw cursor.malformed("Field 'post_processor.sep' appears more than once");
             }
             seenSep = true;
-            sepId = parseTokenIdPair(cursor);
+            sepId = parseTokenIdPair();
           }
           default -> cursor.skipValue();
         }
-        cursor.skipWhitespace();
-        final char next = cursor.consume();
-        if (next == ',') {
-          continue;
-        }
-        if (next == '}') {
-          break;
-        }
-        throw cursor.malformed("Expected ',' or '}' after a post-processor field, got '" + next
-            + "'");
       }
+      if (type == null) {
+        throw cursor.malformed("post_processor.type is required");
+      }
+      return switch (type) {
+        case "TemplateProcessing" -> {
+          if (!seenSingle) {
+            throw cursor.malformed("post_processor.single is required for TemplateProcessing");
+          }
+          yield new PostProcessor(bosNames, eosNames, null, null, specialTokenIds);
+        }
+        case "BertProcessing", "RobertaProcessing" -> {
+          if (clsId == null) {
+            throw cursor.malformed("post_processor.cls is required for " + type);
+          }
+          if (sepId == null) {
+            throw cursor.malformed("post_processor.sep is required for " + type);
+          }
+          yield new PostProcessor(List.of(), List.of(), clsId, sepId, specialTokenIds);
+        }
+        default -> throw new InvalidFormatException("The post_processor type '" + type
+            + "' is not supported; expected TemplateProcessing, BertProcessing, or "
+            + "RobertaProcessing");
+      };
     }
-    if (type == null) {
-      throw cursor.malformed("post_processor.type is required");
-    }
-    return switch (type) {
-      case "TemplateProcessing" -> {
-        if (!seenSingle) {
-          throw cursor.malformed("post_processor.single is required for TemplateProcessing");
-        }
-        yield new PostProcessor(bosNames, eosNames, null, null, specialTokenIds);
-      }
-      case "BertProcessing", "RobertaProcessing" -> {
-        if (clsId == null) {
-          throw cursor.malformed("post_processor.cls is required for " + type);
-        }
-        if (sepId == null) {
-          throw cursor.malformed("post_processor.sep is required for " + type);
-        }
-        yield new PostProcessor(List.of(), List.of(), clsId, sepId, specialTokenIds);
-      }
-      default -> throw new InvalidFormatException("The post_processor type '" + type
-          + "' is not supported; expected TemplateProcessing, BertProcessing, or "
-          + "RobertaProcessing");
-    };
-  }
 
-  /**
-   * {@return a two-element list: the special token names before the sequence placeholder (the
-   * begin-of-sequence wrapper) and those after it (the end-of-sequence wrapper); the template is
-   * either a string like {@code "[CLS] $A [SEP]"} or a list of {@code SpecialToken}/{@code
-   * Sequence} items}
-   *
-   * @param cursor The cursor, positioned at the template value.
-   */
-  private static List<List<String>> parseTemplate(JsonCursor cursor)
-      throws InvalidFormatException {
-    final List<String> bos = new ArrayList<>(1);
-    final List<String> eos = new ArrayList<>(1);
-    int sequenceCount = 0;
-    if (cursor.peek() == '"') {
-      // The template is items separated by whitespace runs, such as "[CLS] $A [SEP]".
-      final String template = cursor.parseString();
-      List<String> current = bos;
-      final int length = template.length();
-      int i = 0;
-      while (i < length) {
-        final int c = template.codePointAt(i);
-        if (StringUtil.isUnicodeWhitespace(c)) {
-          i += Character.charCount(c);
-          continue;
+    /**
+     * {@return a two-element list: the special token names before the sequence placeholder (the
+     * begin-of-sequence wrapper) and those after it (the end-of-sequence wrapper); the template is
+     * either a string like {@code "[CLS] $A [SEP]"} or a list of {@code SpecialToken}/{@code
+     * Sequence} items}
+     *
+     */
+    private List<List<String>> parseTemplate() throws InvalidFormatException {
+      final List<String> bos = new ArrayList<>(1);
+      final List<String> eos = new ArrayList<>(1);
+      int sequenceCount = 0;
+      if (cursor.peek() == '"') {
+        // The template is items separated by whitespace runs, such as "[CLS] $A [SEP]".
+        final String template = cursor.parseString();
+        List<String> current = bos;
+        final int length = template.length();
+        int i = 0;
+        while (i < length) {
+          final int c = template.codePointAt(i);
+          if (StringUtil.isUnicodeWhitespace(c)) {
+            i += Character.charCount(c);
+            continue;
+          }
+          final int start = i;
+          while (i < length && !StringUtil.isUnicodeWhitespace(template.codePointAt(i))) {
+            i += Character.charCount(template.codePointAt(i));
+          }
+          final String part = template.substring(start, i);
+          if (part.startsWith(SEQUENCE_PLACEHOLDER_PREFIX)) {
+            sequenceCount++;
+            current = eos;
+          } else {
+            current.add(part);
+          }
         }
-        final int start = i;
-        while (i < length && !StringUtil.isUnicodeWhitespace(template.codePointAt(i))) {
-          i += Character.charCount(template.codePointAt(i));
-        }
-        final String part = template.substring(start, i);
-        if (part.startsWith(SEQUENCE_PLACEHOLDER_PREFIX)) {
-          sequenceCount++;
-          current = eos;
-        } else {
-          current.add(part);
-        }
+        requireSingleSequence(sequenceCount);
+        return List.of(bos, eos);
       }
-      requireSingleSequence(sequenceCount, cursor);
-      return List.of(bos, eos);
-    }
-    cursor.expect('[');
-    cursor.skipWhitespace();
-    List<String> current = bos;
-    if (cursor.peek() == ']') {
-      cursor.consume();
-      throw cursor.malformed("A single template needs exactly one sequence placeholder; found 0");
-    }
-    while (true) {
-      cursor.skipWhitespace();
-      cursor.expect('{');
-      cursor.skipWhitespace();
-      final String itemType = cursor.parseString();
-      cursor.skipWhitespace();
-      cursor.expect(':');
-      cursor.skipWhitespace();
-      cursor.expect('{');
-      cursor.skipWhitespace();
-      String id = null;
-      boolean seenId = false;
-      if (cursor.peek() == '}') {
-        cursor.consume();
-      } else {
-        while (true) {
-          cursor.skipWhitespace();
-          final String key = cursor.parseString();
-          cursor.skipWhitespace();
-          cursor.expect(':');
-          cursor.skipWhitespace();
+      List<String> current = bos;
+      for (boolean more = cursor.firstElement(); more;
+           more = cursor.nextElement("after a template item")) {
+        cursor.expect('{');
+        cursor.skipWhitespace();
+        final String itemType = cursor.parseString();
+        cursor.skipWhitespace();
+        cursor.expect(':');
+        cursor.skipWhitespace();
+        String id = null;
+        boolean seenId = false;
+        for (String key = cursor.firstKey(); key != null;
+             key = cursor.nextKey("after a template item field")) {
           if ("id".equals(key)) {
             if (seenId) {
               throw cursor.malformed("Field 'post_processor.single[].id' appears more than once");
@@ -1210,100 +945,57 @@ final class TeacherTokenizer {
           } else {
             cursor.skipValue();
           }
-          cursor.skipWhitespace();
-          final char next = cursor.consume();
-          if (next == ',') {
-            continue;
+        }
+        cursor.skipWhitespace();
+        cursor.expect('}');
+        if ("SpecialToken".equals(itemType)) {
+          if (id == null) {
+            throw cursor.malformed("SpecialToken template item needs an id");
           }
-          if (next == '}') {
-            break;
+          current.add(id);
+        } else if ("Sequence".equals(itemType)) {
+          if (id == null) {
+            throw cursor.malformed("Sequence template item needs an id");
           }
-          throw cursor.malformed("Expected ',' or '}' after a template item field, got '" + next
-              + "'");
+          sequenceCount++;
+          current = eos;
+        } else {
+          throw cursor.malformed("Unknown template item type: '" + itemType + "'");
         }
       }
-      cursor.skipWhitespace();
-      cursor.expect('}');
-      if ("SpecialToken".equals(itemType)) {
-        if (id == null) {
-          throw cursor.malformed("SpecialToken template item needs an id");
-        }
-        current.add(id);
-      } else if ("Sequence".equals(itemType)) {
-        if (id == null) {
-          throw cursor.malformed("Sequence template item needs an id");
-        }
-        sequenceCount++;
-        current = eos;
-      } else {
-        throw cursor.malformed("Unknown template item type: '" + itemType + "'");
-      }
-      cursor.skipWhitespace();
-      final char next = cursor.consume();
-      if (next == ',') {
-        continue;
-      }
-      if (next == ']') {
-        break;
-      }
-      throw cursor.malformed("Expected ',' or ']' after a template item, got '" + next + "'");
+      requireSingleSequence(sequenceCount);
+      return List.of(bos, eos);
     }
-    requireSingleSequence(sequenceCount, cursor);
-    return List.of(bos, eos);
-  }
 
-  /**
-   * Verifies that a single-sequence template inserts its input once.
-   *
-   * @param count  The number of sequence placeholders read.
-   * @param cursor The cursor used to report the source location.
-   * @throws InvalidFormatException Thrown unless {@code count} is one.
-   */
-  private static void requireSingleSequence(int count, JsonCursor cursor)
-      throws InvalidFormatException {
-    if (count != 1) {
-      throw cursor.malformed("A single template needs exactly one sequence placeholder; found "
-          + count);
-    }
-  }
-
-  /**
-   * {@return the post-processor's special-token id table, name to the first of its ids}
-   *
-   * @param cursor The cursor, positioned at the table's opening brace.
-   */
-  private static Map<String, Long> parseSpecialTokenIds(JsonCursor cursor)
-      throws InvalidFormatException {
-    cursor.expect('{');
-    cursor.skipWhitespace();
-    final Map<String, Long> ids = new HashMap<>();
-    final Set<String> names = new HashSet<>();
-    if (cursor.peek() == '}') {
-      cursor.consume();
-      return ids;
-    }
-    while (true) {
-      cursor.skipWhitespace();
-      final String name = cursor.parseString();
-      cursor.skipWhitespace();
-      cursor.expect(':');
-      cursor.skipWhitespace();
-      if (!names.add(name)) {
-        throw cursor.malformed("Special token '" + name + "' appears more than once");
+    /**
+     * Verifies that a single-sequence template inserts its input once.
+     *
+     * @param count  The number of sequence placeholders read.
+     * @throws InvalidFormatException Thrown unless {@code count} is one.
+     */
+    private void requireSingleSequence(int count) throws InvalidFormatException {
+      if (count != 1) {
+        throw cursor.malformed("A single template needs exactly one sequence placeholder; found "
+            + count);
       }
-      cursor.expect('{');
-      cursor.skipWhitespace();
-      Long id = null;
-      boolean seenIds = false;
-      if (cursor.peek() == '}') {
-        cursor.consume();
-      } else {
-        while (true) {
-          cursor.skipWhitespace();
-          final String key = cursor.parseString();
-          cursor.skipWhitespace();
-          cursor.expect(':');
-          cursor.skipWhitespace();
+    }
+
+    /**
+     * {@return the post-processor's special-token id table, name to the first of its ids}
+     *
+     */
+    private Map<String, Long> parseSpecialTokenIds() throws InvalidFormatException {
+      final Map<String, Long> ids = new HashMap<>();
+      final Set<String> names = new HashSet<>();
+      for (String name = cursor.firstKey(); name != null;
+           name = cursor.nextKey("after a special token")) {
+        if (!names.add(name)) {
+          throw cursor.malformed("Special token '" + name + "' appears more than once");
+        }
+        Long id = null;
+        boolean seenIds = false;
+        for (String key = cursor.firstKey(); key != null;
+             key = cursor.nextKey("after a special token field")) {
           if ("ids".equals(key)) {
             if (seenIds) {
               throw cursor.malformed("Field 'post_processor.special_tokens."
@@ -1322,48 +1014,29 @@ final class TeacherTokenizer {
           } else {
             cursor.skipValue();
           }
-          cursor.skipWhitespace();
-          final char next = cursor.consume();
-          if (next == ',') {
-            continue;
-          }
-          if (next == '}') {
-            break;
-          }
-          throw cursor.malformed("Expected ',' or '}' after a special token field, got '" + next
-              + "'");
+        }
+        if (id != null) {
+          ids.put(name, id);
         }
       }
-      if (id != null) {
-        ids.put(name, id);
-      }
-      cursor.skipWhitespace();
-      final char next = cursor.consume();
-      if (next == ',') {
-        continue;
-      }
-      if (next == '}') {
-        return ids;
-      }
-      throw cursor.malformed("Expected ',' or '}' after a special token, got '" + next + "'");
+      return ids;
     }
-  }
 
-  /**
-   * {@return the id of a {@code ["token", id]} pair, as {@code cls} and {@code sep} carry it}
-   *
-   * @param cursor The cursor, positioned at the pair's opening bracket.
-   */
-  private static Long parseTokenIdPair(JsonCursor cursor) throws InvalidFormatException {
-    cursor.expect('[');
-    cursor.skipWhitespace();
-    cursor.parseString();
-    cursor.skipWhitespace();
-    cursor.expect(',');
-    cursor.skipWhitespace();
-    final long id = cursor.parseLong();
-    cursor.skipWhitespace();
-    cursor.expect(']');
-    return id;
+    /**
+     * {@return the id of a {@code ["token", id]} pair, as {@code cls} and {@code sep} carry it}
+     *
+     */
+    private Long parseTokenIdPair() throws InvalidFormatException {
+      cursor.expect('[');
+      cursor.skipWhitespace();
+      cursor.parseString();
+      cursor.skipWhitespace();
+      cursor.expect(',');
+      cursor.skipWhitespace();
+      final long id = cursor.parseLong();
+      cursor.skipWhitespace();
+      cursor.expect(']');
+      return id;
+    }
   }
 }

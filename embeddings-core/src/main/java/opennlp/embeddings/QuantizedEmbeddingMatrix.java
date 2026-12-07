@@ -543,8 +543,9 @@ public final class QuantizedEmbeddingMatrix {
    * @return The quantized matrix.
    * @throws IllegalArgumentException Thrown if {@code file} is {@code null}.
    * @throws InvalidFormatException Thrown if the content has an unsupported version, sizes that
-   *     conflict with the file length, an invalid grid, invalid row metadata, or trailing bytes.
-   * @throws IOException Thrown if reading fails or the file is truncated.
+   *     conflict with the file length, an invalid grid, invalid row metadata, trailing bytes,
+   *     or fewer bytes than the header declares.
+   * @throws IOException Thrown if reading fails.
    */
   public static QuantizedEmbeddingMatrix read(Path file) throws IOException {
     if (file == null) {
@@ -671,8 +672,8 @@ public final class QuantizedEmbeddingMatrix {
       try {
         data.readFully(codes);
       } catch (EOFException e) {
-        throw new IOException(file + " is truncated: the header declares " + rowCount
-            + " rows of " + rowBytes + " packed bytes, but the file ends early", e);
+        throw new InvalidFormatException(file + " is truncated: the header declares "
+            + rowCount + " rows of " + rowBytes + " packed bytes, but the file ends early", e);
       }
       if (data.read() != -1) {
         throw new InvalidFormatException(file + " has trailing bytes after the declared "
@@ -680,6 +681,9 @@ public final class QuantizedEmbeddingMatrix {
       }
       return new QuantizedEmbeddingMatrix(rowCount, dimension, bits, seed, quantizer, scales,
           codes, decodedNorms, poolingWeights);
+    } catch (EOFException e) {
+      throw new InvalidFormatException(file + " is truncated: the file ends before its "
+          + "declared content", e);
     }
   }
 
