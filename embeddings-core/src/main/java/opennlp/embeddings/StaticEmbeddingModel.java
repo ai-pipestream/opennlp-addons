@@ -19,6 +19,7 @@ package opennlp.embeddings;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -26,6 +27,7 @@ import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeSet;
 import java.util.function.IntConsumer;
+import java.util.function.IntFunction;
 import java.util.function.IntPredicate;
 
 import opennlp.subword.sentencepiece.SentencePieceTokenizer;
@@ -36,6 +38,7 @@ import opennlp.tools.tokenize.SubwordTokenizer;
 import opennlp.tools.tokenize.WordpieceEncoder;
 import opennlp.tools.tokenize.WordpieceTokenizer;
 import opennlp.tools.util.InvalidFormatException;
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.java.Experimental;
 
 /**
@@ -50,15 +53,24 @@ import opennlp.tools.util.java.Experimental;
  * Unigram models carry a {@code tokenizer.json} whose {@code model.vocab} list order is the row
  * order and whose normalizer and scores drive segmentation. Separate-file SentencePiece layouts
  * carry a trained {@code .model} file in addition to the JSON vocabulary. In every layout the
- * {@code model.safetensors} holds one 2-D float matrix, with
- * an optional per-token {@code weights} tensor. Matrix rows are resolved by piece <i>string</i>,
- * never by tokenizer id, so the two files may order or offset their ids differently without
- * corrupting lookups. Loading rejects a poolable piece with no matrix row.</p>
+ * {@code model.safetensors} holds one 2-D matrix ({@code F32}, {@code F16}, {@code BF16},
+ * {@code F64} or {@code I8}), with an optional per-token {@code weights} tensor and an optional
+ * {@code mapping} tensor that points each token at a matrix row when the vocabulary was
+ * quantized to fewer rows; the mapped rows are expanded to one row per token at load. Matrix
+ * rows are resolved by piece <i>string</i>, never by tokenizer id, so the two files may order or
+ * offset their ids differently without corrupting lookups. Loading rejects a poolable piece
+ * with no matrix row.</p>
  *
  * <p>Special pieces (the WordPiece {@code [CLS]}, {@code [SEP]}, and {@code [UNK]} tokens, a
  * SentencePiece model's control and unknown pieces) are never pooled; the sum is divided by the
  * count of pooled pieces, not the sum of weights. A text with no in-vocabulary pieces yields a
  * zero vector.</p>
+ *
+ * <p>Embedding pools at most {@link #maxTokens()} tokens per text, the {@code max_length} of a
+ * model directory's {@code config.json} as Model2Vec reads it: 512 when the field is absent,
+ * no limit when it is JSON {@code null}. Unknown pieces count toward the limit although they
+ * are not pooled. The text is first cut to the limit times the median code point length of the
+ * vocabulary tokens. The explicit file loaders use the default of 512.</p>
  *
  * <p>Either layout may store its matrix in a {@code model.quantized} file (written by
  * the {@code QuantizeModel} tool), which stores the matrix and any per-token pooling weights
@@ -70,8 +82,8 @@ import opennlp.tools.util.java.Experimental;
  * {@link QuantizedEmbeddingMatrix} for the storage and its cost.</p>
  *
  * <p>A model directory may additionally carry a {@code terms.txt}: whole words and multi-word
- * phrases distilled through the teacher as units, owning the matrix rows after the subword rows
- * (see {@link ModelDistiller}). Embedding then matches the text against these terms greedily
+ * phrases distilled through the teacher as units, owning the matrix rows after the subword
+ * rows. Embedding then matches the text against these terms greedily
  * longest-first, pools a matched term's single row in place of its words' subword pieces, and
  * tokenizes only the text between matches. Without the file, all text uses subword tokenization.
  * Term matching is case-insensitive regardless of the subword tokenizer's casing.</p>
@@ -107,11 +119,13 @@ public final class StaticEmbeddingModel implements TextEmbedder {
   private static final float NORMALIZE_EPSILON = 1e-12f;
   // Shared with ModelQuantizer, which copies this tensor into the quantized file.
   static final String WEIGHTS_TENSOR_NAME = "weights";
+  // Model2Vec's vocabulary quantization: the matrix row of every token id.
+  private static final String MAPPING_TENSOR_NAME = "mapping";
   // The only pooling this model implements; the value the distiller writes into config.json.
   private static final String MEAN_POOLING = "mean";
-  private static final String SAFETENSORS_FILE_NULL = "safetensorsFile must not be null";
-  private static final String NORMALIZATION_NULL = "normalization must not be null";
-  private static final String TEXT_NULL = "text must not be null";
+  // Model2Vec's token limit when config.json has no max_length; a JSON null means no limit.
+  private static final int DEFAULT_MAX_TOKENS = 512;
+  private static final String MAX_LENGTH_FIELD = "max_length";
   private static final int[] NO_EXCLUDED_ROWS = new int[0];
   // Conventional WordPiece special tokens, excluded from neighbor results when present.
   private static final Set<String> WORDPIECE_SPECIAL_TOKENS =
@@ -132,12 +146,15 @@ public final class StaticEmbeddingModel implements TextEmbedder {
   private final boolean[] specialRows;
   // The term rows after the subword rows; empty for a model without a term table.
   private final TermTable terms;
+  // The most tokens pooled per text, and the code points kept before tokenizing.
+  private final int maxTokens;
+  private final int maxCodePoints;
 
   /** Holds the loaded, validated state; callers reach this through the {@code load} factories. */
   private StaticEmbeddingModel(EmbeddingTable table, float[] weights,
                                 EmbeddingVocabulary vocabulary, SubwordTokenizer tokenizer,
                                 IntPredicate skipPieceId, boolean normalize,
-                                boolean[] specialRows, TermTable terms) {
+                                boolean[] specialRows, TermTable terms, int maxTokens) {
     this.table = table;
     this.weights = weights;
     this.dimension = table.dimension();
@@ -147,6 +164,34 @@ public final class StaticEmbeddingModel implements TextEmbedder {
     this.normalize = normalize;
     this.specialRows = specialRows;
     this.terms = terms;
+    this.maxTokens = maxTokens;
+    this.maxCodePoints = maxCodePoints(vocabulary.orderedTokens(), maxTokens);
+  }
+
+  /**
+   * Computes the code point cut applied before tokenizing, the token limit times the median
+   * code point length of the vocabulary tokens (the lower median value rounded down, as
+   * Model2Vec computes it). A long text is cut here first so tokenizing never walks far past
+   * the text the token limit keeps.
+   *
+   * @param tokens    The vocabulary tokens in row order.
+   * @param maxTokens The token limit.
+   * @return The code point limit, capped to {@link Integer#MAX_VALUE}.
+   */
+  private static int maxCodePoints(List<String> tokens, int maxTokens) {
+    if (maxTokens == Integer.MAX_VALUE || tokens.isEmpty()) {
+      return Integer.MAX_VALUE;
+    }
+    final int[] lengths = new int[tokens.size()];
+    for (int i = 0; i < lengths.length; i++) {
+      final String token = tokens.get(i);
+      lengths[i] = token.codePointCount(0, token.length());
+    }
+    Arrays.sort(lengths);
+    final int middle = lengths.length / 2;
+    final long median = lengths.length % 2 == 1
+        ? lengths[middle] : ((long) lengths[middle - 1] + lengths[middle]) / 2;
+    return (int) Math.min((long) maxTokens * median, Integer.MAX_VALUE);
   }
 
   /** An embedding table and the optional per-token pooling weights that came with it. */
@@ -217,9 +262,7 @@ public final class StaticEmbeddingModel implements TextEmbedder {
    * @throws IOException Thrown if reading a file fails.
    */
   public static StaticEmbeddingModel load(Path modelDirectory) throws IOException {
-    if (modelDirectory == null) {
-      throw new IllegalArgumentException("modelDirectory must not be null");
-    }
+    ParamChecks.requireNonNullArg(modelDirectory, "modelDirectory");
     if (!Files.isDirectory(modelDirectory)) {
       throw new IllegalArgumentException(
           "Model directory does not exist or is not a directory: " + modelDirectory);
@@ -236,21 +279,23 @@ public final class StaticEmbeddingModel implements TextEmbedder {
         ModelFileNames.SENTENCEPIECE_MODELS);
     final Path tokenizerJsonFile = modelDirectory.resolve(ModelFileNames.TOKENIZER_JSON);
     if (sentencePieceModelFile != null && Files.isRegularFile(tokenizerJsonFile)) {
-      final Normalization normalization =
-          requiredNormalize(requiredFile(modelDirectory, ModelFileNames.CONFIG));
+      final Path configFile = requiredFile(modelDirectory, ModelFileNames.CONFIG);
+      final Normalization normalization = requiredNormalize(configFile);
+      final int maxTokens = maxTokens(configFile);
       final Path quantizedFile = quantizedMatrixFileOrNull(modelDirectory);
       if (quantizedFile != null) {
         return loadSentencePieceQuantized(sentencePieceModelFile, tokenizerJsonFile,
-            quantizedFile, normalization, termLines, termsFile.toString());
+            quantizedFile, normalization, termLines, termsFile.toString(), maxTokens);
       }
       return loadSentencePiece(sentencePieceModelFile, tokenizerJsonFile,
           requiredFile(modelDirectory, ModelFileNames.SAFETENSORS), normalization,
-          termLines, termsFile.toString());
+          termLines, termsFile.toString(), maxTokens);
     }
     if (Files.isRegularFile(tokenizerJsonFile)) {
+      final Path configFile = requiredFile(modelDirectory, ModelFileNames.CONFIG);
       return loadModel2VecUnigram(modelDirectory, tokenizerJsonFile,
-          requiredNormalize(requiredFile(modelDirectory, ModelFileNames.CONFIG)),
-          termLines, termsFile.toString());
+          requiredNormalize(configFile), termLines, termsFile.toString(),
+          maxTokens(configFile));
     }
     throw new InvalidFormatException("Model directory " + modelDirectory + " has neither a "
         + ModelFileNames.VOCABULARY + " (WordPiece layout) nor a "
@@ -260,7 +305,7 @@ public final class StaticEmbeddingModel implements TextEmbedder {
   /** Loads a self-contained Model2Vec Unigram directory. */
   private static StaticEmbeddingModel loadModel2VecUnigram(
       Path modelDirectory, Path tokenizerJsonFile, Normalization normalization,
-      List<String> termLines, String termsSourceName) throws IOException {
+      List<String> termLines, String termsSourceName, int maxTokens) throws IOException {
     final EmbeddingVocabulary vocabulary =
         EmbeddingVocabulary.fromTokenizerJson(tokenizerJsonFile);
     final TermTable terms = TermTable.of(termLines, vocabulary.size(), termsSourceName);
@@ -278,20 +323,16 @@ public final class StaticEmbeddingModel implements TextEmbedder {
       tableAndWeights = readQuantizedTable(quantizedFile, vocabulary, terms.size(),
           tokenizerJsonFile.toString());
     } else {
-      final Matrix matrix = readMatrix(vocabulary, terms.size(),
+      tableAndWeights = floatTable(vocabulary, terms,
           requiredFile(modelDirectory, ModelFileNames.SAFETENSORS), tokenizerJsonFile.toString());
-      tableAndWeights = new TableAndWeights(
-          new FloatEmbeddingTable(matrix.embeddings(), matrix.dimension(),
-              vocabulary.size() + terms.size()),
-          matrix.weights());
     }
     final IntPredicate skipPieceId =
         id -> tokenizer.isUnknown(id) || tokenizer.isControl(id);
     return new StaticEmbeddingModel(tableAndWeights.table(), tableAndWeights.weights(),
         vocabulary, tokenizer, skipPieceId, normalization == Normalization.L2,
-        specialRows(vocabulary, SENTENCEPIECE_SPECIAL_TOKENS,
-            tableAndWeights.table().rowCount(), tokenizer),
-        terms);
+        specialRows(vocabulary, SENTENCEPIECE_SPECIAL_TOKENS, tableAndWeights.table().rowCount(),
+            tokenizer.vocabularySize(), skipPieceId, tokenizer::idToPiece),
+        terms, maxTokens);
   }
 
   /** Verifies the self-contained tokenizer and matrix vocabulary agree. */
@@ -325,8 +366,8 @@ public final class StaticEmbeddingModel implements TextEmbedder {
       throws IOException {
     final Path tokenizerConfigFile =
         requiredFile(modelDirectory, ModelFileNames.TOKENIZER_CONFIG);
-    final Normalization normalization =
-        requiredNormalize(requiredFile(modelDirectory, ModelFileNames.CONFIG));
+    final Path configFile = requiredFile(modelDirectory, ModelFileNames.CONFIG);
+    final Normalization normalization = requiredNormalize(configFile);
     final Boolean lowerCase =
         FlatJsonFields.topLevelBoolean(tokenizerConfigFile, "do_lower_case");
     if (lowerCase == null) {
@@ -344,6 +385,7 @@ public final class StaticEmbeddingModel implements TextEmbedder {
           + "that choice explicitly");
     }
     final Casing casing = lowerCase ? Casing.UNCASED : Casing.CASED;
+    final int maxTokens = maxTokens(configFile);
     final Path quantizedFile = quantizedMatrixFileOrNull(modelDirectory);
     if (quantizedFile != null) {
       final EmbeddingVocabulary vocabulary = EmbeddingVocabulary.fromVocabTxt(vocabularyFile);
@@ -351,11 +393,11 @@ public final class StaticEmbeddingModel implements TextEmbedder {
       return createWordpiece(vocabulary,
           readQuantizedTable(quantizedFile, vocabulary, terms.size(),
               vocabularyFile.toString()),
-          casing, normalization, vocabularyFile.toString(), terms);
+          casing, normalization, vocabularyFile.toString(), terms, maxTokens);
     }
     return loadWordpiece(vocabularyFile,
         requiredFile(modelDirectory, ModelFileNames.SAFETENSORS),
-        casing, normalization, termLines, termsSourceName);
+        casing, normalization, termLines, termsSourceName, maxTokens);
   }
 
   /**
@@ -380,6 +422,22 @@ public final class StaticEmbeddingModel implements TextEmbedder {
           + "quantized deployment, or " + ModelFileNames.SAFETENSORS + " for the float matrix)");
     }
     return quantizedFile;
+  }
+
+  /**
+   * Reads the token limit out of a model's {@code config.json}: its {@code max_length} field,
+   * {@value #DEFAULT_MAX_TOKENS} when the field is absent, and no limit when it is JSON
+   * {@code null}, as Model2Vec reads it.
+   *
+   * @param configFile The {@code config.json} file.
+   * @return The token limit, {@link Integer#MAX_VALUE} for no limit.
+   * @throws InvalidFormatException Thrown if {@code max_length} is neither a positive integer
+   *     nor {@code null}.
+   * @throws IOException Thrown if reading the file fails.
+   */
+  private static int maxTokens(Path configFile) throws IOException {
+    return FlatJsonFields.topLevelPositiveInt(configFile, MAX_LENGTH_FIELD, DEFAULT_MAX_TOKENS,
+        Integer.MAX_VALUE);
   }
 
   /**
@@ -456,7 +514,7 @@ public final class StaticEmbeddingModel implements TextEmbedder {
                                            Casing casing, Normalization normalization)
       throws IOException {
     return loadWordpiece(vocabularyFile, safetensorsFile, casing, normalization, List.of(),
-        ModelFileNames.TERMS);
+        ModelFileNames.TERMS, DEFAULT_MAX_TOKENS);
   }
 
   /**
@@ -468,36 +526,24 @@ public final class StaticEmbeddingModel implements TextEmbedder {
    * @param normalization   The pooling normalization.
    * @param termLines       The terms in row order; empty without a term table.
    * @param termsSourceName The terms' source, for error messages.
+   * @param maxTokens       The most tokens pooled per text.
    * @return The loaded model.
    * @throws IOException Thrown if reading a file fails.
    */
   private static StaticEmbeddingModel loadWordpiece(Path vocabularyFile, Path safetensorsFile,
                                                     Casing casing, Normalization normalization,
                                                     List<String> termLines,
-                                                    String termsSourceName)
+                                                    String termsSourceName, int maxTokens)
       throws IOException {
-    if (vocabularyFile == null) {
-      throw new IllegalArgumentException("vocabularyFile must not be null");
-    }
-    if (safetensorsFile == null) {
-      throw new IllegalArgumentException(SAFETENSORS_FILE_NULL);
-    }
-    if (casing == null) {
-      throw new IllegalArgumentException("casing must not be null");
-    }
-    if (normalization == null) {
-      throw new IllegalArgumentException(NORMALIZATION_NULL);
-    }
+    ParamChecks.requireNonNullArg(vocabularyFile, "vocabularyFile");
+    ParamChecks.requireNonNullArg(safetensorsFile, "safetensorsFile");
+    ParamChecks.requireNonNullArg(casing, "casing");
+    ParamChecks.requireNonNullArg(normalization, "normalization");
     final EmbeddingVocabulary vocabulary = EmbeddingVocabulary.fromVocabTxt(vocabularyFile);
     final TermTable terms = TermTable.of(termLines, vocabulary.size(), termsSourceName);
-    final Matrix matrix = readMatrix(vocabulary, terms.size(), safetensorsFile,
-        vocabularyFile.toString());
-    final TableAndWeights tableAndWeights = new TableAndWeights(
-        new FloatEmbeddingTable(matrix.embeddings(), matrix.dimension(),
-            vocabulary.size() + terms.size()),
-        matrix.weights());
-    return createWordpiece(vocabulary, tableAndWeights, casing, normalization,
-        vocabularyFile.toString(), terms);
+    return createWordpiece(vocabulary,
+        floatTable(vocabulary, terms, safetensorsFile, vocabularyFile.toString()),
+        casing, normalization, vocabularyFile.toString(), terms, maxTokens);
   }
 
   /**
@@ -509,6 +555,7 @@ public final class StaticEmbeddingModel implements TextEmbedder {
    * @param normalization        The pooling normalization.
    * @param vocabularySourceName The vocabulary's source, for error messages.
    * @param terms                The term rows after the subword rows; empty for none.
+   * @param maxTokens            The most tokens pooled per text.
    * @return The loaded model.
    * @throws InvalidFormatException Thrown if the vocabulary has no unknown token.
    */
@@ -517,7 +564,7 @@ public final class StaticEmbeddingModel implements TextEmbedder {
                                                       Casing casing,
                                                       Normalization normalization,
                                                       String vocabularySourceName,
-                                                      TermTable terms)
+                                                      TermTable terms, int maxTokens)
       throws InvalidFormatException {
     final int unknownId = vocabulary.id(WordpieceTokenizer.BERT_UNK_TOKEN);
     if (unknownId < 0) {
@@ -536,7 +583,7 @@ public final class StaticEmbeddingModel implements TextEmbedder {
     return new StaticEmbeddingModel(tableAndWeights.table(), tableAndWeights.weights(),
         vocabulary, tokenizer, skipPieceId, normalization == Normalization.L2,
         specialRows(vocabulary, WORDPIECE_SPECIAL_TOKENS, tableAndWeights.table().rowCount()),
-        terms);
+        terms, maxTokens);
   }
 
   /**
@@ -576,7 +623,7 @@ public final class StaticEmbeddingModel implements TextEmbedder {
    * file, the Unigram {@code tokenizer.json} naming the matrix rows, and a safetensors weight
    * file. No model is bundled with this module; the caller supplies the files.
    *
-   * <p>The {@code .model} file contains the model's text normalizer and segmentation state,
+   * <p>The {@code .model} file carries the model's own text normalizer and segmentation state,
    * so there is no casing switch. The two vocabulary files may order or offset their ids
    * differently: matrix rows are resolved by piece string, and every piece the tokenizer can
    * emit (except its control and unknown pieces, which are never pooled) must be present in the
@@ -610,7 +657,7 @@ public final class StaticEmbeddingModel implements TextEmbedder {
                                                         Normalization normalization)
       throws IOException {
     return loadSentencePiece(sentencePieceModelFile, tokenizerJsonFile, safetensorsFile,
-        normalization, List.of(), ModelFileNames.TERMS);
+        normalization, List.of(), ModelFileNames.TERMS, DEFAULT_MAX_TOKENS);
   }
 
   /**
@@ -622,6 +669,7 @@ public final class StaticEmbeddingModel implements TextEmbedder {
    * @param normalization          The pooling normalization.
    * @param termLines              The terms in row order; empty without a term table.
    * @param termsSourceName        The terms' source, for error messages.
+   * @param maxTokens              The most tokens pooled per text.
    * @return The loaded model.
    * @throws IOException Thrown if reading a file fails.
    */
@@ -630,33 +678,22 @@ public final class StaticEmbeddingModel implements TextEmbedder {
                                                         Path safetensorsFile,
                                                         Normalization normalization,
                                                         List<String> termLines,
-                                                        String termsSourceName)
+                                                        String termsSourceName,
+                                                        int maxTokens)
       throws IOException {
-    if (sentencePieceModelFile == null) {
-      throw new IllegalArgumentException("sentencePieceModelFile must not be null");
-    }
-    if (tokenizerJsonFile == null) {
-      throw new IllegalArgumentException("tokenizerJsonFile must not be null");
-    }
-    if (safetensorsFile == null) {
-      throw new IllegalArgumentException(SAFETENSORS_FILE_NULL);
-    }
-    if (normalization == null) {
-      throw new IllegalArgumentException(NORMALIZATION_NULL);
-    }
+    ParamChecks.requireNonNullArg(sentencePieceModelFile, "sentencePieceModelFile");
+    ParamChecks.requireNonNullArg(tokenizerJsonFile, "tokenizerJsonFile");
+    ParamChecks.requireNonNullArg(safetensorsFile, "safetensorsFile");
+    ParamChecks.requireNonNullArg(normalization, "normalization");
     final EmbeddingVocabulary vocabulary =
         EmbeddingVocabulary.fromTokenizerJson(tokenizerJsonFile);
     final TermTable terms = TermTable.of(termLines, vocabulary.size(), termsSourceName);
     final SentencePieceTokenizer tokenizer =
         SentencePieceTokenizer.load(sentencePieceModelFile);
     requireVocabularyCoverage(tokenizer, vocabulary, sentencePieceModelFile, tokenizerJsonFile);
-    final Matrix matrix = readMatrix(vocabulary, terms.size(), safetensorsFile,
-        tokenizerJsonFile.toString());
-    final TableAndWeights tableAndWeights = new TableAndWeights(
-        new FloatEmbeddingTable(matrix.embeddings(), matrix.dimension(),
-            vocabulary.size() + terms.size()),
-        matrix.weights());
-    return createSentencePiece(tokenizer, vocabulary, tableAndWeights, normalization, terms);
+    return createSentencePiece(tokenizer, vocabulary,
+        floatTable(vocabulary, terms, safetensorsFile, tokenizerJsonFile.toString()),
+        normalization, terms, maxTokens);
   }
 
   /**
@@ -668,6 +705,7 @@ public final class StaticEmbeddingModel implements TextEmbedder {
    * @param normalization          The pooling normalization.
    * @param termLines              The terms in row order; empty without a term table.
    * @param termsSourceName        The terms' source, for error messages.
+   * @param maxTokens              The most tokens pooled per text.
    * @return The loaded model.
    * @throws IOException Thrown if reading a file fails.
    */
@@ -676,7 +714,8 @@ public final class StaticEmbeddingModel implements TextEmbedder {
                                                                  Path quantizedFile,
                                                                  Normalization normalization,
                                                                  List<String> termLines,
-                                                                 String termsSourceName)
+                                                                 String termsSourceName,
+                                                                 int maxTokens)
       throws IOException {
     final EmbeddingVocabulary vocabulary =
         EmbeddingVocabulary.fromTokenizerJson(tokenizerJsonFile);
@@ -687,7 +726,7 @@ public final class StaticEmbeddingModel implements TextEmbedder {
     return createSentencePiece(tokenizer, vocabulary,
         readQuantizedTable(quantizedFile, vocabulary, terms.size(),
             tokenizerJsonFile.toString()),
-        normalization, terms);
+        normalization, terms, maxTokens);
   }
 
   /**
@@ -698,20 +737,40 @@ public final class StaticEmbeddingModel implements TextEmbedder {
    * @param tableAndWeights The table and its optional pooling weights.
    * @param normalization   The pooling normalization.
    * @param terms           The term rows after the subword rows; empty for none.
+   * @param maxTokens       The most tokens pooled per text.
    * @return The loaded model.
    */
   private static StaticEmbeddingModel createSentencePiece(SentencePieceTokenizer tokenizer,
                                                           EmbeddingVocabulary vocabulary,
                                                           TableAndWeights tableAndWeights,
                                                           Normalization normalization,
-                                                          TermTable terms) {
+                                                          TermTable terms, int maxTokens) {
     final IntPredicate skipPieceId =
         id -> tokenizer.isUnknown(id) || tokenizer.isControl(id);
     return new StaticEmbeddingModel(tableAndWeights.table(), tableAndWeights.weights(),
         vocabulary, tokenizer, skipPieceId, normalization == Normalization.L2,
-        specialRows(vocabulary, SENTENCEPIECE_SPECIAL_TOKENS,
-            tableAndWeights.table().rowCount(), tokenizer),
-        terms);
+        specialRows(vocabulary, SENTENCEPIECE_SPECIAL_TOKENS, tableAndWeights.table().rowCount(),
+            tokenizer.vocabularySize(), skipPieceId, tokenizer::idToPiece),
+        terms, maxTokens);
+  }
+
+  /**
+   * Reads a safetensors matrix into a float table.
+   *
+   * @param vocabulary           The matrix row vocabulary.
+   * @param terms                The term rows after the subword rows; empty for none.
+   * @param safetensorsFile      The {@code model.safetensors} file.
+   * @param vocabularySourceName The vocabulary's source, for error messages.
+   * @return The table and the pooling weights stored in the file, if any.
+   * @throws IOException Thrown if reading the file fails.
+   */
+  private static TableAndWeights floatTable(EmbeddingVocabulary vocabulary, TermTable terms,
+                                            Path safetensorsFile, String vocabularySourceName)
+      throws IOException {
+    final Matrix matrix = readMatrix(vocabulary, terms.size(), safetensorsFile,
+        vocabularySourceName);
+    return new TableAndWeights(new FloatEmbeddingTable(matrix.embeddings(), matrix.dimension(),
+        vocabulary.size() + terms.size()), matrix.weights());
   }
 
   /**
@@ -759,16 +818,18 @@ public final class StaticEmbeddingModel implements TextEmbedder {
 
   /**
    * Reads the embedding matrix and the optional {@code weights} tensor, holding both to the
-   * model's row count: the vocabulary's size plus the term count.
+   * model's row count: the vocabulary's size plus the term count. When the file carries a
+   * {@code mapping} tensor, as a Model2Vec table with a quantized vocabulary does, the matrix
+   * may hold fewer rows, and each model row is copied from the matrix row the mapping names.
    *
    * @param vocabulary           The matrix row vocabulary.
    * @param termCount            The number of term rows after the vocabulary rows.
    * @param safetensorsFile      The safetensors file to read.
    * @param vocabularySourceName The vocabulary's source, for error messages.
    * @return The matrix, its optional weights, and its dimension.
-   * @throws InvalidFormatException Thrown if the matrix's row count or the weights tensor's
-   *     length disagrees with the model's row count, or either tensor contains a non-finite
-   *     value.
+   * @throws InvalidFormatException Thrown if the matrix's row count, the mapping's length or the
+   *     weights tensor's length disagrees with the model's row count, the mapping names a row
+   *     outside the matrix, or the matrix or the weights contain a non-finite value.
    * @throws IOException Thrown if reading the file fails.
    */
   private static Matrix readMatrix(EmbeddingVocabulary vocabulary, int termCount,
@@ -778,7 +839,8 @@ public final class StaticEmbeddingModel implements TextEmbedder {
     final SafetensorsFile tensors = SafetensorsFile.read(safetensorsFile);
     final String matrixName = tensors.singleMatrixTensorName();
     final TensorInfo matrixInfo = tensors.tensorInfo(matrixName);
-    if (matrixInfo.shape()[0] != expectedRows) {
+    final boolean mapped = tensors.tensorNames().contains(MAPPING_TENSOR_NAME);
+    if (!mapped && matrixInfo.shape()[0] != expectedRows) {
       throw new InvalidFormatException("Vocabulary " + vocabularySourceName + " has "
           + vocabulary.size() + " tokens"
           + (termCount > 0 ? " plus " + termCount + " terms" : "")
@@ -802,13 +864,18 @@ public final class StaticEmbeddingModel implements TextEmbedder {
       }
     }
 
+    final float[] modelRows = mapped
+        ? mappedRows(tensors, embeddings, matrixName, matrixInfo.shape()[0], dimension,
+            expectedRows, safetensorsFile)
+        : embeddings;
+
     float[] weights = null;
     if (tensors.tensorNames().contains(WEIGHTS_TENSOR_NAME)) {
       final TensorInfo weightsInfo = tensors.tensorInfo(WEIGHTS_TENSOR_NAME);
       if (weightsInfo.shape().length != 1) {
         throw new InvalidFormatException("Tensor '" + WEIGHTS_TENSOR_NAME + "' in "
             + safetensorsFile + " must be 1-D, but its shape is "
-            + java.util.Arrays.toString(weightsInfo.shape()));
+            + Arrays.toString(weightsInfo.shape()));
       }
       weights = tensors.readFloats(WEIGHTS_TENSOR_NAME);
       if (weights.length != expectedRows) {
@@ -824,7 +891,55 @@ public final class StaticEmbeddingModel implements TextEmbedder {
         }
       }
     }
-    return new Matrix(embeddings, weights, dimension);
+    return new Matrix(modelRows, weights, dimension);
+  }
+
+  /**
+   * Expands a matrix with a token mapping into one row per model row, so pooling and the
+   * neighbor scan index rows by token id as for an unmapped matrix.
+   *
+   * @param tensors         The open safetensors file.
+   * @param matrix          The decoded matrix, row-major.
+   * @param matrixName      The matrix tensor's name, for error messages.
+   * @param matrixRows      The matrix's row count.
+   * @param dimension       The matrix's column count.
+   * @param expectedRows    The model's row count, which the mapping must cover.
+   * @param safetensorsFile The file, for error messages.
+   * @return The expanded matrix, row-major, {@code expectedRows} by {@code dimension}.
+   * @throws InvalidFormatException Thrown if the mapping is not 1-D, its length differs from
+   *     {@code expectedRows}, or it names a row outside the matrix.
+   * @throws IOException Thrown if reading the file fails.
+   */
+  private static float[] mappedRows(SafetensorsFile tensors, float[] matrix, String matrixName,
+                                    int matrixRows, int dimension, int expectedRows,
+                                    Path safetensorsFile) throws IOException {
+    if (tensors.tensorInfo(MAPPING_TENSOR_NAME).shape().length != 1) {
+      throw new InvalidFormatException("Tensor '" + MAPPING_TENSOR_NAME + "' in "
+          + safetensorsFile + " must be 1-D, but its shape is "
+          + Arrays.toString(tensors.tensorInfo(MAPPING_TENSOR_NAME).shape()));
+    }
+    final int[] mapping = tensors.readInts(MAPPING_TENSOR_NAME);
+    if (mapping.length != expectedRows) {
+      throw new InvalidFormatException("Tensor '" + MAPPING_TENSOR_NAME + "' in "
+          + safetensorsFile + " has " + mapping.length + " elements but the model has "
+          + expectedRows + " rows");
+    }
+    if ((long) expectedRows * dimension > Integer.MAX_VALUE - 8) {
+      throw new InvalidFormatException("Tensor '" + MAPPING_TENSOR_NAME + "' in "
+          + safetensorsFile + " expands to " + expectedRows + " rows of dimension " + dimension
+          + ", more than a Java array can hold");
+    }
+    final float[] rows = new float[expectedRows * dimension];
+    for (int token = 0; token < mapping.length; token++) {
+      final int row = mapping[token];
+      if (row < 0 || row >= matrixRows) {
+        throw new InvalidFormatException("Tensor '" + MAPPING_TENSOR_NAME + "' in "
+            + safetensorsFile + " points token " + token + " at row " + row
+            + ", but embedding matrix '" + matrixName + "' has " + matrixRows + " rows");
+      }
+      System.arraycopy(matrix, row * dimension, rows, token * dimension, dimension);
+    }
+    return rows;
   }
 
   /**
@@ -851,27 +966,25 @@ public final class StaticEmbeddingModel implements TextEmbedder {
     return specialRows;
   }
 
-  /** Marks special rows declared by a self-contained Unigram tokenizer. */
+  /**
+   * {@return the mask of {@link #specialRows(EmbeddingVocabulary, Set, int)}, plus the rows of
+   * the unknown and control pieces a SentencePiece or Unigram tokenizer declares}
+   *
+   * @param vocabulary    The matrix row vocabulary.
+   * @param specialTokens The special-token strings of the model's convention.
+   * @param totalRows     The model's row count, the vocabulary's size plus the term count.
+   * @param pieceCount    The number of tokenizer pieces.
+   * @param special       Whether a piece id is an unknown or control piece.
+   * @param pieces        The piece text of a piece id.
+   */
   private static boolean[] specialRows(EmbeddingVocabulary vocabulary,
                                        Set<String> specialTokens, int totalRows,
-                                       Model2VecUnigramTokenizer tokenizer) {
+                                       int pieceCount, IntPredicate special,
+                                       IntFunction<String> pieces) {
     final boolean[] specialRows = specialRows(vocabulary, specialTokens, totalRows);
-    for (int id = 0; id < tokenizer.vocabularySize(); id++) {
-      if (tokenizer.isUnknown(id) || tokenizer.isControl(id)) {
-        markSpecialRow(specialRows, vocabulary, tokenizer.idToPiece(id));
-      }
-    }
-    return specialRows;
-  }
-
-  /** Marks special rows declared by a separate SentencePiece tokenizer. */
-  private static boolean[] specialRows(EmbeddingVocabulary vocabulary,
-                                       Set<String> specialTokens, int totalRows,
-                                       SentencePieceTokenizer tokenizer) {
-    final boolean[] specialRows = specialRows(vocabulary, specialTokens, totalRows);
-    for (int id = 0; id < tokenizer.vocabularySize(); id++) {
-      if (tokenizer.isUnknown(id) || tokenizer.isControl(id)) {
-        markSpecialRow(specialRows, vocabulary, tokenizer.idToPiece(id));
+    for (int id = 0; id < pieceCount; id++) {
+      if (special.test(id)) {
+        markSpecialRow(specialRows, vocabulary, pieces.apply(id));
       }
     }
     return specialRows;
@@ -895,9 +1008,7 @@ public final class StaticEmbeddingModel implements TextEmbedder {
    */
   @Override
   public float[] embed(CharSequence text) {
-    if (text == null) {
-      throw new IllegalArgumentException(TEXT_NULL);
-    }
+    ParamChecks.requireNonNullArg(text, "text");
     return embed(text instanceof String s ? s : text.toString());
   }
 
@@ -910,15 +1021,13 @@ public final class StaticEmbeddingModel implements TextEmbedder {
    * @throws IllegalArgumentException Thrown if {@code text} is {@code null}.
    */
   public float[] embed(String text) {
-    if (text == null) {
-      throw new IllegalArgumentException(TEXT_NULL);
-    }
+    ParamChecks.requireNonNullArg(text, "text");
     // Pooling accumulates in the table's working space (original space for the float table,
     // rotated space for the quantized one) and maps to original space once per text.
     final double[] sum = new double[table.pooledLength()];
     // The count travels through the IntConsumer as a one-element array.
     final int[] pooledCount = new int[1];
-    forEachPooledRow(text, row -> {
+    forEachPooledRow(truncated(text), row -> {
       table.addRow(row, weights == null ? 1f : weights[row], sum);
       pooledCount[0]++;
     });
@@ -945,12 +1054,7 @@ public final class StaticEmbeddingModel implements TextEmbedder {
     return result;
   }
 
-  /**
-   * Converts a finite double to the nearest finite float value.
-   *
-   * @param value The value to convert.
-   * @return The converted value.
-   */
+  /** Converts a finite double to the nearest finite float value. */
   private float finiteFloat(double value) {
     if (value > Float.MAX_VALUE) {
       return Float.MAX_VALUE;
@@ -962,41 +1066,67 @@ public final class StaticEmbeddingModel implements TextEmbedder {
   }
 
   /**
+   * {@return the text cut to the code point limit, or the text itself when it is shorter}
+   *
+   * @param text The text to embed.
+   */
+  private String truncated(String text) {
+    if (text.length() <= maxCodePoints
+        || text.codePointCount(0, text.length()) <= maxCodePoints) {
+      return text;
+    }
+    return text.substring(0, text.offsetByCodePoints(0, maxCodePoints));
+  }
+
+  /**
    * Feeds every matrix row a text pools to the action, in text order: matched terms' rows where
-   * the term table matches, and subword piece rows everywhere else. Without a term table, the
-   * whole text follows the subword path.
+   * the term table matches, and subword piece rows everywhere else. Without a term table, all
+   * text follows the subword path. Pooling stops after {@link #maxTokens()} tokens, counting a
+   * matched term as one token.
    *
    * @param text   The text to fold into rows.
    * @param action Receives each pooled row.
    */
   private void forEachPooledRow(String text, IntConsumer action) {
+    final int[] budget = {maxTokens};
     if (terms.size() == 0) {
-      forEachPieceRow(text, action);
+      forEachPieceRow(text, action, budget);
       return;
     }
     int cursor = 0;
     for (final TermTable.Match match : terms.matches(text)) {
       if (match.start() > cursor) {
-        forEachPieceRow(text.substring(cursor, match.start()), action);
+        forEachPieceRow(text.substring(cursor, match.start()), action, budget);
       }
+      if (budget[0] == 0) {
+        return;
+      }
+      budget[0]--;
       action.accept(match.row());
       cursor = match.end();
     }
     if (cursor < text.length()) {
-      forEachPieceRow(text.substring(cursor), action);
+      forEachPieceRow(text.substring(cursor), action, budget);
     }
   }
 
   /**
-   * Feeds the matrix row of every poolable subword piece of a text to the action.
+   * Feeds the matrix row of every poolable subword piece of a text to the action, while the
+   * token budget lasts. Every piece that covers text spends one token, unknown pieces included,
+   * as Model2Vec truncates before it drops unknown tokens; the zero-width frame pieces a
+   * tokenizer adds around an encoding spend nothing.
    *
    * @param text   The text to tokenize.
    * @param action Receives each piece's row.
+   * @param budget The tokens left, a one-element array this method decrements.
    */
-  private void forEachPieceRow(String text, IntConsumer action) {
+  private void forEachPieceRow(String text, IntConsumer action, int[] budget) {
     final List<SubwordPiece> pieces = tokenizer.encode(text);
-    for (int i = 0; i < pieces.size(); i++) {
+    for (int i = 0; i < pieces.size() && budget[0] > 0; i++) {
       final SubwordPiece piece = pieces.get(i);
+      if (piece.end() > piece.start()) {
+        budget[0]--;
+      }
       if (skipPieceId.test(piece.id())) {
         continue;
       }
@@ -1007,6 +1137,14 @@ public final class StaticEmbeddingModel implements TextEmbedder {
       }
       action.accept(row);
     }
+  }
+
+  /**
+   * {@return the most tokens pooled per text: the {@code max_length} of the model's
+   * configuration, 512 by default, or {@link Integer#MAX_VALUE} for no limit}
+   */
+  public int maxTokens() {
+    return maxTokens;
   }
 
   /** {@inheritDoc} */
@@ -1038,12 +1176,8 @@ public final class StaticEmbeddingModel implements TextEmbedder {
    * @throws IllegalArgumentException Thrown if {@code text1} or {@code text2} is {@code null}.
    */
   public double similarity(String text1, String text2) {
-    if (text1 == null) {
-      throw new IllegalArgumentException("text1 must not be null");
-    }
-    if (text2 == null) {
-      throw new IllegalArgumentException("text2 must not be null");
-    }
+    ParamChecks.requireNonNullArg(text1, "text1");
+    ParamChecks.requireNonNullArg(text2, "text2");
     return cosineSimilarity(embed(text1), embed(text2));
   }
 
@@ -1054,17 +1188,15 @@ public final class StaticEmbeddingModel implements TextEmbedder {
    * order.
    *
    * @param text The query text. Must not be {@code null}.
-   * @param topK The maximum number of results. Must be at least 1.
+   * @param topK The maximum number of results. Must be positive.
    * @return Up to {@code topK} neighbors, most similar first, excluding the model's special
    *     tokens; empty when {@code text} has no in-vocabulary tokens.
    * @throws IllegalArgumentException Thrown if {@code text} is {@code null} or {@code topK} is
    *     less than 1.
    */
   public List<Neighbor> mostSimilar(String text, int topK) {
-    if (text == null) {
-      throw new IllegalArgumentException(TEXT_NULL);
-    }
-    requirePositive(topK);
+    ParamChecks.requireNonNullArg(text, "text");
+    ParamChecks.requirePositive(topK, "topK");
     return nearestNeighbors(embed(text), topK, NO_EXCLUDED_ROWS);
   }
 
@@ -1077,7 +1209,7 @@ public final class StaticEmbeddingModel implements TextEmbedder {
    * @param a    The first term. Must not be {@code null}.
    * @param b    The second term. Must not be {@code null}.
    * @param c    The third term. Must not be {@code null}.
-   * @param topK The maximum number of results. Must be at least 1.
+   * @param topK The maximum number of results. Must be positive.
    * @return Up to {@code topK} neighbors, most similar first, excluding the model's special
    *     tokens and every vocabulary token the three terms themselves tokenize to. The exclusion
    *     folds the terms exactly the way {@link #embed(String)} folds text, so on an uncased
@@ -1087,16 +1219,10 @@ public final class StaticEmbeddingModel implements TextEmbedder {
    *     {@code null}, or {@code topK} is less than 1.
    */
   public List<Neighbor> analogy(String a, String b, String c, int topK) {
-    if (a == null) {
-      throw new IllegalArgumentException("a must not be null");
-    }
-    if (b == null) {
-      throw new IllegalArgumentException("b must not be null");
-    }
-    if (c == null) {
-      throw new IllegalArgumentException("c must not be null");
-    }
-    requirePositive(topK);
+    ParamChecks.requireNonNullArg(a, "a");
+    ParamChecks.requireNonNullArg(b, "b");
+    ParamChecks.requireNonNullArg(c, "c");
+    ParamChecks.requirePositive(topK, "topK");
     final float[] va = embed(a);
     final float[] vb = embed(b);
     final float[] vc = embed(c);
@@ -1105,18 +1231,6 @@ public final class StaticEmbeddingModel implements TextEmbedder {
       target[d] = (double) vb[d] - va[d] + vc[d];
     }
     return nearestNeighbors(target, topK, excludedRows(a, b, c));
-  }
-
-  /**
-   * Requires {@code topK} to be at least 1.
-   *
-   * @param topK The requested result count.
-   * @throws IllegalArgumentException Thrown if {@code topK} is less than 1.
-   */
-  private void requirePositive(int topK) {
-    if (topK < 1) {
-      throw new IllegalArgumentException("topK must be at least 1, got " + topK);
-    }
   }
 
   /**
@@ -1174,8 +1288,7 @@ public final class StaticEmbeddingModel implements TextEmbedder {
     // unchanged by the mapping, so the cosine denominator uses the original query norm.
     final double[] preparedQuery = table.prepareQuery(query);
     final int rowCount = table.rowCount();
-    // The capacity sizes the candidate arrays; a topK beyond the vocabulary (the scan can never
-    // yield more than every row) would otherwise allocate topK-sized arrays or overflow.
+    // The result cannot contain more entries than the matrix has rows.
     final TopK best = new TopK(Math.min(topK, rowCount));
     int nextExcluded = 0;
     for (int row = 0; row < rowCount; row++) {

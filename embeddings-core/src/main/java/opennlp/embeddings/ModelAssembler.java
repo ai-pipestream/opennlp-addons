@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 
 import opennlp.tools.util.InvalidFormatException;
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.java.Experimental;
 
 /**
@@ -94,9 +95,7 @@ public final class ModelAssembler {
    * @throws IOException Thrown if reading or writing a file fails.
    */
   public static Result assemble(Path modelDirectory) throws IOException {
-    if (modelDirectory == null) {
-      throw new IllegalArgumentException("modelDirectory must not be null");
-    }
+    ParamChecks.requireNonNullArg(modelDirectory, "modelDirectory");
     if (!Files.isDirectory(modelDirectory)) {
       throw new IllegalArgumentException(
           "Model directory does not exist or is not a directory: " + modelDirectory);
@@ -220,51 +219,32 @@ public final class ModelAssembler {
   private static TokenizerJson readTokenizerJson(Path file) throws IOException {
     final String json = Files.readString(file);
     final JsonCursor cursor = new JsonCursor(json, file.getFileName().toString());
-    cursor.skipWhitespace();
-    cursor.expect('{');
+    final JsonReader reader = new JsonReader(cursor);
     cursor.skipWhitespace();
     String modelType = null;
     List<String> orderedVocabulary = null;
     Boolean lowerCase = null;
     boolean seenModel = false;
     boolean seenNormalizer = false;
-    if (cursor.peek() == '}') {
-      cursor.consume();
-    } else {
-      while (true) {
-        cursor.skipWhitespace();
-        final String key = cursor.parseString();
-        cursor.skipWhitespace();
-        cursor.expect(':');
-        cursor.skipWhitespace();
-        switch (key) {
-          case "model" -> {
-            if (seenModel) {
-              throw cursor.malformed("Field 'model' appears more than once");
-            }
-            seenModel = true;
-            final ModelSection model = parseModel(cursor);
-            modelType = model.type();
-            orderedVocabulary = model.orderedVocabulary();
+    for (String key = cursor.firstKey(); key != null; key = cursor.nextKey("after a field")) {
+      switch (key) {
+        case "model" -> {
+          if (seenModel) {
+            throw cursor.malformed("Field 'model' appears more than once");
           }
-          case "normalizer" -> {
-            if (seenNormalizer) {
-              throw cursor.malformed("Field 'normalizer' appears more than once");
-            }
-            seenNormalizer = true;
-            lowerCase = TeacherTokenizer.parseNormalizerLowercase(cursor);
+          seenModel = true;
+          final ModelSection model = reader.parseModel();
+          modelType = model.type();
+          orderedVocabulary = model.orderedVocabulary();
+        }
+        case "normalizer" -> {
+          if (seenNormalizer) {
+            throw cursor.malformed("Field 'normalizer' appears more than once");
           }
-          default -> cursor.skipValue();
+          seenNormalizer = true;
+          lowerCase = new TeacherTokenizer.JsonReader(cursor).parseNormalizerLowercase();
         }
-        cursor.skipWhitespace();
-        final char next = cursor.consume();
-        if (next == ',') {
-          continue;
-        }
-        if (next == '}') {
-          break;
-        }
-        throw cursor.malformed("Expected ',' or '}' after a field, got '" + next + "'");
+        default -> cursor.skipValue();
       }
     }
     cursor.requireEnd("Trailing content after the top-level object");
@@ -279,115 +259,91 @@ public final class ModelAssembler {
   }
 
   /**
-   * Parses the {@code model} object for its {@code type} and, when the vocabulary is a WordPiece
-   * dictionary, its rows in id order.
-   *
-   * @param cursor The cursor, positioned at the object's opening brace.
-   * @return The parsed type and, for a dictionary vocabulary, the ordered rows.
+   * Reads the parts of a {@code tokenizer.json} under one cursor, the state every method shares.
+   * Each method reads the value that starts at the cursor.
    */
-  private static ModelSection parseModel(JsonCursor cursor) throws InvalidFormatException {
-    cursor.expect('{');
-    cursor.skipWhitespace();
-    String type = null;
-    List<String> orderedVocabulary = null;
-    boolean seenType = false;
-    boolean seenVocabulary = false;
-    if (cursor.peek() == '}') {
-      cursor.consume();
-      return new ModelSection(null, null);
+  private static final class JsonReader {
+
+    private final JsonCursor cursor;
+
+    /**
+     * Creates a reader over a cursor.
+     *
+     * @param cursor The cursor to read from.
+     */
+    private JsonReader(JsonCursor cursor) {
+      this.cursor = cursor;
     }
-    while (true) {
-      cursor.skipWhitespace();
-      final String key = cursor.parseString();
-      cursor.skipWhitespace();
-      cursor.expect(':');
-      cursor.skipWhitespace();
-      if ("type".equals(key)) {
-        if (seenType) {
-          throw cursor.malformed("Field 'model.type' appears more than once");
-        }
-        seenType = true;
-        type = cursor.parseString();
-      } else if ("vocab".equals(key)) {
-        if (seenVocabulary) {
-          throw cursor.malformed("Field 'model.vocab' appears more than once");
-        }
-        seenVocabulary = true;
-        if (cursor.peek() == '{') {
-          orderedVocabulary = parseVocabularyDictionary(cursor);
+
+    /**
+     * Parses the {@code model} object for its {@code type} and, when the vocabulary is a WordPiece
+     * dictionary, its rows in id order.
+     *
+     * @return The parsed type and, for a dictionary vocabulary, the ordered rows.
+     */
+    private ModelSection parseModel() throws InvalidFormatException {
+      String type = null;
+      List<String> orderedVocabulary = null;
+      boolean seenType = false;
+      boolean seenVocabulary = false;
+      for (String key = cursor.firstKey(); key != null; key = cursor.nextKey("after a model field")) {
+        if ("type".equals(key)) {
+          if (seenType) {
+            throw cursor.malformed("Field 'model.type' appears more than once");
+          }
+          seenType = true;
+          type = cursor.parseString();
+        } else if ("vocab".equals(key)) {
+          if (seenVocabulary) {
+            throw cursor.malformed("Field 'model.vocab' appears more than once");
+          }
+          seenVocabulary = true;
+          if (cursor.peek() == '{') {
+            orderedVocabulary = parseVocabularyDictionary();
+          } else {
+            cursor.skipValue();
+          }
         } else {
           cursor.skipValue();
         }
-      } else {
-        cursor.skipValue();
       }
-      cursor.skipWhitespace();
-      final char next = cursor.consume();
-      if (next == ',') {
-        continue;
+      return new ModelSection(type, orderedVocabulary);
+    }
+
+    /**
+     * Parses a WordPiece {@code vocab} dictionary of {@code "token": id} pairs into the token list in
+     * id order.
+     *
+     * @return The tokens in id order.
+     * @throws InvalidFormatException Thrown if an id repeats or the ids are not a gapless range.
+     */
+    private List<String> parseVocabularyDictionary() throws InvalidFormatException {
+      final Map<Long, String> tokenById = new LinkedHashMap<>();
+      final Map<String, Long> idByToken = new LinkedHashMap<>();
+      for (String token = cursor.firstKey(); token != null;
+           token = cursor.nextKey("after a vocab entry")) {
+        final long id = cursor.parseLong();
+        final Long previousId = idByToken.putIfAbsent(token, id);
+        if (previousId != null) {
+          throw cursor.malformed("Vocabulary token '" + token + "' is assigned more than once, "
+              + "at ids " + previousId + " and " + id);
+        }
+        if (tokenById.putIfAbsent(id, token) != null) {
+          throw cursor.malformed("Vocabulary id " + id + " is assigned more than once");
+        }
       }
-      if (next == '}') {
-        return new ModelSection(type, orderedVocabulary);
+      final List<Map.Entry<Long, String>> entries = new ArrayList<>(tokenById.entrySet());
+      entries.sort(Comparator.comparingLong(Map.Entry::getKey));
+      final List<String> ordered = new ArrayList<>(entries.size());
+      for (int row = 0; row < entries.size(); row++) {
+        final Map.Entry<Long, String> entry = entries.get(row);
+        if (entry.getKey() != row) {
+          throw cursor.malformed("Vocabulary ids are not a gapless range: expected id " + row
+              + " but found " + entry.getKey());
+        }
+        ordered.add(entry.getValue());
       }
-      throw cursor.malformed("Expected ',' or '}' after a model field, got '" + next + "'");
+      return ordered;
     }
   }
-
-  /**
-   * Parses a WordPiece {@code vocab} dictionary of {@code "token": id} pairs into the token list in
-   * id order.
-   *
-   * @param cursor The cursor, positioned at the dictionary's opening brace.
-   * @return The tokens in id order.
-   * @throws InvalidFormatException Thrown if an id repeats or the ids are not a gapless range.
-   */
-  private static List<String> parseVocabularyDictionary(JsonCursor cursor)
-      throws InvalidFormatException {
-    cursor.expect('{');
-    cursor.skipWhitespace();
-    final Map<Long, String> tokenById = new LinkedHashMap<>();
-    final Map<String, Long> idByToken = new LinkedHashMap<>();
-    if (cursor.peek() == '}') {
-      cursor.consume();
-      return List.of();
-    }
-    while (true) {
-      cursor.skipWhitespace();
-      final String token = cursor.parseString();
-      cursor.skipWhitespace();
-      cursor.expect(':');
-      cursor.skipWhitespace();
-      final long id = cursor.parseLong();
-      final Long previousId = idByToken.putIfAbsent(token, id);
-      if (previousId != null) {
-        throw cursor.malformed("Vocabulary token '" + token + "' is assigned more than once, "
-            + "at ids " + previousId + " and " + id);
-      }
-      if (tokenById.putIfAbsent(id, token) != null) {
-        throw cursor.malformed("Vocabulary id " + id + " is assigned more than once");
-      }
-      cursor.skipWhitespace();
-      final char next = cursor.consume();
-      if (next == ',') {
-        continue;
-      }
-      if (next == '}') {
-        break;
-      }
-      throw cursor.malformed("Expected ',' or '}' after a vocab entry, got '" + next + "'");
-    }
-    final List<Map.Entry<Long, String>> entries = new ArrayList<>(tokenById.entrySet());
-    entries.sort(Comparator.comparingLong(Map.Entry::getKey));
-    final List<String> ordered = new ArrayList<>(entries.size());
-    for (int row = 0; row < entries.size(); row++) {
-      final Map.Entry<Long, String> entry = entries.get(row);
-      if (entry.getKey() != row) {
-        throw cursor.malformed("Vocabulary ids are not a gapless range: expected id " + row
-            + " but found " + entry.getKey());
-      }
-      ordered.add(entry.getValue());
-    }
-    return ordered;
-  }
-
 }
