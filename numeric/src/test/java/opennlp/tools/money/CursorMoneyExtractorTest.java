@@ -205,6 +205,42 @@ public class CursorMoneyExtractorTest {
   }
 
   /**
+   * Verifies that a minus sign before an ISO code negates the amount and opens the span,
+   * as it does before a symbol: {@code -USD 5} is minus five dollars, not plus five.
+   */
+  @Test
+  void testNegativeCodeFirstKeepsTheSign() {
+    final MoneyAmount atStart = single("-USD 5");
+    assertEquals(new Span(0, 6), atStart.span());
+    assertEquals(0, new BigDecimal("-5").compareTo(atStart.amount()));
+    assertEquals("USD", atStart.currency());
+
+    final MoneyAmount scaled = single("balance -EUR 1.2 million today");
+    assertEquals(new Span(8, 24), scaled.span());
+    assertEquals(0, new BigDecimal("-1200000").compareTo(scaled.amount()));
+    assertEquals("EUR", scaled.currency());
+  }
+
+  /**
+   * Verifies that a hyphen before an ISO code is a minus sign only at a sign boundary:
+   * in the range {@code USD 10-USD 20} and the compound {@code pre-USD 5} it is prose
+   * punctuation, and both amounts stay positive.
+   */
+  @Test
+  void testHyphenBeforeCodeAfterDigitOrLetterIsNotAMinus() {
+    final List<MoneyAmount> range = extractor.extract("USD 10-USD 20");
+    assertEquals(2, range.size());
+    assertEquals(new Span(0, 6), range.get(0).span());
+    assertEquals(0, new BigDecimal("10").compareTo(range.get(0).amount()));
+    assertEquals(new Span(7, 13), range.get(1).span());
+    assertEquals(0, new BigDecimal("20").compareTo(range.get(1).amount()));
+
+    final MoneyAmount compound = single("pre-USD 5 deal");
+    assertEquals(new Span(4, 9), compound.span());
+    assertEquals(0, new BigDecimal("5").compareTo(compound.amount()));
+  }
+
+  /**
    * Verifies that an amount grouped in a convention the scanner cannot parse is
    * rejected entirely rather than truncated to a wildly wrong value: the
    * Indian-grouped {@code \u20B91,00,000} (rupee sign) must not report 1 INR, and

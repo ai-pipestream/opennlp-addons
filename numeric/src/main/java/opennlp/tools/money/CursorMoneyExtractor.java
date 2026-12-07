@@ -43,7 +43,8 @@ import opennlp.tools.util.StringUtil;
  * <p>Recognized forms: a currency symbol before or after the number ({@code $1,234.56},
  * {@code 50\u20AC}), an ISO 4217 code before or after the number ({@code USD 100},
  * {@code 100 USD}), a spelled-out currency word after the number
- * ({@code 1.2 million dollars}), an optional leading minus ({@code -$5}), and scale
+ * ({@code 1.2 million dollars}), an optional leading minus ({@code -$5},
+ * {@code -USD 5}), and scale
  * markers, either
  * an immediate suffix ({@code $1.2M}, {@code \u00A32.5k}, {@code $3bn}) or a following word
  * ({@code $3 billion}). Digit grouping is validated: once a group separator appears, every
@@ -308,8 +309,9 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
   /**
    * Tries the three mention shapes at one position: symbol first, ISO code first,
    * number first. A leading {@code -} counts as a minus sign only at a left boundary,
-   * on the symbol-first path exactly as on the number-first path, so the hyphen in a
-   * range such as {@code $100-$200} never negates the second amount. A digit that
+   * on every path alike, so {@code -USD 5} is negative while the hyphen in a range
+   * such as {@code $100-$200} or {@code USD 10-USD 20} never negates the second
+   * amount. A digit that
    * continues a comma-grouped number the scanner rejected never starts a number-first
    * mention, so the tail {@code 000} of {@code 1,00,000 USD} is not read as 0 USD.
    * A known symbol directly preceded by an ASCII letter never starts a symbol-first
@@ -334,8 +336,9 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
         && (!negative || scan.signBoundaryBefore(text, start))) {
       return symbolFirst(text, start, i, symbolCurrency, negative);
     }
-    if (!negative && isUpperAscii(cp) && scan.boundaryBefore(text, i)) {
-      final MoneyAmount isoFirst = isoFirst(text, start, i);
+    if (isUpperAscii(cp) && scan.boundaryBefore(text, i)
+        && (!negative || scan.signBoundaryBefore(text, start))) {
+      final MoneyAmount isoFirst = isoFirst(text, start, i, negative);
       if (isoFirst != null) {
         return isoFirst;
       }
@@ -369,20 +372,22 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
   }
 
   /**
-   * Matches {@code USD 100} and {@code USD 1.2 million}.
+   * Matches {@code USD 100}, {@code -USD 5}, and {@code USD 1.2 million}.
    *
    * @param text The text being scanned.
-   * @param start The offset the mention starts at.
+   * @param start The offset the mention starts at, the minus sign included.
    * @param codeIndex The offset of the ISO 4217 code.
+   * @param negative {@code true} if a minus sign opens the mention.
    * @return The mention, or {@code null} when no known code and number follow.
    */
-  private MoneyAmount isoFirst(CharSequence text, int start, int codeIndex) {
+  private MoneyAmount isoFirst(CharSequence text, int start, int codeIndex,
+      boolean negative) {
     final String code = isoCodeAt(text, codeIndex);
     if (code == null || !scan.whitespaceAt(text, codeIndex + 3)) {
       return null;
     }
     return mention(text, start, scan.parse(text, codeIndex + 4, true),
-        code, false);
+        code, negative);
   }
 
   /**
