@@ -98,8 +98,9 @@ public final class SynsetSimilarity {
     validateIds(synsetId, otherSynsetId);
     final Map<String, Integer> up = depthsAbove(synsetId);
     final Map<String, Integer> otherUp = depthsAbove(otherSynsetId);
-    final int depthA = depthFromRoot(synsetId) + 1;
-    final int depthB = depthFromRoot(otherSynsetId) + 1;
+    final Map<String, Integer> rootDepths = new HashMap<>();
+    final int depthA = depthFromRoot(synsetId, rootDepths) + 1;
+    final int depthB = depthFromRoot(otherSynsetId, rootDepths) + 1;
     double best = 0.0;
     for (final Map.Entry<String, Integer> common : up.entrySet()) {
       final Integer otherDistance = otherUp.get(common.getKey());
@@ -108,7 +109,7 @@ public final class SynsetSimilarity {
       }
       // Node counting gives the root depth one, so a shared ancestor has a positive
       // numerator and the denominator is nonzero.
-      final int lcsDepth = depthFromRoot(common.getKey()) + 1;
+      final int lcsDepth = depthFromRoot(common.getKey(), rootDepths) + 1;
       final double score = 2.0 * lcsDepth / (depthA + depthB);
       best = Math.max(best, score);
     }
@@ -224,32 +225,70 @@ public final class SynsetSimilarity {
    * Measures a synset's depth as the maximum edge count on an acyclic route to a taxonomy root.
    *
    * @param synsetId The synset to measure.
+   * @param rootDepths The depths already measured during this call of a measure, filled in
+   *                   as synsets are measured.
    * @return The edge count to the farthest ancestor, {@code 0} for a root.
    */
-  private int depthFromRoot(String synsetId) {
-    return depthFromRoot(synsetId, new HashSet<>());
+  private int depthFromRoot(String synsetId, Map<String, Integer> rootDepths) {
+    return new DepthWalk(rootDepths).depth(synsetId);
   }
 
   /**
-   * Finds the longest acyclic route from a synset to a taxonomy root.
-   *
-   * @param synsetId The synset to measure.
-   * @param path The synsets on the current route, used to stop cycles.
-   * @return The edge count to the farthest root, or {@code -1} for an unknown synset or a cycle.
+   * One longest-route search to the taxonomy roots. A synset's depth is remembered once all
+   * its routes were walked without being cut at a cycle, so each synset of an acyclic
+   * taxonomy is measured once. Under a cycle cut the depth depends on the route that reached
+   * the synset, so it is not remembered.
    */
-  private int depthFromRoot(String synsetId, Set<String> path) {
-    if (knowledgeBase.synset(synsetId).isEmpty() || !path.add(synsetId)) {
-      return -1;
+  private final class DepthWalk {
+
+    private final Map<String, Integer> rootDepths;
+    private final Set<String> path = new HashSet<>();
+    private boolean cut;
+
+    /**
+     * Initializes the walk.
+     *
+     * @param rootDepths The depths known so far, shared by the walks of one measure call.
+     */
+    private DepthWalk(Map<String, Integer> rootDepths) {
+      this.rootDepths = rootDepths;
     }
-    int deepest = 0;
-    for (final String parent : hypernyms(synsetId)) {
-      final int parentDepth = depthFromRoot(parent, path);
-      if (parentDepth >= 0) {
-        deepest = Math.max(deepest, parentDepth + 1);
+
+    /**
+     * Finds the longest acyclic route from a synset to a taxonomy root.
+     *
+     * @param synsetId The synset to measure.
+     * @return The edge count to the farthest root, or {@code -1} for an unknown synset or a
+     *         synset already on the current route.
+     */
+    private int depth(String synsetId) {
+      final Integer known = rootDepths.get(synsetId);
+      if (known != null) {
+        return known;
       }
+      if (knowledgeBase.synset(synsetId).isEmpty()) {
+        return -1;
+      }
+      if (!path.add(synsetId)) {
+        cut = true;
+        return -1;
+      }
+      final boolean cutBefore = cut;
+      cut = false;
+      int deepest = 0;
+      for (final String parent : hypernyms(synsetId)) {
+        final int parentDepth = depth(parent);
+        if (parentDepth >= 0) {
+          deepest = Math.max(deepest, parentDepth + 1);
+        }
+      }
+      path.remove(synsetId);
+      if (!cut) {
+        rootDepths.put(synsetId, deepest);
+      }
+      cut |= cutBefore;
+      return deepest;
     }
-    path.remove(synsetId);
-    return deepest;
   }
 
   /**
