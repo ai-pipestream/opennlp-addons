@@ -48,8 +48,9 @@ import opennlp.tools.util.StringUtil;
  * markers, either
  * an immediate suffix ({@code $1.2M}, {@code \u00A32.5k}, {@code $3bn}) or a following word
  * ({@code $3 billion}). Digit grouping is validated: once a group separator appears, every
- * further group must have exactly three digits. An amount grouped in a convention the
- * scanner cannot parse, for example the Indian-grouped {@code 1,00,000}, is rejected
+ * further group must have exactly three digits, apart from the Indian lakh and crore
+ * groups that {@link NumberScan} reads. An amount grouped in a way the scanner cannot
+ * parse, for example {@code 1,2345} in the US notation, is rejected
  * entirely rather than truncated to a wrong value, and the separator-adjoined tail of such
  * a number never seeds a mention of its own. A bare number without a currency marker is
  * never money.</p>

@@ -392,27 +392,37 @@ Document american = NumericPacks.fullPipeline().analyze(text);
 		<para>
 			Both notations read the decimal digits of every script, the Unicode category Nd,
 			and normalize them to ASCII: Arabic-Indic, Devanagari or fullwidth digits yield the
-			same amount as ASCII digits. The grouping rule applies whichever script is used, so
-			the Indian grouping of 1,00,000 is rejected whole. Nonbreaking spaces (U+00A0 and
-			U+202F), thin spaces (U+2009), apostrophes (U+0027 and U+2019), and Arabic numeric
-			separators (U+066B and U+066C) between digits reject an amount rather than
-			produce a partial value. This does not add support for those formats. Ordinary
-			spaces separate tokens and are not interpreted as grouping. Calendar dates are
-			read in ASCII digits only, as ISO 8601 writes them.
+			same amount as ASCII digits. Three more groupings read in both notations, in any
+			digit script. <code>LATIN_US</code> reads the Indian lakh and crore groups: one or
+			two leading digits, groups of two, and a final group of three, as in
+			<code>12,34,567</code>. A no-break space (U+00A0), narrow no-break space (U+202F),
+			thin space (U+2009), apostrophe (U+0027), or right single quote (U+2019) may
+			separate groups of three, as in the Swiss <code>1'234'567</code>; such a number
+			may mark its fraction with a dot or a comma. The Arabic separators group digits
+			(U+066C) and mark the fraction (U+066B). One number uses one group separator, and
+			a malformed group rejects the whole amount rather than produce a partial value.
+			Ordinary spaces separate tokens and are not interpreted as grouping. Calendar dates
+			are read in ASCII digits only, as ISO 8601 writes them.
 			<programlisting language="java"><![CDATA[
 MoneyAmount grouped = new CursorMoneyExtractor(NumberNotation.LATIN_US)
     .extract("1,234 USD").getFirst(); // amount: 1234
 MoneyAmount decimal = new CursorMoneyExtractor(NumberNotation.LATIN_EU)
     .extract("1,234 USD").getFirst(); // amount: 1.234
+MoneyAmount lakh = new CursorMoneyExtractor()
+    .extract("\u20B91,00,000").getFirst(); // amount: 100000 INR
+MoneyAmount spaced = new CursorMoneyExtractor()
+    .extract("$1\u202F234").getFirst(); // amount: 1234
 
-List<MoneyAmount> rejected = new CursorMoneyExtractor().extract("$1\u202F234");
-// empty: the narrow nonbreaking space is not a supported grouping separator]]>
+List<MoneyAmount> rejected = new CursorMoneyExtractor().extract("$1\u202F23");
+// empty: a group behind a space separator needs three digits]]>
 			</programlisting>
 		</para>
 		<para>
-			Scientific notation is not supported: <code>1e-3kg</code> does not produce a
-			quantity, and <code>$1e-3</code> does not produce a currency amount. The exponent
-			is not extracted as a separate value.
+			Scientific notation reads as one number: an <code>e</code> or <code>E</code>, an
+			optional sign, and at most three exponent digits scale the value by a power of ten,
+			so <code>2.5e-3kg</code> is a quantity of 0.0025 kg and <code>$1e3</code> is 1000
+			USD. No scale marker may follow the exponent, and a malformed exponent such as
+			<code>1.e-3</code> or <code>1e-3e-4</code> rejects the whole number.
 		</para>
 	</section>
 

@@ -173,16 +173,15 @@ public class NumericFalsePositiveTest {
   }
 
   /**
-   * Verifies the same for quantities, including the Indian grouping, which neither notation
-   * models and which must therefore be silent in both.
+   * Verifies the same for quantities, including the Indian grouping, which only the US
+   * notation reads and which must therefore be silent in the European one.
    */
   @ParameterizedTest
   @CsvSource(delimiter = ';', value = {
       "capacity 1.234,5 kg; LATIN_US",
       "capacity 12,34 kg; LATIN_US",
       "capacity 1,234.5 kg; LATIN_EU",
-      "capacity 1,00,000 kg; LATIN_EU",
-      "capacity 1,00,000 kg; LATIN_US"
+      "capacity 1,00,000 kg; LATIN_EU"
   })
   void testQuantityInTheOtherNotationYieldsNothing(String fixture, NumberNotation notation) {
     Assertions.assertEquals(List.of(),

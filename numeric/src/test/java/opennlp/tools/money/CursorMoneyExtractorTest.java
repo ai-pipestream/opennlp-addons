@@ -149,8 +149,7 @@ public class CursorMoneyExtractorTest {
       "\u0110\u1EA1$50"    // Vietnamese letters from Latin Extended Additional
   })
   void testSymbolAfterLetterIsALongerSymbolAndYieldsNoMention(String text) {
-    final String unescaped = text.translateEscapes();
-    assertTrue(extractor.extract(unescaped).isEmpty(), unescaped);
+    assertTrue(extractor.extract(text).isEmpty(), text);
   }
 
   /**
@@ -165,7 +164,7 @@ public class CursorMoneyExtractorTest {
       "\u4EF7\u683C$100; 100; USD"
   })
   void testSymbolAfterNonLatinProseMatches(String text, String amount, String currency) {
-    final MoneyAmount mention = single(text.translateEscapes());
+    final MoneyAmount mention = single(text);
     assertEquals(0, new BigDecimal(amount).compareTo(mention.amount()), text);
     assertEquals(currency, mention.currency(), text);
   }
@@ -316,15 +315,15 @@ public class CursorMoneyExtractorTest {
   /**
    * Verifies that an amount grouped in a convention the scanner cannot parse is
    * rejected entirely rather than truncated to a wildly wrong value: the
-   * Indian-grouped {@code \u20B91,00,000} (rupee sign) must not report 1 INR, and
-   * {@code 1,00,000 USD} must not report 0 USD off a restarted scan over the tail
-   * {@code 000}.
+   * malformed {@code \u20B91,00,00} (rupee sign) must not report 1 INR, and
+   * {@code 1,00,00 USD} must not report 0 USD off a restarted scan over the tail
+   * {@code 00}.
    */
   @ParameterizedTest
   @ValueSource(strings = {
-      "\u20B91,00,000",       // symbol first, Indian grouping
-      "1,00,000 USD",         // number first, Indian grouping
-      "USD 1,00,000",         // code first, Indian grouping
+      "\u20B91,00,00",        // symbol first, groups of two without a group of three
+      "1,00,00 USD",          // number first, the same
+      "USD 1,00,00",          // code first, the same
       "$1,23",                // short trailing group
       "\u20AC1.234,56"        // European decimal comma after a dot-read decimal
   })
@@ -614,7 +613,8 @@ public class CursorMoneyExtractorTest {
     assertEquals(0, new BigDecimal("1234.50").compareTo(swissAmount.amount()));
     assertEquals("CHF", swissAmount.currency());
     assertEquals("USD", swiss.extract("$5").get(0).currency());
-    assertTrue(swiss.extract("CHF 1'234.50").isEmpty());
+    assertEquals(0, new BigDecimal("1234.50")
+        .compareTo(swiss.extract("CHF 1'234.50").get(0).amount()));
   }
 
   @Test
@@ -705,16 +705,31 @@ public class CursorMoneyExtractorTest {
   }
 
   /**
-   * Verifies that the grouping rule applies to every digit script: the Indian grouping
-   * of {@code 1,00,000} is rejected whole in Arabic-Indic digits as it is in ASCII.
+   * Verifies that the Indian grouping reads in every digit script and in every money
+   * shape: {@code 1,00,000} is one lakh in Arabic-Indic digits as it is in ASCII, before
+   * or after the currency.
    */
   @ParameterizedTest
   @ValueSource(strings = {
       "1,00,000 USD",
+      "USD 1,00,000",
+      "\u20B91,00,000",
       "\u0661,\u0660\u0660,\u0660\u0660\u0660 USD"
   })
-  void testIndianGroupingIsRejectedInEveryDigitScript(String text) {
-    assertTrue(extractor.extract(text).isEmpty(), text);
+  void testIndianGroupingReadsInEveryDigitScript(String text) {
+    final MoneyAmount mention = single(text);
+    assertEquals(new Span(0, text.length()), mention.span(), text);
+    assertEquals(0, new BigDecimal("100000").compareTo(mention.amount()), text);
+  }
+
+  /**
+   * Verifies that an Indian rupee amount in crores keeps its fraction and sign.
+   */
+  @Test
+  void testIndianGroupingKeepsFractionAndSign() {
+    final MoneyAmount mention = single("-\u20B912,34,56,789.50");
+    assertEquals(0, new BigDecimal("-123456789.50").compareTo(mention.amount()));
+    assertEquals("INR", mention.currency());
   }
 
   @Test

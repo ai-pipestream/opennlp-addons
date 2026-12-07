@@ -47,13 +47,36 @@ class NumericTokenIntegrityTest {
   private static final LocalDate REFERENCE = LocalDate.of(2026, 7, 14);
 
   /**
-   * Scientific notation is not split into a mantissa or a signed exponent mention.
+   * Scientific notation reads whole in the notation it is written in: as an amount and as
+   * a quantity, never as a count of days.
    *
-   * @param number The unsupported scientific notation.
+   * @param number The number in scientific notation.
+   * @param notation The notation it is written in.
+   * @param value Its value.
    */
   @ParameterizedTest
-  @ValueSource(strings = {"1e3", "1e+3", "1e-3", "1E-03", "2.5e-3", "2,500e+3",
-      "2,5e-3", "1e-3e-4", "1.e-3"})
+  @CsvSource(delimiter = ';', value = {"1e3; LATIN_US; 1000", "1e+3; LATIN_EU; 1000",
+      "1e-3; LATIN_US; 0.001", "1E-03; LATIN_EU; 0.001", "2.5e-3; LATIN_US; 0.0025",
+      "2,500e+3; LATIN_US; 2500000", "2,5e-3; LATIN_EU; 0.0025"})
+  void testScientificNotation(String number, NumberNotation notation, String value) {
+    final BigDecimal expected = new BigDecimal(value);
+    Assertions.assertEquals(0, expected.compareTo(new CursorQuantityExtractor(notation)
+        .extract(number + "kg").getFirst().value()), number);
+    Assertions.assertEquals(0, expected.compareTo(new CursorMoneyExtractor(notation)
+        .extract(number + " USD").getFirst().amount()), number);
+    Assertions.assertEquals(0, expected.compareTo(new CursorMoneyExtractor(notation)
+        .extract("$" + number).getFirst().amount()), number);
+    Assertions.assertTrue(new CursorTemporalExtractor()
+        .extract(number + " days ago", REFERENCE).isEmpty(), number);
+  }
+
+  /**
+   * A malformed exponent is not split into a mantissa or a signed exponent mention.
+   *
+   * @param number The malformed scientific notation.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"1e-3e-4", "1.e-3", "1,e3", "1e3k"})
   void testScientificNotationFragments(String number) {
     for (final NumberNotation notation : NumberNotation.values()) {
       final CursorQuantityExtractor quantity = new CursorQuantityExtractor(notation);
@@ -256,7 +279,7 @@ class NumericTokenIntegrityTest {
       final int value = i;
       tasks.add(() -> {
         final String digits = Integer.toString(value);
-        final String text = "$3m; " + digits + "kg; USD 2m; 1e-3kg";
+        final String text = "$3m; " + digits + "kg; USD 2m; 1e-3e-4kg";
         Assertions.assertEquals(List.of(new Quantity(new Span(5, 7 + digits.length()),
             BigDecimal.valueOf(value), "kg")), extractor.extract(new StringBuilder(text)));
         return null;
