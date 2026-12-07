@@ -1,0 +1,320 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License. You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package opennlp.geo;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+import org.junit.jupiter.api.Test;
+
+import opennlp.tools.document.Annotation;
+import opennlp.tools.document.Document;
+import opennlp.tools.document.Layers;
+import opennlp.tools.geo.FuzzyMetric;
+import opennlp.tools.geo.GazetteerEntry;
+import opennlp.tools.geo.GeoPoint;
+import opennlp.tools.geo.GeoResolution;
+import opennlp.tools.geo.GeocodeAnnotator;
+import opennlp.tools.util.Span;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Tests {@link GeoEntityLinker}: the combined ranking picks the place the document's other
+ * mentions, country names, and region names point to, where a population prior alone
+ * picks the larger namesake.
+ */
+class GeoEntityLinkerTest {
+
+  /**
+   * Builds a test place.
+   *
+   * @param id The record id.
+   * @param name The canonical name.
+   * @param lat The latitude.
+   * @param lon The longitude.
+   * @param country The country code.
+   * @param containment The enclosing regions, outermost first.
+   * @param population The population.
+   * @return The entry.
+   */
+  private static GazetteerEntry place(String id, String name, double lat, double lon,
+      String country, List<String> containment, long population) {
+    return new GazetteerEntry("geonames", id, name, List.of(), new GeoPoint(lat, lon), country,
+        containment, population, GazetteerEntry.FEATURE_CLASS_CITY, Map.of());
+  }
+
+  /** Two Springfields and two Parises, with neighbors of one of each. */
+  private static final InMemoryGazetteer GAZETTEER = InMemoryGazetteer.fromEntries(List.of(
+      place("4250542", "Springfield", 39.7817, -89.6501, "US",
+          List.of("Illinois", "Sangamon County"), 114_394),
+      place("4409896", "Springfield", 37.2153, -93.2982, "US",
+          List.of("Missouri", "Greene County"), 169_176),
+      place("4887398", "Chicago", 41.8500, -87.6500, "US", List.of("Illinois"), 2_746_388),
+      place("4236835", "Decatur", 39.8403, -88.9548, "US", List.of("Illinois"), 70_522),
+      place("2988507", "Paris", 48.8534, 2.3488, "FR", List.of("Ile-de-France"), 2_138_551),
+      place("4717560", "Paris", 33.6609, -95.5555, "US", List.of("Texas", "Lamar County"),
+          24_476),
+      place("2996944", "Lyon", 45.7485, 4.8467, "FR", List.of("Auvergne-Rhone-Alpes"),
+          522_250)));
+
+  /**
+   * Finds the span of the first occurrence of a word.
+   *
+   * @param text The text.
+   * @param needle The word.
+   * @return The span of the word in the text.
+   */
+  private static Span mentionOf(String text, String needle) {
+    final int start = text.indexOf(needle);
+    assertTrue(start >= 0, needle);
+    return new Span(start, start + needle.length());
+  }
+
+  /**
+   * Finds the spans of several words.
+   *
+   * @param text The text.
+   * @param needles The words.
+   * @return Their spans, in the order given.
+   */
+  private static List<Span> mentionsOf(String text, String... needles) {
+    final List<Span> spans = new ArrayList<>();
+    for (final String needle : needles) {
+      spans.add(mentionOf(text, needle));
+    }
+    return spans;
+  }
+
+  /**
+   * Verifies that Decatur, Chicago, and the word Illinois move Springfield to Illinois,
+   * although the population prior picks the larger Springfield, Missouri.
+   */
+  @Test
+  void testContextPicksTheSmallerSpringfield() throws IOException {
+    final String text = "Officials met in Springfield, Illinois after stops in Decatur and Chicago.";
+    final List<Span> mentions = mentionsOf(text, "Springfield", "Decatur", "Chicago");
+    assertEquals("4409896", new PopulationPriorGeocoder(GAZETTEER).resolve(text, mentions)
+        .get(0).entry().recordId());
+
+    final GeoEntityLinker linker = GeoEntityLinker.builder(GAZETTEER).maxCandidates(3).build();
+    final List<GeoResolution> resolved = linker.resolve(text, mentions);
+    assertEquals(List.of("4250542", "4236835", "4887398"),
+        resolved.stream().map(r -> r.entry().recordId()).toList());
+    assertEquals(mentions, resolved.stream().map(GeoResolution::mention).toList());
+
+    final List<LinkedCandidate> springfield = linker.link(text, mentions).get(0);
+    assertEquals(List.of("4250542", "4409896"),
+        springfield.stream().map(c -> c.entry().recordId()).toList());
+    assertTrue(springfield.get(0).score() > springfield.get(1).score());
+    assertTrue(springfield.get(0).geohashScore() > springfield.get(1).geohashScore());
+    assertTrue(springfield.get(0).provinceScore() > springfield.get(1).provinceScore());
+    assertEquals(springfield.get(0).score(), resolved.get(0).confidence());
+  }
+
+  /**
+   * Verifies that a misspelled mention is still linked, with a fuzzy score below 1.
+   */
+  @Test
+  void testMisspelledMentionIsLinked() throws IOException {
+    final String text = "Springfeild in Illinois near Chicago";
+    final List<Span> mentions = mentionsOf(text, "Springfeild", "Chicago");
+    final List<List<LinkedCandidate>> linked = new GeoEntityLinker(GAZETTEER).link(text, mentions);
+    final LinkedCandidate best = linked.get(0).get(0);
+    assertEquals("4250542", best.entry().recordId());
+    assertTrue(best.fuzzyScore() >= 0.8 && best.fuzzyScore() < 1.0, best.toString());
+  }
+
+  /**
+   * Verifies that the country name and flag in the text, with the state name next to the
+   * mention, move Paris to Texas.
+   */
+  @Test
+  void testCountryAndRegionNamesPickParisTexas() throws IOException {
+    final String text = "We drove from Paris, Texas in the United States 🇺🇸.";
+    final List<Span> mentions = List.of(mentionOf(text, "Paris"));
+    final List<LinkedCandidate> paris = new GeoEntityLinker(GAZETTEER).link(text, mentions).get(0);
+    assertEquals("4717560", paris.get(0).entry().recordId());
+    final LinkedCandidate france = paris.get(1);
+    assertTrue(paris.get(0).countryScore() > france.countryScore());
+    assertTrue(paris.get(0).provinceScore() > france.provinceScore());
+    assertTrue(paris.get(0).populationScore() < france.populationScore());
+  }
+
+  /**
+   * Verifies that a lone mention keeps the population prior: with no context, every
+   * context score is neutral.
+   */
+  @Test
+  void testLoneMentionKeepsThePrior() throws IOException {
+    final List<LinkedCandidate> paris =
+        new GeoEntityLinker(GAZETTEER).link("Paris", List.of(new Span(0, 5))).get(0);
+    assertEquals("2988507", paris.get(0).entry().recordId());
+    for (final LinkedCandidate candidate : paris) {
+      assertEquals(0.5, candidate.geohashScore());
+      assertEquals(0.5, candidate.countryScore());
+      assertEquals(0.5, candidate.provinceScore());
+    }
+  }
+
+  /**
+   * Verifies that a repeated name does not support itself: two mentions of Springfield
+   * leave each other's spatial and region scores neutral.
+   */
+  @Test
+  void testRepeatedMentionDoesNotSupportItself() throws IOException {
+    final String text = "Springfield and Springfield";
+    final List<List<LinkedCandidate>> linked = new GeoEntityLinker(GAZETTEER)
+        .link(text, List.of(new Span(0, 11), new Span(16, 27)));
+    for (final List<LinkedCandidate> mention : linked) {
+      for (final LinkedCandidate candidate : mention) {
+        assertEquals(0.5, candidate.geohashScore());
+        assertEquals(0.5, candidate.provinceScore());
+      }
+    }
+  }
+
+  /**
+   * Verifies that the candidate list is capped, that an unknown name has no candidates
+   * and no resolution, and that results stay aligned with the mentions.
+   */
+  @Test
+  void testCapsAndUnknownNames() throws IOException {
+    final String text = "Springfield or Atlantis";
+    final List<Span> mentions = mentionsOf(text, "Springfield", "Atlantis");
+    final GeoEntityLinker linker = GeoEntityLinker.builder(GAZETTEER).maxCandidates(1).build();
+    final List<List<LinkedCandidate>> linked = linker.link(text, mentions);
+    assertEquals(2, linked.size());
+    assertEquals(1, linked.get(0).size());
+    assertEquals(List.of(), linked.get(1));
+    final List<GeoResolution> resolved = linker.resolve(text, mentions);
+    assertEquals(List.of(mentions.get(0)), resolved.stream().map(GeoResolution::mention).toList());
+    assertEquals(List.of(), linker.link(text, List.of()));
+  }
+
+  /**
+   * Verifies that population scores fall back to the middle when no candidate has a
+   * population.
+   */
+  @Test
+  void testUnknownPopulationsScoreTheMiddle() throws IOException {
+    final InMemoryGazetteer unknown = InMemoryGazetteer.fromEntries(List.of(
+        place("a", "Riverside", 10, 10, "US", List.of(), 0),
+        place("b", "Riverside", 20, 20, "US", List.of(), 0)));
+    for (final LinkedCandidate candidate :
+        new GeoEntityLinker(unknown).link("Riverside", List.of(new Span(0, 9))).get(0)) {
+      assertEquals(0.5, candidate.populationScore());
+    }
+  }
+
+  /**
+   * Verifies the stricter metric settings: a threshold of 1 leaves only exact names.
+   */
+  @Test
+  void testExactThresholdDropsTypos() throws IOException {
+    final GeoEntityLinker exact = GeoEntityLinker.builder(GAZETTEER)
+        .fuzzyMetric(FuzzyMetric.JARO_WINKLER).minSimilarity(1.0).build();
+    assertEquals(List.of(), exact.link("Springfeild", List.of(new Span(0, 11))).get(0));
+  }
+
+  /**
+   * Verifies that the linker serves the geocode annotator as any geocoder does.
+   */
+  @Test
+  void testServesTheGeocodeAnnotator() {
+    final String text = "Officials met in Springfield, Illinois after stops in Decatur and Chicago.";
+    final List<Annotation<String>> entities = new ArrayList<>();
+    for (final Span mention : mentionsOf(text, "Springfield", "Decatur", "Chicago")) {
+      entities.add(new Annotation<>(mention, "location"));
+    }
+    final Document annotated = new GeocodeAnnotator(new GeoEntityLinker(GAZETTEER))
+        .annotate(Document.of(text).with(Layers.ENTITIES, entities));
+    assertEquals("4250542",
+        annotated.get(GeocodeAnnotator.LOCATIONS).get(0).value().entry().recordId());
+  }
+
+  /**
+   * Verifies the argument checks of the builder and the linker.
+   */
+  @Test
+  void testArgumentValidation() {
+    assertThrows(IllegalArgumentException.class, () -> new GeoEntityLinker(null));
+    assertThrows(IllegalArgumentException.class, () -> GeoEntityLinker.builder(null));
+    final GeoEntityLinker.Builder builder = GeoEntityLinker.builder(GAZETTEER);
+    assertThrows(IllegalArgumentException.class, () -> builder.fuzzyMetric(null));
+    assertThrows(IllegalArgumentException.class, () -> builder.weights(null));
+    for (final double bad : new double[] {Double.NaN, -0.1, 1.1}) {
+      assertThrows(IllegalArgumentException.class, () -> builder.minSimilarity(bad));
+    }
+    assertThrows(IllegalArgumentException.class, () -> builder.geohashPrecision(0));
+    assertThrows(IllegalArgumentException.class, () -> builder.geohashPrecision(13));
+    for (final double bad : new double[] {Double.NaN, Double.POSITIVE_INFINITY, 0.5}) {
+      assertThrows(IllegalArgumentException.class, () -> builder.countryDecay(bad));
+      assertThrows(IllegalArgumentException.class, () -> builder.provinceDecay(bad));
+    }
+    assertThrows(IllegalArgumentException.class, () -> builder.maxCandidates(0));
+
+    final GeoEntityLinker linker = new GeoEntityLinker(GAZETTEER);
+    assertThrows(IllegalArgumentException.class, () -> linker.link(null, List.of()));
+    assertThrows(IllegalArgumentException.class, () -> linker.link("Paris", null));
+    assertThrows(IllegalArgumentException.class,
+        () -> linker.link("Paris", List.of(new Span(0, 9))));
+    assertThrows(IllegalArgumentException.class,
+        () -> linker.resolve("Paris", List.of(new Span(0, 9))));
+  }
+
+  /**
+   * Verifies the weight checks and that extreme weights combine without overflow.
+   */
+  @Test
+  void testWeights() {
+    for (final double bad : new double[] {-1.0, Double.NaN, Double.POSITIVE_INFINITY}) {
+      assertThrows(IllegalArgumentException.class, () -> new LinkerWeights(bad, 1, 1, 1, 1));
+      assertThrows(IllegalArgumentException.class, () -> new LinkerWeights(1, 1, 1, 1, bad));
+    }
+    assertThrows(IllegalArgumentException.class, () -> new LinkerWeights(0, 0, 0, 0, 0));
+
+    final LinkerWeights extreme =
+        new LinkerWeights(Double.MAX_VALUE, Double.MAX_VALUE, 0, 0, 0);
+    assertEquals(1.0, extreme.combine(1, 1, 0, 0, 0), 1e-12);
+    assertEquals(0.5, extreme.combine(1, 0, 0, 0, 0), 1e-12);
+    assertEquals(new LinkerWeights(0.30, 0.20, 0.20, 0.15, 0.15), LinkerWeights.DEFAULT);
+    assertEquals(1.0, LinkerWeights.DEFAULT.combine(1, 1, 1, 1, 1), 1e-12);
+    assertEquals(0.0, LinkerWeights.DEFAULT.combine(0, 0, 0, 0, 0));
+  }
+
+  /**
+   * Verifies the checks of a linked candidate.
+   */
+  @Test
+  void testLinkedCandidateValidation() {
+    final GazetteerEntry entry = place("x", "X", 0, 0, "US", List.of(), 1);
+    assertThrows(IllegalArgumentException.class,
+        () -> new LinkedCandidate(null, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5));
+    for (final double bad : new double[] {-0.1, 1.1, Double.NaN}) {
+      assertThrows(IllegalArgumentException.class,
+          () -> new LinkedCandidate(entry, bad, 0.5, 0.5, 0.5, 0.5, 0.5));
+      assertThrows(IllegalArgumentException.class,
+          () -> new LinkedCandidate(entry, 0.5, 0.5, 0.5, 0.5, 0.5, bad));
+    }
+  }
+}

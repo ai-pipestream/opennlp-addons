@@ -1,0 +1,232 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License. You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package opennlp.geo;
+
+import java.io.IOException;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Stream;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
+
+import opennlp.tools.geo.FuzzyMetric;
+import opennlp.tools.geo.Gazetteer;
+import opennlp.tools.geo.GazetteerEntry;
+import opennlp.tools.geo.GazetteerMatch;
+import opennlp.tools.geo.GeoPoint;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Tests {@link Gazetteer#lookupFuzzy(CharSequence, FuzzyMetric, double, int)}: the exact-only
+ * default, the near-miss search of the index-backed gazetteers, and the overlay.
+ */
+class GazetteerFuzzyLookupTest {
+
+  /**
+   * Builds a test place.
+   *
+   * @param id The record id.
+   * @param name The canonical name.
+   * @param alternates The alternate names.
+   * @param population The population.
+   * @return The entry.
+   */
+  static GazetteerEntry place(String id, String name, List<String> alternates, long population) {
+    return new GazetteerEntry("test", id, name, alternates, new GeoPoint(10.0, 20.0), "US",
+        List.of(), population, GazetteerEntry.FEATURE_CLASS_CITY, Map.of());
+  }
+
+  /** Two Springfields, one listed under an alternate name that is also near the query. */
+  private static InMemoryGazetteer springfields() {
+    return InMemoryGazetteer.fromEntries(List.of(
+        place("il", "Springfield", List.of("Springfeld"), 114_394),
+        place("mo", "Springfield", List.of(), 169_176),
+        place("chi", "Chicago", List.of(), 2_746_388)));
+  }
+
+  /**
+   * {@return gazetteers whose lookup is index-backed or an overlay over such a gazetteer}
+   */
+  static Stream<Gazetteer> searchingGazetteers() {
+    final InMemoryGazetteer base = springfields();
+    return Stream.of(base, new OverlayGazetteer(base, InMemoryGazetteer.fromEntries(List.of()),
+        List.of()));
+  }
+
+  /**
+   * Verifies that a typo finds every record of the near names once, at the similarity of
+   * its closest name, each below 1 and at or above the threshold. {@code Springfeld}, the
+   * alternate name of the Illinois record, is closer to {@code Springfeild} than
+   * {@code Springfield} is, so Illinois ranks first despite its smaller population.
+   *
+   * @param gazetteer The gazetteer under test.
+   */
+  @ParameterizedTest
+  @MethodSource("searchingGazetteers")
+  void testTypoFindsEveryRecordOnce(Gazetteer gazetteer) throws IOException {
+    final List<GazetteerMatch> hits =
+        gazetteer.lookupFuzzy("Springfeild", FuzzyMetric.COMBINED, 0.8, 10);
+    assertEquals(List.of("il", "mo"), hits.stream().map(h -> h.entry().recordId()).toList());
+    for (final GazetteerMatch hit : hits) {
+      assertTrue(hit.similarity() >= 0.8 && hit.similarity() < 1.0, hit.toString());
+    }
+    assertEquals(FuzzyMetric.COMBINED.similarity("springfeild", "springfeld"),
+        hits.get(0).similarity());
+    assertEquals(FuzzyMetric.COMBINED.similarity("springfeild", "springfield"),
+        hits.get(1).similarity());
+  }
+
+  /**
+   * Verifies that an exact name scores 1, and that the query is folded like the names.
+   *
+   * @param gazetteer The gazetteer under test.
+   */
+  @ParameterizedTest
+  @MethodSource("searchingGazetteers")
+  void testExactAndFoldedNamesScoreOne(Gazetteer gazetteer) throws IOException {
+    for (final String query : new String[] {"Springfield", "SPRINGFIELD", "Springfíeld"}) {
+      final List<GazetteerMatch> hits = gazetteer.lookupFuzzy(query, FuzzyMetric.COMBINED, 1.0, 10);
+      assertEquals(List.of("mo", "il"), hits.stream().map(h -> h.entry().recordId()).toList(),
+          query);
+      assertEquals(1.0, hits.get(0).similarity());
+    }
+  }
+
+  /**
+   * Verifies that the limit caps the result, also at a threshold of 0, and that a query
+   * without a word finds nothing.
+   *
+   * @param gazetteer The gazetteer under test.
+   */
+  @ParameterizedTest
+  @MethodSource("searchingGazetteers")
+  void testLimitAndEmptyQuery(Gazetteer gazetteer) throws IOException {
+    assertEquals(2, gazetteer.lookupFuzzy("Springfield", FuzzyMetric.COMBINED, 0.0, 2).size());
+    assertEquals(1, gazetteer.lookupFuzzy("Springfield", FuzzyMetric.COMBINED, 0.0, 1).size());
+    assertEquals(List.of(), gazetteer.lookupFuzzy(" -- ", FuzzyMetric.COMBINED, 0.0, 5));
+  }
+
+  /**
+   * Verifies that a match scoring exactly the threshold is kept: the length window the
+   * search prunes with never cuts a name the metric would admit.
+   *
+   * @param metric The metric under test.
+   */
+  @ParameterizedTest
+  @EnumSource(FuzzyMetric.class)
+  void testThresholdEqualMatchIsKept(FuzzyMetric metric) throws IOException {
+    final String[][] pairs = {{"a", "aaa"}, {"ab", "abcdef"}, {"par", "paris"},
+        {"lon", "london"}};
+    for (final String[] pair : pairs) {
+      final InMemoryGazetteer gazetteer =
+          InMemoryGazetteer.fromEntries(List.of(place("1", pair[1], List.of(), 1_000)));
+      final double exact = metric.similarity(pair[0], pair[1]);
+      final List<GazetteerMatch> hits = gazetteer.lookupFuzzy(pair[0], metric, exact, 5);
+      assertEquals(1, hits.size(), metric + ": " + pair[0] + ", " + pair[1]);
+      assertEquals(exact, hits.get(0).similarity());
+    }
+  }
+
+  /**
+   * Verifies that records tied at the limit's similarity are chosen by the population
+   * prior, not by the order the names were found in.
+   */
+  @Test
+  void testTieAtTheLimitGoesToThePrior() throws IOException {
+    final InMemoryGazetteer gazetteer = InMemoryGazetteer.fromEntries(List.of(
+        place("small", "Parid", List.of(), 10), place("large", "Parix", List.of(), 1_000)));
+    final List<GazetteerMatch> hits =
+        gazetteer.lookupFuzzy("Paris", FuzzyMetric.NORMALIZED_LEVENSHTEIN, 0.8, 1);
+    assertEquals(1, hits.size());
+    assertEquals("large", hits.get(0).entry().recordId());
+  }
+
+  /**
+   * Verifies the bundled table: a misspelled London still reaches London, England first.
+   */
+  @Test
+  void testBundledGazetteerFindsAMisspelledCity() throws IOException {
+    final List<GazetteerMatch> hits = BundledGazetteer.getInstance()
+        .lookupFuzzy("Londn", FuzzyMetric.COMBINED, 0.8, 5);
+    assertEquals("London", hits.get(0).entry().name());
+    assertEquals("GB", hits.get(0).entry().countryCode());
+  }
+
+  /**
+   * Verifies the default of a gazetteer without a near-miss search: exact matches only,
+   * each scoring 1, capped by the limit.
+   */
+  @Test
+  void testDefaultFindsExactMatchesOnly() throws IOException {
+    final Gazetteer plain = new CountingGazetteer(springfields());
+    assertEquals(List.of(), plain.lookupFuzzy("Springfeild", FuzzyMetric.COMBINED, 0.8, 10));
+    final List<GazetteerMatch> exact =
+        plain.lookupFuzzy("Springfield", FuzzyMetric.COMBINED, 0.8, 10);
+    assertEquals(List.of("mo", "il"), exact.stream().map(h -> h.entry().recordId()).toList());
+    assertTrue(exact.stream().allMatch(h -> h.similarity() == 1.0));
+    assertEquals(1, plain.lookupFuzzy("Springfield", FuzzyMetric.COMBINED, 0.8, 1).size());
+  }
+
+  /**
+   * Verifies that the overlay drops a suppressed base record and keeps an added one, as
+   * its exact lookup does.
+   */
+  @Test
+  void testOverlayAppliesSuppressionsAndAdditions() throws IOException {
+    final InMemoryGazetteer additions = InMemoryGazetteer.fromEntries(
+        List.of(place("ma", "Springfield", List.of(), 155_929)));
+    final OverlayGazetteer overlay = new OverlayGazetteer(springfields(), additions,
+        List.of(new Suppression("Springfield", "US", null)));
+    final List<GazetteerMatch> hits =
+        overlay.lookupFuzzy("Springfeild", FuzzyMetric.COMBINED, 0.8, 10);
+    assertEquals(List.of("ma"), hits.stream().map(h -> h.entry().recordId()).toList());
+  }
+
+  /**
+   * {@return a gazetteer with the default search and an index-backed one}
+   */
+  static Stream<Gazetteer> everyGazetteer() {
+    return Stream.concat(searchingGazetteers(), Stream.of(new CountingGazetteer(springfields())));
+  }
+
+  /**
+   * Verifies the argument checks of every implementation.
+   *
+   * @param gazetteer The gazetteer under test.
+   */
+  @ParameterizedTest
+  @MethodSource("everyGazetteer")
+  void testArgumentValidation(Gazetteer gazetteer) {
+    assertThrows(IllegalArgumentException.class,
+        () -> gazetteer.lookupFuzzy(null, FuzzyMetric.COMBINED, 0.8, 1));
+    assertThrows(IllegalArgumentException.class,
+        () -> gazetteer.lookupFuzzy("a", null, 0.8, 1));
+    for (final double bad : new double[] {Double.NaN, -0.1, 1.1, Double.POSITIVE_INFINITY}) {
+      assertThrows(IllegalArgumentException.class,
+          () -> gazetteer.lookupFuzzy("a", FuzzyMetric.COMBINED, bad, 1), "" + bad);
+    }
+    assertThrows(IllegalArgumentException.class,
+        () -> gazetteer.lookupFuzzy("a", FuzzyMetric.COMBINED, 0.8, 0));
+  }
+}

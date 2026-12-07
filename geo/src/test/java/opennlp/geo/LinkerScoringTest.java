@@ -1,0 +1,211 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License. You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package opennlp.geo;
+
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+
+import opennlp.tools.geo.GeoPoint;
+import opennlp.tools.util.Span;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Tests the context scorers behind {@link GeoEntityLinker}: Geohash cells, country
+ * evidence, and region evidence.
+ */
+class LinkerScoringTest {
+
+  private static final double EPSILON = 1e-9;
+
+  /**
+   * Verifies Geohash encoding against published reference cells.
+   */
+  @ParameterizedTest
+  @CsvSource({
+      "57.64911, 10.40744, 11, u4pruydqqvj",
+      "42.6, -5.6, 5, ezs42",
+      "51.507, -0.128, 6, gcpvj0",
+      "51.48, 0.005, 6, u10hb5",
+      "-90, -180, 3, 000",
+      "90, 180, 3, zzz"
+  })
+  void testGeohashEncoding(double lat, double lon, int precision, String hash) {
+    assertEquals(hash, Geohash.encode(new GeoPoint(lat, lon), precision));
+  }
+
+  /**
+   * Verifies that decoding yields the centre of the cell, in either letter case, and that
+   * a character outside the alphabet or an empty hash decodes to nothing.
+   */
+  @Test
+  void testGeohashDecoding() {
+    final double[] centre = Geohash.decode("ezs42");
+    assertEquals(42.60498046875, centre[0], EPSILON);
+    assertEquals(-5.60302734375, centre[1], EPSILON);
+    assertArrayEquals(centre, Geohash.decode("EZS42"));
+    assertNull(Geohash.decode(""));
+    assertNull(Geohash.decode("ezs4a"));
+    assertNull(Geohash.decode("ezs4é"));
+    assertEquals(3, Geohash.sharedPrefixLength("dp0ab", "dp0zz"));
+    assertEquals(0, Geohash.sharedPrefixLength("gcpvj0", "u10hb5"));
+  }
+
+  /**
+   * Verifies that the Illinois Springfield, inside the cluster of Decatur and Chicago,
+   * outscores the Missouri one.
+   */
+  @Test
+  void testGeohashFavorsTheCluster() {
+    final String springfieldIl = Geohash.encode(new GeoPoint(39.7817, -89.6501), 5);
+    final String springfieldMo = Geohash.encode(new GeoPoint(37.2153, -93.2982), 5);
+    final String decatur = Geohash.encode(new GeoPoint(39.8403, -88.9548), 5);
+    final String chicago = Geohash.encode(new GeoPoint(41.8500, -87.6500), 5);
+    assertEquals("dp", springfieldIl.substring(0, 2));
+    assertEquals("dp", chicago.substring(0, 2));
+    final GeohashScorer scorer = new GeohashScorer(5);
+    final List<List<String>> context =
+        List.of(List.of(springfieldIl, springfieldMo), List.of(decatur), List.of(chicago));
+    assertTrue(scorer.scoreInContext(0, springfieldIl, context)
+        > scorer.scoreInContext(0, springfieldMo, context));
+  }
+
+  /**
+   * Verifies that distance support crosses a cell border: London and Greenwich share no
+   * Geohash prefix across the prime meridian but lie 9 km apart.
+   */
+  @Test
+  void testGeohashDistanceCrossesThePrimeMeridian() {
+    final String london = Geohash.encode(new GeoPoint(51.507, -0.128), 6);
+    final String greenwich = Geohash.encode(new GeoPoint(51.48, 0.005), 6);
+    final String sydney = Geohash.encode(new GeoPoint(-33.8688, 151.2093), 6);
+    final GeohashScorer scorer = new GeohashScorer(6);
+    assertTrue(scorer.scoreInContext(0, london, List.of(List.of(london), List.of(greenwich)))
+        > 0.95);
+    assertTrue(scorer.scoreInContext(0, london, List.of(List.of(london), List.of(sydney)))
+        < 0.05);
+    assertEquals(0.5, scorer.scoreInContext(0, london, List.of(List.of(london))));
+  }
+
+  /**
+   * Verifies country evidence: names of one to several words, possessives and quotes,
+   * names across a line break, and assigned flag emoji.
+   */
+  @Test
+  void testCountrySignals() {
+    final CountryProximity country = new CountryProximity(250);
+    assertEquals(List.of("US"), codes(country, "the United States' position"));
+    assertEquals(List.of("PH"), codes(country, "the Philippines' coast"));
+    assertEquals(List.of("FR"), codes(country, "they said 'France' was"));
+    assertEquals(List.of("US"), codes(country, "Springfield in the United\nStates."));
+    assertEquals(List.of("CI"), codes(country, "Abidjan, Côte d’Ivoire"));
+    assertEquals(List.of("BA"), codes(country, "Sarajevo, Bosnia & Herzegovina"));
+    assertEquals(List.of("FR"), codes(country, "🇫🇷 Lyon"));
+    assertEquals(List.of(), codes(country, "🇽🇽 unassigned"));
+    assertEquals(List.of(), codes(country, "Springfield, Illinois"));
+  }
+
+  /**
+   * {@return the country codes of a text's signals, in order}
+   *
+   * @param country The scorer.
+   * @param text The text.
+   */
+  private static List<String> codes(CountryProximity country, String text) {
+    return country.textSignals(text).stream().map(CountryProximity.Signal::country).toList();
+  }
+
+  /**
+   * Verifies country scores: matching evidence lifts, contrary evidence lowers, and
+   * evidence overlapping the mention, as {@code Panama} inside {@code Panama City}, is
+   * ignored.
+   */
+  @Test
+  void testCountryScores() {
+    final CountryProximity country = new CountryProximity(250);
+    final String text = "We drove from Paris, Texas in the United States.";
+    final Span paris = new Span(14, 19);
+    final List<CountryProximity.Signal> signals = country.textSignals(text);
+    assertTrue(country.score(paris, "US", signals) > 0.9);
+    assertTrue(country.score(paris, "FR", signals) < 0.1);
+    assertEquals(0.5, country.score(paris, null, signals));
+
+    final String panama = "Panama City, Florida";
+    final List<CountryProximity.Signal> overlapping = country.textSignals(panama);
+    assertEquals(List.of("PA"), codes(country, panama));
+    assertEquals(0.5, country.score(new Span(0, 11), "US", overlapping));
+    assertEquals(0.5, country.score(new Span(0, 11), "PA", overlapping));
+  }
+
+  /**
+   * Verifies region scores: a region name next to the mention lifts the score, one far
+   * away lifts it less, and one overlapping the mention is ignored.
+   */
+  @Test
+  void testRegionScoresDecayWithDistance() {
+    final ProvinceProximity province = new ProvinceProximity(250);
+    final List<String> illinois = List.of("illinois");
+    final Span springfield = new Span(0, 11);
+    final double near = province.score(springfield, illinois, List.of(),
+        new DocumentWords("Springfield, Illinois"));
+    final double far = province.score(springfield, illinois, List.of(),
+        new DocumentWords("Springfield " + "x ".repeat(5_000) + "Illinois"));
+    assertTrue(near > 0.95, "near " + near);
+    assertTrue(far > 0.5 && far < 0.6, "far " + far);
+    assertEquals(0.5, province.score(new Span(7, 15), List.of("new york"), List.of(),
+        new DocumentWords("I love New York.")));
+    assertEquals(0.5, province.score(springfield, List.of(), List.of(),
+        new DocumentWords("Springfield, Illinois")));
+  }
+
+  /**
+   * Verifies that a region name of several words, written with other punctuation and
+   * accents than the gazetteer, still matches.
+   */
+  @Test
+  void testRegionPhrasesMatchAcrossPunctuation() {
+    final ProvinceProximity province = new ProvinceProximity(250);
+    final String text = "Paris, Île de France";
+    final double score = province.score(new Span(0, 5),
+        List.of(GazetteerIndex.foldKey("Ile-de-France")), List.of(), new DocumentWords(text));
+    assertTrue(score > 0.95, "score " + score);
+  }
+
+  /**
+   * Verifies that the region evidence of other mentions' candidates counts by weight and
+   * distance, and that a non-matching signal pulls the score down.
+   */
+  @Test
+  void testRegionSignalsFromOtherMentions() {
+    final ProvinceProximity province = new ProvinceProximity(250);
+    final DocumentWords words = new DocumentWords("Springfield near Decatur");
+    final Span springfield = new Span(0, 11);
+    final ProvinceProximity.Signal illinois =
+        new ProvinceProximity.Signal(new Span(17, 24), "illinois", 0.5);
+    final ProvinceProximity.Signal missouri =
+        new ProvinceProximity.Signal(new Span(17, 24), "missouri", 0.5);
+    assertTrue(province.score(springfield, List.of("illinois"), List.of(illinois), words) > 0.5);
+    assertTrue(province.score(springfield, List.of("illinois"), List.of(missouri), words) < 0.5);
+  }
+}
