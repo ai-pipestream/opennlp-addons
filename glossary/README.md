@@ -25,14 +25,22 @@ Build and run the module tests from the repository root:
 mvn -pl glossary -am verify -Dopennlp.forkCount=1
 ```
 
-This research module pins core `3.0.0-SNAPSHOT`. Use exact versions when consuming
-snapshots; Maven version ranges may select branch snapshots ahead of releases.
+The add-on builds against the OpenNLP core version set in the root pom.
 
-## Source
+## What it does
 
-Migrated from [ai-pipestream/opennlp OPENNLP-XXXX-glossary](https://github.com/ai-pipestream/opennlp/tree/a1254da0555486a2a76c5ca4336e5070e309849a).
-The original feature source and tests remain in that commit. Family contracts
-live in this module; shared document and normalization contracts come from core.
+- `AhoCorasickGlossaryMatcher` finds registered terms by their characters, at
+  Unicode word boundaries, optionally ignoring case.
+- `TermAnalyzingGlossaryMatcher` tokenizes and normalizes the text with a core
+  `TermAnalyzer`, so a stemming analyzer matches `hot dogs` to `hot dog`.
+- `TokenValueGlossaryMatcher` compares terms with the lemmas or stems of a
+  document layer, so `computer mice` matches `computer mouse`.
+- `CompositeGlossaryMatcher` combines matchers by priority, and
+  `GlossaryAnnotator` writes the hits as the `glossary` document layer.
+- `EnglishContractionCharSequenceNormalizer` expands English contractions
+  before token matching, through `TextNormalizer.builder().with(...)`.
+- `CsvGlossaryReader` and `TbxGlossaryReader` read glossaries from CSV or TSV
+  files and TBX termbases.
 
-English contraction expansion uses `TextNormalizer.builder().with(EnglishContractionCharSequenceNormalizer.getInstance())`.
-The glossary readers and their TBX/CSV fixtures are part of this module.
+Every match reports its span in the original text. The manual chapter
+"Glossary Matching" in `opennlp-addons-docs` covers each of them.
