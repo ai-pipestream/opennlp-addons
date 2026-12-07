@@ -109,6 +109,38 @@ public final class ConditionalAnnotator implements DocumentAnnotator {
   }
 
   /**
+   * Creates a conditional annotator that copies a validated one and requires the given
+   * layers.
+   *
+   * @param conditional The conditional annotator to copy.
+   * @param required The layers to require.
+   */
+  private ConditionalAnnotator(ConditionalAnnotator conditional, Set<LayerKey<?>> required) {
+    this.condition = conditional.condition;
+    this.whenTrue = conditional.whenTrue;
+    this.whenFalse = conditional.whenFalse;
+    this.required = required;
+    this.provided = conditional.provided;
+    this.requiredLayers = required.toArray(LayerKey<?>[]::new);
+  }
+
+  /**
+   * Returns a conditional annotator that also requires the layers its condition reads,
+   * so a pipeline sees the dependency and a document without one of them is rejected
+   * before the condition runs.
+   *
+   * @param layers The layers the condition reads. Must not be {@code null} or contain
+   *               {@code null}.
+   * @return A new conditional annotator with the same condition and branches. Never
+   *         {@code null}.
+   * @throws IllegalArgumentException Thrown if {@code layers} is {@code null} or contains
+   *         {@code null}.
+   */
+  public ConditionalAnnotator requiring(LayerKey<?>... layers) {
+    return new ConditionalAnnotator(this, PredicateLayers.union(required, layers));
+  }
+
+  /**
    * {@inheritDoc}
    *
    * Requires all branch inputs before testing the condition, adding empty output layers

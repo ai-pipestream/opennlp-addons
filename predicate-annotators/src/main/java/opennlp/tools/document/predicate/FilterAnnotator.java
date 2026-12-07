@@ -45,6 +45,8 @@ public final class FilterAnnotator<T> implements DocumentAnnotator {
   private final LayerKey<T> source;
   private final LayerKey<T> target;
   private final BiPredicate<Document, Annotation<T>> keep;
+  private final Set<LayerKey<?>> required;
+  private final LayerKey<?>[] requiredLayers;
 
   /**
    * Creates a filter with a predicate that inspects each annotation.
@@ -91,6 +93,37 @@ public final class FilterAnnotator<T> implements DocumentAnnotator {
     this.source = source;
     this.target = target;
     this.keep = keep;
+    this.required = Set.of(source);
+    this.requiredLayers = new LayerKey<?>[] {source};
+  }
+
+  /**
+   * Creates a filter that copies a validated filter and requires the given layers.
+   *
+   * @param filter The filter to copy.
+   * @param required The layers to require, the source first.
+   */
+  private FilterAnnotator(FilterAnnotator<T> filter, Set<LayerKey<?>> required) {
+    this.source = filter.source;
+    this.target = filter.target;
+    this.keep = filter.keep;
+    this.required = required;
+    this.requiredLayers = required.toArray(LayerKey<?>[]::new);
+  }
+
+  /**
+   * Returns a filter that also requires the layers its predicate reads, so a pipeline
+   * sees the dependency and a document without one of them is rejected before the
+   * predicate runs.
+   *
+   * @param layers The layers the predicate reads besides the source. Must not be
+   *               {@code null} or contain {@code null}.
+   * @return A new filter with the same layers and predicate. Never {@code null}.
+   * @throws IllegalArgumentException Thrown if {@code layers} is {@code null} or contains
+   *         {@code null}.
+   */
+  public FilterAnnotator<T> requiring(LayerKey<?>... layers) {
+    return new FilterAnnotator<>(this, PredicateLayers.union(required, layers));
   }
 
   /**
@@ -116,7 +149,7 @@ public final class FilterAnnotator<T> implements DocumentAnnotator {
    */
   @Override
   public Document annotate(Document document) {
-    DocumentAnnotators.requireLayers(document, source);
+    DocumentAnnotators.requireLayers(document, requiredLayers);
     final List<Annotation<T>> matches = new ArrayList<>();
     for (final Annotation<T> annotation : document.get(source)) {
       if (keep.test(document, annotation)) {
@@ -129,7 +162,7 @@ public final class FilterAnnotator<T> implements DocumentAnnotator {
   /** {@inheritDoc} */
   @Override
   public Set<LayerKey<?>> requires() {
-    return Set.of(source);
+    return required;
   }
 
   /** {@inheritDoc} */

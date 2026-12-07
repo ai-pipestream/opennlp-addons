@@ -155,6 +155,15 @@ filter.annotate(Document.of("The dog barks. It naps."));
 // IllegalArgumentException: document lacks the required layer token-lengths<Integer>]]>
 		</programlisting>
 		<para>
+			A predicate that reads other layers declares them with <code>requiring</code>,
+			which returns a copy of the wrapper that lists those layers in
+			<code>requires()</code> and checks them before the predicate runs. A filter that
+			keeps entities only in documents with a language layer is written
+			<code>new FilterAnnotator&lt;&gt;(Layers.ENTITIES, target, (document, entity) -&gt;
+			...).requiring(languageLayer)</code>, and a pipeline then knows that the language
+			layer must be produced first.
+		</para>
+		<para>
 			<code>PredicateManualExampleTest</code> runs the examples above.
 		</para>
 	</section>
