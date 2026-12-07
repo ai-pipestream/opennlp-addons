@@ -28,6 +28,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+import opennlp.embeddings.JsonText;
 import opennlp.tools.util.InvalidFormatException;
 import opennlp.tools.util.StringUtil;
 
@@ -103,17 +104,17 @@ public record CasePassage(String id, String caseName, String cite, String date,
       for (CasePassage passage : passages) {
         line.setLength(0);
         line.append("{\"id\": ");
-        Json.appendString(line, passage.id());
+        line.append(JsonText.quote(passage.id()));
         line.append(", \"case\": ");
-        Json.appendString(line, passage.caseName());
+        line.append(JsonText.quote(passage.caseName()));
         line.append(", \"cite\": ");
-        Json.appendString(line, passage.cite());
+        line.append(JsonText.quote(passage.cite()));
         line.append(", \"date\": ");
-        Json.appendString(line, passage.date());
+        line.append(JsonText.quote(passage.date()));
         line.append(", \"vol\": ");
-        Json.appendString(line, passage.volume());
+        line.append(JsonText.quote(passage.volume()));
         line.append(", \"text\": ");
-        Json.appendString(line, passage.text());
+        line.append(JsonText.quote(passage.text()));
         line.append("}\n");
         out.write(line.toString());
       }
@@ -145,7 +146,7 @@ public record CasePassage(String id, String caseName, String cite, String date,
           continue;
         }
         final String inputName = file + " line " + lineNumber;
-        final Object value = Json.parse(line, inputName);
+        final Object value = JsonText.parse(line, inputName);
         if (!(value instanceof Map<?, ?> object)) {
           throw new InvalidFormatException("Expected a JSON object in " + inputName);
         }

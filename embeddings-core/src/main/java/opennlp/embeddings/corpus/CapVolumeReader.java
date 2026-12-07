@@ -30,6 +30,7 @@ import java.util.TreeSet;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
+import opennlp.embeddings.JsonText;
 import opennlp.tools.util.InvalidFormatException;
 import opennlp.tools.util.StringUtil;
 
@@ -112,7 +113,7 @@ public final class CapVolumeReader {
    */
   private static void readCase(String json, String inputName, String volume,
       List<CasePassage> passages) throws InvalidFormatException {
-    if (!(Json.parse(json, inputName) instanceof Map<?, ?> caseObject)) {
+    if (!(JsonText.parse(json, inputName) instanceof Map<?, ?> caseObject)) {
       throw new InvalidFormatException("Expected a JSON object in " + inputName);
     }
     final Object idValue = caseObject.get("id");
