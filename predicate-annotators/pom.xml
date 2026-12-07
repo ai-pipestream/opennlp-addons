@@ -29,7 +29,7 @@
 
 	<artifactId>predicate-annotators</artifactId>
 	<name>Apache OpenNLP predicate-annotators</name>
-	<description>predicate-annotators components for OpenNLP documents.</description>
+	<description>Conditional and filter annotators for OpenNLP document pipelines.</description>
 	<packaging>jar</packaging>
 
 	<dependencies>
