@@ -213,4 +213,28 @@ public class RelationPatternTest {
     Assertions.assertThrows(IllegalArgumentException.class,
         () -> new RelationPattern("t", "<nsubj", String.valueOf(NBSP)));
   }
+
+  @Test
+  void testThreeArgumentPatternHasNoEntityTypes() {
+    final RelationPattern pattern = new RelationPattern("t", "<nsubj >obj", null);
+
+    Assertions.assertNull(pattern.subjectType());
+    Assertions.assertNull(pattern.objectType());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"", " ", "\u00A0"})
+  void testBlankSubjectTypeIsRejected(String blank) {
+    final IllegalArgumentException e = Assertions.assertThrows(IllegalArgumentException.class,
+        () -> new RelationPattern("t", "<nsubj >obj", null, blank, null));
+    Assertions.assertEquals("subjectType must not be blank", e.getMessage());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"", " ", "\u00A0"})
+  void testBlankObjectTypeIsRejected(String blank) {
+    final IllegalArgumentException e = Assertions.assertThrows(IllegalArgumentException.class,
+        () -> new RelationPattern("t", "<nsubj >obj", null, null, blank));
+    Assertions.assertEquals("objectType must not be blank", e.getMessage());
+  }
 }

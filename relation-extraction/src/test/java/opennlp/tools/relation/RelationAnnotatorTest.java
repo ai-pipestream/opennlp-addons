@@ -161,6 +161,34 @@ public class RelationAnnotatorTest {
   }
 
   @Test
+  void testEntityTypesRestrictSubjectAndObject() {
+    final RelationAnnotator annotator = new RelationAnnotator(List.of(
+        new RelationPattern("acquisition", "<nsubj >obj", null,
+            "organization", "organization"),
+        new RelationPattern("acquired_in", "<obj >obl", null, "organization", "date"),
+        new RelationPattern("dated_at", "<obj >obl", null, "organization", "place")));
+
+    final List<Annotation<RelationMention>> relations =
+        annotator.annotate(acquisitionDocument()).get(RelationAnnotator.RELATIONS);
+
+    Assertions.assertEquals(List.of("acquisition", "acquired_in"),
+        relations.stream().map(r -> r.value().type()).toList());
+  }
+
+  @Test
+  void testNullEntityTypeMatchesAnyEntity() {
+    final RelationAnnotator annotator = new RelationAnnotator(List.of(
+        new RelationPattern("acquired_in", "<obj >obl", null, null, "date"),
+        new RelationPattern("acquired_from", "<obj >obl", null, "person", null)));
+
+    final List<Annotation<RelationMention>> relations =
+        annotator.annotate(acquisitionDocument()).get(RelationAnnotator.RELATIONS);
+
+    Assertions.assertEquals(List.of("acquired_in"),
+        relations.stream().map(r -> r.value().type()).toList());
+  }
+
+  @Test
   void testPatternValidation() {
     Assertions.assertThrows(IllegalArgumentException.class,
         () -> new RelationPattern("t", ">obj <nsubj", null));
