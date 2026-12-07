@@ -51,7 +51,8 @@ import opennlp.tools.util.StringUtil;
  * <p>Each {@code # newdoc} comment starts a document; a file without one is a single
  * document. The document text is rebuilt from the word forms, separated by single
  * spaces except after a token marked {@code SpaceAfter=No}, with sentences separated by
- * newlines. Every document carries {@link Layers#SENTENCES}, {@link Layers#TOKENS},
+ * newlines. The {@code SpaceAfter} of a multiword token range applies after its last
+ * word. Every document carries {@link Layers#SENTENCES}, {@link Layers#TOKENS},
  * {@link Layers#POS_TAGS} from the chosen tag set, {@link CorefAnnotator#GOLD_CHAINS}
  * with one chain per entity id in order of first mention, and, when {@code # speaker}
  * comments are present, {@link CorefAnnotator#SPEAKERS} over each such sentence.
@@ -155,6 +156,8 @@ public class ConlluCorefDocumentStream implements ObjectStream<Document> {
     String speaker = null;
     int sentenceStart = -1;
     int expectedWordId = 1;
+    String multiwordEnd = null;
+    boolean multiwordGlue = false;
     boolean glue = false;
     for (final String line : lines) {
       if (line.isEmpty()) {
@@ -169,6 +172,7 @@ public class ConlluCorefDocumentStream implements ObjectStream<Document> {
           speaker = null;
         }
         expectedWordId = 1;
+        multiwordEnd = null;
         continue;
       }
       if (line.charAt(0) == '#') {
@@ -191,6 +195,11 @@ public class ConlluCorefDocumentStream implements ObjectStream<Document> {
         }
       }
       if (!plainId(fields[0])) {
+        final int dash = fields[0].indexOf('-');
+        if (dash > 0) {
+          multiwordEnd = fields[0].substring(dash + 1);
+          multiwordGlue = "No".equals(misc(fields[9], SPACE_AFTER));
+        }
         continue;
       }
       if (!fields[0].equals(Integer.toString(expectedWordId))) {
@@ -214,7 +223,8 @@ public class ConlluCorefDocumentStream implements ObjectStream<Document> {
       tokens.add(new Annotation<>(new Span(start, end), fields[1]));
       tags.add(new Annotation<>(new Span(start, end),
           tagset == ConlluTagset.U ? fields[3] : fields[4]));
-      glue = "No".equals(misc(fields[9], SPACE_AFTER));
+      glue = fields[0].equals(multiwordEnd)
+          ? multiwordGlue : "No".equals(misc(fields[9], SPACE_AFTER));
       final String entity = misc(fields[9], ENTITY);
       if (entity != null) {
         brackets(entity, start, end, openStarts, entities);
