@@ -207,8 +207,12 @@ String[] tags = tagger.tag(new String[] {"the", "cat", "barks"});]]>
 		</para>
 		<para>
 		Loading accepts binary formats <code>ONLP-BLPT-1</code> through
-		<code>ONLP-BLPT-5</code>, including the CRF, stacked encoder and adapter
-		variants. Invalid vocabularies, incompatible layer dimensions, non-finite
+		<code>ONLP-BLPT-6</code>, including the CRF, stacked encoder and adapter
+		variants. The trainer writes <code>ONLP-BLPT-6</code>, whose character BiLSTM
+		reads one Unicode code point at a time, so a letter outside the Basic
+		Multilingual Plane is one character and the maximum word length counts code
+		points. Models in earlier formats were trained on UTF-16 units and keep
+		reading tokens that way; retrain them to get code-point characters. Invalid vocabularies, incompatible layer dimensions, non-finite
 		weights and truncated files cause <code>IOException</code> during loading.
 		Parameter storage grows as values are read; large models still require
 		enough memory for their parameters. Stream overloads leave caller-owned

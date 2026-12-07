@@ -61,16 +61,20 @@ final class BilstmPOSModelReader {
     if (!BilstmPOSModel.MAGIC.equals(magic) && !BilstmPOSModel.MAGIC_CRF.equals(magic)
         && !BilstmPOSModel.MAGIC_TWO_LAYER.equals(magic)
         && !BilstmPOSModel.MAGIC_TWO_LAYER_CRF.equals(magic)
-        && !BilstmPOSModel.MAGIC_ADAPTER.equals(magic)) {
+        && !BilstmPOSModel.MAGIC_ADAPTER.equals(magic)
+        && !BilstmPOSModel.MAGIC_CODE_POINTS.equals(magic)) {
       throw new IOException("not an ONLP-BLPT model: " + magic);
     }
-    final boolean adapter = BilstmPOSModel.MAGIC_ADAPTER.equals(magic);
-    final boolean stacked = adapter ? data.readBoolean()
+    final boolean codePoints = BilstmPOSModel.MAGIC_CODE_POINTS.equals(magic);
+    final boolean flagged = codePoints || BilstmPOSModel.MAGIC_ADAPTER.equals(magic);
+    final boolean stacked = flagged ? data.readBoolean()
         : BilstmPOSModel.MAGIC_TWO_LAYER.equals(magic)
             || BilstmPOSModel.MAGIC_TWO_LAYER_CRF.equals(magic);
-    final boolean crf = adapter ? data.readBoolean()
+    final boolean crf = flagged ? data.readBoolean()
         : BilstmPOSModel.MAGIC_CRF.equals(magic)
             || BilstmPOSModel.MAGIC_TWO_LAYER_CRF.equals(magic);
+    final boolean adapter = codePoints ? data.readBoolean()
+        : BilstmPOSModel.MAGIC_ADAPTER.equals(magic);
     final LinkedHashMap<String, Integer> words = readVocabulary(WORDS, true);
     final LinkedHashMap<String, Integer> chars = readVocabulary(CHARACTERS, true);
     final String[] tags = readTags();
@@ -136,7 +140,7 @@ final class BilstmPOSModelReader {
         charForward, charBackward, wordForward, wordBackward, wordForward2,
         wordBackward2, outputWeights, outputBias, maxWordLength, pretrainedIds,
         pretrainedVectors, transitionWeights, startWeights, endWeights, adapterWeights,
-        adapterBias);
+        adapterBias, codePoints);
   }
 
   /**

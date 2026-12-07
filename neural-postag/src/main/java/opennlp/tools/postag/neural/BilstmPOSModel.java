@@ -44,8 +44,13 @@ import opennlp.tools.util.StringUtil;
  * {@link #enableRepresentationCache()} may be called by consumers that only read the
  * model to skip recomputing word representations of repeated tokens.</p>
  *
+ * <p>The character BiLSTM reads a token one Unicode code point at a time, so a
+ * supplementary character is one character row, and {@link #maxWordLength()} counts code
+ * points. Models in formats {@code ONLP-BLPT-1} through {@code ONLP-BLPT-5} were trained
+ * on UTF-16 units and keep reading tokens that way.</p>
+ *
  * <p>The serialized form is a self-describing versioned binary whose magic identifies
- * the layout, {@code ONLP-BLPT-1} through {@code ONLP-BLPT-5}, following the same
+ * the layout, {@code ONLP-BLPT-1} through {@code ONLP-BLPT-6}, following the same
  * layout conventions as {@link FeedforwardPOSModel}.</p>
  *
  * @see BilstmPOSTrainer
@@ -59,6 +64,7 @@ public class BilstmPOSModel {
   static final String MAGIC_TWO_LAYER = "ONLP-BLPT-3";
   static final String MAGIC_TWO_LAYER_CRF = "ONLP-BLPT-4";
   static final String MAGIC_ADAPTER = "ONLP-BLPT-5";
+  static final String MAGIC_CODE_POINTS = "ONLP-BLPT-6";
 
   /** Marks the built-in vocabulary symbols, which {@link #normalize} leaves alone. */
   static final String SYMBOL_PREFIX = "*";
@@ -90,6 +96,7 @@ public class BilstmPOSModel {
   private final double[][] transitionWeights;
   private final double[] startWeights;
   private final double[] endWeights;
+  private final boolean codePointCharacters;
 
   private volatile Map<String, double[]> representationCache;
   private final AtomicInteger representationCacheRemaining =
@@ -179,7 +186,7 @@ public class BilstmPOSModel {
    *                      encoder is single-layer.
    * @param outputWeights The tag scorer weights, {@code [tags][2 * hidden]}.
    * @param outputBias The tag scorer bias, one entry per tag.
-   * @param maxWordLength The maximum characters of a token fed to the character BiLSTM.
+   * @param maxWordLength The maximum code points of a token fed to the character BiLSTM.
    * @param pretrainedIds The word lookup form to pretrained vector row mapping, or
    *                      {@code null} when the model carries no vector table.
    * @param pretrainedVectors The pretrained vector table, or {@code null} when absent.
@@ -199,6 +206,33 @@ public class BilstmPOSModel {
       LinkedHashMap<String, Integer> pretrainedIds, float[][] pretrainedVectors,
       double[][] transitionWeights, double[] startWeights, double[] endWeights,
       double[][] adapterWeights, double[] adapterBias) {
+    this(words, chars, tags, wordEmbeddings, charEmbeddings, charForward, charBackward,
+        wordForward, wordBackward, wordForward2, wordBackward2, outputWeights,
+        outputBias, maxWordLength, pretrainedIds, pretrainedVectors, transitionWeights,
+        startWeights, endWeights, adapterWeights, adapterBias, true);
+  }
+
+  /**
+   * Initializes a model from its vocabularies and parameter arrays, stating how its
+   * character table is keyed. Only the loader passes {@code false}, for formats written
+   * before the table was keyed by code point.
+   *
+   * @see #BilstmPOSModel(LinkedHashMap, LinkedHashMap, String[], double[][], double[][],
+   *      LstmLayer, LstmLayer, LstmLayer, LstmLayer, LstmLayer, LstmLayer, double[][],
+   *      double[], int, LinkedHashMap, float[][], double[][], double[], double[],
+   *      double[][], double[])
+   * @param codePointCharacters Whether the character table is keyed by code point
+   *                            rather than by UTF-16 unit.
+   */
+  BilstmPOSModel(LinkedHashMap<String, Integer> words, LinkedHashMap<String, Integer> chars,
+      String[] tags, double[][] wordEmbeddings, double[][] charEmbeddings,
+      LstmLayer charForward, LstmLayer charBackward, LstmLayer wordForward,
+      LstmLayer wordBackward, LstmLayer wordForward2, LstmLayer wordBackward2,
+      double[][] outputWeights, double[] outputBias, int maxWordLength,
+      LinkedHashMap<String, Integer> pretrainedIds, float[][] pretrainedVectors,
+      double[][] transitionWeights, double[] startWeights, double[] endWeights,
+      double[][] adapterWeights, double[] adapterBias, boolean codePointCharacters) {
+    this.codePointCharacters = codePointCharacters;
     this.words = words;
     this.chars = chars;
     this.tags = tags;
@@ -325,16 +359,42 @@ public class BilstmPOSModel {
 
   /**
    * Maps a token to its character-vocabulary rows, capped at {@link #maxWordLength()}
-   * leading characters, unknown characters to row zero.
+   * leading characters, unknown characters to row zero. A character is a code point, or a
+   * UTF-16 unit for a model loaded from a format before {@code ONLP-BLPT-6}.
    *
    * @param token The token. Must not be {@code null}.
    * @return One row per kept character, empty for an empty token. Never {@code null}.
    */
   int[] charIds(String token) {
+    if (codePointCharacters) {
+      return codePointIds(token, chars, maxWordLength);
+    }
     final int length = Math.min(token.length(), maxWordLength);
     final int[] ids = new int[length];
     for (int i = 0; i < length; i++) {
       ids[i] = chars.getOrDefault(String.valueOf(token.charAt(i)), 0);
+    }
+    return ids;
+  }
+
+  /**
+   * Maps a token to character-vocabulary rows by code point, capped at
+   * {@code maxWordLength} leading code points, unknown code points to row zero. Training
+   * and tagging share this lookup.
+   *
+   * @param token The token. Must not be {@code null}.
+   * @param chars The code point to row mapping.
+   * @param maxWordLength The most code points to keep.
+   * @return One row per kept code point, empty for an empty token. Never {@code null}.
+   */
+  static int[] codePointIds(String token, Map<String, Integer> chars, int maxWordLength) {
+    final int length = token.codePointCount(0, token.length());
+    final int[] ids = new int[Math.min(length, maxWordLength)];
+    int at = 0;
+    for (int i = 0; i < ids.length; i++) {
+      final int next = token.offsetByCodePoints(at, 1);
+      ids[i] = chars.getOrDefault(token.substring(at, next), 0);
+      at = next;
     }
     return ids;
   }
@@ -553,11 +613,13 @@ public class BilstmPOSModel {
   }
 
   /**
-   * Serializes this model in the versioned {@code ONLP-BLPT} binary format. A model
-   * carrying a pretrained adapter is written as {@code ONLP-BLPT-5}, whose body opens
-   * with two boolean shape flags (stacked encoder, CRF output layer); in
-   * {@code ONLP-BLPT-1} through {@code ONLP-BLPT-4} those two flags are encoded in the
-   * magic itself, and every one of those layouts stays readable.
+   * Serializes this model in the versioned {@code ONLP-BLPT} binary format. A model with a
+   * code-point character table is written as {@code ONLP-BLPT-6}, whose body opens with
+   * three boolean shape flags (stacked encoder, CRF output layer, pretrained adapter). A
+   * model loaded from an earlier format is written back in that format: {@code ONLP-BLPT-5}
+   * opens with the first two flags and always carries an adapter, and in
+   * {@code ONLP-BLPT-1} through {@code ONLP-BLPT-4} the two flags are encoded in the magic
+   * itself. Every one of those layouts stays readable.
    *
    * @param out The stream to write to; not closed. Must not be {@code null}.
    * @throws IllegalArgumentException Thrown if {@code out} is {@code null}.
@@ -569,7 +631,13 @@ public class BilstmPOSModel {
     }
     final DataOutputStream data =
         new DataOutputStream(new BufferedOutputStream(out));
-    if (adapterWeights != null) {
+    if (codePointCharacters) {
+      data.writeUTF(MAGIC_CODE_POINTS);
+      data.writeBoolean(wordForward2 != null);
+      data.writeBoolean(isCrf());
+      data.writeBoolean(adapterWeights != null);
+    }
+    else if (adapterWeights != null) {
       data.writeUTF(MAGIC_ADAPTER);
       data.writeBoolean(wordForward2 != null);
       data.writeBoolean(isCrf());
@@ -640,7 +708,8 @@ public class BilstmPOSModel {
 
   /**
    * Loads a model from the versioned binary format, accepting {@code ONLP-BLPT-1}
-   * through {@code ONLP-BLPT-5}; versions before 5 carry no adapter block.
+   * through {@code ONLP-BLPT-6}; versions before 5 carry no adapter block, and versions
+   * before 6 key the character table by UTF-16 unit.
    * Vocabularies, layer dimensions and finite parameter values are checked before
    * the model is returned. Parameter storage grows as values are read.
    *

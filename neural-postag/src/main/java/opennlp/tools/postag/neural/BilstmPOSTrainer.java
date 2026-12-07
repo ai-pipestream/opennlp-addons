@@ -89,7 +89,7 @@ public final class BilstmPOSTrainer {
    * @param clipNorm Global gradient norm clipping bound.
    * @param dropout Drop probability on word representations during training.
    * @param wordCutoff Minimum training count for a word-vocabulary entry.
-   * @param maxWordLength Maximum characters of a token fed to the character BiLSTM.
+   * @param maxWordLength Maximum code points of a token fed to the character BiLSTM.
    * @param seed The seed of both random streams.
    * @param threads Worker threads for sentence-parallel batches. Dropout masks are
    *                seeded per sentence and worker gradients are reduced in a fixed
@@ -1041,8 +1041,10 @@ public final class BilstmPOSTrainer {
         final String[] sentence = sample.tokens;
         for (final String token : sentence) {
           wordCounts.merge(BilstmPOSModel.normalize(token), 1, Integer::sum);
-          for (int i = 0; i < token.length(); i++) {
-            charCounts.merge(String.valueOf(token.charAt(i)), 1, Integer::sum);
+          for (int i = 0; i < token.length(); ) {
+            final int next = token.offsetByCodePoints(i, 1);
+            charCounts.merge(token.substring(i, next), 1, Integer::sum);
+            i = next;
           }
         }
         for (final String tag : sample.upos) {
@@ -1827,20 +1829,15 @@ public final class BilstmPOSTrainer {
 
     /**
      * Maps a token to its character-vocabulary rows, capped at
-     * {@link Settings#maxWordLength()} leading characters, unknown characters to row
-     * zero.
+     * {@link Settings#maxWordLength()} leading code points, unknown code points to row
+     * zero, with the lookup the built model uses.
      *
      * @param token The token.
-     * @return One row per kept character, empty for an empty token. Never
+     * @return One row per kept code point, empty for an empty token. Never
      *         {@code null}.
      */
     private int[] charIds(String token) {
-      final int length = Math.min(token.length(), settings.maxWordLength());
-      final int[] ids = new int[length];
-      for (int i = 0; i < length; i++) {
-        ids[i] = chars.getOrDefault(String.valueOf(token.charAt(i)), 0);
-      }
-      return ids;
+      return BilstmPOSModel.codePointIds(token, chars, settings.maxWordLength());
     }
 
     /**
