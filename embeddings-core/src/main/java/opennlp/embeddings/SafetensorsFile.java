@@ -20,6 +20,7 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.DoubleBuffer;
 import java.nio.ShortBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.CharacterCodingException;
@@ -44,9 +45,9 @@ import opennlp.tools.util.java.Experimental;
 /**
  * Reads a <a href="https://github.com/huggingface/safetensors">safetensors</a> file: an 8-byte
  * little-endian header length, a JSON header describing each tensor's dtype, shape, and byte
- * range, followed by the raw tensor bytes. The floating-point decode path
- * {@link #readFloats(String)} supports the {@code F32}, {@code F16} (IEEE half) and {@code BF16}
- * (bfloat16) dtypes, widening the two 16-bit types to {@code float}.
+ * range, followed by the raw tensor bytes. The decode path {@link #readFloats(String)} supports
+ * the {@code F32}, {@code F16} (IEEE half), {@code BF16} (bfloat16), {@code F64} and {@code I8}
+ * dtypes, converting each value to {@code float}.
  *
  * <p>Only the header is read eagerly; tensor data is streamed into a fresh array with positional
  * reads on request, so a decoded {@code float[]} is capped at {@link Integer#MAX_VALUE} - 8
@@ -75,8 +76,18 @@ public final class SafetensorsFile {
   /** The header's dtype marker for 16-bit bfloat16 floats. */
   private static final String DTYPE_BF16 = "BF16";
 
-  // Positional-read chunk size, a multiple of Float.BYTES so every filled chunk decodes to
-  // whole floats.
+  /** The header's dtype marker for 64-bit IEEE floats. */
+  private static final String DTYPE_F64 = "F64";
+
+  /** The header's dtype marker for signed 8-bit integers. */
+  private static final String DTYPE_I8 = "I8";
+
+  /** The dtypes {@link #readFloats(String)} decodes, as listed in its error messages. */
+  private static final String FLOAT_DTYPES = String.join(", ",
+      DTYPE_F32, DTYPE_F16, DTYPE_BF16, DTYPE_F64, DTYPE_I8);
+
+  // Positional-read chunk size, a multiple of every element width so each filled chunk decodes
+  // to whole elements.
   private static final int READ_CHUNK_BYTES = 1 << 20;
 
   // Array allocation limits are slightly below Integer.MAX_VALUE and vary by JVM; 8 is the
@@ -209,18 +220,20 @@ public final class SafetensorsFile {
   }
 
   /**
-   * Decodes a floating-point tensor's data to {@code float[]}, streaming it from the file.
-   * Accepts the {@code F32}, {@code F16} (IEEE half) and {@code BF16} (bfloat16) dtypes; the two
-   * 16-bit types are widened to {@code float} as they are read. {@code F16} is Model2Vec's
-   * default output dtype, so this is the common case for downloaded distilled tables.
+   * Decodes a tensor's data to {@code float[]}, streaming it from the file. Accepts the
+   * {@code F32}, {@code F16} (IEEE half), {@code BF16} (bfloat16), {@code F64} and {@code I8}
+   * dtypes. The 16-bit types and {@code I8} are widened to {@code float}; {@code F64} is
+   * narrowed with Java's rounding, so a value beyond the {@code float} range becomes an
+   * infinity. {@code F16} is Model2Vec's default output dtype, so this is the common case for
+   * downloaded distilled tables; Model2Vec writes {@code F64} and {@code I8} tables as well, the
+   * latter without a scale, so its values are the rounded integers.
    *
    * @param name The tensor's name. Must not be {@code null}.
    * @return The tensor's elements in row-major (shape outermost-first) order.
    * @throws IllegalArgumentException Thrown if {@code name} is {@code null} or not a tensor in
    *     this file.
-   * @throws InvalidFormatException Thrown if the tensor is not a supported float dtype
-   *     ({@code F32}, {@code F16}, {@code BF16}), its data range disagrees with its shape, or
-   *     it is larger than a Java array can hold.
+   * @throws InvalidFormatException Thrown if the tensor has none of the dtypes above, its data
+   *     range disagrees with its shape, or it is larger than a Java array can hold.
    * @throws EOFException Thrown if the file has been truncated since {@link #read(Path)}
    *     validated the tensor's byte range.
    * @throws IOException Thrown if reading the file fails.
@@ -270,7 +283,7 @@ public final class SafetensorsFile {
 
   /**
    * Decodes an {@code F32} tensor, rejecting any other dtype. Use {@link #readFloats(String)} to
-   * also accept {@code F16} and {@code BF16}.
+   * also accept the other dtypes that decode to {@code float}.
    *
    * @param name The tensor's name. Must not be {@code null}.
    * @return The tensor's elements in row-major (shape outermost-first) order.
@@ -291,10 +304,10 @@ public final class SafetensorsFile {
   }
 
   /**
-   * Widens one chunk of raw tensor bytes into the output array according to its dtype.
+   * Converts one chunk of raw tensor bytes into the output array according to its dtype.
    *
    * @param chunk  The raw little-endian bytes, positioned at the first element to decode.
-   * @param dtype  The tensor's dtype ({@code F32}, {@code F16}, or {@code BF16}).
+   * @param dtype  The tensor's dtype, one that {@link #floatElementBytes} accepts.
    * @param out    The destination array.
    * @param offset The index in {@code out} to write the first decoded element to.
    * @param count  The number of elements to decode from {@code chunk}.
@@ -315,6 +328,17 @@ public final class SafetensorsFile {
           out[offset + i] = Float.intBitsToFloat((shorts.get() & 0xFFFF) << 16);
         }
       }
+      case DTYPE_F64 -> {
+        final DoubleBuffer doubles = chunk.asDoubleBuffer();
+        for (int i = 0; i < count; i++) {
+          out[offset + i] = (float) doubles.get();
+        }
+      }
+      case DTYPE_I8 -> {
+        for (int i = 0; i < count; i++) {
+          out[offset + i] = chunk.get();
+        }
+      }
       default -> throw new IllegalArgumentException("Unsupported float dtype: " + dtype);
     }
   }
@@ -324,22 +348,26 @@ public final class SafetensorsFile {
    *
    * @param dtype      The tensor dtype.
    * @param tensorName The tensor's name, for the error message.
-   * @throws InvalidFormatException Thrown if {@code dtype} is not a supported float type.
+   * @throws InvalidFormatException Thrown if {@code dtype} does not decode to {@code float}.
    */
   private int floatElementBytes(String dtype, String tensorName)
       throws InvalidFormatException {
     return switch (dtype) {
       case DTYPE_F32 -> Float.BYTES;
       case DTYPE_F16, DTYPE_BF16 -> Short.BYTES;
+      case DTYPE_F64 -> Double.BYTES;
+      case DTYPE_I8 -> Byte.BYTES;
       default -> throw new InvalidFormatException("Tensor '" + tensorName + "' has dtype "
-          + dtype + ", not a supported float type (" + DTYPE_F32 + ", " + DTYPE_F16 + ", "
-          + DTYPE_BF16 + ")");
+          + dtype + ", not a type that decodes to float (" + FLOAT_DTYPES + ")");
     };
   }
 
-  /** {@return whether {@code dtype} is a float type this reader decodes} */
-  private boolean isFloatDtype(String dtype) {
-    return DTYPE_F32.equals(dtype) || DTYPE_F16.equals(dtype) || DTYPE_BF16.equals(dtype);
+  /** {@return whether {@link #readFloats(String)} decodes {@code dtype}} */
+  private boolean decodesToFloat(String dtype) {
+    return switch (dtype) {
+      case DTYPE_F32, DTYPE_F16, DTYPE_BF16, DTYPE_F64, DTYPE_I8 -> true;
+      default -> false;
+    };
   }
 
   /**
@@ -366,19 +394,19 @@ public final class SafetensorsFile {
   }
 
   /**
-   * Finds the single 2-dimensional floating-point tensor in this file (dtype {@code F32},
-   * {@code F16}, or {@code BF16}), the shape a static embedding table's weight matrix takes
+   * Finds the single 2-dimensional tensor in this file whose dtype {@link #readFloats(String)}
+   * decodes, the shape a static embedding table's weight matrix takes
    * (vocabulary size by hidden dimension). It does not guess from the tensor name.
    *
-   * @return The name of the single 2-D float tensor.
-   * @throws InvalidFormatException Thrown if the file has zero or more than one 2-D float
+   * @return The name of the single 2-D tensor that decodes to float.
+   * @throws InvalidFormatException Thrown if the file has zero or more than one such
    *     tensor; the message lists every candidate so the caller can pick explicitly with
    *     {@link #readFloats(String)}.
    */
   public String singleMatrixTensorName() throws InvalidFormatException {
     String found = null;
     for (final TensorInfo info : tensorsByName.values()) {
-      if (isFloatDtype(info.dtype()) && info.shape().length == 2) {
+      if (decodesToFloat(info.dtype()) && info.shape().length == 2) {
         if (found != null) {
           throw new InvalidFormatException(
               "More than one 2-D float tensor in this file; specify the name explicitly. "
@@ -389,7 +417,8 @@ public final class SafetensorsFile {
     }
     if (found == null) {
       throw new InvalidFormatException(
-          "No 2-D float (F32/F16/BF16) tensor in this file. Available tensors: "
+          "No 2-D tensor of a type that decodes to float (" + FLOAT_DTYPES
+              + ") in this file. Available tensors: "
               + tensorsByName.keySet());
     }
     return found;
