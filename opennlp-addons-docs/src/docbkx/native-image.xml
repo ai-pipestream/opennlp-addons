@@ -40,7 +40,8 @@
 			<code>ReachabilityMetadataGenerator</code>, and <code>ReachabilityMetadataTest</code>
 			fails when the shipped file no longer matches the core version the add-on builds
 			against, or when the runtime jar bundles a resource no glob covers. Like the other
-			add-ons, the module tracks the core 3.0.0-SNAPSHOT, and the metadata is regenerated
+			add-ons, the module builds against the core version set by
+			<code>opennlp.version</code> in the root pom, and the metadata is regenerated
 			when core changes.
 		</para>
 	</section>
