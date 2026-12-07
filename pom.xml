@@ -109,6 +109,7 @@
     <modules>
         <module>opennlp-addons-docs</module>
         <module>subword</module>
+        <module>embeddings-core</module>
     </modules>
 
     <properties>

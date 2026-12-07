@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE chapter PUBLIC "-//OASIS//DTD DocBook XML 5.0//EN"
+"http://docbook.org/xml/5.0/dtd/docbook.dtd"[
+]>
+<!-- Licensed to the Apache Software Foundation (ASF) under one or more contributor
+	license agreements. See the NOTICE file distributed with this work for additional
+	information regarding copyright ownership. The ASF licenses this file to
+	you under the Apache License, Version 2.0 (the "License"); you may not use
+	this file except in compliance with the License. You may obtain a copy of
+	the License at http://www.apache.org/licenses/LICENSE-2.0 Unless required
+	by applicable law or agreed to in writing, software distributed under the
+	License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS
+	OF ANY KIND, either express or implied. See the License for the specific
+	language governing permissions and limitations under the License. -->
+
+<chapter xml:id="tools.embeddings" xmlns:xlink="http://www.w3.org/1999/xlink">
+
+	<title>Static Embeddings</title>
+
+	<section xml:id="tools.embeddings.introduction">
+		<title>Introduction</title>
+		<para>
+			The <code>embeddings-core</code> module reads static (non-contextual) embedding
+			tables. Such a table is a per-token vector matrix stored in the
+			<link xlink:href="https://github.com/huggingface/safetensors">safetensors</link> format,
+			the layout Model2Vec and the Hugging Face hub publish. The module reads these files in
+			Java, without a Python runtime or a native library.
+		</para>
+		<para>
+			The public API of this module (<code>SafetensorsFile</code> and
+			<code>TensorInfo</code>) is experimental and may change in a later release.
+		</para>
+	</section>
+
+	<section xml:id="tools.embeddings.dependency">
+		<title>Dependency</title>
+		<programlisting language="xml"><![CDATA[<dependency>
+  <groupId>org.apache.opennlp.addons</groupId>
+  <artifactId>embeddings-core</artifactId>
+  <version>${opennlp-addons.version}</version>
+</dependency>]]></programlisting>
+		<para>
+			The module needs OpenNLP 3.0.0 or later.
+		</para>
+	</section>
+
+	<section xml:id="tools.embeddings.safetensors">
+		<title>The safetensors Reader</title>
+		<para>
+			Weights are read with a small reader for the safetensors format. It parses a JSON
+			header and raw tensor bytes without deserializing Java or Python objects. Only the
+			header is read eagerly; tensor data streams
+			directly into the decoded array, so the file size is not limited by Java's
+			int-indexed arrays. One decoded tensor is capped at the maximum Java array length
+			(about 2.1 billion float elements), checked explicitly.
+		</para>
+		<para>
+			<code>SafetensorsFile</code> is public, so applications can inspect or read the
+			tensors of any safetensors file. <code>F32</code>, <code>F16</code> and
+			<code>BF16</code> tensors decode to <code>float</code>; a malformed header or an
+			unsupported dtype raises an <code>InvalidFormatException</code>.
+		</para>
+		<programlisting language="java">
+			<![CDATA[
+SafetensorsFile file = SafetensorsFile.read(Path.of("model.safetensors"));
+String name = file.singleMatrixTensorName();
+TensorInfo info = file.tensorInfo(name);
+int[] shape = info.shape();          // rows, columns
+float[] values = file.readFloats(name);]]>
+		</programlisting>
+	</section>
+</chapter>
