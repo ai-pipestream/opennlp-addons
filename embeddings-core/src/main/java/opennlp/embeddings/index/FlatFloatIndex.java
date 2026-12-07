@@ -36,8 +36,10 @@ import opennlp.tools.util.java.Experimental;
  * double precision. It provides the reference result for evaluating a quantized index and is
  * suitable for small collections.
  *
- * <p>Follows the {@link VectorIndex} lifecycle: single-threaded build, then
- * {@link #freeze()}, then concurrent queries.</p>
+ * <p>Follows the {@link VectorIndex} lifecycle. The build phase is
+ * single-threaded: call {@link #add(String, float[])} and {@link #freeze()} from one thread.
+ * After {@link #freeze()}, a safely published index answers concurrent
+ * {@link #topK(float[], int)} calls from any number of threads.</p>
  *
  * <p>A frozen index can be persisted: {@link #write(Path)} stores the full-precision
  * row-major floats ({@value #VECTORS_FILE}), the ids in row order ({@value #IDS_FILE}), and an
