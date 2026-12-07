@@ -29,7 +29,7 @@
 
 	<artifactId>relation-extraction</artifactId>
 	<name>Apache OpenNLP relation-extraction</name>
-	<description>relation-extraction components for OpenNLP documents.</description>
+	<description>Extracts relations between entities of OpenNLP documents from dependency paths.</description>
 	<packaging>jar</packaging>
 
 	<dependencies>
