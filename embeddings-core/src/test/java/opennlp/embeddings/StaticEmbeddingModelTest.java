@@ -669,6 +669,7 @@ class StaticEmbeddingModelTest {
   void testKeepsTheFirstMaxLengthTokens(@TempDir Path dir) throws IOException {
     final StaticEmbeddingModel model = loadWithMaxLength(dir, "3");
 
+    assertEquals(3, model.maxTokens());
     // "cat cat cat hello" is cut to its first 15 code points, "cat cat cat hel", whose four
     // tokens are cut to the three cats.
     assertArrayEquals(new float[] {5f, 50f, 500f}, model.embed("cat cat cat hello"), 1e-5f);
@@ -686,6 +687,7 @@ class StaticEmbeddingModelTest {
   void testMaxLengthDefaultsTo512(@TempDir Path dir) throws IOException {
     final StaticEmbeddingModel model = loadWithMaxLength(dir, null);
 
+    assertEquals(512, model.maxTokens());
     assertArrayEquals(new float[] {5f, 50f, 500f},
         model.embed("cat ".repeat(600) + "hello"), 1e-5f);
   }
@@ -694,6 +696,7 @@ class StaticEmbeddingModelTest {
   void testNullMaxLengthKeepsEveryToken(@TempDir Path dir) throws IOException {
     final StaticEmbeddingModel model = loadWithMaxLength(dir, "null");
 
+    assertEquals(Integer.MAX_VALUE, model.maxTokens());
     // 600 cats and one hello: (600 * 5 + 3) / 601 in the first coordinate.
     final float first = (600f * 5f + 3f) / 601f;
     assertArrayEquals(new float[] {first, first * 10f, first * 100f},
