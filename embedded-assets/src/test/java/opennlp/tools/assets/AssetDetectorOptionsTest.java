@@ -27,6 +27,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import opennlp.tools.util.Span;
+
 /** Tests the detections that are off by default: hex dumps, unknown base64, soft breaks. */
 class AssetDetectorOptionsTest {
 
@@ -116,6 +118,31 @@ class AssetDetectorOptionsTest {
     final List<EmbeddedAsset> assets = detector.detect(text);
     Assertions.assertEquals(1, assets.size());
     Assertions.assertEquals(text.indexOf("89"), assets.getFirst().span().getStart());
+  }
+
+  /**
+   * A line after a dump whose run of pairs runs into a word, such as "faded" or
+   * "be careful", is prose and not part of the dump: the dump ends with the line before it.
+   *
+   * @param next The line after the dump.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"faded text", "be careful", "data:", "deadbeefs", "  faced it",
+      "0xfe"})
+  void testDumpEndsBeforeALineOfWords(String next) {
+    final String dump = hex(" ", "");
+    final String wrapped = dump.substring(0, 48) + "\r\n" + dump.substring(48);
+    final CursorAssetDetector detector = plain.withHexDumps();
+
+    for (String lines : List.of(dump, wrapped)) {
+      final String text = lines + "\n" + next;
+
+      final List<EmbeddedAsset> assets = detector.detect(text);
+
+      Assertions.assertEquals(1, assets.size(), text);
+      Assertions.assertEquals(new Span(0, lines.length()), assets.getFirst().span());
+      Assertions.assertArrayEquals(PNG, assets.getFirst().decode(text));
+    }
   }
 
   @Test

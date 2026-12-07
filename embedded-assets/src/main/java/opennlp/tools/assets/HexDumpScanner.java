@@ -31,7 +31,9 @@ import opennlp.tools.util.StringUtil;
  * none does. The first gap fixes the separator for its line. A dump may continue on the
  * next line after a CRLF or LF, optionally preceded by the separator and followed by
  * spaces or tabs. The run must stand alone: no ASCII letter, digit or {@code _} may
- * touch its first or last pair.</p>
+ * touch its first or last pair. A continuation line whose last pair touches one is prose
+ * that starts with hex letters, such as {@code faded}, and the dump ends with the line
+ * before it.</p>
  */
 final class HexDumpScanner {
 
@@ -118,10 +120,14 @@ final class HexDumpScanner {
     }
     add(p);
     int last = p;
+    int lineEnd = -1;
+    int lineBytes = 0;
     String separator = null;
     while (true) {
       final int lineNext = nextLine(p, separator, prefixed);
       if (lineNext >= 0) {
+        lineEnd = last;
+        lineBytes = bytes;
         separator = null;
         p = lineNext;
         add(p);
@@ -143,8 +149,13 @@ final class HexDumpScanner {
     }
     scannedEnd = last;
     if (last < text.length() && touches(text.charAt(last))) {
-      bytes = 0;
-      return;
+      if (lineEnd < 0) {
+        bytes = 0;
+        return;
+      }
+      // The last line runs into a word, so it is prose: the dump ends with the line before.
+      last = lineEnd;
+      bytes = lineBytes;
     }
     end = last;
   }

@@ -228,7 +228,8 @@ public final class CursorAssetDetector implements AssetDetector {
    * <p>A dump is a run of hexadecimal byte pairs written back to back or separated by
    * one space, colon, comma, or comma and space, with a {@code 0x} prefix on every pair
    * or on none, possibly continued on following lines. The first gap fixes the separator
-   * for its line. No ASCII letter, digit or {@code _} may touch the run. A dump is
+   * for its line. No ASCII letter, digit or {@code _} may touch the run; a following line
+   * whose pairs run into a word, such as {@code faded text}, ends the dump. A dump is
    * reported only when it holds at least 32 bytes and its decoded bytes start with a
    * recognized binary signature, so hashes and identifiers written in hex are not
    * reported. A run is judged from its first pair: when it is not reported, a signature
