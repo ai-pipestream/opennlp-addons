@@ -20,27 +20,175 @@
 	<section xml:id="tools.embeddings.introduction">
 		<title>Introduction</title>
 		<para>
-			The <code>embeddings-core</code> module reads static (non-contextual) embedding
-			tables. Such a table is a per-token vector matrix stored in the
-			<link xlink:href="https://github.com/huggingface/safetensors">safetensors</link> format,
-			the layout Model2Vec and the Hugging Face hub publish. The module reads these files in
-			Java, without a Python runtime or a native library.
+			The <code>embeddings-core</code> module produces sentence and word
+			embedding vectors from a static (non-contextual) embedding table: a per-token vector
+				matrix plus WordPiece or SentencePiece tokenization. The module loads Model2Vec
+				layouts.
+				Embedding uses table lookups, mean pooling, and optional normalization, without a
+				model forward pass or native runtime.
+			SentencePiece support covers multilingual tables distilled from encoders of the
+			XLM-RoBERTa family, whose vectors embed different languages into the same space.
 		</para>
 		<para>
-			The public API of this module (<code>SafetensorsFile</code> and
-			<code>TensorInfo</code>) is experimental and may change in a later release.
+				Use it for semantic similarity, deduplication, candidate retrieval, clustering, or
+				classifier features when a static table suits the task. Use a contextual model when
+				the task depends on distinguishing word senses in context.
+		</para>
+		<para>
+			OpenNLP also supports contextual, ONNX-backed sentence vectors in the
+			<code>opennlp-dl</code> module. Contextual models preserve word-sense context at a
+			higher inference cost. Both paths implement the same
+			<code>TextEmbedder</code> interface (in <code>opennlp-api</code>), so an application can
+			swap one for the other without changing its calling code.
+		</para>
+		<para>
+			No model is bundled with the module. Callers point it at a model directory they
+			downloaded; the table's own license applies to the table.
+		</para>
+		<para>
+			The public API of this module
+			(<code>StaticEmbeddingModel</code>, <code>SafetensorsFile</code>,
+			<code>TensorInfo</code>, and <code>Neighbor</code>), together with the
+			<code>TextEmbedder</code> interface
+			in <code>opennlp-api</code>, is experimental and may change in a later release.
 		</para>
 	</section>
 
-	<section xml:id="tools.embeddings.dependency">
-		<title>Dependency</title>
+	<section xml:id="tools.embeddings.providers">
+		<title>Dependencies and provider selection</title>
+		<para>
+			Static inference needs only <code>embeddings-core</code>; it does not depend on ONNX
+			Runtime or any other native library.
+		</para>
 		<programlisting language="xml"><![CDATA[<dependency>
   <groupId>org.apache.opennlp.addons</groupId>
   <artifactId>embeddings-core</artifactId>
   <version>${opennlp-addons.version}</version>
 </dependency>]]></programlisting>
 		<para>
-			The module needs OpenNLP 3.0.0 or later.
+			Use <code>Providers.of(TextEmbedderProvider.class).select(spec).create(spec)</code>
+			with a <code>ProviderSpec</code> containing the model path and options. Discovery
+			uses the spec alone, without reading model files. The <code>static</code> provider
+			accepts local paths without an <code>.onnx</code> suffix and no options;
+			<code>create</code> checks the model directory and its configuration files.
+			The <code>onnx</code> provider accepts local <code>*.onnx</code> paths and its
+			vocabulary, casing, pooling, normalization and maximum-length options.
+			The highest-priority matching provider wins. The registry's
+			<code>byName("static")</code> returns an optional factory. The system property
+			<code>opennlp.provider.opennlp.tools.embeddings.TextEmbedderProvider</code>
+			pins selection to a provider that supports the spec.
+			Several models may coexist; close each returned <code>TextEmbedder</code>
+			when finished. Direct <code>StaticEmbeddingModel.load</code> calls remain
+			available, including for directory names ending in <code>.onnx</code>, which
+			registry routing reserves for ONNX models.
+		</para>
+	</section>
+
+	<section xml:id="tools.embeddings.api">
+		<title>Embedding Text with the API</title>
+		<para>
+			A model directory loads with a single call, and the tokenizer family is detected from
+			the files present. A WordPiece model carries <code>vocab.txt</code>,
+			<code>model.safetensors</code>, <code>config.json</code>, and
+			<code>tokenizer_config.json</code>; a Model2Vec Unigram model carries
+			<code>tokenizer.json</code>, <code>model.safetensors</code>, and
+			<code>config.json</code>. Its JSON file contains the Unigram vocabulary, scores,
+			normalizer, and pre-tokenizer. Separate-file SentencePiece directories may also carry a
+			trained <code>.model</code> file. The tokenizer and pooling switches are read from the
+			model's own configuration files:
+		</para>
+		<programlisting language="java">
+			<![CDATA[
+StaticEmbeddingModel model = StaticEmbeddingModel.load(Path.of("/path/to/model-directory"));
+
+float[] vector = model.embed("The quick brown fox");
+double similarity = model.similarity("coffee", "espresso");
+List<Neighbor> neighbors = model.mostSimilar("coffee", 5);
+List<Neighbor> analogy = model.analogy("man", "king", "woman", 1);]]>
+		</programlisting>
+		<para>
+			For a model laid out differently, the explicit overloads take the data files and the
+			switches directly. The WordPiece overload takes whether the tokenizer lower-cases
+			(and strips accents) and whether embeddings are L2-normalized; both are properties of
+			the model, published in its configuration. The SentencePiece overload has no casing
+			switch, because the trained <code>.model</code> file carries the model's own text
+			normalizer.
+		</para>
+		<programlisting language="java">
+			<![CDATA[
+StaticEmbeddingModel model = StaticEmbeddingModel.load(
+    Path.of("vocab.txt"), Path.of("model.safetensors"),
+    StaticEmbeddingModel.Casing.UNCASED,      // from the model's do_lower_case
+    StaticEmbeddingModel.Normalization.L2);   // from the model's config
+
+StaticEmbeddingModel multilingual = StaticEmbeddingModel.loadSentencePiece(
+    Path.of("sentencepiece.bpe.model"), Path.of("tokenizer.json"),
+    Path.of("model.safetensors"),
+    StaticEmbeddingModel.Normalization.L2);
+]]>
+		</programlisting>
+		<para>
+			Matrix rows are resolved by piece string, never by tokenizer id, because the two
+			files of a separate-file SentencePiece model may order and offset their ids differently.
+			A poolable piece with no matrix row is rejected during loading. A self-contained
+			Model2Vec Unigram layout loads directly from its <code>tokenizer.json</code>.
+		</para>
+		<para>
+			Instances are immutable and safe for concurrent use, so one loaded model can serve
+			every thread of an application. Texts with no in-vocabulary tokens embed to a zero
+			vector, and <code>similarity</code> reports <code>0</code> for them.
+		</para>
+	</section>
+
+	<section xml:id="tools.embeddings.search">
+		<title>Semantic Search</title>
+		<para>
+			A common use case is ranking documents against a query by meaning rather than by
+			shared words. <code>similarity</code> embeds both texts and returns the cosine
+			similarity of their vectors, so a small document list ranks with one call per
+			document:
+		</para>
+		<programlisting language="java">
+			<![CDATA[
+StaticEmbeddingModel model = StaticEmbeddingModel.load(Path.of("/path/to/model-directory"));
+
+String query = "home espresso machine";
+List<String> documents = List.of(
+    "How do I brew espresso at home?",
+    "The history of tea in East Asia",
+    "Best grinders for pour-over coffee");
+
+record Scored(String document, double score) {}
+List<Scored> results = new ArrayList<>();
+for (String document : documents) {
+  results.add(new Scored(document, model.similarity(query, document)));
+}
+results.sort(Comparator.comparingDouble(Scored::score).reversed());]]>
+		</programlisting>
+		<para>
+			For a corpus too large to score per query, embed each document once with
+			<code>embed</code>, keep the vectors in any vector index, and embed only the query
+			at search time. Any index that accepts float vectors can store these embeddings.
+		</para>
+	</section>
+
+	<section xml:id="tools.embeddings.benchmarks">
+		<title>Loading and Inference Benchmarks</title>
+		<para>
+			The optional <code>jmh</code> Maven profile compiles
+			<code>StaticEmbeddingModelBenchmark</code>. Run the class with the module's test
+			classpath and <code>-t 1 -prof gc</code> to collect timing and allocation statistics.
+			Use <code>-p modelDir=/path/to/model</code> for a local model. The default
+			<code>synthetic</code> fixture is a generated 29,528 by 256 F32 table and requires
+			no downloads.
+		</para>
+		<para>
+			Embedding throughput and allocated bytes are reported per input text. Top-10 search
+			uses one query per operation. Model loading reports milliseconds and allocated bytes
+			per load, including file access, decoding and construction. Fixture generation is
+			outside timing. Repeated loads can use the operating system's file cache, so the
+			loading result does not describe disk startup. Allocated bytes include temporary
+			objects and do not describe retained or peak memory.
 		</para>
 	</section>
 
