@@ -121,12 +121,21 @@ List<Neighbor> neighbors = model.mostSimilar("coffee", 5);
 List<Neighbor> analogy = model.analogy("man", "king", "woman", 1);]]>
 		</programlisting>
 		<para>
+			Embedding pools at most <code>max_length</code> tokens from the model's
+			<code>config.json</code>, as Model2Vec does: 512 when the field is absent, and no limit
+			when it is <code>null</code>. Unknown tokens count toward the limit even though they are
+			not pooled, and a matched term counts as one token. Before tokenizing, the text is cut
+			to the limit times the median code point length of the vocabulary tokens.
+			<code>maxTokens()</code> reports the limit in effect.
+		</para>
+		<para>
 			For a model laid out differently, the explicit overloads take the data files and the
 			switches directly. The WordPiece overload takes whether the tokenizer lower-cases
 			(and strips accents) and whether embeddings are L2-normalized; both are properties of
 			the model, published in its configuration. The SentencePiece overload has no casing
 			switch, because the trained <code>.model</code> file carries the model's own text
-			normalizer.
+			normalizer. Models loaded through the explicit overloads use the default limit of 512
+			tokens.
 		</para>
 		<programlisting language="java">
 			<![CDATA[

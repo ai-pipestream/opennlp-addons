@@ -23,6 +23,8 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import opennlp.embeddings.StaticEmbeddingModel.Casing;
 import opennlp.embeddings.StaticEmbeddingModel.Normalization;
@@ -603,5 +605,110 @@ class StaticEmbeddingModelTest {
 
     assertThrows(IllegalArgumentException.class, () -> embedder.embed(null));
     assertThrows(IllegalArgumentException.class, () -> embedder.embedAll(null));
+  }
+
+  // Model2Vec's vocabulary quantization keeps fewer matrix rows than tokens and stores a
+  // "mapping" tensor that points every token id at its row.
+  private Path writeMappedSafetensors(Path dir, long... mapping) throws IOException {
+    final Path file = dir.resolve("mapped.safetensors");
+    SafetensorsTestFiles.writeWithMapping(file,
+        new float[][] {{1f, 0f, 0f}, {0f, 1f, 0f}}, mapping);
+    return file;
+  }
+
+  @Test
+  void testLoadsAQuantizedTableThroughItsTokenMapping(@TempDir Path dir) throws IOException {
+    // hello and cat share row 1, world uses row 0.
+    final StaticEmbeddingModel model = StaticEmbeddingModel.load(writeVocab(dir),
+        writeMappedSafetensors(dir, 0, 0, 0, 1, 0, 1), Casing.UNCASED, Normalization.NONE);
+
+    assertEquals(DIMENSION, model.dimension());
+    assertEquals(VOCAB_TOKENS.size(), model.vocabularySize());
+    assertArrayEquals(new float[] {0.5f, 0.5f, 0f}, model.embed("hello world"), 1e-6f);
+    assertArrayEquals(new float[] {0f, 1f, 0f}, model.embed("cat"), 1e-6f);
+  }
+
+  @Test
+  void testLoadRejectsAMappingThatPointsOutsideTheTable(@TempDir Path dir) throws IOException {
+    final Path file = writeMappedSafetensors(dir, 0, 0, 0, 1, 0, 2);
+
+    final InvalidFormatException e = assertThrows(InvalidFormatException.class,
+        () -> StaticEmbeddingModel.load(writeVocab(dir), file, Casing.UNCASED,
+            Normalization.NONE));
+    assertEquals("Tensor 'mapping' in " + file + " points token 5 at row 2, but embedding "
+        + "matrix 'embeddings' has 2 rows", e.getMessage());
+  }
+
+  @Test
+  void testLoadRejectsAMappingOfTheWrongLength(@TempDir Path dir) throws IOException {
+    final Path file = writeMappedSafetensors(dir, 0, 1, 0);
+
+    final InvalidFormatException e = assertThrows(InvalidFormatException.class,
+        () -> StaticEmbeddingModel.load(writeVocab(dir), file, Casing.UNCASED,
+            Normalization.NONE));
+    assertEquals("Tensor 'mapping' in " + file + " has 3 elements but the model has 6 rows",
+        e.getMessage());
+  }
+
+  // Model2Vec reads max_length from config.json (512 when absent, no limit when null), cuts
+  // the text to max_length times the median vocabulary token length in code points before
+  // tokenizing, and keeps the first max_length tokens, unknown tokens included, before it
+  // drops the unknown ones. Every fixture token is 5 code points long except "cat", so the
+  // median is 5.
+  private StaticEmbeddingModel loadWithMaxLength(Path dir, String maxLength) throws IOException {
+    writeVocab(dir);
+    writeSafetensors(dir, false);
+    final String field = maxLength == null ? "" : ",\"max_length\":" + maxLength;
+    Files.writeString(dir.resolve("config.json"),
+        "{\"model_type\":\"model2vec\",\"normalize\":false" + field + "}");
+    Files.writeString(dir.resolve("tokenizer_config.json"), "{\"do_lower_case\":true}");
+    return StaticEmbeddingModel.load(dir);
+  }
+
+  @Test
+  void testKeepsTheFirstMaxLengthTokens(@TempDir Path dir) throws IOException {
+    final StaticEmbeddingModel model = loadWithMaxLength(dir, "3");
+
+    assertEquals(3, model.maxTokens());
+    // "cat cat cat hello" is cut to its first 15 code points, "cat cat cat hel", whose four
+    // tokens are cut to the three cats.
+    assertArrayEquals(new float[] {5f, 50f, 500f}, model.embed("cat cat cat hello"), 1e-5f);
+  }
+
+  @Test
+  void testUnknownTokensCountTowardTheMaxLength(@TempDir Path dir) throws IOException {
+    final StaticEmbeddingModel model = loadWithMaxLength(dir, "2");
+
+    // [UNK] and cat fill the two places; hello is cut, and the unknown token is not pooled.
+    assertArrayEquals(new float[] {5f, 50f, 500f}, model.embed("xyz cat hello"), 1e-5f);
+  }
+
+  @Test
+  void testMaxLengthDefaultsTo512(@TempDir Path dir) throws IOException {
+    final StaticEmbeddingModel model = loadWithMaxLength(dir, null);
+
+    assertEquals(512, model.maxTokens());
+    assertArrayEquals(new float[] {5f, 50f, 500f},
+        model.embed("cat ".repeat(600) + "hello"), 1e-5f);
+  }
+
+  @Test
+  void testNullMaxLengthKeepsEveryToken(@TempDir Path dir) throws IOException {
+    final StaticEmbeddingModel model = loadWithMaxLength(dir, "null");
+
+    assertEquals(Integer.MAX_VALUE, model.maxTokens());
+    // 600 cats and one hello: (600 * 5 + 3) / 601 in the first coordinate.
+    final float first = (600f * 5f + 3f) / 601f;
+    assertArrayEquals(new float[] {first, first * 10f, first * 100f},
+        model.embed("cat ".repeat(600) + "hello"), 1e-3f);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"0", "-1", "2.5", "\"512\"", "true"})
+  void testRejectsAMaxLengthThatIsNotAPositiveInteger(String maxLength, @TempDir Path dir) {
+    final InvalidFormatException e =
+        assertThrows(InvalidFormatException.class, () -> loadWithMaxLength(dir, maxLength));
+    assertEquals("Field 'max_length' in config.json must be a positive integer or null",
+        e.getMessage());
   }
 }
