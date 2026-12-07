@@ -604,4 +604,47 @@ class StaticEmbeddingModelTest {
     assertThrows(IllegalArgumentException.class, () -> embedder.embed(null));
     assertThrows(IllegalArgumentException.class, () -> embedder.embedAll(null));
   }
+
+  // Model2Vec's vocabulary quantization keeps fewer matrix rows than tokens and stores a
+  // "mapping" tensor that points every token id at its row.
+  private Path writeMappedSafetensors(Path dir, long... mapping) throws IOException {
+    final Path file = dir.resolve("mapped.safetensors");
+    SafetensorsTestFiles.writeWithMapping(file,
+        new float[][] {{1f, 0f, 0f}, {0f, 1f, 0f}}, mapping);
+    return file;
+  }
+
+  @Test
+  void testLoadsAQuantizedTableThroughItsTokenMapping(@TempDir Path dir) throws IOException {
+    // hello and cat share row 1, world uses row 0.
+    final StaticEmbeddingModel model = StaticEmbeddingModel.load(writeVocab(dir),
+        writeMappedSafetensors(dir, 0, 0, 0, 1, 0, 1), Casing.UNCASED, Normalization.NONE);
+
+    assertEquals(DIMENSION, model.dimension());
+    assertEquals(VOCAB_TOKENS.size(), model.vocabularySize());
+    assertArrayEquals(new float[] {0.5f, 0.5f, 0f}, model.embed("hello world"), 1e-6f);
+    assertArrayEquals(new float[] {0f, 1f, 0f}, model.embed("cat"), 1e-6f);
+  }
+
+  @Test
+  void testLoadRejectsAMappingThatPointsOutsideTheTable(@TempDir Path dir) throws IOException {
+    final Path file = writeMappedSafetensors(dir, 0, 0, 0, 1, 0, 2);
+
+    final InvalidFormatException e = assertThrows(InvalidFormatException.class,
+        () -> StaticEmbeddingModel.load(writeVocab(dir), file, Casing.UNCASED,
+            Normalization.NONE));
+    assertEquals("Tensor 'mapping' in " + file + " points token 5 at row 2, but embedding "
+        + "matrix 'embeddings' has 2 rows", e.getMessage());
+  }
+
+  @Test
+  void testLoadRejectsAMappingOfTheWrongLength(@TempDir Path dir) throws IOException {
+    final Path file = writeMappedSafetensors(dir, 0, 1, 0);
+
+    final InvalidFormatException e = assertThrows(InvalidFormatException.class,
+        () -> StaticEmbeddingModel.load(writeVocab(dir), file, Casing.UNCASED,
+            Normalization.NONE));
+    assertEquals("Tensor 'mapping' in " + file + " has 3 elements but the model has 6 rows",
+        e.getMessage());
+  }
 }
