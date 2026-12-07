@@ -24,7 +24,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-import opennlp.tools.util.StringUtil;
+import opennlp.embeddings.TermWords;
 
 /**
  * Learns a vocabulary from corpus texts and dictionary headwords: every dictionary term
@@ -97,7 +97,7 @@ public final class VocabularyLearner {
       if (headword == null) {
         throw new IllegalArgumentException("dictionaryHeadwords must not contain null");
       }
-      final List<String> words = words(headword);
+      final List<String> words = TermWords.of(headword);
       if (words.isEmpty()) {
         continue;
       }
@@ -115,7 +115,7 @@ public final class VocabularyLearner {
       if (text == null) {
         throw new IllegalArgumentException("texts must not contain null");
       }
-      final List<String> words = words(text);
+      final List<String> words = TermWords.of(text);
       int i = 0;
       while (i < words.size()) {
         final int consumed = countDictionaryMatch(words, i,
@@ -175,31 +175,5 @@ public final class VocabularyLearner {
       }
     }
     return 0;
-  }
-
-  /**
-   * Folds text to lower case and finds maximal letter-or-digit runs.
-   *
-   * @param text The source text.
-   * @return The normalized words.
-   */
-  private static List<String> words(String text) {
-    final List<String> words = new ArrayList<>();
-    final String folded = StringUtil.toLowerCase(text);
-    final int length = folded.length();
-    int i = 0;
-    while (i < length) {
-      final int c = folded.codePointAt(i);
-      if (Character.isLetterOrDigit(c)) {
-        final int start = i;
-        while (i < length && Character.isLetterOrDigit(folded.codePointAt(i))) {
-          i += Character.charCount(folded.codePointAt(i));
-        }
-        words.add(folded.substring(start, i));
-      } else {
-        i += Character.charCount(c);
-      }
-    }
-    return words;
   }
 }

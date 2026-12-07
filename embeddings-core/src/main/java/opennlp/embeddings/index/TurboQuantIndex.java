@@ -33,11 +33,14 @@ import opennlp.tools.util.java.Experimental;
  * Storage depends on bit width, dimension padding, and scale and norm metadata; see
  * {@link #bytesPerVector()}.
  *
- * <p>Follows the {@link VectorIndex} lifecycle: single-threaded build, then
- * {@link #freeze()}, then concurrent queries. A frozen, non-empty index persists as a
- * directory containing the quantized matrix ({@value #VECTORS_FILE}), the ids in row order
- * ({@value #IDS_FILE}), and a checksum manifest ({@value #MANIFEST_FILE});
- * {@link #read(Path)} loads it back frozen.</p>
+ * <p>Follows the {@link VectorIndex} lifecycle. The build phase is
+ * single-threaded: call {@link #add(String, float[])} and {@link #freeze()} from one thread.
+ * After {@link #freeze()}, a safely published index answers concurrent
+ * {@link #topK(float[], int)} calls from any number of threads.</p>
+ *
+ * <p>A frozen, non-empty index persists as a directory containing the quantized matrix
+ * ({@value #VECTORS_FILE}), the ids in row order ({@value #IDS_FILE}), and a checksum manifest
+ * ({@value #MANIFEST_FILE}); {@link #read(Path)} loads it back frozen.</p>
  *
  * <p>Warning: Experimental new feature; the API might change in a later release.</p>
  */

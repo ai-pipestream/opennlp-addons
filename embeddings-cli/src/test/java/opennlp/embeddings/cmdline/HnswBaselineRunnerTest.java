@@ -22,7 +22,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 
 /**
- * Maven entry point for a configured full-corpus HNSW baseline run.
+ * Maven entry point for a configured full-corpus HNSW baseline run. It needs a distilled model
+ * and the normalized passage and dictionary files, which are not part of the repository, so the
+ * test is skipped unless {@code -Dopennlp.hnsw.model} is set. The other {@code opennlp.hnsw.*}
+ * properties ({@code passages}, {@code dictionary}, {@code output}, and the optional
+ * {@code topK}) are then required; {@code embeddings/TRAINING.md} shows the full command.
  */
 class HnswBaselineRunnerTest {
 

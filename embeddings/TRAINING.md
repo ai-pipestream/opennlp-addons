@@ -134,6 +134,8 @@ The reports contain graph recall against the exact scan, rank-1 agreement, both 
 
 The HNSW command uses the same report naming and replacement rules as `EvalVectorSearch`.
 
+Without `-Dopennlp.hnsw.model` the baseline test is skipped, which is how the regular build runs it.
+
 ## The WordPiece path
 
 A WordPiece teacher (a BERT-family model such as bge-large-en) distills the same way. Its directory layout is the BERT one instead: `vocab.txt` (one token per line, line number is the row), `model.safetensors`, `config.json`, and `tokenizer_config.json` (whose `do_lower_case` sets the casing). `load` detects WordPiece from the presence of `vocab.txt`.

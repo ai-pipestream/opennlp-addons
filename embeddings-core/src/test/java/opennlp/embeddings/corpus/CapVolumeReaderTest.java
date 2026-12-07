@@ -30,6 +30,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import opennlp.embeddings.JsonText;
 import opennlp.tools.util.InvalidFormatException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -63,7 +64,7 @@ public class CapVolumeReaderTest {
         ops.append(',');
       }
       final StringBuilder text = new StringBuilder();
-      Json.appendString(text, opinion);
+      text.append(JsonText.quote(opinion));
       ops.append("{\"type\": \"majority\", \"text\": ").append(text).append('}');
     }
     return "{\"id\": " + id + ", \"name_abbreviation\": \"" + name + "\", "
@@ -214,5 +215,29 @@ public class CapVolumeReaderTest {
   @Test
   void testNullZipIsRejected() {
     assertThrows(IllegalArgumentException.class, () -> CapVolumeReader.read(null));
+  }
+
+  @Test
+  void testPathWithoutAFileNameIsRejected(@TempDir Path dir) {
+    final Path root = dir.getRoot();
+    assertEquals("zip must name a file: " + root, assertThrows(IllegalArgumentException.class,
+        () -> CapVolumeReader.read(root)).getMessage());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"201.zip", "201.ZIP", "201.Zip"})
+  void testZipExtensionIsMatchedWithoutCase(String fileName, @TempDir Path dir)
+      throws Exception {
+    assertTrue(CapVolumeReader.isVolumeZip(fileName));
+    final Path volume = zip(dir, fileName,
+        caseJson(21, "Elm v. Fir", "[{\"type\": \"official\", \"cite\": \"201 U.S. 1\"}]",
+            "One paragraph."));
+    assertEquals("201", CapVolumeReader.read(volume).get(0).volume());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"201", "201.json", "201.zip.txt", ".zip"})
+  void testOtherNamesAreNotVolumeZips(String fileName) {
+    assertFalse(CapVolumeReader.isVolumeZip(fileName));
   }
 }
