@@ -182,6 +182,56 @@ results.sort(Comparator.comparingDouble(Scored::score).reversed());]]>
 		</para>
 	</section>
 
+	<section xml:id="tools.embeddings.distill">
+		<title>Distilling a Static Model</title>
+		<para>
+			<code>ModelDistiller</code> compresses a sentence-transformer teacher into a static
+			embedding table in Java, following the Model2Vec recipe: it runs every cleaned
+			vocabulary token through the teacher, projects the vectors onto their top principal
+			components, scales each row by its Zipf weight, and writes a model directory that
+			<code>StaticEmbeddingModel.load</code> opens. The teacher is a Hugging Face model id or a
+			local directory holding the teacher's <code>tokenizer.json</code> and
+			<code>onnx/model.onnx</code>.
+		</para>
+		<para>
+			Java applications can distill a local teacher and load the saved table directly:
+		</para>
+		<programlisting language="java"><![CDATA[Path teacher = Path.of("teacher");
+Path output = Path.of("static-model");
+new ModelDistiller(2, null).distill(teacher, output, List.of("coffee espresso"));
+StaticEmbeddingModel model = StaticEmbeddingModel.load(output);
+float[] vector = model.embed("coffee espresso");
+List<Neighbor> related = model.mostSimilar("coffee espresso", 3);]]></programlisting>
+		<para>
+			This small example requests 2 PCA components. Select the dimension using
+			retrieval quality on application data. The executable
+			<code>ModelDistillerExampleTest</code> uses an original ONNX lookup table to
+			check inference, PCA, weighting, saved files and search. That test is not a
+			language-quality evaluation.
+		</para>
+		<para>
+			The teacher must return the same vector length for all batches, including
+			phrase batches with different sequence lengths. An inconsistent length causes
+			an <code>EmbeddingException</code> before output files are written.
+		</para>
+		<para>
+			The <code>distill</code> overloads that take a list of terms, and the
+			<code>-terms</code> option of the command line tool, add domain terms to the table.
+			Each term, a whole word or a multi-word phrase such as a domain vocabulary entry, is
+			segmented by the teacher's own tokenizer, encoded through the teacher as one
+			sequence, and appended to the table as an extra row, recorded in the model directory
+			as <code>terms.txt</code>. When such a model embeds text, it first matches the text
+			against its terms greedily longest-first, case-insensitively, and pools a matched
+			term's single row instead of the subword pieces of its words; text between matches
+			is tokenized as usual. A model without a term file uses subword pieces throughout.
+			Terms should arrive sorted by descending corpus frequency, because the Zipf
+			weighting treats the subword rows and the term rows as one frequency ranking. A
+			term that equals a vocabulary token is dropped as a duplicate row, and terms are
+			also returned by the similarity search of <code>mostSimilar</code> like any
+			vocabulary token.
+		</para>
+	</section>
+
 	<section xml:id="tools.embeddings.cmdline">
 		<title>Command Line Tools</title>
 		<para>
@@ -212,41 +262,10 @@ results.sort(Comparator.comparingDouble(Scored::score).reversed());]]>
 				printed only after the directory loads successfully.
 			</para>
 			<para>
-				The teacher must return the same vector length for all batches, including
-				phrase batches with different sequence lengths. An inconsistent length causes
-				an <code>EmbeddingException</code> before output files are written.
-			</para>
-			<para>
-				Java applications can distill a local teacher and load the saved table directly:
-			</para>
-			<programlisting language="java"><![CDATA[Path teacher = Path.of("teacher");
-Path output = Path.of("static-model");
-new ModelDistiller(2, null).distill(teacher, output, List.of("coffee espresso"));
-StaticEmbeddingModel model = StaticEmbeddingModel.load(output);
-float[] vector = model.embed("coffee espresso");
-List<Neighbor> related = model.mostSimilar("coffee espresso", 3);]]></programlisting>
-			<para>
-				This small example requests 2 PCA components. Select the dimension using
-				retrieval quality on application data. The executable
-				<code>ModelDistillerExampleTest</code> uses an original ONNX lookup table to
-				check inference, PCA, weighting, saved files and search. That test is not a
-				language-quality evaluation.
-			</para>
-			<para>
-				<code>-terms</code> names an optional term file: one term per line, with text after
-				a tab ignored, so a learned vocabulary TSV works unchanged. Each term, a whole word
-				or a multi-word phrase such as a domain vocabulary entry, is segmented by the
-				teacher's own tokenizer, encoded through the teacher as one sequence, and appended
-				to the table as an extra row, recorded in the model directory as
-				<code>terms.txt</code>. When such a model embeds text, it first matches the text
-				against its terms greedily longest-first, case-insensitively, and pools a matched
-				term's single row instead of the subword pieces of its words; text between matches
-				is tokenized as usual. A model without a term file uses subword pieces throughout.
-				Terms should arrive sorted by descending corpus frequency, because the Zipf
-				weighting treats the subword rows and the term rows as one frequency ranking. A
-				term that equals a vocabulary token is dropped as a duplicate row, and terms are
-				also returned by the similarity search of <code>mostSimilar</code> like any
-				vocabulary token.
+				<code>-terms</code> names an optional term file with one term per line; text after a
+				tab is ignored, so a learned vocabulary TSV works unchanged. The section on
+				<link linkend="tools.embeddings.distill">distilling a static model</link> describes
+				how terms become rows of the table.
 			</para>
 		</section>
 		<section xml:id="tools.embeddings.cmdline.assemble">
@@ -299,5 +318,19 @@ List<Neighbor> related = model.mostSimilar("coffee espresso", 3);]]></programlis
 			int-indexed arrays. One decoded tensor is capped at the maximum Java array length
 			(about 2.1 billion float elements), checked explicitly.
 		</para>
+		<para>
+			<code>SafetensorsFile</code> is public, so applications can inspect or read the
+			tensors of any safetensors file. <code>F32</code>, <code>F16</code> and
+			<code>BF16</code> tensors decode to <code>float</code>; a malformed header or an
+			unsupported dtype raises an <code>InvalidFormatException</code>.
+		</para>
+		<programlisting language="java">
+			<![CDATA[
+SafetensorsFile file = SafetensorsFile.read(Path.of("model.safetensors"));
+String name = file.singleMatrixTensorName();
+TensorInfo info = file.tensorInfo(name);
+int[] shape = info.shape();          // rows, columns
+float[] values = file.readFloats(name);]]>
+		</programlisting>
 	</section>
 </chapter>
