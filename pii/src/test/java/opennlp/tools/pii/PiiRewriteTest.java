@@ -26,6 +26,7 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -253,6 +254,32 @@ class PiiRewriteTest {
     Assertions.assertFalse(rewrite.isExact(new Span(7, 7)));
     Assertions.assertThrows(IllegalArgumentException.class, () -> rewrite.isExact(null));
     Assertions.assertThrows(IndexOutOfBoundsException.class, () -> rewrite.isExact(new Span(0, 18)));
+  }
+
+  /**
+   * Checks that an empty mention at the start of a longer mention inserts its label before
+   * the longer replacement, in either input order and for each rewriting method.
+   *
+   * @param mode The rewriting method.
+   */
+  @ParameterizedTest
+  @EnumSource(Mode.class)
+  void testEmptyMentionAtTheStartOfALongerMention(Mode mode) {
+    final PiiMention empty = new PiiMention(new Span(2, 2), "marker", "m");
+    final PiiMention longer = new PiiMention(new Span(2, 5), TYPE, "cde");
+    final PiiRewrite rewrite = rewrite("abcdefg", List.of(longer, empty), mode);
+    final PiiRewrite reversed = rewrite("abcdefg", List.of(empty, longer), mode);
+
+    Assertions.assertEquals(rewrite.text(), reversed.text());
+    final List<PiiMention> labels = rewrite.mentions();
+    Assertions.assertEquals(List.of("marker", TYPE), labels.stream().map(PiiMention::type).toList());
+    final String first = labels.get(0).normalized();
+    final String second = labels.get(1).normalized();
+    Assertions.assertEquals("ab" + first + second + "fg", rewrite.text());
+    Assertions.assertEquals(new Span(2, 2 + first.length()), labels.get(0).span());
+    Assertions.assertEquals(2, rewrite.mapOffset(2));
+    Assertions.assertEquals(2 + first.length(), rewrite.mapOffset(3));
+    Assertions.assertEquals(2 + first.length() + second.length(), rewrite.mapOffset(5));
   }
 
   /** Checks the positional-only annotation contract of remap. */

@@ -134,7 +134,7 @@ public final class PiiRewrite {
    *
    * @param text The source text.
    * @param mentions The mentions to validate and order.
-   * @return A mutable copy of the surviving mentions sorted by start offset.
+   * @return A mutable copy of the surviving mentions sorted by start and then end offset.
    * @throws IllegalArgumentException Thrown if a mention is null or outside the text.
    */
   private List<PiiMention> ordered(CharSequence text, List<PiiMention> mentions) {
@@ -158,7 +158,9 @@ public final class PiiRewrite {
         ordered.add(candidate);
       }
     }
-    ordered.sort(Comparator.comparingInt(mention -> mention.span().getStart()));
+    // An empty mention at the start of a longer one is inserted before it.
+    ordered.sort(Comparator.<PiiMention>comparingInt(mention -> mention.span().getStart())
+        .thenComparingInt(mention -> mention.span().getEnd()));
     return ordered;
   }
 
