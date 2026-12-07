@@ -43,11 +43,23 @@ import opennlp.tools.util.StringUtil;
  * @param decodedLength The length of the decoded bytes.
  * @param width The positive pixel width, or -1 when unknown.
  * @param height The positive pixel height, or -1 when unknown.
+ * @param encoding How the payload is written. Must not be {@code null}.
  *
  * @since 3.0.0
  */
 public record EmbeddedAsset(Span span, Span payload, String format, String mediaType,
-                            long decodedLength, int width, int height) {
+                            long decodedLength, int width, int height, Encoding encoding) {
+
+  /** How an asset's payload is written in the text. */
+  public enum Encoding {
+    /**
+     * Standard base64, MIME-wrapped base64, or base64url, possibly with quoted-printable
+     * soft line breaks.
+     */
+    BASE64,
+    /** Pairs of hexadecimal digits, possibly separated, prefixed with {@code 0x}, or wrapped. */
+    HEX
+  }
 
   /** A PNG image. */
   public static final String FORMAT_PNG = "png";
@@ -128,6 +140,31 @@ public record EmbeddedAsset(Span span, Span payload, String format, String media
   public static final String FORMAT_JWT = "jwt";
 
   /**
+   * Encoded data without a recognized signature, reported only by a detector configured
+   * with {@link CursorAssetDetector#withUnknownBase64()}.
+   */
+  public static final String FORMAT_UNKNOWN = "unknown";
+
+  /**
+   * Initializes a base64 asset.
+   *
+   * @param span The full location in the original text. Must not be {@code null}.
+   * @param payload The location of the encoded payload within {@code span}. Must not be
+   *                {@code null}.
+   * @param format The format. Must not be {@code null} or blank.
+   * @param mediaType The media type. Must not be {@code null} or blank.
+   * @param decodedLength The length of the decoded bytes.
+   * @param width The positive pixel width, or -1 when unknown.
+   * @param height The positive pixel height, or -1 when unknown.
+   * @throws IllegalArgumentException Thrown if a value is invalid, as for the canonical
+   *         constructor.
+   */
+  public EmbeddedAsset(Span span, Span payload, String format, String mediaType,
+                       long decodedLength, int width, int height) {
+    this(span, payload, format, mediaType, decodedLength, width, height, Encoding.BASE64);
+  }
+
+  /**
    * Validates the asset.
    *
    * @throws IllegalArgumentException Thrown if a span is {@code null}, {@code payload}
@@ -150,27 +187,35 @@ public record EmbeddedAsset(Span span, Span payload, String format, String media
     if (height != -1 && height <= 0) {
       throw new IllegalArgumentException("height must be positive or -1");
     }
+    ParamChecks.requireNonNullArg(encoding, "encoding");
   }
 
   /**
    * Decodes the payload from the text the asset was detected in.
    *
-   * <p>Standard base64, CR/LF-wrapped MIME base64, and the base64url alphabet are
-   * accepted. The alphabets may not be mixed.</p>
+   * <p>For {@link Encoding#BASE64}, standard base64, CR/LF-wrapped MIME base64, and the
+   * base64url alphabet are accepted, and a quoted-printable soft line break ({@code =}
+   * before CRLF or LF, followed by more payload) is skipped. The alphabets may not be
+   * mixed. For {@link Encoding#HEX}, the hexadecimal digit pairs are read and their
+   * {@code 0x} prefixes, separators and line breaks skipped.</p>
    *
    * @param text The original text this asset's spans refer to. Must not be
    *             {@code null}.
    * @return The decoded bytes. Never {@code null}.
    * @throws IllegalArgumentException Thrown if {@code text} is {@code null}, shorter
-   *         than the payload span, or the payload characters are not valid base64,
-   *         MIME base64, or base64url.
+   *         than the payload span, or the payload characters are not valid in the
+   *         asset's encoding.
    */
   public byte[] decode(CharSequence text) {
     ParamChecks.requireNonNullArg(text, "text");
     if (text.length() < payload.getEnd()) {
       throw new IllegalArgumentException("text is shorter than the payload span");
     }
-    final String encoded = text.subSequence(payload.getStart(), payload.getEnd()).toString();
+    if (encoding == Encoding.HEX) {
+      return decodeHex(text);
+    }
+    final String encoded = withoutSoftLineBreaks(
+        text.subSequence(payload.getStart(), payload.getEnd()));
     boolean standardOnly = false;
     boolean urlOnly = false;
     boolean wrapped = false;
@@ -201,5 +246,75 @@ public record EmbeddedAsset(Span span, Span payload, String format, String media
       return Base64.getMimeDecoder().decode(encoded);
     }
     return Base64.getDecoder().decode(encoded);
+  }
+
+  /**
+   * Removes quoted-printable soft line breaks that continue the payload.
+   *
+   * @param encoded The payload characters.
+   * @return The payload without {@code =} plus CRLF or LF where more payload follows.
+   */
+  private String withoutSoftLineBreaks(CharSequence encoded) {
+    final StringBuilder out = new StringBuilder(encoded.length());
+    for (int i = 0; i < encoded.length(); i++) {
+      final char c = encoded.charAt(i);
+      if (c == '=' && i + 1 < encoded.length()) {
+        int next = i + 1;
+        if (encoded.charAt(next) == '\r' && next + 1 < encoded.length()
+            && encoded.charAt(next + 1) == '\n') {
+          next += 2;
+        } else if (encoded.charAt(next) == '\n') {
+          next++;
+        }
+        if (next > i + 1 && next < encoded.length()) {
+          i = next - 1;
+          continue;
+        }
+      }
+      out.append(c);
+    }
+    return out.toString();
+  }
+
+  /**
+   * Reads the hexadecimal digit pairs of the payload.
+   *
+   * @param text The original text.
+   * @return The decoded bytes.
+   * @throws IllegalArgumentException Thrown if the payload holds an odd digit or a
+   *         character that is not a digit, a {@code 0x} prefix, a separator or a line
+   *         break.
+   */
+  private byte[] decodeHex(CharSequence text) {
+    final byte[] bytes = new byte[(int) decodedLength];
+    int count = 0;
+    int i = payload.getStart();
+    final int end = payload.getEnd();
+    while (i < end) {
+      final char c = text.charAt(i);
+      if (c == '0' && i + 3 < end && (text.charAt(i + 1) == 'x' || text.charAt(i + 1) == 'X')
+          && HexDumpScanner.hexValue(text.charAt(i + 2)) >= 0
+          && HexDumpScanner.hexValue(text.charAt(i + 3)) >= 0) {
+        i += 2;
+        continue;
+      }
+      final int high = HexDumpScanner.hexValue(c);
+      if (high >= 0) {
+        final int low = i + 1 < end ? HexDumpScanner.hexValue(text.charAt(i + 1)) : -1;
+        if (low < 0 || count == bytes.length) {
+          throw new IllegalArgumentException("payload contains an unpaired hex digit");
+        }
+        bytes[count++] = (byte) (high << 4 | low);
+        i += 2;
+      } else if (c == ' ' || c == ':' || c == ',' || c == '\t' || c == '\r' || c == '\n') {
+        i++;
+      } else {
+        throw new IllegalArgumentException("payload contains a non-hex character");
+      }
+    }
+    if (count != bytes.length) {
+      throw new IllegalArgumentException("payload holds fewer bytes than its decoded length");
+    }
+    return bytes;
   }
 }

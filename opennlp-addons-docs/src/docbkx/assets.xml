@@ -390,6 +390,59 @@ EmbeddedAsset token = new CursorAssetDetector().detect(jwt).get(0);
 		</para>
 	</section>
 
+	<section xml:id="tools.assets.optional">
+		<title>Optional detections</title>
+		<para>
+			Three detections are off by default, so the default output stays the same.
+			Each <code>with</code> method of <code>CursorAssetDetector</code> returns a new
+			detector:
+			<itemizedlist>
+				<listitem>
+					<para>
+						<code>withHexDumps()</code> reads runs of hexadecimal byte pairs
+						written back to back or separated by one space, colon, comma, or
+						comma and space, with a <code>0x</code> prefix on every pair or on
+						none, possibly continued on following lines. The first gap fixes the
+						separator for its line, and no ASCII letter, digit or
+						<code>_</code> may touch the run. A dump is reported only when it
+						holds at least 32 bytes whose start is a known binary signature, so
+						hashes and identifiers written in hex stay unreported. Its
+						<code>encoding()</code> is <code>HEX</code>, and
+						<code>decode</code> reads the pairs back.
+					</para>
+				</listitem>
+				<listitem>
+					<para>
+						<code>withUnknownBase64()</code> reports bare base64 runs without a
+						known signature as format <code>unknown</code> with media type
+						<code>application/octet-stream</code>. A run qualifies with at least
+						32 characters without padding, an upper case letter, a lower case
+						letter and a digit, and at least 45 percent of its adjacent
+						characters changing class among upper case, lower case, digit and
+						symbol. Encoded binary data changes class about two times in three;
+						words, identifiers, paths and single-case hex strings change far
+						less often.
+					</para>
+				</listitem>
+				<listitem>
+					<para>
+						<code>withSoftLineBreaks()</code> skips a quoted-printable soft line
+						break, an <code>=</code> before CRLF or LF, inside a base64 payload
+						when more payload follows, as in mail bodies encoded twice.
+					</para>
+				</listitem>
+			</itemizedlist>
+			<programlisting language="java"><![CDATA[
+String dump = "png = 89504e470d0a1a0a0000000d4948445200000280000001e00806000000e9bd4d2b;";
+EmbeddedAsset image = new CursorAssetDetector().withHexDumps().detect(dump).get(0);
+// image.format()   = "png"
+// image.encoding() = HEX
+// image.width()    = 640, image.height() = 480
+// image.decode(dump).length = 33]]>
+			</programlisting>
+		</para>
+	</section>
+
 	<section xml:id="tools.assets.fold">
 		<title>Folding assets into text</title>
 		<para>

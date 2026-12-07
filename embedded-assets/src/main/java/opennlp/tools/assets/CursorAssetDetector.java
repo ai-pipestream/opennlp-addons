@@ -56,6 +56,12 @@ import opennlp.tools.util.StringUtil;
  * <p>Malformed padding and mixed base64 alphabets are rejected. An unpadded bare run
  * of length 1 modulo 4 is shortened by one character to recover a decodable prefix.</p>
  *
+ * <p>Three detections are off by default, so the default output is unchanged:
+ * {@link #withHexDumps()} reads hexadecimal byte dumps, {@link #withUnknownBase64()}
+ * reports bare base64 runs without a recognized signature that look like encoded data,
+ * and {@link #withSoftLineBreaks()} reads quoted-printable soft line breaks inside a
+ * base64 payload.</p>
+ *
  * <p>The detector is stateless and safe for concurrent use by multiple threads.</p>
  *
  * @since 3.0.0
@@ -188,6 +194,73 @@ public final class CursorAssetDetector implements AssetDetector {
   private static final KnownMagics.Format EXCEL_4_WORKSPACE =
       new KnownMagics.Format(EXCEL_WORKSPACE_FORMAT, "application/vnd.ms-excel.workspace.4");
 
+  /** The media type of an asset whose format is {@link EmbeddedAsset#FORMAT_UNKNOWN}. */
+  private static final String UNKNOWN_MEDIA_TYPE = "application/octet-stream";
+
+  /** The smallest share, in percent, of adjacent characters that change class. */
+  private static final int MIN_CLASS_CHANGE_PERCENT = 45;
+
+  private final boolean hexDumps;
+  private final boolean unknownBase64;
+  private final boolean softLineBreaks;
+
+  /** Initializes a detector with the default detections. */
+  public CursorAssetDetector() {
+    this(false, false, false);
+  }
+
+  private CursorAssetDetector(boolean hexDumps, boolean unknownBase64, boolean softLineBreaks) {
+    this.hexDumps = hexDumps;
+    this.unknownBase64 = unknownBase64;
+    this.softLineBreaks = softLineBreaks;
+  }
+
+  /**
+   * Returns a detector that also reads hex dumps.
+   *
+   * <p>A dump is a run of hexadecimal byte pairs written back to back or separated by
+   * one space, colon, comma, or comma and space, with a {@code 0x} prefix on every pair
+   * or on none, possibly continued on following lines. The first gap fixes the separator
+   * for its line. No ASCII letter, digit or {@code _} may touch the run. A dump is
+   * reported only when it holds at least 32 bytes and its decoded bytes start with a
+   * recognized binary signature, so hashes and identifiers written in hex are not
+   * reported. Its {@link EmbeddedAsset#encoding() encoding} is
+   * {@link EmbeddedAsset.Encoding#HEX}.</p>
+   *
+   * @return The new detector.
+   */
+  public CursorAssetDetector withHexDumps() {
+    return new CursorAssetDetector(true, unknownBase64, softLineBreaks);
+  }
+
+  /**
+   * Returns a detector that also reports bare base64 runs without a recognized
+   * signature as {@link EmbeddedAsset#FORMAT_UNKNOWN}.
+   *
+   * <p>Base64 of binary data draws its characters nearly uniformly from upper case
+   * letters, lower case letters, digits and two symbols, so adjacent characters change
+   * class about two times in three. Words, identifiers, paths and single-case hex
+   * strings change class far less often. A run is reported when it has at least 32
+   * characters without padding, holds an upper case letter, a lower case letter and a
+   * digit, and at least 45 percent of its adjacent character pairs change class.</p>
+   *
+   * @return The new detector.
+   */
+  public CursorAssetDetector withUnknownBase64() {
+    return new CursorAssetDetector(hexDumps, true, softLineBreaks);
+  }
+
+  /**
+   * Returns a detector that also reads quoted-printable soft line breaks, an {@code =}
+   * before CRLF or LF, inside a base64 payload, as mail bodies encoded twice carry them.
+   * The break is skipped when more payload follows it.
+   *
+   * @return The new detector.
+   */
+  public CursorAssetDetector withSoftLineBreaks() {
+    return new CursorAssetDetector(hexDumps, unknownBase64, true);
+  }
+
   /**
    * {@inheritDoc}
    *
@@ -215,6 +288,13 @@ public final class CursorAssetDetector implements AssetDetector {
       if (jwtEnd > i) {
         i = jwtEnd;
         continue;
+      }
+      if (hexDumps && HexDumpScanner.hexValue(text.charAt(i)) >= 0) {
+        final int hexEnd = tryHexDump(text, i, assets);
+        if (hexEnd > i) {
+          i = hexEnd;
+          continue;
+        }
       }
       if (isAnyBase64Char(text.charAt(i))) {
         final Payload payload = payload(text, i, true);
@@ -300,19 +380,97 @@ public final class CursorAssetDetector implements AssetDetector {
         }
       }
     }
-    if (!magic) {
-      return;
-    }
     final byte[] header = decodeHeader(text, payload);
     if (header == null) {
       return;
     }
-    final KnownMagics.Format format = formatOf(header, text, payload);
-    if (format == null) {
-      return;
+    final KnownMagics.Format format = magic ? formatOf(header, text, payload) : null;
+    if (format != null) {
+      assets.add(asset(payload.start(), payload.end(), payload,
+          format.name(), format.mediaType(), header));
+    } else if (unknownBase64 && looksEncoded(text, payload)) {
+      assets.add(asset(payload.start(), payload.end(), payload,
+          EmbeddedAsset.FORMAT_UNKNOWN, UNKNOWN_MEDIA_TYPE, header));
     }
-    assets.add(asset(payload.start(), payload.end(), payload,
-        format.name(), format.mediaType(), header));
+  }
+
+  /**
+   * Tests whether a bare run without a signature looks like encoded binary data: at least
+   * 32 characters without padding, all three letter-and-digit classes, and enough class
+   * changes between adjacent characters.
+   *
+   * @param text The text.
+   * @param payload The valid payload.
+   * @return {@code true} if the run is reported as unknown encoded data.
+   */
+  private boolean looksEncoded(CharSequence text, Payload payload) {
+    if (payload.encodedLength() - payload.padding() < MIN_BARE_PAYLOAD) {
+      return false;
+    }
+    boolean upper = false;
+    boolean lower = false;
+    boolean digit = false;
+    int pairs = 0;
+    int changes = 0;
+    int previous = -1;
+    for (int i = payload.start(); i < payload.end(); i++) {
+      final char c = text.charAt(i);
+      if (c == '=' || !isAnyBase64Char(c)) {
+        continue;
+      }
+      final int kind = characterClass(c);
+      upper |= kind == 0;
+      lower |= kind == 1;
+      digit |= kind == 2;
+      if (previous >= 0) {
+        pairs++;
+        if (kind != previous) {
+          changes++;
+        }
+      }
+      previous = kind;
+    }
+    return upper && lower && digit && changes * 100 >= pairs * MIN_CLASS_CHANGE_PERCENT;
+  }
+
+  /**
+   * Classifies a base64 character.
+   *
+   * @param c The character.
+   * @return 0 for an upper case letter, 1 for lower case, 2 for a digit, 3 for a symbol.
+   */
+  private int characterClass(char c) {
+    if (c >= 'A' && c <= 'Z') {
+      return 0;
+    }
+    if (c >= 'a' && c <= 'z') {
+      return 1;
+    }
+    return StringUtil.isAsciiDigit(c) ? 2 : 3;
+  }
+
+  /**
+   * Recognizes a hex dump with a recognized binary signature starting at an index.
+   *
+   * @param text The text.
+   * @param start The candidate start.
+   * @param assets The list to add a finding to.
+   * @return The index after the dump when one was recognized, or {@code start}.
+   */
+  private int tryHexDump(CharSequence text, int start, List<EmbeddedAsset> assets) {
+    final HexDumpScanner dump = new HexDumpScanner(text, start);
+    if (dump.end() == start || dump.bytes() < MIN_BARE_PAYLOAD) {
+      return start;
+    }
+    final byte[] header = dump.header();
+    final KnownMagics.Format format = formatOf(header, text, null);
+    if (format == null) {
+      return start;
+    }
+    final Span span = new Span(start, dump.end());
+    assets.add(asset(span, span, format.name(), format.mediaType(), dump.bytes(), header,
+        EmbeddedAsset.Encoding.HEX));
+    return dump.end();
   }
 
   /**
@@ -515,7 +673,26 @@ public final class CursorAssetDetector implements AssetDetector {
    */
   private EmbeddedAsset asset(int spanStart, int spanEnd,
       Payload payload, String format, String mediaType, byte[] header) {
-    final long decodedLength = decodedLength(payload.encodedLength(), payload.padding());
+    return asset(new Span(spanStart, spanEnd), new Span(payload.start(), payload.end()),
+        format, mediaType, decodedLength(payload.encodedLength(), payload.padding()), header,
+        EmbeddedAsset.Encoding.BASE64);
+  }
+
+  /**
+   * Builds the asset record with dimensions from the header where the format carries them.
+   *
+   * @param span The complete asset.
+   * @param payloadSpan The encoded payload.
+   * @param format The detected format, or {@code null} when only the media type
+   *               identifies the format.
+   * @param mediaType The media type.
+   * @param decodedLength The decoded byte count.
+   * @param header The decoded leading bytes.
+   * @param encoding The payload encoding.
+   * @return The asset. Never {@code null}.
+   */
+  private EmbeddedAsset asset(Span span, Span payloadSpan, String format, String mediaType,
+      long decodedLength, byte[] header, EmbeddedAsset.Encoding encoding) {
     int width = -1;
     int height = -1;
     if (EmbeddedAsset.FORMAT_PNG.equals(format) && header.length >= 24
@@ -530,9 +707,9 @@ public final class CursorAssetDetector implements AssetDetector {
       width = -1;
       height = -1;
     }
-    return new EmbeddedAsset(new Span(spanStart, spanEnd),
-        new Span(payload.start(), payload.end()),
-        format != null ? format : subtype(mediaType), mediaType, decodedLength, width, height);
+    return new EmbeddedAsset(span, payloadSpan,
+        format != null ? format : subtype(mediaType), mediaType, decodedLength, width, height,
+        encoding);
   }
 
   /**
@@ -555,6 +732,14 @@ public final class CursorAssetDetector implements AssetDetector {
     boolean standardOnly = false;
     while (i < length) {
       final char c = text.charAt(i);
+      if (softLineBreaks && c == '=' && padding == 0) {
+        final int resume = lineBreakEnd(text, i + 1);
+        if (resume > i + 1 && resume < length && isAnyBase64Char(text.charAt(resume))) {
+          lineLength = 0;
+          i = resume;
+          continue;
+        }
+      }
       if (isAnyBase64Char(c) && padding == 0) {
         urlSafe |= c == '-' || c == '_';
         standardOnly |= c == '+' || c == '/';
@@ -638,7 +823,8 @@ public final class CursorAssetDetector implements AssetDetector {
    *
    * @param header The decoded leading bytes.
    * @param text The source text, used to inspect calendar and XML headers.
-   * @param payload The scanned payload.
+   * @param payload The scanned base64 payload, or {@code null} for a hex dump, which skips
+   *                the checks that read the payload as text.
    * @return The format and media type, or {@code null} for an unknown header.
    */
   private KnownMagics.Format formatOf(byte[] header, CharSequence text, Payload payload) {
@@ -649,20 +835,25 @@ public final class CursorAssetDetector implements AssetDetector {
         case "dex" -> hasDexMagic(header) ? known : null;
         case "dwf" -> hasDwfHeader(header) ? known : null;
         case "emf" -> carries(header, EMF_SIGNATURE_OFFSET, EMF_SIGNATURE) ? known : null;
-        case CALENDAR_FORMAT_NAME -> hasCalendarOpening(text, payload) ? known : null;
+        case CALENDAR_FORMAT_NAME ->
+            payload != null && hasCalendarOpening(text, payload) ? known : null;
         case "jp2" -> jpeg2000Format(header, known);
         case "pcapng" -> hasPcapngByteOrderMagic(header) ? known : null;
-        case SvgHeader.FORMAT_NAME -> svgHeader.matches(text, payload.start(), payload.end()) ? known : null;
+        case SvgHeader.FORMAT_NAME ->
+            payload != null && svgHeader.matches(text, payload.start(), payload.end()) ? known : null;
         case "vtt" -> hasWebVttBoundary(header) ? known : null;
         case "xls" -> excelFormat(header, known);
-        case "xml" -> svgHeader.matches(text, payload.start(), payload.end()) ? SvgHeader.FORMAT : known;
+        case "xml" -> payload != null && svgHeader.matches(text, payload.start(), payload.end())
+            ? SvgHeader.FORMAT : known;
         default -> known;
       };
     }
-    if (startsWithCalendar(text, payload.start()) && hasCalendarOpening(text, payload)) {
+    if (payload != null && startsWithCalendar(text, payload.start())
+        && hasCalendarOpening(text, payload)) {
       return CALENDAR_FORMAT;
     }
-    if (svgHeader.isCandidate(header) && svgHeader.matches(text, payload.start(), payload.end())) {
+    if (payload != null && svgHeader.isCandidate(header)
+        && svgHeader.matches(text, payload.start(), payload.end())) {
       return SvgHeader.FORMAT;
     }
     if (carries(header, 0, RIFF_MAGIC)) {
