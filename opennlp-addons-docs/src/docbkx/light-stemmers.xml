@@ -57,4 +57,33 @@ String prepared = StringUtil.toLowerCase(
 new GermanLightStemmer().stem(prepared);             // "haus"]]>
 		</programlisting>
 	</section>
+	<section xml:id="tools.stemmer.light.provider">
+		<title>Choosing a stemmer by name</title>
+		<para>
+			The add-on registers <code>LightStemmerAnnotatorProvider</code> as a
+			<code>DocumentAnnotatorProvider</code> under the name
+			<code>light-stemmer</code>. A configuration names the stemmer in the
+			<code>algorithm</code> option: <code>english-minimal</code>,
+			<code>finnish-light</code>, <code>french-light</code>,
+			<code>french-minimal</code>, <code>german-light</code>,
+			<code>german-minimal</code>, <code>hungarian-light</code>,
+			<code>italian-light</code>, <code>norwegian-light</code>,
+			<code>norwegian-minimal</code>, <code>portuguese-light</code>,
+			<code>russian-light</code>, <code>spanish-light</code>,
+			<code>spanish-minimal</code>, <code>swedish-light</code> or
+			<code>swedish-minimal</code>. The Norwegian stemmers also take a
+			<code>variety</code> option: <code>bokmaal</code>, the default,
+			<code>nynorsk</code> or <code>both</code>. The provider creates a
+			<code>StemmerAnnotator</code>, which writes the <code>stems</code> layer.
+			These names do not overlap the Snowball names of the core
+			<code>stemmer</code> provider, so both can be installed together.
+		</para>
+		<programlisting language="java"><![CDATA[
+ProviderSpec spec = ProviderSpec.of(Map.of(
+    "algorithm", "norwegian-light", "variety", "nynorsk"));
+DocumentAnnotator stems = Providers.of(DocumentAnnotatorProvider.class)
+    .select(spec)
+    .create(spec);]]>
+		</programlisting>
+	</section>
 </chapter>
