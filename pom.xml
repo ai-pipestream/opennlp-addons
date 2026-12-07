@@ -608,6 +608,18 @@
 
     <profiles>
         <profile>
+            <!-- Modules that use the FFM API (java.lang.foreign), which is final from Java 22 on.
+                 A build on JDK 21 skips them. -->
+            <id>java22-modules</id>
+            <activation>
+                <jdk>[22,)</jdk>
+            </activation>
+            <modules>
+                <module>embeddings-openvino</module>
+            </modules>
+        </profile>
+
+        <profile>
             <id>jacoco</id>
             <properties>
                 <opennlp.forkCount>1</opennlp.forkCount>
