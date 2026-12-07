@@ -25,11 +25,17 @@ Build and run the module tests from the repository root:
 mvn -pl light-stemmers -am verify -Dopennlp.forkCount=1
 ```
 
-This research module pins core `3.0.0-SNAPSHOT`. Use exact versions when consuming
-snapshots; Maven version ranges may select branch snapshots ahead of releases.
+The add-on builds against the OpenNLP core version set in the root pom.
 
-## Source
+## What it does
 
-Migrated from [ai-pipestream/opennlp OPENNLP-1886-light-stemmers](https://github.com/ai-pipestream/opennlp/tree/2963791790154c21050e71165e1f49a7d3b10c73).
-The original feature source and tests remain in that commit. Family contracts
-live in this module; shared document and normalization contracts come from core.
+The package `opennlp.tools.stemmer.light` holds light and minimal stemmers for
+English, Finnish, French, German, Hungarian, Italian, Norwegian, Portuguese,
+Russian, Spanish and Swedish, based on the algorithms in Apache Lucene's
+analysis-common module. Each stemmer is immutable, thread-safe and a
+`StemmerFactory`, and expects lower-case NFC input.
+
+`LightStemmerAnnotatorProvider` registers them with the core provider SPI under
+the name `light-stemmer`, so a pipeline configuration can pick one by its
+`algorithm` option, such as `german-light`. The manual chapter "Light and
+minimal stemmers" in `opennlp-addons-docs` covers both.
