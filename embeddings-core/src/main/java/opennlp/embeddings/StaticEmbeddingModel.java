@@ -19,6 +19,7 @@ package opennlp.embeddings;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -52,10 +53,13 @@ import opennlp.tools.util.java.Experimental;
  * Unigram models carry a {@code tokenizer.json} whose {@code model.vocab} list order is the row
  * order and whose normalizer and scores drive segmentation. Separate-file SentencePiece layouts
  * carry a trained {@code .model} file in addition to the JSON vocabulary. In every layout the
- * {@code model.safetensors} holds one 2-D float matrix, with
- * an optional per-token {@code weights} tensor. Matrix rows are resolved by piece <i>string</i>,
- * never by tokenizer id, so the two files may order or offset their ids differently without
- * corrupting lookups. Loading rejects a poolable piece with no matrix row.</p>
+ * {@code model.safetensors} holds one 2-D matrix ({@code F32}, {@code F16}, {@code BF16},
+ * {@code F64} or {@code I8}), with an optional per-token {@code weights} tensor and an optional
+ * {@code mapping} tensor that points each token at a matrix row when the vocabulary was
+ * quantized to fewer rows; the mapped rows are expanded to one row per token at load. Matrix
+ * rows are resolved by piece <i>string</i>, never by tokenizer id, so the two files may order or
+ * offset their ids differently without corrupting lookups. Loading rejects a poolable piece
+ * with no matrix row.</p>
  *
  * <p>Special pieces (the WordPiece {@code [CLS]}, {@code [SEP]}, and {@code [UNK]} tokens, a
  * SentencePiece model's control and unknown pieces) are never pooled; the sum is divided by the
@@ -99,6 +103,8 @@ public final class StaticEmbeddingModel implements TextEmbedder {
 
   private static final float NORMALIZE_EPSILON = 1e-12f;
   private static final String WEIGHTS_TENSOR_NAME = "weights";
+  // Model2Vec's vocabulary quantization: the matrix row of every token id.
+  private static final String MAPPING_TENSOR_NAME = "mapping";
   // The only pooling this model implements; the value the distiller writes into config.json.
   private static final String MEAN_POOLING = "mean";
   private static final int[] NO_EXCLUDED_ROWS = new int[0];
@@ -564,16 +570,18 @@ public final class StaticEmbeddingModel implements TextEmbedder {
 
   /**
    * Reads the embedding matrix and the optional {@code weights} tensor, holding both to the
-   * model's row count: the vocabulary's size plus the term count.
+   * model's row count: the vocabulary's size plus the term count. When the file carries a
+   * {@code mapping} tensor, as a Model2Vec table with a quantized vocabulary does, the matrix
+   * may hold fewer rows, and each model row is copied from the matrix row the mapping names.
    *
    * @param vocabulary           The matrix row vocabulary.
    * @param termCount            The number of term rows after the vocabulary rows.
    * @param safetensorsFile      The safetensors file to read.
    * @param vocabularySourceName The vocabulary's source, for error messages.
    * @return The matrix, its optional weights, and its dimension.
-   * @throws InvalidFormatException Thrown if the matrix's row count or the weights tensor's
-   *     length disagrees with the model's row count, or either tensor contains a non-finite
-   *     value.
+   * @throws InvalidFormatException Thrown if the matrix's row count, the mapping's length or the
+   *     weights tensor's length disagrees with the model's row count, the mapping names a row
+   *     outside the matrix, or the matrix or the weights contain a non-finite value.
    * @throws IOException Thrown if reading the file fails.
    */
   private static Matrix readMatrix(EmbeddingVocabulary vocabulary, int termCount,
@@ -583,7 +591,8 @@ public final class StaticEmbeddingModel implements TextEmbedder {
     final SafetensorsFile tensors = SafetensorsFile.read(safetensorsFile);
     final String matrixName = tensors.singleMatrixTensorName();
     final TensorInfo matrixInfo = tensors.tensorInfo(matrixName);
-    if (matrixInfo.shape()[0] != expectedRows) {
+    final boolean mapped = tensors.tensorNames().contains(MAPPING_TENSOR_NAME);
+    if (!mapped && matrixInfo.shape()[0] != expectedRows) {
       throw new InvalidFormatException("Vocabulary " + vocabularySourceName + " has "
           + vocabulary.size() + " tokens"
           + (termCount > 0 ? " plus " + termCount + " terms" : "")
@@ -607,13 +616,18 @@ public final class StaticEmbeddingModel implements TextEmbedder {
       }
     }
 
+    final float[] modelRows = mapped
+        ? mappedRows(tensors, embeddings, matrixName, matrixInfo.shape()[0], dimension,
+            expectedRows, safetensorsFile)
+        : embeddings;
+
     float[] weights = null;
     if (tensors.tensorNames().contains(WEIGHTS_TENSOR_NAME)) {
       final TensorInfo weightsInfo = tensors.tensorInfo(WEIGHTS_TENSOR_NAME);
       if (weightsInfo.shape().length != 1) {
         throw new InvalidFormatException("Tensor '" + WEIGHTS_TENSOR_NAME + "' in "
             + safetensorsFile + " must be 1-D, but its shape is "
-            + java.util.Arrays.toString(weightsInfo.shape()));
+            + Arrays.toString(weightsInfo.shape()));
       }
       weights = tensors.readFloats(WEIGHTS_TENSOR_NAME);
       if (weights.length != expectedRows) {
@@ -629,7 +643,55 @@ public final class StaticEmbeddingModel implements TextEmbedder {
         }
       }
     }
-    return new Matrix(embeddings, weights, dimension);
+    return new Matrix(modelRows, weights, dimension);
+  }
+
+  /**
+   * Expands a matrix with a token mapping into one row per model row, so pooling and the
+   * neighbor scan index rows by token id as for an unmapped matrix.
+   *
+   * @param tensors         The open safetensors file.
+   * @param matrix          The decoded matrix, row-major.
+   * @param matrixName      The matrix tensor's name, for error messages.
+   * @param matrixRows      The matrix's row count.
+   * @param dimension       The matrix's column count.
+   * @param expectedRows    The model's row count, which the mapping must cover.
+   * @param safetensorsFile The file, for error messages.
+   * @return The expanded matrix, row-major, {@code expectedRows} by {@code dimension}.
+   * @throws InvalidFormatException Thrown if the mapping is not 1-D, its length differs from
+   *     {@code expectedRows}, or it names a row outside the matrix.
+   * @throws IOException Thrown if reading the file fails.
+   */
+  private static float[] mappedRows(SafetensorsFile tensors, float[] matrix, String matrixName,
+                                    int matrixRows, int dimension, int expectedRows,
+                                    Path safetensorsFile) throws IOException {
+    if (tensors.tensorInfo(MAPPING_TENSOR_NAME).shape().length != 1) {
+      throw new InvalidFormatException("Tensor '" + MAPPING_TENSOR_NAME + "' in "
+          + safetensorsFile + " must be 1-D, but its shape is "
+          + Arrays.toString(tensors.tensorInfo(MAPPING_TENSOR_NAME).shape()));
+    }
+    final int[] mapping = tensors.readInts(MAPPING_TENSOR_NAME);
+    if (mapping.length != expectedRows) {
+      throw new InvalidFormatException("Tensor '" + MAPPING_TENSOR_NAME + "' in "
+          + safetensorsFile + " has " + mapping.length + " elements but the model has "
+          + expectedRows + " rows");
+    }
+    if ((long) expectedRows * dimension > Integer.MAX_VALUE - 8) {
+      throw new InvalidFormatException("Tensor '" + MAPPING_TENSOR_NAME + "' in "
+          + safetensorsFile + " expands to " + expectedRows + " rows of dimension " + dimension
+          + ", more than a Java array can hold");
+    }
+    final float[] rows = new float[expectedRows * dimension];
+    for (int token = 0; token < mapping.length; token++) {
+      final int row = mapping[token];
+      if (row < 0 || row >= matrixRows) {
+        throw new InvalidFormatException("Tensor '" + MAPPING_TENSOR_NAME + "' in "
+            + safetensorsFile + " points token " + token + " at row " + row
+            + ", but embedding matrix '" + matrixName + "' has " + matrixRows + " rows");
+      }
+      System.arraycopy(matrix, row * dimension, rows, token * dimension, dimension);
+    }
+    return rows;
   }
 
   /**
