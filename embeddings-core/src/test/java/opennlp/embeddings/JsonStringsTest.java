@@ -40,7 +40,11 @@ class JsonStringsTest {
         Arguments.of("tab\there", "\"tab\\there\""),
         Arguments.of("\b\f\r", "\"\\b\\f\\r\""),
         Arguments.of("\u0001\u001f", "\"\\u0001\\u001f\""),
-        Arguments.of("caf\u00e9 \uD83D\uDE00", "\"caf\u00e9 \uD83D\uDE00\""));
+        Arguments.of("caf\u00e9 \uD83D\uDE00", "\"caf\u00e9 \uD83D\uDE00\""),
+        // UTF-8 cannot encode an unpaired surrogate, so it is escaped to survive the file.
+        Arguments.of("\uD800", "\"\\ud800\""),
+        Arguments.of("a\uDC00b", "\"a\\udc00b\""),
+        Arguments.of("\uDE00\uD83D", "\"\\ude00\\ud83d\""));
   }
 
   @ParameterizedTest
