@@ -223,6 +223,17 @@ lemmatizer.lemmatize(new String[] {"mice"}, new String[] {"NNS"})[0];  // "mouse
 lemmatizer.lemmatize(new String[] {"dogs"}, new String[] {"NNS"})[0];  // "dog"]]>
 			</programlisting>
 		</para>
+		<para>
+			As in WordNet, a noun ending in <code>-ful</code> keeps the ending while the
+			rules apply to the rest, so <code>spoonsful</code> gives
+			<code>spoonful</code>. A collocation, whose words are separated by spaces,
+			underscores or hyphens, is also lemmatized word by word: each word takes its
+			first exception or rule result, and the joined form must be in the lexicon,
+			so <code>attorneys general</code> gives <code>attorney general</code> and
+			<code>mothers-in-law</code> gives <code>mother-in-law</code>. A verb
+			collocation first tries inflecting only its first word, so
+			<code>gives ground</code> gives <code>give ground</code>.
+		</para>
 	</section>
 
 	<section xml:id="tools.wordnet.expansion">
