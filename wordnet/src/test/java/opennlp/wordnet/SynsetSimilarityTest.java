@@ -17,6 +17,7 @@
 
 package opennlp.wordnet;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -217,5 +218,47 @@ public class SynsetSimilarityTest {
     Assertions.assertEquals(-1, similarity.shortestDistance("left", "right"));
     Assertions.assertEquals(0.0, similarity.path("left", "right"), 1e-9);
     Assertions.assertEquals(0.0, similarity.wuPalmer("left", "right"), 1e-9);
+  }
+
+  /**
+   * Measures depth in a lattice where every synset has two hypernyms, the pair one level up,
+   * so the number of routes to a root doubles with each level. The measure must not walk
+   * every route.
+   */
+  @Test
+  void testWuPalmerIsLinearInALatticeOfMultipleInheritance() {
+    final int levels = 40;
+    final FixtureKnowledgeBase kb = new FixtureKnowledgeBase();
+    kb.add("a0", "a0", WordNetRelation.HYPERNYM);
+    kb.add("b0", "b0", WordNetRelation.HYPERNYM);
+    for (int level = 1; level <= levels; level++) {
+      final String a = "a" + (level - 1);
+      final String b = "b" + (level - 1);
+      kb.add("a" + level, "a" + level, WordNetRelation.HYPERNYM, a, b);
+      kb.add("b" + level, "b" + level, WordNetRelation.HYPERNYM, a, b);
+    }
+
+    final SynsetSimilarity similarity = new SynsetSimilarity(kb);
+    // Both synsets sit 41 nodes deep and share the two synsets one level up, 40 nodes deep.
+    final double score = Assertions.assertTimeoutPreemptively(Duration.ofSeconds(10),
+        () -> similarity.wuPalmer("a" + levels, "b" + levels));
+    Assertions.assertEquals(80.0 / 82.0, score, 1e-9);
+  }
+
+  /** A hypernym cycle is cut, and the depth does not depend on where the walk entered it. */
+  @Test
+  void testWuPalmerCutsHypernymCycles() {
+    final FixtureKnowledgeBase kb = new FixtureKnowledgeBase();
+    kb.add("root", "root", WordNetRelation.HYPERNYM);
+    kb.add("x", "x", WordNetRelation.HYPERNYM, "root", "y");
+    kb.add("y", "y", WordNetRelation.HYPERNYM, "x");
+    kb.add("left", "left", WordNetRelation.HYPERNYM, "x");
+    kb.add("right", "right", WordNetRelation.HYPERNYM, "y");
+
+    final SynsetSimilarity similarity = new SynsetSimilarity(kb);
+    // y reaches root through x (y, x, root: three nodes) and x through y would loop.
+    Assertions.assertEquals(similarity.wuPalmer("right", "left"),
+        similarity.wuPalmer("left", "right"), 1e-9);
+    Assertions.assertEquals(similarity.wuPalmer("y", "x"), similarity.wuPalmer("x", "y"), 1e-9);
   }
 }
