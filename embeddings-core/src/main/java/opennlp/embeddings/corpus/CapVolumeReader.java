@@ -62,14 +62,17 @@ public final class CapVolumeReader {
   }
 
   /**
-   * {@return whether a file name names a volume zip, by its {@code .zip} extension}
+   * {@return whether a file name names a volume zip: a name followed by a {@code .zip}
+   * extension in any letter case}
    *
    * @param fileName The file name. Must not be {@code null}.
    * @throws IllegalArgumentException Thrown if {@code fileName} is {@code null}.
    */
   public static boolean isVolumeZip(String fileName) {
     ParamChecks.requireNonNullArg(fileName, "fileName");
-    return fileName.endsWith(ZIP_EXTENSION);
+    // Case-insensitive file systems report the extension in any case.
+    return fileName.length() > ZIP_EXTENSION.length()
+        && StringUtil.toLowerCase(fileName).endsWith(ZIP_EXTENSION);
   }
 
   /**
@@ -81,11 +84,12 @@ public final class CapVolumeReader {
    * @throws IOException Thrown if the zip cannot be read.
    * @throws InvalidFormatException Thrown if a case entry is not the expected JSON
    *         shape.
-   * @throws IllegalArgumentException Thrown if {@code zip} is {@code null}.
+   * @throws IllegalArgumentException Thrown if {@code zip} is {@code null} or has no file name.
    */
   public static List<CasePassage> read(Path zip) throws IOException, InvalidFormatException {
-    if (zip == null) {
-      throw new IllegalArgumentException("zip must not be null");
+    ParamChecks.requireNonNullArg(zip, "zip");
+    if (zip.getFileName() == null) {
+      throw new IllegalArgumentException("zip must name a file: " + zip);
     }
     final String fileName = zip.getFileName().toString();
     final String volume = isVolumeZip(fileName)
