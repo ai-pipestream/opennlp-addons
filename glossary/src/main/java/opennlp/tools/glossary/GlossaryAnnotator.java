@@ -20,18 +20,23 @@ package opennlp.tools.glossary;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Function;
 
 import opennlp.tools.document.Annotation;
 import opennlp.tools.document.Document;
 import opennlp.tools.document.DocumentAnnotator;
+import opennlp.tools.document.DocumentAnnotators;
 import opennlp.tools.document.LayerKey;
 import opennlp.tools.document.Layers;
+import opennlp.tools.util.ParamChecks;
 
 /**
  * Adds glossary matches to a document as the {@link #GLOSSARY} annotation layer.
  *
- * <p>The matcher receives the document text; no input annotation layers are required.
- * An existing glossary layer is rejected before matching begins.</p>
+ * <p>A {@link GlossaryMatcher} receives the document text and requires no input layer. A
+ * {@link TokenValueGlossaryMatcher} receives the annotations of one value layer, such as
+ * the lemmas of {@code LemmatizerAnnotator} or the stems of {@code StemmerAnnotator}, and
+ * requires that layer. An existing glossary layer is rejected before matching begins.</p>
  *
  * @since 3.0.0
  */
@@ -43,8 +48,11 @@ public final class GlossaryAnnotator implements DocumentAnnotator {
   public static final LayerKey<GlossaryMatch> GLOSSARY =
       Layers.key("glossary", GlossaryMatch.class);
 
-  /** The matcher that produces the hits this annotator records as a layer. */
-  private final GlossaryMatcher matcher;
+  /** Produces the hits this annotator records as a layer. */
+  private final Function<Document, List<GlossaryMatch>> matcher;
+
+  /** The layers the matcher reads; empty when it reads the document text. */
+  private final Set<LayerKey<?>> requires;
 
   /**
    * Initializes the adapter.
@@ -56,14 +64,34 @@ public final class GlossaryAnnotator implements DocumentAnnotator {
     if (matcher == null) {
       throw new IllegalArgumentException("matcher must not be null");
     }
-    this.matcher = matcher;
+    this.matcher = document -> matcher.match(document.text());
+    this.requires = Set.of();
+  }
+
+  /**
+   * Initializes the adapter over a token value layer.
+   *
+   * @param matcher The matcher to delegate to. Must not be {@code null}.
+   * @param valueLayer The layer whose annotations are the tokens and their values, such as
+   *                   lemmas or stems. Must not be {@code null}.
+   * @throws IllegalArgumentException Thrown if {@code matcher} or {@code valueLayer} is
+   *         {@code null}.
+   */
+  public GlossaryAnnotator(TokenValueGlossaryMatcher matcher, LayerKey<String> valueLayer) {
+    ParamChecks.requireNonNullArg(matcher, "matcher");
+    ParamChecks.requireNonNullArg(valueLayer, "valueLayer");
+    this.matcher = document -> {
+      DocumentAnnotators.requireLayers(document, valueLayer);
+      return matcher.match(document.get(valueLayer));
+    };
+    this.requires = Set.of(valueLayer);
   }
 
   /**
    * {@inheritDoc} Adds the {@link #GLOSSARY} layer, including when no matches are found.
    *
    * @throws IllegalArgumentException Thrown if the document already contains
-   *         {@link #GLOSSARY}.
+   *         {@link #GLOSSARY}, or lacks the value layer this annotator reads.
    */
   @Override
   public Document annotate(Document document) {
@@ -74,7 +102,7 @@ public final class GlossaryAnnotator implements DocumentAnnotator {
       throw new IllegalArgumentException("layer is already present: " + GLOSSARY);
     }
     final List<Annotation<GlossaryMatch>> hits = new ArrayList<>();
-    for (final GlossaryMatch match : matcher.match(document.text())) {
+    for (final GlossaryMatch match : matcher.apply(document)) {
       hits.add(new Annotation<>(match.span(), match));
     }
     return document.with(GLOSSARY, hits);
@@ -82,7 +110,21 @@ public final class GlossaryAnnotator implements DocumentAnnotator {
 
   /** {@inheritDoc} */
   @Override
+  public Set<LayerKey<?>> requires() {
+    return requires;
+  }
+
+  /** {@inheritDoc} */
+  @Override
   public Set<LayerKey<?>> provides() {
     return Set.of(GLOSSARY);
+  }
+
+  /**
+   * {@return the simple class name, which names this annotator in pipeline messages}
+   */
+  @Override
+  public String toString() {
+    return getClass().getSimpleName();
   }
 }

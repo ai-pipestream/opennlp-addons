@@ -32,7 +32,8 @@
 	<section xml:id="tools.glossary.pipeline">
 		<title>Matching through a pipeline</title>
 		<para>
-			The annotator requires no input layers. This example combines glossary
+			With a <code>GlossaryMatcher</code>, the annotator requires no input layers.
+			This example combines glossary
 			matching with a model-free tokenizer in a <code>DocumentAnalyzer</code>.
 			The glossary layer is <code>GlossaryAnnotator.GLOSSARY</code>; token
 			annotations remain available separately. Case-insensitive matching accepts
@@ -151,6 +152,49 @@ TermAnalyzingGlossaryMatcher expanded = new TermAnalyzingGlossaryMatcher(
 
 List<GlossaryMatch> expandedHits = expanded.match("We 'can't ship orders' today.");
 // SHIPPING at [4..21), covering "can't ship orders"]]>
+		</programlisting>
+	</section>
+	<section xml:id="tools.glossary.lemmas">
+		<title>Matching lemmas or stems from a document layer</title>
+		<para>
+			A stemmer cannot reduce irregular forms: <code>mice</code> does not stem to
+			<code>mouse</code>, nor <code>geese</code> to <code>goose</code>. When the
+			pipeline already lemmatizes, <code>TokenValueGlossaryMatcher</code> matches
+			terms against the value of each token in a layer, such as the
+			<code>LemmatizerAnnotator.LEMMAS</code> or <code>StemmerAnnotator.STEMS</code>
+			layer, and reports spans in the source text. A registered term is turned into
+			values by a function the caller supplies, which must analyze the term as the
+			document was analyzed: split it into words, then lemmatize or stem each word with
+			the same tool. Glossaries usually hold base forms, so splitting on whitespace
+			and folding case is often enough for lemmas.
+		</para>
+		<para>
+			Tokens whose value is blank are skipped, and the characters between matched
+			tokens are not compared. A lemmatizer that marks unknown words with a placeholder,
+			such as <code>O</code>, gives that placeholder as the token's value, so a term
+			containing an unknown word does not match. The third constructor argument folds
+			term and token values to lower case before comparing them; stemmers do not fold
+			case themselves. The <code>GlossaryAnnotator</code> constructor that takes the
+			matcher and a layer key reads that layer and declares it as required.
+		</para>
+		<programlisting language="java">
+				<![CDATA[
+Function<String, List<String>> words = term ->
+    Arrays.stream(StringUtil.splitOnUnicodeWhitespace(term))
+        .map(StringUtil::toLowerCase)
+        .toList();
+
+TokenValueGlossaryMatcher matcher = new TokenValueGlossaryMatcher(
+    List.of(new GlossaryEntry("HW", "computer mouse")), words, true);
+
+DocumentAnalyzer pipeline = DocumentAnalyzer.builder()
+    .add(sentences)
+    .add(tokens)
+    .add(posTags)
+    .add(new LemmatizerAnnotator(lemmatizer))
+    .add(new GlossaryAnnotator(matcher, LemmatizerAnnotator.LEMMAS))
+    .build();
+// "Two computer mice broke." gets one glossary hit covering "computer mice"]]>
 		</programlisting>
 	</section>
 	<section xml:id="tools.glossary.composite">
