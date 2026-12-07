@@ -285,6 +285,30 @@ public class CursorAssetDetectorTest {
     assertTrue(detector.detect("x" + validHeader + "." + claims + "." + signature).isEmpty());
   }
 
+  /**
+   * A token after a slash or plus sign, as in a URL path, is found: those characters are
+   * standard base64 but not base64url, so they bound the token although the scan reads them
+   * as part of a standard base64 run.
+   *
+   * @param before The text the token follows.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"https://example.com/verify/", "/", "a/b/", "x+", "auth-link/",
+      "line\nnext/"})
+  void testJsonWebTokenAfterSlashOrPlus(String before) {
+    final String token = AssetTestSupport.segment("{\"alg\":\"HS256\"}") + "."
+        + AssetTestSupport.segment("{\"sub\":\"123\"}") + "."
+        + AssetTestSupport.encode(new byte[32], "url");
+    final String text = before + token + " ok";
+
+    final List<EmbeddedAsset> assets = detector.detect(text);
+
+    assertEquals(1, assets.size());
+    assertEquals(EmbeddedAsset.FORMAT_JWT, assets.get(0).format());
+    assertEquals(new Span(before.length(), before.length() + token.length()),
+        assets.get(0).span());
+  }
+
   /** PEM envelopes fail closed on mismatched labels and malformed body characters. */
   @Test
   void testPemEnvelopeNearMisses() {

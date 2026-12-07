@@ -54,7 +54,9 @@ import opennlp.tools.util.StringUtil;
  * A compact JWT is reported only when it has three base64url segments, a UTF-8 JSON
  * object header with a non-empty {@code alg} member, and a UTF-8 JSON object claims
  * set. Signature encoding must be unpadded base64url; cryptographic signatures are
- * not verified.</p>
+ * not verified. No base64url character or dot may precede the token, and no base64url
+ * character, dot or {@code =} may follow it, so a token in a URL path after {@code /}
+ * is found.</p>
  *
  * <p>Malformed padding and mixed base64 alphabets are rejected. An unpadded bare run
  * of length 1 modulo 4 is shortened by one character to recover a decodable prefix.</p>
@@ -306,8 +308,8 @@ public final class CursorAssetDetector implements AssetDetector {
       }
       if (isAnyBase64Char(text.charAt(i))) {
         final Payload payload = payload(text, i, true);
-        tryBareRun(text, payload, assets);
-        i = Math.max(payload.end(), i + 1);
+        final int runEnd = Math.max(payload.end(), i + 1);
+        i = tryBareRun(text, payload, assets) ? runEnd : tryJwtInsideRun(text, i, runEnd, assets);
         continue;
       }
       i++;
@@ -373,10 +375,11 @@ public final class CursorAssetDetector implements AssetDetector {
    * @param text The text.
    * @param payload The scanned payload.
    * @param assets The list to add a finding to.
+   * @return {@code true} if the run was reported.
    */
-  private void tryBareRun(CharSequence text, Payload payload, List<EmbeddedAsset> assets) {
+  private boolean tryBareRun(CharSequence text, Payload payload, List<EmbeddedAsset> assets) {
     if (payload.encodedLength() < MIN_BARE_PAYLOAD) {
-      return;
+      return false;
     }
     boolean magic = matchesBase64Prefix(text, payload.start(), RIFF_PREFIX)
         || startsWithSequence(text, payload.start()) || startsWithCalendar(text, payload.start())
@@ -391,16 +394,43 @@ public final class CursorAssetDetector implements AssetDetector {
     }
     final byte[] header = decodeHeader(text, payload);
     if (header == null) {
-      return;
+      return false;
     }
     final KnownMagics.Format format = magic ? formatOf(header, text, payload) : null;
     if (format != null) {
       assets.add(asset(payload.start(), payload.end(), payload,
           format.name(), format.mediaType(), header));
-    } else if (unknownBase64 && looksEncoded(text, payload)) {
+      return true;
+    }
+    if (unknownBase64 && looksEncoded(text, payload)) {
       assets.add(asset(payload.start(), payload.end(), payload,
           EmbeddedAsset.FORMAT_UNKNOWN, UNKNOWN_MEDIA_TYPE, header));
+      return true;
     }
+    return false;
+  }
+
+  /**
+   * Looks for a compact JWT behind the last {@code /} or {@code +} of a run that was not
+   * reported, as in a URL path. These characters are standard base64 but not base64url,
+   * so they bound a token although the run includes them. A token header ends at a dot,
+   * which ends the run, so only the last such character can precede one.
+   *
+   * @param text The text.
+   * @param start The run start.
+   * @param end The index the scan resumes at when no token is found.
+   * @param assets The list to add a finding to.
+   * @return The token end when a token was recognized, or {@code end}.
+   */
+  private int tryJwtInsideRun(CharSequence text, int start, int end, List<EmbeddedAsset> assets) {
+    for (int at = end - 1; at > start; at--) {
+      final char c = text.charAt(at - 1);
+      if (c == '/' || c == '+') {
+        final int jwtEnd = tryJwt(text, at, assets);
+        return jwtEnd > at ? jwtEnd : end;
+      }
+    }
+    return end;
   }
 
   /**
