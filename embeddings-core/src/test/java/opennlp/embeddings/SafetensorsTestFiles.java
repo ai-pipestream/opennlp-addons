@@ -77,6 +77,41 @@ final class SafetensorsTestFiles {
   }
 
   /**
+   * Writes a quantized table the way Model2Vec saves one: an {@code F32} matrix named
+   * {@code embeddings} followed by an {@code I64} tensor named {@code mapping} that points each
+   * token id at a matrix row.
+   *
+   * @param file    The file to write.
+   * @param matrix  The table rows.
+   * @param mapping The matrix row of every token id.
+   * @throws IOException Thrown if writing the file fails.
+   */
+  static void writeWithMapping(Path file, float[][] matrix, long[] mapping) throws IOException {
+    final Tensor table = matrix("embeddings", matrix);
+    final int tableBytes = table.values().length * Float.BYTES;
+    final int mappingBytes = mapping.length * Long.BYTES;
+    final ByteBuffer data =
+        ByteBuffer.allocate(tableBytes + mappingBytes).order(ByteOrder.LITTLE_ENDIAN);
+    for (final float value : table.values()) {
+      data.putFloat(value);
+    }
+    for (final long value : mapping) {
+      data.putLong(value);
+    }
+    final String header = "{\"embeddings\":{\"dtype\":\"F32\",\"shape\":[" + matrix.length
+        + "," + matrix[0].length + "],\"data_offsets\":[0," + tableBytes + "]},"
+        + "\"mapping\":{\"dtype\":\"I64\",\"shape\":[" + mapping.length
+        + "],\"data_offsets\":[" + tableBytes + "," + (tableBytes + mappingBytes) + "]}}";
+    final byte[] headerBytes = header.getBytes(StandardCharsets.UTF_8);
+    final ByteBuffer out = ByteBuffer.allocate(8 + headerBytes.length + data.capacity())
+        .order(ByteOrder.LITTLE_ENDIAN);
+    out.putLong(headerBytes.length);
+    out.put(headerBytes);
+    out.put(data.array());
+    Files.write(file, out.array());
+  }
+
+  /**
    * Writes a safetensors file encoding each tensor value as {@code dtype}, one of {@code F32},
    * {@code F16} (IEEE half), or {@code BF16} (bfloat16). The {@link Tensor} values stay
    * {@code float}; they are converted to the target dtype's bytes here.
