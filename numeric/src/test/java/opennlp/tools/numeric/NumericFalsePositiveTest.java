@@ -78,11 +78,9 @@ public class NumericFalsePositiveTest {
       "1.2.3.4 is the address",
       "$1.2.3 is malformed",
       "1,2,3 euros is malformed",
-      // letter-prefixed currency symbols the single-code-point table cannot tell apart
-      "HK$50 in Kowloon",
-      "US$50 bid",
-      "NZ$50 offer",
-      "R$50 receipt",
+      // letter-prefixed currency symbols that name no known region
+      "FOO$50 in Kowloon",
+      "X$50 bid",
       // bare numbers and ordinary nouns after a number
       "the 100 things",
       "chapter 7 of 12",

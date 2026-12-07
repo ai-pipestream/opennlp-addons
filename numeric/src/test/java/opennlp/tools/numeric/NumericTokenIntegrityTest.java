@@ -204,11 +204,27 @@ class NumericTokenIntegrityTest {
   /** Currency-like text without a recognized amount does not suppress a measurement. */
   @Test
   void testUnrecognizedCurrencyContext() {
-    final String text = "$5kg; USD 8kg; 12kg USD; HK$3m";
+    final String text = "$5kg; USD 8kg; 12kg USD; FOO$3m";
     Assertions.assertTrue(new CursorMoneyExtractor().extract(text).isEmpty());
     final List<Quantity> quantities = new CursorQuantityExtractor().extract(text);
     Assertions.assertEquals(List.of("5kg", "8kg", "12kg", "3m"), quantities.stream()
         .map(quantity -> quantity.span().getCoveredText(text).toString()).toList());
+  }
+
+  /**
+   * A region-prefixed dollar amount is money, so its scale suffix is no unit: the
+   * {@code 2m} of {@code A$2m} is two million Australian dollars, not two metres, in
+   * either notation. The number alone stays a length.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"A$2m", "US$2m", "HK$2m", "NZ$2m"})
+  void testRegionPrefixedDollarIsMoneyNotAQuantity(String text) {
+    for (final NumberNotation notation : NumberNotation.values()) {
+      Assertions.assertEquals(1, new CursorMoneyExtractor(notation).extract(text).size(), text);
+      Assertions.assertEquals(List.of(), new CursorQuantityExtractor(notation).extract(text), text);
+    }
+    Assertions.assertEquals(List.of(new Quantity(new Span(0, 2), BigDecimal.valueOf(2), "m")),
+        new CursorQuantityExtractor().extract("2m"));
   }
 
   /** Custom units defer to currency amounts, and the extractor copies the unit set. */

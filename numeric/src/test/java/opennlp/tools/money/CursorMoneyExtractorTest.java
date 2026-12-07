@@ -89,22 +89,95 @@ public class CursorMoneyExtractorTest {
   }
 
   /**
-   * Verifies that a known symbol directly preceded by an ASCII letter is read as part
-   * of a longer, multi-character symbol the table does not know and yields no mention:
-   * {@code HK$50} must not report a wrong 50 USD. The table holds single code points
-   * only, so it cannot tell {@code US$}, which happens to denote the default currency
-   * of {@code $}, from {@code HK$}, which does not; {@code US$} is therefore rejected
-   * as well rather than matched by accident.
+   * Verifies the dollar-prefixed region symbols: {@code HK$50} is Hong Kong dollars and
+   * {@code US$50} is US dollars, whatever plain {@code $} denotes in the table. The
+   * mention covers the prefix, a leading minus, and any scale marker.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = ';', value = {
+      "HK$50; 50; HKD",
+      "US$50; 50; USD",
+      "NZ$50; 50; NZD",
+      "R$50; 50; BRL",
+      "A$50; 50; AUD",
+      "AU$1,200.50; 1200.50; AUD",
+      "CA$75; 75; CAD",
+      "C$75; 75; CAD",
+      "S$20; 20; SGD",
+      "SG$20; 20; SGD",
+      "NT$300; 300; TWD",
+      "TW$300; 300; TWD",
+      "MX$90; 90; MXN",
+      "Z$10; 10; ZWL",
+      "-HK$50; -50; HKD",
+      "US$ 1.5M; 1500000.0; USD"
+  })
+  void testDollarPrefixedRegionSymbols(String text, String amount, String currency) {
+    final MoneyAmount mention = single(text);
+    assertEquals(new Span(0, text.length()), mention.span(), text);
+    assertEquals(0, new BigDecimal(amount).compareTo(mention.amount()), text);
+    assertEquals(currency, mention.currency(), text);
+  }
+
+  /**
+   * Verifies that a region prefix names its own currency even where plain {@code $}
+   * denotes another, and that several prefixed amounts in one sentence each resolve.
+   */
+  @Test
+  void testDollarPrefixIsIndependentOfThePlainSymbol() {
+    final CursorMoneyExtractor australian = CursorMoneyExtractor.forRegion(Locale.of("en", "AU"));
+    assertEquals("AUD", australian.extract("$5").get(0).currency());
+    assertEquals("USD", australian.extract("US$5").get(0).currency());
+    assertEquals(List.of("HKD", "NZD", "BRL", "USD", "AUD"),
+        extractor.extract("HK$50 NZ$50 R$50 US$50 A$50").stream()
+            .map(MoneyAmount::currency).toList());
+  }
+
+  /**
+   * Verifies that a known symbol directly preceded by a Latin letter that forms no known
+   * region prefix is read as part of a longer symbol the table does not know and yields
+   * no mention, so {@code FOO$50} and {@code Ü$5} never report a wrong amount in
+   * the currency of plain {@code $}. A prefix glued to a preceding word is no prefix.
    */
   @ParameterizedTest
   @ValueSource(strings = {
-      "HK$50",               // Hong Kong dollar
-      "NZ$50",               // New Zealand dollar
-      "R$50",                // Brazilian real
-      "US$50"                // rejected too: the table knows no multi-character symbols
+      "FOO$50",              // unknown three-letter prefix
+      "X$50",                // unknown one-letter prefix
+      "wordA$50",            // prefix glued to a word
+      "\u00DC$5",           // Latin letter with diaeresis
+      "gi\u00E1$50",        // Vietnamese word
+      "\u0110\u1EA1$50"    // Vietnamese letters from Latin Extended Additional
   })
   void testSymbolAfterLetterIsALongerSymbolAndYieldsNoMention(String text) {
-    assertTrue(extractor.extract(text).isEmpty(), text);
+    final String unescaped = text.translateEscapes();
+    assertTrue(extractor.extract(unescaped).isEmpty(), unescaped);
+  }
+
+  /**
+   * Verifies that a symbol directly after prose in a script without Latin letters still
+   * matches, since Chinese and Russian write prices without a space.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = ';', value = {
+      "\u4EF7\u683C\u00A5100; 100; JPY",
+      "\u552E\u4EF7\u20AC50; 50; EUR",
+      "\u0426\u0435\u043D\u0430\u20AC50; 50; EUR",
+      "\u4EF7\u683C$100; 100; USD"
+  })
+  void testSymbolAfterNonLatinProseMatches(String text, String amount, String currency) {
+    final MoneyAmount mention = single(text.translateEscapes());
+    assertEquals(0, new BigDecimal(amount).compareTo(mention.amount()), text);
+    assertEquals(currency, mention.currency(), text);
+  }
+
+  /**
+   * Verifies that region prefixes need {@code $} in the symbol table: a table that knows
+   * only the euro sign reads no dollars at all.
+   */
+  @Test
+  void testDollarPrefixNeedsTheDollarSign() {
+    final CursorMoneyExtractor euroOnly = new CursorMoneyExtractor(Map.of(0x20AC, "EUR"));
+    assertTrue(euroOnly.extract("HK$50").isEmpty());
   }
 
   /**

@@ -73,11 +73,19 @@ import opennlp.tools.util.StringUtil;
  * are excluded, as are subunits such as {@code cents}. Weight phrases such as
  * {@code 3 pounds of flour} are interpreted as GBP amounts.</p>
  *
- * <p>Not recognized: accounting negatives in parentheses and multi-character symbols such
- * as {@code kr} or {@code HK$}. A known symbol directly preceded by an ASCII letter is
- * read as part of such a longer symbol and rejected, so {@code HK$50} and {@code US$50}
- * yield no mention rather than a wrong one. The extractor holds no per-call state and is
- * safe to share between threads.</p>
+ * <p>When the symbol table knows {@code $}, the dollar-prefixed region symbols name their
+ * own currency whatever plain {@code $} denotes: {@code HK$}, {@code US$}, {@code A$} and
+ * {@code AU$}, {@code C$} and {@code CA$}, {@code NZ$}, {@code S$} and {@code SG$},
+ * {@code NT$} and {@code TW$}, {@code MX$}, {@code R$} for the Brazilian real, and
+ * {@code Z$}. The prefix must start at a word boundary, so {@code wordA$50} names
+ * nothing.</p>
+ *
+ * <p>Not recognized: accounting negatives in parentheses and other multi-character
+ * symbols such as {@code kr}. A known symbol directly preceded by a Latin letter is read
+ * as part of a longer symbol the table does not know and rejected, so {@code FOO$50} and
+ * {@code \u00DC$5} yield no mention rather than a wrong one. A symbol directly after
+ * prose in another script, such as Chinese or Russian, still matches. The extractor
+ * holds no per-call state and is safe to share between threads.</p>
  *
  * @see <a href="https://www.iso.org/iso-4217-currency-codes.html">ISO 4217</a>
  * @since 3.0.0
@@ -133,6 +141,29 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
       Map.entry("shekels", ILS),
       Map.entry("baht", THB));
 
+  /**
+   * The letters of the dollar-prefixed region symbols, mapped to the currency each
+   * denotes by convention. The symbol is the prefix followed by {@code $}.
+   */
+  private static final Map<String, String> DOLLAR_PREFIXES = Map.ofEntries(
+      Map.entry("A", "AUD"),
+      Map.entry("AU", "AUD"),
+      Map.entry("C", "CAD"),
+      Map.entry("CA", "CAD"),
+      Map.entry("HK", "HKD"),
+      Map.entry("MX", "MXN"),
+      Map.entry("NT", "TWD"),
+      Map.entry("NZ", "NZD"),
+      Map.entry("R", "BRL"),
+      Map.entry("S", "SGD"),
+      Map.entry("SG", "SGD"),
+      Map.entry("TW", "TWD"),
+      Map.entry("US", USD),
+      Map.entry("Z", "ZWL"));
+
+  /** The length of the longest dollar prefix. */
+  private static final int MAX_DOLLAR_PREFIX_LENGTH = 2;
+
   /** The length of the longest currency word, {@code sterling} and {@code renminbi}. */
   private static final int MAX_CURRENCY_WORD_LENGTH = 8;
 
@@ -148,6 +179,9 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
    */
   private final int[] symbolCodePoints;
   private final String[] currencyCodes;
+
+  /** Whether the symbol table knows {@code $}, which the region prefixes build on. */
+  private final boolean dollarPrefixes;
 
   private final NumberNotation notation;
   /** The number scanner for the configured notation. */
@@ -235,6 +269,7 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
       currencyCodes[i] = symbol.getValue();
       i++;
     }
+    this.dollarPrefixes = currencyFor('$') != null;
   }
 
   /**
@@ -314,9 +349,10 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
    * amount. A digit that
    * continues a comma-grouped number the scanner rejected never starts a number-first
    * mention, so the tail {@code 000} of {@code 1,00,000 USD} is not read as 0 USD.
-   * A known symbol directly preceded by an ASCII letter never starts a symbol-first
-   * mention, since it is the tail of a longer symbol the table does not know, so
-   * {@code HK$50} is not read as 50 USD.
+   * A dollar-prefixed region symbol such as {@code HK$} is tried before the bare
+   * symbol. A known symbol directly preceded by any other Latin letter never starts a
+   * symbol-first mention, since it is the tail of a longer symbol the table does not
+   * know, so {@code FOO$50} is not read as 50 USD.
    *
    * @param text The text being scanned.
    * @param start The offset the candidate mention would start at.
@@ -330,9 +366,17 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
       i++;
     }
     final int cp = scan.codePointAt(text, i);
+    if (dollarPrefixes && isUpperAscii(cp)
+        && (negative ? scan.signBoundaryBefore(text, start) : scan.boundaryBefore(text, i))) {
+      final int prefixEnd = dollarPrefixEnd(text, i);
+      if (prefixEnd > 0) {
+        return symbolFirst(text, start, prefixEnd,
+            DOLLAR_PREFIXES.get(text.subSequence(i, prefixEnd).toString()), negative);
+      }
+    }
     final String symbolCurrency = currencyFor(cp);
     if (symbolCurrency != null
-        && !asciiLetterBefore(text, i)
+        && !latinLetterBefore(text, i)
         && (!negative || scan.signBoundaryBefore(text, start))) {
       return symbolFirst(text, start, i, symbolCurrency, negative);
     }
@@ -350,6 +394,23 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
       return numberFirst(text, start, i, negative);
     }
     return null;
+  }
+
+  /**
+   * Finds a dollar-prefixed region symbol, such as {@code HK$}, at a position.
+   *
+   * @param text The text being scanned.
+   * @param start The offset of the first prefix letter.
+   * @return The offset of the {@code $} behind a known prefix, or {@code -1} when no
+   *         known prefix and {@code $} start at {@code start}.
+   */
+  private int dollarPrefixEnd(CharSequence text, int start) {
+    int end = start;
+    while (end - start < MAX_DOLLAR_PREFIX_LENGTH && isUpperAscii(scan.charAt(text, end))) {
+      end++;
+    }
+    return scan.charAt(text, end) == '$'
+        && DOLLAR_PREFIXES.containsKey(text.subSequence(start, end).toString()) ? end : -1;
   }
 
   /**
@@ -518,17 +579,21 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
   }
 
   /**
-   * Checks whether the preceding base character is an ASCII letter, skipping its marks. A
+   * Checks whether the preceding base character is a Latin letter, skipping its marks. A
    * known currency symbol in that context is the tail of a multi-character symbol the
-   * table does not know, such as {@code HK$}, and must not match as the bare symbol.
+   * table does not know, such as {@code FOO$}, and must not match as the bare symbol.
+   * Letters of other scripts do not count, since Chinese or Russian prose writes a price
+   * directly behind a word.
    *
    * @param text The text being scanned. Must not be {@code null}.
    * @param index The offset of the candidate symbol.
-   * @return {@code true} if an ASCII letter, with optional combining marks, precedes the symbol.
+   * @return {@code true} if a Latin letter, with optional combining marks, precedes the
+   *         symbol.
    */
-  private boolean asciiLetterBefore(CharSequence text, int index) {
+  private boolean latinLetterBefore(CharSequence text, int index) {
     final int cp = scan.baseCodePointBefore(text, index);
-    return isUpperAscii(cp) || (cp >= 'a' && cp <= 'z');
+    return cp != NumberScan.NO_CODE_POINT && Character.isLetter(cp)
+        && Character.UnicodeScript.of(cp) == Character.UnicodeScript.LATIN;
   }
 
   /**

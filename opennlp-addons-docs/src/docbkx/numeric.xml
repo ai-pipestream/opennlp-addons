@@ -415,6 +415,36 @@ List<MoneyAmount> rejected = new CursorMoneyExtractor().extract("$1\u202F234");
 		</para>
 	</section>
 
+	<section xml:id="tools.numeric.symbols">
+		<title>Currency symbols and codes</title>
+		<para>
+			An amount names its currency with a symbol before or after the number, an ISO 4217
+			code before or after it, or a spelled-out word after it. A minus sign before a
+			symbol or a code negates the amount, so <code>-$5</code> and <code>-USD 5</code>
+			are both minus five dollars. A hyphen behind a digit or a letter is prose, as in
+			the range <code>USD 10-USD 20</code>.
+		</para>
+		<para>
+			Each symbol maps to the currency it most commonly denotes, <code>$</code> to USD by
+			default. The dollar-prefixed region symbols name their own currency whatever plain
+			<code>$</code> denotes: <code>HK$</code>, <code>US$</code>, <code>A$</code> and
+			<code>AU$</code>, <code>C$</code> and <code>CA$</code>, <code>NZ$</code>,
+			<code>S$</code> and <code>SG$</code>, <code>NT$</code> and <code>TW$</code>,
+			<code>MX$</code>, <code>R$</code> for the Brazilian real, and <code>Z$</code>. A
+			symbol behind any other Latin letter, as in <code>FOO$50</code>, belongs to a symbol
+			the table does not know and yields no amount. A symbol directly behind Chinese or
+			Russian prose still matches.
+			<programlisting language="java"><![CDATA[
+List<MoneyAmount> mentions = new CursorMoneyExtractor()
+    .extract("HK$50, US$1.5M and -USD 5");
+
+// HK$50 -> 50 HKD
+// US$1.5M -> 1500000 USD
+// -USD 5 -> -5 USD]]>
+			</programlisting>
+		</para>
+	</section>
+
 	<section xml:id="tools.numeric.currencywords">
 		<title>Spelled-out currencies</title>
 		<para>
@@ -486,7 +516,8 @@ List<Quantity> mentions = new CursorQuantityExtractor(Set.of("kg"))
 			Recognized currency amounts take precedence over measurements, including
 			custom units. The quantity extractor uses the selected number notation and
 			the default <code>CursorMoneyExtractor</code> currency-symbol table. This
-			avoids interpreting the scale suffix in <code>$3m</code> as meters, while
+			avoids interpreting the scale suffix in <code>$3m</code> or <code>A$3m</code> as
+			meters, while
 			preserving separate measurements and their original offsets.
 			<programlisting language="java"><![CDATA[
 String text = "Paid $3m for 3m of pipe and 5kg of fittings; USD 2m remained.";
