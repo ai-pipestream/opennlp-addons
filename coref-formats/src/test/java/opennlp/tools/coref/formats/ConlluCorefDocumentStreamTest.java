@@ -129,6 +129,20 @@ public class ConlluCorefDocumentStreamTest {
   }
 
   @Test
+  void testMultiwordTokenSpaceAfterAppliesAfterItsLastWord() throws IOException {
+    final String conllu = "1-2\twon't\t_\t_\t_\t_\t_\t_\t_\tSpaceAfter=No\n"
+        + "1\two\twill\tAUX\tMD\t_\t0\troot\t_\t_\n"
+        + "2\tn't\tnot\tPART\tRB\t_\t1\tadvmod\t_\t_\n"
+        + "3\t.\t.\tPUNCT\t.\t_\t1\tpunct\t_\t_\n";
+    try (ConlluCorefDocumentStream stream = stream(conllu, ConlluTagset.X)) {
+      final Document document = stream.read();
+      Assertions.assertEquals("wo n't.", document.text());
+      Assertions.assertEquals(List.of(new Span(0, 2), new Span(3, 6), new Span(6, 7)),
+          document.get(Layers.TOKENS).stream().map(Annotation::span).toList());
+    }
+  }
+
+  @Test
   void testRejectsEmptyEntityAttribute() throws IOException {
     final String conllu = "1\tAcme\tAcme\tPROPN\tNNP\t_\t0\troot\t_\tEntity=\n";
     try (ConlluCorefDocumentStream stream = stream(conllu, ConlluTagset.X)) {
