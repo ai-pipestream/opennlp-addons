@@ -23,6 +23,8 @@ import java.util.List;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import opennlp.tools.document.Annotation;
 import opennlp.tools.document.Document;
@@ -148,5 +150,41 @@ public class MaskerTest {
 
     Assertions.assertEquals("card ************1111 end", fullThenPrefix);
     Assertions.assertEquals("card ************1111 end", prefixThenFull);
+  }
+
+  /**
+   * Checks that a span starting or ending between the surrogates of a supplementary
+   * character masks the complete character, so the output keeps no unpaired surrogate and
+   * a letter cut by the span does not stay readable. An empty span masks no character.
+   *
+   * @param start The span start in {@code a\uD83D\uDE00b\uD835\uDD52c}.
+   * @param end The span end.
+   * @param keepFormat Whether the policy keeps characters other than letters and digits.
+   * @param expected The masked text.
+   */
+  @ParameterizedTest
+  @CsvSource({
+      "1, 2, false, a**b\uD835\uDD52c",
+      "2, 3, false, a**b\uD835\uDD52c",
+      "2, 4, false, a***\uD835\uDD52c",
+      "2, 5, false, a*****c",
+      "4, 5, false, a\uD83D\uDE00b**c",
+      "5, 6, false, a\uD83D\uDE00b**c",
+      "4, 5, true, a\uD83D\uDE00b**c",
+      "2, 2, false, a\uD83D\uDE00b\uD835\uDD52c",
+      "5, 5, false, a\uD83D\uDE00b\uD835\uDD52c",
+      "1, 2, true, a\uD83D\uDE00b\uD835\uDD52c",
+  })
+  void testSpanCuttingASurrogatePairMasksTheCharacter(int start, int end, boolean keepFormat,
+      String expected) {
+    final LayerKey<String> cut = LayerKey.of("cut", String.class);
+    final Document document = Document.of("a\uD83D\uDE00b\uD835\uDD52c")
+        .with(cut, List.of(new Annotation<>(new Span(start, end), "value")));
+    final MaskPolicy policy = keepFormat ? MaskPolicy.of('*').keepingFormat() : MaskPolicy.of('*');
+
+    final String masked = new Masker(policy).mask(document, cut);
+
+    Assertions.assertEquals(expected, masked);
+    Assertions.assertEquals(document.text().length(), masked.length());
   }
 }

@@ -37,12 +37,36 @@ import opennlp.tools.util.Span;
  * output text, and {@link #isExact(Span)} to find spans that mapping widens.
  * {@link Masker} instead preserves text length.</p>
  *
+ * <p>A mention that starts or ends between the surrogates of a supplementary character
+ * replaces the complete character, and an empty mention inside such a character is
+ * inserted before it, so the output contains no unpaired surrogate that the input did
+ * not.</p>
+ *
  * <p>Produced by {@link Pseudonymizer} and {@link HmacTokenizer}. Instances are immutable
  * and safe to share between threads.</p>
  *
  * @since 3.0.0
  */
 public final class PiiRewrite {
+
+  /**
+   * A range of the original text to replace and the mention it replaces.
+   *
+   * @param start The range start, inclusive, on a code point boundary.
+   * @param end The range end, exclusive, on a code point boundary.
+   * @param mention The mention the range replaces.
+   */
+  private record Replacement(int start, int end, PiiMention mention) {
+
+    /**
+     * Returns the number of UTF-16 units the range covers.
+     *
+     * @return The range length.
+     */
+    int length() {
+      return end - start;
+    }
+  }
 
   private final String text;
   private final List<PiiMention> mentions;
@@ -64,7 +88,7 @@ public final class PiiRewrite {
    */
   private PiiRewrite(CharSequence source, List<PiiMention> candidates,
       Function<PiiMention, String> labeler) {
-    final List<PiiMention> ordered = ordered(source, candidates);
+    final List<Replacement> ordered = ordered(source, candidates);
     final int count = ordered.size();
     originalStarts = new int[count];
     originalEnds = new int[count];
@@ -75,10 +99,10 @@ public final class PiiRewrite {
     final StringBuilder rewritten = new StringBuilder(source.length());
     int copied = 0;
     for (int i = 0; i < count; i++) {
-      final PiiMention mention = ordered.get(i);
-      final int start = mention.span().getStart();
-      final int end = mention.span().getEnd();
-      final String label = labeler.apply(mention);
+      final Replacement replacement = ordered.get(i);
+      final int start = replacement.start();
+      final int end = replacement.end();
+      final String label = labeler.apply(replacement.mention());
       if (label == null || label.isEmpty()) {
         throw new IllegalArgumentException("labeler must not return a null or empty label");
       }
@@ -92,7 +116,7 @@ public final class PiiRewrite {
       cumulativeShifts[i] = previousShift
           + (rewrittenEnds[i] - rewrittenStarts[i]) - (end - start);
       labelled.add(new PiiMention(new Span(rewrittenStarts[i], rewrittenEnds[i]),
-          mention.type(), label));
+          replacement.mention().type(), label));
       copied = end;
     }
     rewritten.append(source, copied, source.length());
@@ -107,9 +131,9 @@ public final class PiiRewrite {
    * @param text The original text. Must not be {@code null}.
    * @param mentions The mentions to replace. Must not be {@code null} or contain
    *                 {@code null}. All spans must be within {@code text}. Order does not
-   *                 matter. Of two overlapping mentions the longer span is kept; spans of
-   *                 equal start and end are decided by {@link PiiTypePriority}, so an
-   *                 extractor's inner candidates give way to the outer mention.
+   *                 matter. Of overlapping mentions the longer span is kept; equal lengths
+   *                 are decided by {@link PiiTypePriority} and then by the earlier start,
+   *                 so an extractor's inner candidates give way to the outer mention.
    * @param labeler Assigns the replacement for a mention. Must not be {@code null} and
    *                must not return {@code null} or an empty label.
    * @return The non-null rewrite result.
@@ -129,18 +153,20 @@ public final class PiiRewrite {
    * Validates, copies, and orders mentions for a left-to-right rewrite, dropping every
    * mention that overlaps one kept before it.
    *
-   * <p>Candidates are visited longest span first, then by {@link PiiTypePriority} rank,
-   * then by start offset. A candidate that overlaps a mention kept before it is dropped,
-   * so of two overlapping mentions the longer survives and identical spans are decided by
-   * type rank.</p>
+   * <p>A replaced range that starts or ends between the surrogates of a supplementary
+   * character is extended to the complete character; an empty one moves to the start of
+   * the character. Candidates are visited longest range first, then by
+   * {@link PiiTypePriority} rank, then by start offset. A candidate that overlaps a range
+   * kept before it is dropped, so of overlapping mentions the longer survives, and equal
+   * lengths are decided by type rank and then by the earlier start.</p>
    *
    * @param text The source text.
    * @param mentions The mentions to validate and order.
-   * @return A mutable copy of the surviving mentions sorted by start and then end offset.
+   * @return The surviving replacements sorted by start and then end offset.
    * @throws IllegalArgumentException Thrown if a mention is null or outside the text.
    */
-  private List<PiiMention> ordered(CharSequence text, List<PiiMention> mentions) {
-    final List<PiiMention> candidates = new ArrayList<>(mentions.size());
+  private List<Replacement> ordered(CharSequence text, List<PiiMention> mentions) {
+    final List<Replacement> candidates = new ArrayList<>(mentions.size());
     for (final PiiMention mention : mentions) {
       if (mention == null) {
         throw new IllegalArgumentException("mentions must not contain null");
@@ -148,45 +174,48 @@ public final class PiiRewrite {
       if (mention.span().getStart() < 0 || mention.span().getEnd() > text.length()) {
         throw new IllegalArgumentException("span lies outside the text: " + mention.span());
       }
-      candidates.add(mention);
+      final int start = Boundaries.codePointStart(text, mention.span().getStart());
+      final int end = mention.span().length() == 0
+          ? start : Boundaries.codePointEnd(text, mention.span().getEnd());
+      candidates.add(new Replacement(start, end, mention));
     }
-    candidates.sort(Comparator.<PiiMention>comparingInt(mention -> mention.span().length())
+    candidates.sort(Comparator.<Replacement>comparingInt(replacement -> replacement.length())
         .reversed()
-        .thenComparingInt(mention -> PiiTypePriority.rank(mention.type()))
-        .thenComparingInt(mention -> mention.span().getStart()));
-    final List<PiiMention> ordered = new ArrayList<>(candidates.size());
-    // Kept non-empty spans by start offset; they do not overlap one another.
+        .thenComparingInt(replacement -> PiiTypePriority.rank(replacement.mention().type()))
+        .thenComparingInt(Replacement::start));
+    final List<Replacement> ordered = new ArrayList<>(candidates.size());
+    // Kept non-empty ranges by start offset; they do not overlap one another.
     final TreeMap<Integer, Integer> kept = new TreeMap<>();
-    for (final PiiMention candidate : candidates) {
-      if (!overlapsKept(candidate.span(), kept)) {
+    for (final Replacement candidate : candidates) {
+      if (!overlapsKept(candidate, kept)) {
         ordered.add(candidate);
-        if (candidate.span().length() > 0) {
-          kept.put(candidate.span().getStart(), candidate.span().getEnd());
+        if (candidate.length() > 0) {
+          kept.put(candidate.start(), candidate.end());
         }
       }
     }
     // An empty mention at the start of a longer one is inserted before it.
-    ordered.sort(Comparator.<PiiMention>comparingInt(mention -> mention.span().getStart())
-        .thenComparingInt(mention -> mention.span().getEnd()));
+    ordered.sort(Comparator.comparingInt(Replacement::start)
+        .thenComparingInt(Replacement::end));
     return ordered;
   }
 
   /**
-   * Tests whether a candidate shares at least one character with a kept span.
+   * Tests whether a candidate shares at least one character with a kept range.
    *
-   * <p>Kept spans do not overlap, so only the kept span that starts last before the
+   * <p>Kept ranges do not overlap, so only the kept range that starts last before the
    * candidate ends can share a character with it. Empty candidates are visited after
-   * every non-empty one and an empty span shares no character with another empty span,
-   * so the kept empty spans need no entry.</p>
+   * every non-empty one and an empty range shares no character with another empty range,
+   * so the kept empty ranges need no entry.</p>
    *
-   * @param candidate The candidate span to place.
-   * @param kept The non-empty kept spans, end offsets by start offset.
-   * @return {@code true} if {@code candidate} overlaps a kept span.
+   * @param candidate The candidate range to place.
+   * @param kept The non-empty kept ranges, end offsets by start offset.
+   * @return {@code true} if {@code candidate} overlaps a kept range.
    */
-  private boolean overlapsKept(Span candidate, TreeMap<Integer, Integer> kept) {
+  private boolean overlapsKept(Replacement candidate, TreeMap<Integer, Integer> kept) {
     final Map.Entry<Integer, Integer> before = kept.lowerEntry(
-        candidate.length() == 0 ? candidate.getStart() : candidate.getEnd());
-    return before != null && candidate.getStart() < before.getValue();
+        candidate.length() == 0 ? candidate.start() : candidate.end());
+    return before != null && candidate.start() < before.getValue();
   }
 
   /**

@@ -27,6 +27,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -54,16 +55,22 @@ class PiiRewriteTest {
    */
   private static Stream<Arguments> replacements() {
     final List<Arguments> cases = new ArrayList<>();
-    for (final String text : List.of("", "abcdefgh", "😀abc𝕒")) {
+    for (final String text : List.of("", "abcdefgh", "\uD83D\uDE00abc\uD835\uDD52")) {
       final List<List<Span>> plans = new ArrayList<>();
       plans.add(List.of());
+      // Replacements on code point boundaries; cut characters have their own test.
       for (int start = 0; start < text.length(); start++) {
         for (int end = start + 1; end <= text.length(); end++) {
+          if (cutsCharacter(text, start) || cutsCharacter(text, end)) {
+            continue;
+          }
           final Span first = new Span(start, end);
           plans.add(List.of(first));
           for (int nextStart = end; nextStart < text.length(); nextStart++) {
             for (int nextEnd = nextStart + 1; nextEnd <= text.length(); nextEnd++) {
-              plans.add(List.of(first, new Span(nextStart, nextEnd)));
+              if (!cutsCharacter(text, nextStart) && !cutsCharacter(text, nextEnd)) {
+                plans.add(List.of(first, new Span(nextStart, nextEnd)));
+              }
             }
           }
         }
@@ -75,6 +82,17 @@ class PiiRewriteTest {
       }
     }
     return cases.stream();
+  }
+
+  /**
+   * Tests whether an offset lies between the surrogates of a supplementary character.
+   *
+   * @param text The text.
+   * @param offset The offset.
+   * @return {@code true} if the offset cuts a character.
+   */
+  private static boolean cutsCharacter(String text, int offset) {
+    return offset > 0 && offset < text.length() && Character.isLowSurrogate(text.charAt(offset));
   }
 
   /**
@@ -281,6 +299,57 @@ class PiiRewriteTest {
     Assertions.assertEquals(2, rewrite.mapOffset(2));
     Assertions.assertEquals(2 + first.length(), rewrite.mapOffset(3));
     Assertions.assertEquals(2 + first.length() + second.length(), rewrite.mapOffset(5));
+  }
+
+  /**
+   * Checks that a mention starting or ending between the surrogates of a supplementary
+   * character replaces the complete character, so the output keeps no unpaired surrogate.
+   * An empty mention inside a character is inserted before it.
+   *
+   * @param start The mention start in {@code x\uD83D\uDE00y\uD835\uDD52z}.
+   * @param end The mention end.
+   * @param expected The rewritten text.
+   */
+  @ParameterizedTest
+  @CsvSource({
+      "1, 2, xID-1y\uD835\uDD52z",
+      "2, 3, xID-1y\uD835\uDD52z",
+      "2, 4, xID-1\uD835\uDD52z",
+      "0, 2, ID-1y\uD835\uDD52z",
+      "4, 5, x\uD83D\uDE00yID-1z",
+      "2, 5, xID-1z",
+      "2, 2, xID-1\uD83D\uDE00y\uD835\uDD52z",
+      "5, 5, x\uD83D\uDE00yID-1\uD835\uDD52z",
+  })
+  void testMentionCuttingASurrogatePairReplacesTheCharacter(int start, int end,
+      String expected) {
+    final PiiRewrite rewrite = rewrite("x\uD83D\uDE00y\uD835\uDD52z",
+        List.of(new PiiMention(new Span(start, end), TYPE, "value")), Mode.NUMBERED);
+
+    Assertions.assertEquals(expected, rewrite.text());
+    final Span label = rewrite.mentions().getFirst().span();
+    Assertions.assertEquals("ID-1", rewrite.text().substring(label.getStart(), label.getEnd()));
+  }
+
+  /**
+   * Checks offset mapping and exactness for a replacement extended to a complete
+   * supplementary character, and that mentions cutting the same character from either
+   * side are replaced once.
+   */
+  @Test
+  void testExtendedReplacementMapsOffsets() {
+    final PiiRewrite rewrite = rewrite("x\uD83D\uDE00y", List.of(
+        new PiiMention(new Span(1, 2), TYPE, "high"),
+        new PiiMention(new Span(2, 3), TYPE, "low")), Mode.NUMBERED);
+
+    Assertions.assertEquals("xID-1y", rewrite.text());
+    Assertions.assertEquals(1, rewrite.mentions().size());
+    Assertions.assertEquals(1, rewrite.mapOffset(1));
+    Assertions.assertEquals(1, rewrite.mapOffset(2));
+    Assertions.assertEquals(5, rewrite.mapOffset(3));
+    Assertions.assertEquals(new Span(1, 5), rewrite.mapSpan(new Span(1, 2)));
+    Assertions.assertTrue(rewrite.isExact(new Span(1, 3)));
+    Assertions.assertFalse(rewrite.isExact(new Span(0, 2)));
   }
 
   /**

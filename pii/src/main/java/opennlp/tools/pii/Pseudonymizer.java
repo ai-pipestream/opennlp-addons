@@ -39,8 +39,9 @@ import opennlp.tools.util.ParamChecks;
  * offsets.</p>
  *
  * <p>Overlapping mentions, which {@link PiiAnnotator} keeps, are resolved before
- * replacement: the longer span is kept and identical spans are decided by
- * {@link PiiTypePriority}. Use {@link Masker} to redact their combined spans instead.</p>
+ * replacement: the longer span is kept and equal lengths are decided by
+ * {@link PiiTypePriority}, then by the earlier start. A span that cuts a supplementary
+ * character replaces the complete character, as described on {@link PiiRewrite}. Use {@link Masker} to redact their combined spans instead.</p>
  *
  * <p>Instances are immutable and safe to share between threads: the counters that number
  * the labels live for the duration of one {@code rewrite} call.</p>

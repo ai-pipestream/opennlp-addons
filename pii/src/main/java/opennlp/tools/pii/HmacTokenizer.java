@@ -45,8 +45,9 @@ import opennlp.tools.util.StringUtil;
  * offsets.</p>
  *
  * <p>Overlapping mentions, which {@link PiiAnnotator} keeps, are resolved before
- * replacement: the longer span is kept and identical spans are decided by
- * {@link PiiTypePriority}. Use {@link #token(PiiMention)} to tokenize every detection
+ * replacement: the longer span is kept and equal lengths are decided by
+ * {@link PiiTypePriority}, then by the earlier start. A span that cuts a supplementary
+ * character replaces the complete character, as described on {@link PiiRewrite}. Use {@link #token(PiiMention)} to tokenize every detection
  * individually, or {@link Masker} for redaction.</p>
  *
  * <p>Instances are immutable and safe to share between threads.</p>

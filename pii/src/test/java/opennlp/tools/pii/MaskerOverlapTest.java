@@ -130,7 +130,13 @@ class MaskerOverlapTest {
    */
   private String expected(String text, List<Span> spans, char mask, boolean keepFormat, int trailing) {
     final StringBuilder expected = new StringBuilder(text);
-    for (final Span span : spans) {
+    for (final Span cut : spans) {
+      // A span cutting a supplementary character covers the complete character.
+      final Span span = cut.length() == 0 ? cut : new Span(
+          cut.getStart() > 0 && Character.isLowSurrogate(text.charAt(cut.getStart()))
+              ? cut.getStart() - 1 : cut.getStart(),
+          cut.getEnd() < text.length() && Character.isLowSurrogate(text.charAt(cut.getEnd()))
+              ? cut.getEnd() + 1 : cut.getEnd());
       final String original = text.substring(span.getStart(), span.getEnd());
       int retained = 0;
       for (int end = original.length(); end > 0; ) {

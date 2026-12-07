@@ -176,4 +176,44 @@ final class Boundaries {
   static char separatorKind(char c) {
     return isGroupSpace(c) ? ' ' : c;
   }
+
+  /**
+   * Moves an offset that lies between the surrogates of a supplementary character back to
+   * the start of that character.
+   *
+   * @param text The text.
+   * @param offset An offset from {@code 0} to the text length.
+   * @return {@code offset - 1} if a high surrogate precedes and a low surrogate follows
+   *         {@code offset}, otherwise {@code offset}.
+   */
+  static int codePointStart(CharSequence text, int offset) {
+    return splitsSurrogatePair(text, offset) ? offset - 1 : offset;
+  }
+
+  /**
+   * Moves an offset that lies between the surrogates of a supplementary character forward
+   * to the end of that character.
+   *
+   * @param text The text.
+   * @param offset An offset from {@code 0} to the text length.
+   * @return {@code offset + 1} if a high surrogate precedes and a low surrogate follows
+   *         {@code offset}, otherwise {@code offset}.
+   */
+  static int codePointEnd(CharSequence text, int offset) {
+    return splitsSurrogatePair(text, offset) ? offset + 1 : offset;
+  }
+
+  /**
+   * Tests whether an offset lies between the high and the low surrogate of a
+   * supplementary character.
+   *
+   * @param text The text.
+   * @param offset An offset from {@code 0} to the text length.
+   * @return {@code true} if a high surrogate precedes and a low surrogate follows.
+   */
+  private static boolean splitsSurrogatePair(CharSequence text, int offset) {
+    return offset > 0 && offset < text.length()
+        && Character.isHighSurrogate(text.charAt(offset - 1))
+        && Character.isLowSurrogate(text.charAt(offset));
+  }
 }

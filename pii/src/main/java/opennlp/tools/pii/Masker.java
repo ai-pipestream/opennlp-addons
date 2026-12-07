@@ -34,7 +34,10 @@ import opennlp.tools.util.ParamChecks;
  * function that chooses the policy from each annotation's value, and then masks any
  * number of documents. Masking preserves UTF-16 length and other layer offsets. A mask
  * character masks complete spans; a policy can preserve separators or trailing letters
- * and digits. Instances have no per-call state and may be shared between threads.</p>
+ * and digits. A span that starts or ends between the surrogates of a supplementary
+ * character covers the complete character, so the output contains no unpaired surrogate
+ * that the input did not. Instances have no per-call state and may be shared between
+ * threads.</p>
  *
  * @since 3.0.0
  */
@@ -168,8 +171,12 @@ public final class Masker {
         if (policy == null) {
           throw new IllegalArgumentException("policies must not return null");
         }
-        final int start = annotation.span().getStart();
-        final int end = annotation.span().getEnd();
+        if (annotation.span().length() == 0) {
+          continue;
+        }
+        // A span cutting a supplementary character masks the complete character.
+        final int start = Boundaries.codePointStart(text, annotation.span().getStart());
+        final int end = Boundaries.codePointEnd(text, annotation.span().getEnd());
         policy.apply(text.substring(start, end), masked, start);
       }
     }
