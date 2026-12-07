@@ -26,6 +26,17 @@ is bounded in running text, and each email address. Since 3.0.0 core's
 the language detector models before 3.0.0 under `CompatibilityMode.LEGACY`; this normalizer
 has no compatibility mode.
 
+Beyond core's output it offers:
+
+- `find(CharSequence)`, which reports each replaced URL and address as a `Span` typed `url`
+  or `email`.
+- `normalizeAligned(CharSequence)`, which maps each replacement space back to what it
+  replaced, so the normalizer runs in an aligned `TextNormalizer` pipeline.
+- `withInternationalizedAddresses()`, which also replaces addresses with non-ASCII letters,
+  digits, and marks, such as `José@example.com` or `用户@例子.广告`.
+
+The add-on builds against OpenNLP core `3.0.1-SNAPSHOT`.
+
 Build and run the module tests from the repository root:
 
 ```sh

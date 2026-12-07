@@ -18,10 +18,17 @@
 package opennlp.tools.normalizer.url;
 
 import java.io.Serial;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 
+import opennlp.tools.util.Span;
 import opennlp.tools.util.StringUtil;
+import opennlp.tools.util.normalizer.AlignedText;
+import opennlp.tools.util.normalizer.Alignment;
 import opennlp.tools.util.normalizer.CharSequenceNormalizer;
 import opennlp.tools.util.normalizer.CodePointSet;
+import opennlp.tools.util.normalizer.OffsetAwareNormalizer;
 import opennlp.tools.util.normalizer.UrlCharSequenceNormalizer;
 
 /**
@@ -43,21 +50,32 @@ import opennlp.tools.util.normalizer.UrlCharSequenceNormalizer;
  * <p>Email addresses are matched as in {@link UrlCharSequenceNormalizer}: a maximal run of
  * {@code [-+_.0-9A-Za-z]} whose left neighbor is outside that set, an {@code @}, and a domain
  * run out of {@code [-.0-9A-Za-z]} that does not start with a dot and spans at least two
- * chars.</p>
+ * chars. {@link #withInternationalizedAddresses()} adds every non-ASCII letter, digit and
+ * combining mark to both runs, so {@code Jos\u00E9@example.com} is replaced as a whole.</p>
  *
- * <p>Core's {@link UrlCharSequenceNormalizer} produces this output as well since 3.0.0, and
- * under {@link opennlp.tools.util.CompatibilityMode#LEGACY} the ASCII-bounded output the
- * language detector models before 3.0.0 were trained with. This normalizer has no
+ * <p>{@link #find(CharSequence)} reports each replaced URL and address as a typed
+ * {@link Span}, and {@link #normalizeAligned(CharSequence)} maps each replacement space back
+ * to what it replaced.</p>
+ *
+ * <p>Core's {@link UrlCharSequenceNormalizer} produces the default output as well since
+ * 3.0.0, and under {@link opennlp.tools.util.CompatibilityMode#LEGACY} the ASCII-bounded
+ * output the language detector models before 3.0.0 were trained with. This normalizer has no
  * compatibility mode and always removes whole URLs. A model trained with one normalizer must
- * be decoded with the same one.</p>
+ * be decoded with the same one. Instances are immutable and safe for concurrent use.</p>
  *
  * @see <a href="https://url.spec.whatwg.org/">WHATWG URL Standard</a>
  * @since 3.0.0
  */
-public final class BoundedUrlCharSequenceNormalizer implements CharSequenceNormalizer {
+public final class BoundedUrlCharSequenceNormalizer implements OffsetAwareNormalizer {
 
   @Serial
   private static final long serialVersionUID = -1024195904855005L;
+
+  /** The type of a {@link Span} that {@link #find(CharSequence)} reports for a URL. */
+  public static final String TYPE_URL = "url";
+
+  /** The type of a {@link Span} that {@link #find(CharSequence)} reports for an address. */
+  public static final String TYPE_EMAIL = "email";
 
   private static final String SCHEME_SEPARATOR = "://";
   private static final String HTTP = "http";
@@ -78,62 +96,143 @@ public final class BoundedUrlCharSequenceNormalizer implements CharSequenceNorma
       CodePointSet.of('.', ',', ';', ':', '!', '?', '\'');
 
   private static final BoundedUrlCharSequenceNormalizer INSTANCE =
-      new BoundedUrlCharSequenceNormalizer();
+      new BoundedUrlCharSequenceNormalizer(false);
 
-  private BoundedUrlCharSequenceNormalizer() {
+  private static final BoundedUrlCharSequenceNormalizer INTERNATIONALIZED =
+      new BoundedUrlCharSequenceNormalizer(true);
+
+  /** Whether email addresses may contain non-ASCII letters, digits and marks. */
+  private final boolean internationalizedAddresses;
+
+  private BoundedUrlCharSequenceNormalizer(boolean internationalizedAddresses) {
+    this.internationalizedAddresses = internationalizedAddresses;
   }
 
-  /** {@return the shared, stateless instance} */
+  /** {@return the shared, stateless instance that matches ASCII email addresses} */
   public static BoundedUrlCharSequenceNormalizer getInstance() {
     return INSTANCE;
   }
 
   /**
+   * Returns a normalizer that also matches internationalized email addresses: the local part
+   * and the domain may contain any non-ASCII letter, digit or combining mark, as an address of
+   * <a href="https://www.rfc-editor.org/rfc/rfc6531">RFC 6531</a> with a U-label domain may,
+   * and the domain must span at least two code points. URLs are matched as before.
+   *
+   * <p>In text written without spaces between words, such as Chinese or Japanese, both runs
+   * continue through the neighboring letters, so an address takes the adjacent words with
+   * it. The default scan leaves such an address in place.</p>
+   *
+   * @return The shared instance that matches internationalized addresses.
+   */
+  public BoundedUrlCharSequenceNormalizer withInternationalizedAddresses() {
+    return INTERNATIONALIZED;
+  }
+
+  /** {@return whether email addresses may contain non-ASCII letters, digits and marks} */
+  public boolean internationalizedAddresses() {
+    return internationalizedAddresses;
+  }
+
+  /**
    * {@inheritDoc}
    * URLs and email addresses are found in one pass, so an address inside a URL of any
-   * scheme is never matched on its own.
+   * scheme is never matched on its own. Returns {@code text} without copying when nothing
+   * is replaced.
    */
   @Override
   public CharSequence normalize(CharSequence text) {
+    final List<Span> found = scan(requireText(text));
+    if (found.isEmpty()) {
+      return text;
+    }
+    final StringBuilder out = new StringBuilder(text.length());
+    int cursor = 0;
+    for (final Span span : found) {
+      out.append(text, cursor, span.getStart()).append(' ');
+      cursor = span.getEnd();
+    }
+    return out.append(text, cursor, text.length()).toString();
+  }
+
+  /**
+   * {@inheritDoc}
+   * Each replacement space maps back to the whole URL or address it replaces.
+   */
+  @Override
+  public AlignedText normalizeAligned(CharSequence text) {
+    final List<Span> found = scan(requireText(text));
+    final int length = text.length();
+    final StringBuilder out = new StringBuilder(length);
+    final Alignment.Builder alignment = new Alignment.Builder(length);
+    int cursor = 0;
+    for (final Span span : found) {
+      out.append(text, cursor, span.getStart()).append(' ');
+      alignment.equal(span.getStart() - cursor);
+      alignment.replace(span.length(), 1);
+      cursor = span.getEnd();
+    }
+    out.append(text, cursor, length);
+    alignment.equal(length - cursor);
+    return new AlignedText(text, out.toString(), alignment.build(length));
+  }
+
+  /**
+   * Finds the URLs and email addresses that {@link #normalize(CharSequence)} replaces.
+   *
+   * @param text The text to search. Must not be {@code null}.
+   * @return The spans in text order, typed {@link #TYPE_URL} or {@link #TYPE_EMAIL}, as an
+   *         unmodifiable list. URLs with another scheme are not reported.
+   * @throws IllegalArgumentException Thrown if {@code text} is {@code null}.
+   */
+  public List<Span> find(CharSequence text) {
+    return Collections.unmodifiableList(scan(requireText(text)));
+  }
+
+  private static CharSequence requireText(CharSequence text) {
     if (text == null) {
       throw new IllegalArgumentException("The text must not be null.");
     }
+    return text;
+  }
+
+  /**
+   * Finds each http or https URL and each email address in one pass.
+   *
+   * @param text The text. Must not be {@code null}.
+   * @return The typed spans in text order, an empty list without allocation when none.
+   */
+  private List<Span> scan(CharSequence text) {
     final int length = text.length();
-    StringBuilder out = null;
+    List<Span> found = List.of();
     int i = 0;
     while (i < length) {
       final int bodyStart = schemeEnd(text, i);
       if (bodyStart != -1) {
         final int end = bodyEnd(text, bodyStart);
         if (end > bodyStart) {
-          if (out == null) {
-            out = new StringBuilder(length).append(text, 0, i);
-          }
           if (isHttpScheme(text, i, bodyStart - SCHEME_SEPARATOR.length())) {
-            out.append(' ');
-          } else {
-            out.append(text, i, end);
+            found = add(found, new Span(i, end, TYPE_URL));
           }
           i = end;
           continue;
         }
       }
-      final int mailEnd = MailAddressScan.matchEnd(text, i);
+      final int mailEnd = MailAddressScan.matchEnd(text, i, internationalizedAddresses);
       if (mailEnd > i) {
-        if (out == null) {
-          out = new StringBuilder(length).append(text, 0, i);
-        }
-        out.append(' ');
+        found = add(found, new Span(i, mailEnd, TYPE_EMAIL));
         i = mailEnd;
         continue;
       }
-      final int codePoint = Character.codePointAt(text, i);
-      if (out != null) {
-        out.appendCodePoint(codePoint);
-      }
-      i += Character.charCount(codePoint);
+      i += Character.charCount(Character.codePointAt(text, i));
     }
-    return out == null ? text : out.toString();
+    return found;
+  }
+
+  private static List<Span> add(List<Span> found, Span span) {
+    final List<Span> list = found.isEmpty() ? new ArrayList<>() : found;
+    list.add(span);
+    return list;
   }
 
   /**
@@ -279,9 +378,9 @@ public final class BoundedUrlCharSequenceNormalizer implements CharSequenceNorma
     return true;
   }
 
-  /** {@return the shared instance after deserialization} */
+  /** {@return the shared instance with the same settings after deserialization} */
   @Serial
   private Object readResolve() {
-    return INSTANCE;
+    return internationalizedAddresses ? INTERNATIONALIZED : INSTANCE;
   }
 }

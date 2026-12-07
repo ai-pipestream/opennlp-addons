@@ -18,9 +18,14 @@
 
 package opennlp.tools.normalizer.url;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
+import opennlp.tools.util.Span;
+import opennlp.tools.util.normalizer.AlignedText;
 import opennlp.tools.util.normalizer.CharSequenceNormalizer;
 
 /**
@@ -34,5 +39,20 @@ public class UrlNormalizerManualExampleTest {
     Assertions.assertEquals("See  , or mail   today.",
         normalizer.normalize("See https://example.org:8080/a%20b, or mail me@example.org today.")
             .toString());
+  }
+
+  @Test
+  void testFindAndMapExample() {
+    BoundedUrlCharSequenceNormalizer normalizer = BoundedUrlCharSequenceNormalizer.getInstance();
+    String text = "See https://example.org/a, mail me@example.org today.";
+    List<String> printed = new ArrayList<>();
+    for (Span span : normalizer.find(text)) {
+      printed.add(span.getType() + " " + span.getCoveredText(text));
+    }
+    Assertions.assertEquals(List.of("url https://example.org/a", "email me@example.org"), printed);
+
+    AlignedText aligned = normalizer.normalizeAligned(text);
+    Assertions.assertEquals("See  , mail   today.", aligned.normalizedString());
+    Assertions.assertEquals(new Span(4, 25), aligned.toOriginalSpan(4, 5));
   }
 }

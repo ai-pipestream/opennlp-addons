@@ -24,6 +24,12 @@ import opennlp.tools.util.normalizer.CodePointSet;
  * maximal run of the local-part set {@code [-+_.0-9A-Za-z]} with a left neighbor outside that
  * set, an {@code @}, and a domain run out of {@code [-.0-9A-Za-z]} that does not start with a
  * dot and spans at least two chars.
+ *
+ * <p>The internationalized scan adds every non-ASCII letter, digit and combining mark to the
+ * local part and to the domain, as an address of
+ * <a href="https://www.rfc-editor.org/rfc/rfc6531">RFC 6531</a> with a U-label domain of
+ * <a href="https://www.rfc-editor.org/rfc/rfc5890">RFC 5890</a> may use them, and counts the
+ * two-character minimum of the domain in code points.</p>
  */
 final class MailAddressScan {
 
@@ -53,9 +59,21 @@ final class MailAddressScan {
    *
    * @param text The text to look into. Must not be {@code null}.
    * @param start The index the address must start at, inside the text.
+   * @param internationalized Whether non-ASCII letters, digits and marks belong to addresses.
    * @return The exclusive end of the address, or {@code -1} if none starts there.
    */
-  static int matchEnd(CharSequence text, int start) {
+  static int matchEnd(CharSequence text, int start, boolean internationalized) {
+    return internationalized ? matchInternationalizedEnd(text, start) : matchEnd(text, start);
+  }
+
+  /**
+   * Finds the end of an ASCII email address that starts at an index.
+   *
+   * @param text The text to look into. Must not be {@code null}.
+   * @param start The index the address must start at, inside the text.
+   * @return The exclusive end of the address, or {@code -1} if none starts there.
+   */
+  private static int matchEnd(CharSequence text, int start) {
     if (start > 0 && MAIL_LOCAL.contains(text.charAt(start - 1))) {
       return -1;
     }
@@ -82,5 +100,68 @@ final class MailAddressScan {
       return -1;
     }
     return end;
+  }
+
+  /**
+   * Finds the end of an internationalized email address that starts at an index.
+   *
+   * @param text The text to look into. Must not be {@code null}.
+   * @param start The index the address must start at, inside the text.
+   * @return The exclusive end of the address, or {@code -1} if none starts there.
+   */
+  private static int matchInternationalizedEnd(CharSequence text, int start) {
+    if (start > 0 && isLocal(Character.codePointBefore(text, start))) {
+      return -1;
+    }
+    final int length = text.length();
+    int at = start;
+    while (at < length) {
+      final int codePoint = Character.codePointAt(text, at);
+      if (!isLocal(codePoint)) {
+        break;
+      }
+      at += Character.charCount(codePoint);
+    }
+    if (at == start || at >= length || text.charAt(at) != AT) {
+      return -1;
+    }
+    final int domainStart = at + 1;
+    if (domainStart >= length) {
+      return -1;
+    }
+    final int first = Character.codePointAt(text, domainStart);
+    if (!(first < 0x80 ? MAIL_DOMAIN_START.contains(first) : isInternational(first))) {
+      return -1;
+    }
+    int end = domainStart + Character.charCount(first);
+    int codePoints = 1;
+    while (end < length) {
+      final int codePoint = Character.codePointAt(text, end);
+      if (!(codePoint < 0x80 ? MAIL_DOMAIN.contains(codePoint) : isInternational(codePoint))) {
+        break;
+      }
+      end += Character.charCount(codePoint);
+      codePoints++;
+    }
+    return codePoints < MIN_DOMAIN_LENGTH ? -1 : end;
+  }
+
+  private static boolean isLocal(int codePoint) {
+    return codePoint < 0x80 ? MAIL_LOCAL.contains(codePoint) : isInternational(codePoint);
+  }
+
+  /**
+   * Tests whether a non-ASCII code point may appear in an internationalized address.
+   *
+   * @param codePoint A code point at or above U+0080.
+   * @return {@code true} for a letter, a digit or a combining mark.
+   */
+  private static boolean isInternational(int codePoint) {
+    if (Character.isLetterOrDigit(codePoint)) {
+      return true;
+    }
+    final int type = Character.getType(codePoint);
+    return type == Character.NON_SPACING_MARK || type == Character.COMBINING_SPACING_MARK
+        || type == Character.ENCLOSING_MARK;
   }
 }

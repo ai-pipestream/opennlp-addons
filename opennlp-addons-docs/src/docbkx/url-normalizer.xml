@@ -36,6 +36,53 @@ normalizer.normalize("See https://example.org:8080/a%20b, or mail me@example.org
 // "See  , or mail   today."]]>
 		</programlisting>
 	</section>
+	<section xml:id="tools.normalizer.url.spans">
+		<title>Finding and mapping the replacements</title>
+		<para>
+			<code>find</code> reports each URL and email address that
+			<code>normalize</code> replaces as a <code>Span</code> typed
+			<code>TYPE_URL</code> (<code>url</code>) or <code>TYPE_EMAIL</code>
+			(<code>email</code>), in text order. URLs with another scheme are not reported.
+			The normalizer is an <code>OffsetAwareNormalizer</code>:
+			<code>normalizeAligned</code> maps each replacement space back to the whole URL or
+			address it replaced, so it can run in an aligned <code>TextNormalizer</code>
+			pipeline and spans found in the output map to the original text.
+		</para>
+		<programlisting language="java"><![CDATA[BoundedUrlCharSequenceNormalizer normalizer = BoundedUrlCharSequenceNormalizer.getInstance();
+String text = "See https://example.org/a, mail me@example.org today.";
+for (Span span : normalizer.find(text)) {
+  System.out.println(span.getType() + " " + span.getCoveredText(text));
+}
+// url https://example.org/a
+// email me@example.org
+
+AlignedText aligned = normalizer.normalizeAligned(text);
+aligned.normalizedString();   // "See  , mail   today."
+aligned.toOriginalSpan(4, 5); // [4..25), the URL]]>
+		</programlisting>
+	</section>
+	<section xml:id="tools.normalizer.url.international">
+		<title>Internationalized email addresses</title>
+		<para>
+			The default address scan is ASCII only, as in core, so it leaves
+			<code>José@example.com</code> unchanged and replaces only the ASCII tail of
+			<code>éa@b.co</code>. <code>withInternationalizedAddresses()</code> returns a
+			normalizer that adds every non-ASCII letter, digit, and combining mark to the local
+			part and to the domain, as addresses of RFC 6531 with U-label domains use them, and
+			counts the two-character minimum of the domain in code points. URLs are matched
+			as before.
+		</para>
+		<para>
+			In text written without spaces between words, such as Chinese or Japanese, the local
+			part and the domain continue through the neighboring letters, so an address takes the
+			adjacent words with it. The default scan leaves such an address in place.
+		</para>
+		<programlisting language="java"><![CDATA[BoundedUrlCharSequenceNormalizer normalizer =
+    BoundedUrlCharSequenceNormalizer.getInstance().withInternationalizedAddresses();
+normalizer.normalize("write to José@example.com or 用户@例子.广告");
+// "write to   or  "]]>
+		</programlisting>
+	</section>
 	<section xml:id="tools.normalizer.url.langdetect">
 		<title>Using it for language detection</title>
 		<para>
