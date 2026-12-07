@@ -39,6 +39,12 @@ import opennlp.tools.util.StringUtil;
  * path alone decides. The trigger is not rewritten and must already be lowercased under
  * that mapping, so {@code founded} is accepted and {@code Founded} is rejected.</p>
  *
+ * <p>The optional subject and object types constrain the entities a match binds: the
+ * pattern matches only when the subject entity's value in the entity layer equals
+ * {@code subjectType} and the object entity's value equals {@code objectType}. A
+ * {@code null} type matches an entity of any type. Types are compared exactly, as the
+ * name finder writes them.</p>
+ *
  * @param type The relation type to emit. Must not be {@code null} or blank.
  * @param path The path shape as described above. Must not be {@code null} or blank,
  *             direction markers may appear only at the start of a step, and all up
@@ -47,10 +53,15 @@ import opennlp.tools.util.StringUtil;
  *                blank or contain whitespace, since it is matched against a single
  *                token, and must be unchanged by
  *                {@link StringUtil#toLowerCase(CharSequence)}.
+ * @param subjectType The required subject entity type, or {@code null} for any type.
+ *                    Must not be blank.
+ * @param objectType The required object entity type, or {@code null} for any type.
+ *                   Must not be blank.
  *
  * @since 3.0.0
  */
-public record RelationPattern(String type, String path, String trigger) {
+public record RelationPattern(String type, String path, String trigger,
+    String subjectType, String objectType) {
 
   /** The step prefix walking up from the subject's head token toward the pivot token. */
   public static final char UP_STEP = '<';
@@ -59,12 +70,28 @@ public record RelationPattern(String type, String path, String trigger) {
   public static final char DOWN_STEP = '>';
 
   /**
-   * Validates the rule.
+   * Creates a rule that matches entities of any type.
    *
+   * @param type The relation type to emit. Must not be {@code null} or blank.
+   * @param path The path shape. Must not be {@code null} or blank, and must be well formed.
+   * @param trigger The required pivot form, or {@code null} for any pivot.
    * @throws IllegalArgumentException Thrown if {@code type} or {@code path} is
    *         {@code null} or blank, {@code path} is malformed, or {@code trigger} is
    *         blank, contains whitespace, or is not already lowercased under
    *         {@link StringUtil#toLowerCase(CharSequence)}.
+   */
+  public RelationPattern(String type, String path, String trigger) {
+    this(type, path, trigger, null, null);
+  }
+
+  /**
+   * Validates the rule.
+   *
+   * @throws IllegalArgumentException Thrown if {@code type} or {@code path} is
+   *         {@code null} or blank, {@code path} is malformed, {@code trigger} is
+   *         blank, contains whitespace, or is not already lowercased under
+   *         {@link StringUtil#toLowerCase(CharSequence)}, or {@code subjectType} or
+   *         {@code objectType} is blank.
    */
   public RelationPattern {
     if (StringUtil.isUnicodeBlank(type)) {
@@ -88,6 +115,12 @@ public record RelationPattern(String type, String path, String trigger) {
       if (!StringUtil.toLowerCase(trigger).equals(trigger)) {
         throw new IllegalArgumentException("trigger must be lowercased, but was: " + trigger);
       }
+    }
+    if (subjectType != null && StringUtil.isUnicodeBlank(subjectType)) {
+      throw new IllegalArgumentException("subjectType must not be blank");
+    }
+    if (objectType != null && StringUtil.isUnicodeBlank(objectType)) {
+      throw new IllegalArgumentException("objectType must not be blank");
     }
     boolean down = false;
     for (final String step : splitSteps(path)) {

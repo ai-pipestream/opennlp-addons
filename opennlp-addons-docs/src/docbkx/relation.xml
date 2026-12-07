@@ -67,6 +67,16 @@
 			lowercase and must not contain whitespace; anything else is rejected when the
 			pattern is constructed.
 		</para>
+		<para>
+			A pattern can also name the entity types it binds. With the five-argument
+			constructor, <code>new RelationPattern("acquisition_date", "&lt;obj &gt;obl", null,
+			"organization", "date")</code> matches only when the subject entity's value in the
+			entity layer is <code>organization</code> and the object entity's value is
+			<code>date</code>, so the same path between an organization and a place is not
+			reported. A <code>null</code> type accepts an entity of any type, and the
+			three-argument constructor leaves both types open. Types are compared exactly as
+			the name finder writes them.
+		</para>
 	</section>
 
 	<section xml:id="tools.relation.patterns">

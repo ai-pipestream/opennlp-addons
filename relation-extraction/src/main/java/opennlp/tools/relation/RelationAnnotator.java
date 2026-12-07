@@ -231,7 +231,9 @@ public final class RelationAnnotator implements DocumentAnnotator {
     for (int p = 0; p < patterns.size(); p++) {
       final RelationPattern pattern = patterns.get(p);
       if (patternSteps.get(p).equals(steps)
-          && (pattern.trigger() == null || pattern.trigger().equals(pivotForm))) {
+          && (pattern.trigger() == null || pattern.trigger().equals(pivotForm))
+          && typeMatches(pattern.subjectType(), entities.get(subject))
+          && typeMatches(pattern.objectType(), entities.get(object))) {
         final Span subjectSpan = entities.get(subject).span();
         final Span objectSpan = entities.get(object).span();
         final Span covering = new Span(
@@ -241,6 +243,17 @@ public final class RelationAnnotator implements DocumentAnnotator {
             new RelationMention(pattern.type(), subject, object)));
       }
     }
+  }
+
+  /**
+   * Checks an entity against a pattern's type constraint.
+   *
+   * @param required The required entity type, or {@code null} for any type.
+   * @param entity The entity annotation.
+   * @return Whether the entity satisfies the constraint.
+   */
+  private boolean typeMatches(String required, Annotation<String> entity) {
+    return required == null || required.equals(entity.value());
   }
 
   /**
