@@ -21,6 +21,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import opennlp.tools.util.InvalidFormatException;
+import opennlp.tools.util.ParamChecks;
+import opennlp.tools.util.StringUtil;
 
 /**
  * Reads single top-level fields out of a small flat JSON configuration file (a model's
@@ -91,6 +93,49 @@ final class FlatJsonFields {
   }
 
   /**
+   * Reads one top-level positive integer field from a JSON object file, telling an absent field
+   * apart from an explicit JSON {@code null}.
+   *
+   * @param file       The JSON file, a single top-level object. Must not be {@code null} and
+   *                   must exist.
+   * @param field      The top-level field name to read. Must not be {@code null}.
+   * @param whenAbsent The value returned when the field is absent.
+   * @param whenNull   The value returned when the field is JSON {@code null}.
+   * @return The field's value, {@code whenAbsent}, or {@code whenNull}.
+   * @throws IllegalArgumentException Thrown if an argument is {@code null}.
+   * @throws InvalidFormatException Thrown if the file is not a well-formed JSON object, the
+   *     field appears more than once, or its value is neither a positive integer that fits an
+   *     {@code int} nor {@code null}.
+   * @throws IOException Thrown if reading the file fails.
+   */
+  static int topLevelPositiveInt(Path file, String field, int whenAbsent, int whenNull)
+      throws IOException {
+    final Integer value = topLevelField(file, field, cursor -> {
+      if (cursor.consumeLiteral(NULL_LITERAL)) {
+        return whenNull;
+      }
+      final String message = "Field '" + field + "' in " + file.getFileName()
+          + " must be a positive integer or null";
+      if (!StringUtil.isAsciiDigit(cursor.peek())) {
+        throw new InvalidFormatException(message);
+      }
+      final long parsed;
+      try {
+        parsed = cursor.parseLong();
+      } catch (InvalidFormatException e) {
+        throw new InvalidFormatException(message, e);
+      }
+      final char next = cursor.peek();
+      if (parsed < 1 || parsed > Integer.MAX_VALUE
+          || next == '.' || next == 'e' || next == 'E') {
+        throw new InvalidFormatException(message);
+      }
+      return (int) parsed;
+    });
+    return value == null ? whenAbsent : value;
+  }
+
+  /**
    * Walks a JSON object file's top-level fields, skipping every field but {@code field} and
    * handing that one's value to {@code valueReader}.
    *
@@ -107,46 +152,22 @@ final class FlatJsonFields {
    */
   private static <T> T topLevelField(Path file, String field, ValueReader<T> valueReader)
       throws IOException {
-    if (file == null) {
-      throw new IllegalArgumentException("file must not be null");
-    }
-    if (field == null) {
-      throw new IllegalArgumentException("field must not be null");
-    }
+    ParamChecks.requireNonNullArg(file, "file");
+    ParamChecks.requireNonNullArg(field, "field");
     final String json = Files.readString(file);
     final JsonCursor cursor = new JsonCursor(json, file.getFileName().toString());
     cursor.skipWhitespace();
-    cursor.expect('{');
-    cursor.skipWhitespace();
     T value = null;
     boolean seen = false;
-    if (cursor.peek() == '}') {
-      cursor.consume();
-    } else {
-      while (true) {
-        cursor.skipWhitespace();
-        final String key = cursor.parseString();
-        cursor.skipWhitespace();
-        cursor.expect(':');
-        cursor.skipWhitespace();
-        if (field.equals(key)) {
-          if (seen) {
-            throw cursor.malformed("Field '" + field + "' appears more than once");
-          }
-          seen = true;
-          value = valueReader.read(cursor);
-        } else {
-          cursor.skipValue();
+    for (String key = cursor.firstKey(); key != null; key = cursor.nextKey("after a field")) {
+      if (field.equals(key)) {
+        if (seen) {
+          throw cursor.malformed("Field '" + field + "' appears more than once");
         }
-        cursor.skipWhitespace();
-        final char next = cursor.consume();
-        if (next == ',') {
-          continue;
-        }
-        if (next == '}') {
-          break;
-        }
-        throw cursor.malformed("Expected ',' or '}' after a field, got '" + next + "'");
+        seen = true;
+        value = valueReader.read(cursor);
+      } else {
+        cursor.skipValue();
       }
     }
     cursor.requireEnd("Trailing content after the top-level object");

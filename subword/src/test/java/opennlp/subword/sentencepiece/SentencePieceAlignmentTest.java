@@ -37,7 +37,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class SentencePieceAlignmentTest {
 
-  private static SentencePieceTokenizer unigram() {
+  private SentencePieceTokenizer unigram() {
     return SentencePieceFixtures.tokenizer("tiny-unigram");
   }
 
@@ -132,14 +132,18 @@ class SentencePieceAlignmentTest {
     assertEquals(input.length(), covered);
   }
 
-  private static String cp(int codePoint) {
+  private String cp(int codePoint) {
     return new String(Character.toChars(codePoint));
   }
 
   @Test
   void testNullInputsAreRejected() {
-    assertThrows(IllegalArgumentException.class, () -> unigram().encode(null));
-    assertThrows(IllegalArgumentException.class, () -> unigram().normalizeAligned(null));
-    assertThrows(IllegalArgumentException.class, () -> unigram().normalize(null));
+    final String expected = "text must not be null";
+    assertEquals(expected, assertThrows(IllegalArgumentException.class,
+        () -> unigram().encode(null)).getMessage());
+    assertEquals(expected, assertThrows(IllegalArgumentException.class,
+        () -> unigram().normalizeAligned(null)).getMessage());
+    assertEquals(expected, assertThrows(IllegalArgumentException.class,
+        () -> unigram().normalize(null)).getMessage());
   }
 }

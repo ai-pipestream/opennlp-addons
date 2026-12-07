@@ -21,12 +21,12 @@ import java.nio.file.Path;
 import java.util.List;
 
 /**
- * The file names of a static embedding model directory, shared by
- * {@link StaticEmbeddingModel}'s loader and {@link ModelAssembler}. Every model directory has
- * one matrix file, either {@link #SAFETENSORS} or {@link #QUANTIZED}. A WordPiece directory also
- * has {@link #CONFIG}, {@link #VOCABULARY}, and {@link #TOKENIZER_CONFIG}; a Unigram directory has
- * {@link #CONFIG} and {@link #TOKENIZER_JSON}. Separate-file SentencePiece directories may additionally
- * have one of {@link #SENTENCEPIECE_MODELS}.
+ * The file names of a static embedding model directory, shared by the code that loads, writes
+ * and completes one. Every model directory has one matrix file, either {@link #SAFETENSORS} or
+ * {@link #QUANTIZED}. A WordPiece directory also holds {@link #CONFIG}, {@link #VOCABULARY},
+ * and {@link #TOKENIZER_CONFIG}; a Unigram directory holds {@link #CONFIG} and
+ * {@link #TOKENIZER_JSON}. A separate-file SentencePiece directory additionally holds one of
+ * {@link #SENTENCEPIECE_MODELS}.
  *
  * <p>{@link #ONNX_MODEL} and {@link #ONNX_MODEL_DATA} name files of a <em>teacher</em> directory
  * rather than of a model directory; {@link ModelDistiller} and {@link HuggingFaceModelCache} share

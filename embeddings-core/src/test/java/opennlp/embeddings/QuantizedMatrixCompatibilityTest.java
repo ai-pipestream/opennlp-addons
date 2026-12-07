@@ -126,7 +126,7 @@ class QuantizedMatrixCompatibilityTest {
   }
 
   /**
-   * Rejects truncated fixtures at all byte offsets with a checked exception.
+   * Rejects truncated fixtures at all byte offsets as malformed input.
    *
    * @param bits The quantization width.
    * @param dir The temporary directory.
@@ -139,7 +139,7 @@ class QuantizedMatrixCompatibilityTest {
     final Path file = dir.resolve("truncated.quantized");
     for (int length = 0; length < bytes.length; length++) {
       Files.write(file, Arrays.copyOf(bytes, length));
-      assertThrows(IOException.class, () -> QuantizedEmbeddingMatrix.read(file),
+      assertThrows(InvalidFormatException.class, () -> QuantizedEmbeddingMatrix.read(file),
           "file length " + length);
     }
   }

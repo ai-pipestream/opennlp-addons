@@ -26,6 +26,8 @@ import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 
+import opennlp.tools.util.StringUtil;
+
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -42,7 +44,7 @@ class SentencePieceRealModelEvalTest {
   @Test
   void testRealModelParity() throws IOException {
     final String dir = System.getProperty("opennlp.subword.eval.dir");
-    assumeTrue(dir != null && !dir.isBlank(),
+    assumeTrue(!StringUtil.isUnicodeBlank(dir),
         "set -Dopennlp.subword.eval.dir to run the real-model parity check");
 
     int models = 0;
@@ -62,7 +64,7 @@ class SentencePieceRealModelEvalTest {
     assertTrue(models > 0, "the eval directory contains no models");
   }
 
-  private static void assertModel(Path modelPath, Path fixturesPath) throws IOException {
+  private void assertModel(Path modelPath, Path fixturesPath) throws IOException {
     final SentencePieceTokenizer tokenizer = SentencePieceTokenizer.load(modelPath);
     final List<SentencePieceFixtures.Fixture> fixtures;
     try (BufferedReader reader = Files.newBufferedReader(fixturesPath, StandardCharsets.UTF_8)) {

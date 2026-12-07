@@ -17,6 +17,7 @@
 package opennlp.embeddings;
 
 import java.io.ByteArrayOutputStream;
+import java.io.EOFException;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -45,7 +46,7 @@ class SafetensorsFileTest {
 
   // Builds the header JSON of a file holding one tensor, for tests that create headers with
   // invalid dtypes, shapes, or data_offsets.
-  private static String singleTensorHeader(String name, String dtype, String shape,
+  private String singleTensorHeader(String name, String dtype, String shape,
                                            long begin, long end) {
     return "{\"" + name + "\":{\"dtype\":\"" + dtype + "\",\"shape\":" + shape
         + ",\"data_offsets\":[" + begin + "," + end + "]}}";
@@ -54,7 +55,7 @@ class SafetensorsFileTest {
   // Builds a safetensors file byte for byte: an 8-byte little-endian header length, the header
   // JSON verbatim, then the raw data bytes. Used by the negative tests whose headers
   // SafetensorsTestFiles validates its input; malformed fixtures are written directly here.
-  private static Path writeFile(Path dir, String name, String headerJson, byte[] data)
+  private Path writeFile(Path dir, String name, String headerJson, byte[] data)
       throws IOException {
     final byte[] headerBytes = headerJson.getBytes(StandardCharsets.UTF_8);
     final ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -67,7 +68,7 @@ class SafetensorsFileTest {
     return file;
   }
 
-  private static byte[] floatsToLittleEndianBytes(float... values) {
+  private byte[] floatsToLittleEndianBytes(float... values) {
     final ByteBuffer buffer = ByteBuffer.allocate(values.length * 4).order(ByteOrder.LITTLE_ENDIAN);
     for (float value : values) {
       buffer.putFloat(value);
@@ -190,7 +191,7 @@ class SafetensorsFileTest {
 
     final InvalidFormatException e =
         assertThrows(InvalidFormatException.class, () -> parsed.readFloat32("ids"));
-    assertTrue(e.getMessage().contains("I64"));
+    assertEquals("Tensor 'ids' has dtype I64, not F32", e.getMessage());
   }
 
   @Test
@@ -333,7 +334,8 @@ class SafetensorsFileTest {
 
     final InvalidFormatException e =
         assertThrows(InvalidFormatException.class, () -> parsed.readFloat32("w"));
-    assertTrue(e.getMessage().contains("more than a Java array can hold"));
+    assertEquals("Tensor 'w' declares 4000000000 elements, more than a Java array can hold "
+        + "(2147483639); decoding to an array is capped there", e.getMessage());
   }
 
   @Test
@@ -347,9 +349,9 @@ class SafetensorsFileTest {
     final SafetensorsFile parsed = SafetensorsFile.read(file);
     writeFile(dir, MODEL_FILE_NAME, header, floatsToLittleEndianBytes(1f));
 
-    final IllegalStateException e =
-        assertThrows(IllegalStateException.class, () -> parsed.readFloat32("w"));
-    assertTrue(e.getMessage().contains("truncated"));
+    final EOFException e = assertThrows(EOFException.class, () -> parsed.readFloat32("w"));
+    assertEquals("File " + file + " ended at byte " + Files.size(file)
+        + "; it has been truncated since its header was read", e.getMessage());
   }
 
   @Test
@@ -362,7 +364,8 @@ class SafetensorsFileTest {
     final SafetensorsFile parsed = SafetensorsFile.read(file);
     final InvalidFormatException e =
         assertThrows(InvalidFormatException.class, () -> parsed.readFloat32("w"));
-    assertTrue(e.getMessage().contains("2 F32 elements"), e.getMessage());
+    assertEquals("Tensor 'w' declares 2 F32 elements but its data range is 4 bytes",
+        e.getMessage());
   }
 
   @Test
@@ -404,7 +407,8 @@ class SafetensorsFileTest {
         new int[] {Integer.MAX_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE}, 0, 8);
     final IllegalArgumentException e =
         assertThrows(IllegalArgumentException.class, crafted::elementCount);
-    assertTrue(e.getMessage().contains("overflows"), e.getMessage());
+    assertEquals("Tensor 't' declares a shape [2147483647, 2147483647, 2147483647] whose element "
+        + "count overflows a long", e.getMessage());
   }
 
   @Test
@@ -418,7 +422,8 @@ class SafetensorsFileTest {
     final InvalidFormatException error = assertThrows(InvalidFormatException.class,
         () -> parsed.readFloats("huge"));
 
-    assertTrue(error.getMessage().contains("overflows"), error.getMessage());
+    assertEquals("Tensor 'huge' declares a shape [2147483647, 2147483647, 2147483647] whose "
+        + "element count overflows a long", error.getMessage());
   }
 
   // F16 is Model2Vec's default output dtype, so widening is the common downloaded-model case;
@@ -454,5 +459,94 @@ class SafetensorsFileTest {
     // readFloats accepts it; the strict readFloat32 must not.
     assertArrayEquals(new float[] {1f, 2f}, parsed.readFloats("w"), 1e-3f);
     assertThrows(InvalidFormatException.class, () -> parsed.readFloat32("w"));
+  }
+
+  // Model2Vec saves tables as float64 or int8 as well (its quantize step). An int8 table holds
+  // the rounded values without their scale, and the vectors are compared by direction, so the
+  // reader widens the raw values.
+  @Test
+  void testReadsF64TensorNarrowedToFloat(@TempDir Path dir) throws IOException {
+    final ByteBuffer data = ByteBuffer.allocate(3 * Double.BYTES).order(ByteOrder.LITTLE_ENDIAN);
+    data.putDouble(1.5).putDouble(-0.25).putDouble(1e300);
+    final Path file = writeFile(dir, MODEL_FILE_NAME,
+        singleTensorHeader("w", "F64", "[3]", 0, data.capacity()), data.array());
+
+    final SafetensorsFile parsed = SafetensorsFile.read(file);
+
+    assertArrayEquals(new float[] {1.5f, -0.25f, Float.POSITIVE_INFINITY}, parsed.readFloats("w"));
+  }
+
+  @Test
+  void testReadsI8TensorWidenedToFloat(@TempDir Path dir) throws IOException {
+    final byte[] data = {1, -2, 127, -128};
+    final Path file = writeFile(dir, MODEL_FILE_NAME,
+        singleTensorHeader("embeddings", "I8", "[2,2]", 0, data.length), data);
+
+    final SafetensorsFile parsed = SafetensorsFile.read(file);
+
+    assertEquals("embeddings", parsed.singleMatrixTensorName());
+    assertArrayEquals(new float[] {1f, -2f, 127f, -128f}, parsed.readFloats("embeddings"));
+  }
+
+  @Test
+  void testReadFloatsRejectsAnIntegerTypeOtherThanI8(@TempDir Path dir) throws IOException {
+    final byte[] data = new byte[8];
+    final Path file = writeFile(dir, MODEL_FILE_NAME,
+        singleTensorHeader("w", "I64", "[1]", 0, data.length), data);
+
+    final SafetensorsFile parsed = SafetensorsFile.read(file);
+    final InvalidFormatException e =
+        assertThrows(InvalidFormatException.class, () -> parsed.readFloats("w"));
+    assertEquals("Tensor 'w' has dtype I64, not a type that decodes to float "
+        + "(F32, F16, BF16, F64, I8)", e.getMessage());
+  }
+
+  // A quantized Model2Vec table maps token ids to table rows through an integer tensor.
+  @ParameterizedTest
+  @ValueSource(strings = {"I32", "I64"})
+  void testReadsIntegerTensorAsInts(String dtype, @TempDir Path dir) throws IOException {
+    final int width = "I32".equals(dtype) ? Integer.BYTES : Long.BYTES;
+    final ByteBuffer data = ByteBuffer.allocate(3 * width).order(ByteOrder.LITTLE_ENDIAN);
+    for (final int value : new int[] {0, 7, Integer.MAX_VALUE}) {
+      if (width == Integer.BYTES) {
+        data.putInt(value);
+      } else {
+        data.putLong(value);
+      }
+    }
+    final Path file = writeFile(dir, MODEL_FILE_NAME,
+        singleTensorHeader("mapping", dtype, "[3]", 0, data.capacity()), data.array());
+
+    final SafetensorsFile parsed = SafetensorsFile.read(file);
+
+    assertArrayEquals(new int[] {0, 7, Integer.MAX_VALUE}, parsed.readInts("mapping"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(longs = {2147483648L, -2147483649L})
+  void testReadIntsRejectsI64ValuesOutsideTheIntRange(long value, @TempDir Path dir)
+      throws IOException {
+    final ByteBuffer data = ByteBuffer.allocate(2 * Long.BYTES).order(ByteOrder.LITTLE_ENDIAN);
+    data.putLong(1).putLong(value);
+    final Path file = writeFile(dir, MODEL_FILE_NAME,
+        singleTensorHeader("mapping", "I64", "[2]", 0, data.capacity()), data.array());
+
+    final SafetensorsFile parsed = SafetensorsFile.read(file);
+    final InvalidFormatException e =
+        assertThrows(InvalidFormatException.class, () -> parsed.readInts("mapping"));
+    assertEquals("Tensor 'mapping' holds " + value + " at index 1, outside the int range",
+        e.getMessage());
+  }
+
+  @Test
+  void testReadIntsRejectsAFloatTensor(@TempDir Path dir) throws IOException {
+    final Path file = dir.resolve(MODEL_FILE_NAME);
+    SafetensorsTestFiles.write(file, SafetensorsTestFiles.vector("w", new float[] {1f}));
+
+    final SafetensorsFile parsed = SafetensorsFile.read(file);
+    final InvalidFormatException e =
+        assertThrows(InvalidFormatException.class, () -> parsed.readInts("w"));
+    assertEquals("Tensor 'w' has dtype F32, not a type that decodes to int (I32, I64)",
+        e.getMessage());
   }
 }

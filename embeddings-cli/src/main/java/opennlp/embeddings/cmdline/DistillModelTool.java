@@ -27,8 +27,10 @@ import java.util.List;
 import opennlp.embeddings.ModelDistiller;
 import opennlp.tools.cmdline.BasicCmdLineTool;
 import opennlp.tools.cmdline.TerminateToolException;
+import opennlp.tools.embeddings.EmbeddingException;
 import opennlp.tools.util.InvalidFormatException;
 import opennlp.tools.util.StringUtil;
+import opennlp.tools.util.ext.ProviderResolutionException;
 
 /**
  * Distills a local or Hugging Face sentence-transformer into a static embedding model. The
@@ -63,10 +65,13 @@ public class DistillModelTool extends BasicCmdLineTool {
     try {
       final List<String> terms = params.getTerms() == null
           ? List.of() : readTerms(Path.of(params.getTerms()));
-      result = ModelDistiller.distill(params.getTeacher(), Path.of(params.getOut()),
-          params.getPcaDims(), terms, listener);
-    } catch (IllegalArgumentException | InvalidFormatException e) {
+      result = new ModelDistiller(params.getPcaDims(), listener)
+          .distill(params.getTeacher(), Path.of(params.getOut()), terms);
+    } catch (IllegalArgumentException | InvalidFormatException | ProviderResolutionException e) {
       throw new TerminateToolException(1, e.getMessage(), e);
+    } catch (EmbeddingException e) {
+      throw new TerminateToolException(-1,
+          "The teacher failed while distilling: " + e.getMessage(), e);
     } catch (IOException e) {
       throw new TerminateToolException(-1,
           "IO error while distilling: " + e.getMessage(), e);
@@ -98,7 +103,7 @@ public class DistillModelTool extends BasicCmdLineTool {
    * @return The terms in file order.
    * @throws IOException Thrown if reading the file fails.
    */
-  static List<String> readTerms(Path file) throws IOException {
+  List<String> readTerms(Path file) throws IOException {
     final List<String> terms = new ArrayList<>();
     for (final String line : Files.readAllLines(file)) {
       final int tab = line.indexOf('\t');
