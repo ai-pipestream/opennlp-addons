@@ -25,11 +25,21 @@ Build and run the module tests from the repository root:
 mvn -pl wordnet -am verify -Dopennlp.forkCount=1
 ```
 
-This research module pins core `3.0.0-SNAPSHOT`. Use exact versions when consuming
-snapshots; Maven version ranges may select branch snapshots ahead of releases.
+The add-on builds against the OpenNLP core version set in the root pom.
 
-## Source
+## What it does
 
-Migrated from [ai-pipestream/opennlp OPENNLP-1880-wordnet-api](https://github.com/ai-pipestream/opennlp/tree/7c84428fd604b9ead891e23aba542b6baa0e36d2).
-The original feature source and tests remain in that commit. Family contracts
-live in this module; shared document and normalization contracts come from core.
+- `WnLmfReader` reads a Global WordNet Association WN-LMF XML document, such
+  as Open English WordNet, into a core `LexicalKnowledgeBase`. A document with
+  several lexicons reads as a `WnLmfResource`, one `WnLmfLexicon` each, with
+  its `Requires` declarations as `WnLmfDependency` records.
+- `WndbReader` reads a Princeton WordNet database directory (`index.noun`,
+  `data.noun` and the pairs for the other parts of speech).
+- `MorphyLemmatizer` lemmatizes tokens as WordNet's Morphy does: the
+  exception lists from `MorphyExceptions` first, then the detachment rules,
+  with every candidate checked against the lexicon. Collocations such as
+  `attorneys general` and nouns such as `spoonsful` lemmatize too.
+
+Both readers return an immutable knowledge base that is safe for concurrent
+use. The manual chapter "WordNet" in `opennlp-addons-docs` covers loading,
+lookup, relations, and Morphy.
