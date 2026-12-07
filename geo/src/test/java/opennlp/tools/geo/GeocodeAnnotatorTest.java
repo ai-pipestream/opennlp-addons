@@ -28,6 +28,8 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.ResourceLock;
 
+import opennlp.geo.BundledGazetteer;
+import opennlp.geo.PopulationPriorGeocoder;
 import opennlp.tools.document.Annotation;
 import opennlp.tools.document.Document;
 import opennlp.tools.document.DocumentAnalyzer;
@@ -308,8 +310,7 @@ public class GeocodeAnnotatorTest {
    */
   @Test
   void testSingleAsciiLettersCanBeExcluded() {
-    final Geocoder geocoder = new opennlp.geo.PopulationPriorGeocoder(
-        opennlp.geo.BundledGazetteer.getInstance());
+    final Geocoder geocoder = new PopulationPriorGeocoder(BundledGazetteer.getInstance());
     final String text = "Dublin c C S Sao Paulo Cordoba";
     final Document input = Document.of(text).with(Layers.ENTITIES, List.of(
         new Annotation<>(new Span(0, 6), "location"),
@@ -347,9 +348,11 @@ public class GeocodeAnnotatorTest {
     final String text = "s \u00C5 \u6771 St S\u00E3o Paulo c\u0301";
     final List<Annotation<String>> entities = new ArrayList<>();
     int start = 0;
-    for (final String token : text.split(" ")) {
-      entities.add(new Annotation<>(new Span(start, start + token.length()), "location"));
-      start += token.length() + 1;
+    for (int i = 0; i <= text.length(); i++) {
+      if (i == text.length() || text.charAt(i) == ' ') {
+        entities.add(new Annotation<>(new Span(start, i), "location"));
+        start = i + 1;
+      }
     }
     new GeocodeAnnotator(recording, Set.of("location"),
         GeocodeAnnotator.MentionPolicy.EXCLUDE_SINGLE_ASCII_LETTERS)
