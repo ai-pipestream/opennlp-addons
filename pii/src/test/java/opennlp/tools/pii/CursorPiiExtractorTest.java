@@ -475,6 +475,45 @@ public class CursorPiiExtractorTest {
     Assertions.assertTrue(extractor.extract(text).isEmpty());
   }
 
+  /**
+   * Checks that a card number keeps one kind of separator: a run that switches between
+   * hyphens and spaces, such as two adjacent ISO dates, is not read as one card, even
+   * where a prefix of the joined digits passes the Luhn check.
+   *
+   * @param text The text to scan.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {
+      "valid 2024-01-03 2024-02-03 only",
+      "period 2024-01-11 2024-02-11",
+      "card 4111 1111-1111 1111 on file",
+      "card 4111-1111 1111-1111 on file"})
+  void testCardRejectsMixedSeparators(String text) {
+    Assertions.assertTrue(extractor.extract(text).stream()
+        .noneMatch(m -> PiiMention.TYPE_CARD.equals(m.type())), text);
+  }
+
+  /**
+   * Checks that a card written with one kind of separator, including a no-break space,
+   * is still found when a group with another separator follows it.
+   *
+   * @param text The text to scan.
+   * @param covered The exact text the card span must cover.
+   */
+  @ParameterizedTest
+  @CsvSource({
+      "card 4111\u00A01111\u00A01111\u00A01111 on file, 4111\u00A01111\u00A01111\u00A01111",
+      "card 4111-1111-1111-1111 2024 on file, 4111-1111-1111-1111",
+      "card 4111 1111 1111 1111-12 on file, 4111 1111 1111 1111"})
+  void testCardWithOneKindOfSeparator(String text, String covered) {
+    final List<PiiMention> cards = extractor.extract(text).stream()
+        .filter(m -> PiiMention.TYPE_CARD.equals(m.type())).toList();
+
+    Assertions.assertEquals(1, cards.size(), text);
+    Assertions.assertEquals(covered, text.substring(
+        cards.get(0).span().getStart(), cards.get(0).span().getEnd()));
+  }
+
   /** Checks ordered retention of a contained phone and a later phone. */
   @Test
   void testOverlappingIbanAndPhoneAreRetainedInTextOrder() {

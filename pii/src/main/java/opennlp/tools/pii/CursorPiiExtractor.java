@@ -331,8 +331,10 @@ public final class CursorPiiExtractor implements PiiExtractor {
 
   /**
    * Finds card numbers with an accepted prefix and a passing Luhn check. Single
-   * spaces and hyphens may separate digits, including prefix digits. Candidates
-   * are tried longest first at separator boundaries.
+   * spaces or single hyphens may separate digits, including prefix digits, but one
+   * candidate uses only one of the two: the run ends before the first separator of the
+   * other kind, so adjacent ISO dates do not join into one card. Candidates are
+   * tried longest first at separator boundaries.
    *
    * @param text The text to scan.
    * @param boundaries The boundary checks over {@code text}.
@@ -349,16 +351,20 @@ public final class CursorPiiExtractor implements PiiExtractor {
       final List<int[]> groupEnds = new ArrayList<>();
       int lastDigit = -1;
       boolean previousSeparator = false;
+      // 0 until the first separator, then 1 for spaces or 2 for hyphens.
+      int separatorKind = 0;
       int p = i;
       while (p < text.length() && digits.length() <= CARD_MAX_DIGITS) {
         final char c = text.charAt(p);
+        final int kind = Boundaries.isGroupSpace(c) ? 1 : c == '-' ? 2 : 0;
         if (StringUtil.isAsciiDigit(c)) {
           digits.append(c);
           lastDigit = p;
           previousSeparator = false;
           p++;
-        } else if ((Boundaries.isGroupSpace(c) || c == '-') && !previousSeparator) {
+        } else if (kind != 0 && !previousSeparator && (separatorKind == 0 || kind == separatorKind)) {
           groupEnds.add(new int[] {lastDigit + 1, digits.length()});
+          separatorKind = kind;
           previousSeparator = true;
           p++;
         } else {
