@@ -165,6 +165,48 @@ public class PredicateAnnotatorsTest {
   }
 
   @Test
+  void testFilterDeclaresTheLayersItsPredicateReads() {
+    final FilterAnnotator<String> filter = new FilterAnnotator<String>(WORDS, LONG_WORDS,
+        (document, word) -> !document.get(OTHER_WORDS).isEmpty())
+        .requiring(OTHER_WORDS);
+
+    assertEquals(Set.of(WORDS, OTHER_WORDS), filter.requires());
+    assertEquals(Set.of(LONG_WORDS), filter.provides());
+    final Document produced = PRODUCER.annotate(Document.of("two words"));
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> filter.annotate(produced));
+    assertEquals("document lacks the required layer " + OTHER_WORDS, e.getMessage());
+    assertEquals(2, filter.annotate(produced.with(OTHER_WORDS,
+        List.of(new Annotation<>(new Span(0, 3), "two")))).get(LONG_WORDS).size());
+  }
+
+  @Test
+  void testConditionDeclaresTheLayersItReads() {
+    final ConditionalAnnotator guarded = new ConditionalAnnotator(
+        document -> !document.get(OTHER_WORDS).isEmpty(), PRODUCER)
+        .requiring(OTHER_WORDS);
+
+    assertEquals(Set.of(OTHER_WORDS), guarded.requires());
+    assertEquals(Set.of(WORDS), guarded.provides());
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> guarded.annotate(Document.of("two words")));
+    assertEquals("document lacks the required layer " + OTHER_WORDS, e.getMessage());
+    assertEquals(List.of(), guarded.annotate(Document.of("two words")
+        .with(OTHER_WORDS, List.of())).get(WORDS));
+  }
+
+  @Test
+  void testRequiringRejectsNullLayers() {
+    final FilterAnnotator<String> filter = new FilterAnnotator<>(WORDS, LONG_WORDS, a -> true);
+    final ConditionalAnnotator guarded = new ConditionalAnnotator(d -> true, PRODUCER);
+
+    assertEquals("layers must not be null", assertThrows(IllegalArgumentException.class,
+        () -> filter.requiring((LayerKey<?>[]) null)).getMessage());
+    assertEquals("layers must not contain null", assertThrows(IllegalArgumentException.class,
+        () -> guarded.requiring(OTHER_WORDS, null)).getMessage());
+  }
+
+  @Test
   void testSkippedConditionalStillRequiresTheDelegateLayers() {
     final DocumentAnnotator guarded = new ConditionalAnnotator(d -> false,
         new FilterAnnotator<>(WORDS, LONG_WORDS, a -> true));
