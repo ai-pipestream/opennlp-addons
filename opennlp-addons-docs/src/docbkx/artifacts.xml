@@ -99,8 +99,9 @@ replacement [12..13)]]>
 			<code>ArtifactsManualExampleTest</code> verifies the behavior shown here.
 		</para>
 		<para>
-			The default constructor reports every built-in type. A caller can limit findings
-			to selected types with the set constructor:
+			The default constructor reports every built-in type except the two optional
+			types described in the next section. A caller can limit findings to selected
+			types with the set constructor:
 			<programlisting language="java"><![CDATA[
 ArtifactDetector textDamage = new CursorArtifactDetector(Set.of(
     TextArtifact.TYPE_MOJIBAKE,
@@ -112,6 +113,56 @@ List<TextArtifact> damage = textDamage.detect(text);]]>
 			in <code>TextArtifact</code>. It is copied during construction, so later changes to
 			the supplied set do not alter the detector.
 			<code>ArtifactsManualExampleTest</code> verifies this configuration.
+		</para>
+	</section>
+
+	<section xml:id="tools.artifacts.optional">
+		<title>Optional types</title>
+		<para>
+			Two types go further than the defaults and are reported only when selected,
+			through the set constructor or the <code>with</code> methods, which return a new
+			detector:
+			<programlisting language="java"><![CDATA[
+CursorArtifactDetector detector = new CursorArtifactDetector()
+    .withMojibakeSequences()
+    .withRepeatedLines(3);
+String text = "ACME Report\ncafÃ©…\nACME Report\nACME Report";
+
+for (TextArtifact artifact : detector.detect(text)) {
+    System.out.println(artifact.type() + " " + artifact.span());
+}]]>
+			</programlisting>
+			This prints:
+			<programlisting><![CDATA[
+repeated-line [0..11)
+mojibake-sequence [15..17)
+repeated-line [19..30)
+repeated-line [31..42)]]>
+			</programlisting>
+		</para>
+		<para>
+			<code>mojibake-sequence</code> examines one UTF-8 sequence image at a time, in
+			Windows-1252 or MacRoman. The default mojibake rule needs a whole run of
+			non-ASCII characters to decode, so it misses <code>Ã©</code> above: the typed
+			ellipsis after it is byte 0x85, a bare continuation byte. The sequence rule
+			also finds a sequence whose undefined Windows-1252 byte a decoder replaced with
+			U+FFFD, and UTF-8 read as MacRoman, such as <code>caf√©</code>. A two-character
+			image can occur by chance, so a sequence counts only when it decodes to a
+			character mojibake is usually made of: Latin-1 Supplement, Latin Extended-A,
+			Greek or Cyrillic for a two-byte sequence, and any character for a longer one,
+			with narrower ranges for MacRoman. Round-trip mojibake takes precedence over a
+			sequence finding.
+		</para>
+		<para>
+			<code>repeated-line</code> reports every occurrence of a line that occurs at least
+			the given number of times, three by default: the running headers, footers and
+			page labels of text extracted from paged documents. Lines are compared after
+			trimming whitespace, with each inner whitespace run read as one space and each
+			run of decimal digits read as one digit, so <code>Page 3 of 12</code> and
+			<code>Page 4 of 12</code> are the same line. Lines without a letter, such as bare
+			page numbers or table cells, are not compared. A character finding inside a
+			repeated line keeps its span, and the line is reported around it.
+			<code>ArtifactsManualExampleTest</code> verifies the behavior shown here.
 		</para>
 	</section>
 

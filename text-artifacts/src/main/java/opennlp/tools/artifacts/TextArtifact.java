@@ -80,6 +80,19 @@ public record TextArtifact(Span span, String type) {
   public static final String TYPE_MOJIBAKE = "mojibake";
 
   /**
+   * A run of UTF-8 sequence images found one sequence at a time, in Windows-1252 or
+   * MacRoman, where the run as a whole does not decode. Detectors report this type only
+   * when it is selected.
+   */
+  public static final String TYPE_MOJIBAKE_SEQUENCE = "mojibake-sequence";
+
+  /**
+   * A line that recurs in the document, such as a running header, footer or page label.
+   * Detectors report this type only when it is selected.
+   */
+  public static final String TYPE_REPEATED_LINE = "repeated-line";
+
+  /**
    * Validates the artifact.
    *
    * @throws IllegalArgumentException Thrown if {@code span} is {@code null}, or

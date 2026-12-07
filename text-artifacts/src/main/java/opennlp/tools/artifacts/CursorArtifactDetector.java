@@ -18,6 +18,7 @@
 package opennlp.tools.artifacts;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -48,8 +49,19 @@ import opennlp.tools.util.normalizer.CodePointSet;
  * <a href="https://www.unicode.org/reports/tr51/#flag-emoji-tag-sequences">UTS #51</a>.
  * The detector checks syntax, not whether CLDR assigns the code.</p>
  *
- * <p>All types are reported by default; the {@link #CursorArtifactDetector(Set)}
- * constructor limits detection to a subset.</p>
+ * <p>Two types go further and are off unless selected. {@link TextArtifact#TYPE_MOJIBAKE_SEQUENCE}
+ * finds UTF-8 sequence images one at a time, in Windows-1252 or MacRoman, so it also
+ * finds mojibake next to a genuine character, with a byte lost to U+FFFD, or read as
+ * MacRoman. {@link TextArtifact#TYPE_REPEATED_LINE} reports lines that occur at least
+ * three times, or the number given to {@link #withRepeatedLines(int)}, after whitespace
+ * and digit runs are folded, such as running headers and page labels.</p>
+ *
+ * <p>Findings never overlap. Where they would, the more specific finding keeps its span
+ * and the other is cut around it: round-trip mojibake first, then mojibake sequences,
+ * then the character classes, then repeated lines.</p>
+ *
+ * <p>The default constructor reports every type except the two optional ones; the
+ * {@link #CursorArtifactDetector(Set)} constructor selects any subset of all eleven.</p>
  *
  * <p>The detector has immutable configuration and no per-call state, and is safe for
  * concurrent use by multiple threads.</p>
@@ -69,6 +81,19 @@ public final class CursorArtifactDetector implements ArtifactDetector {
       TextArtifact.TYPE_ZERO_WIDTH,
       TextArtifact.TYPE_UNICODE_TAG,
       TextArtifact.TYPE_MOJIBAKE);
+
+  private static final Set<String> OPTIONAL_TYPES = Set.of(
+      TextArtifact.TYPE_MOJIBAKE_SEQUENCE,
+      TextArtifact.TYPE_REPEATED_LINE);
+
+  /** The types found by their own scans rather than the per-code-point class scan. */
+  private static final Set<String> SCAN_TYPES = Set.of(
+      TextArtifact.TYPE_MOJIBAKE,
+      TextArtifact.TYPE_MOJIBAKE_SEQUENCE,
+      TextArtifact.TYPE_REPEATED_LINE);
+
+  /** The occurrences that make a line repeated unless configured otherwise. */
+  private static final int DEFAULT_REPEATED_LINE_MINIMUM = 3;
 
   private static final int REPLACEMENT = 0xFFFD;
   private static final int ZERO_WIDTH_JOINER = 0x200D;
@@ -90,38 +115,83 @@ public final class CursorArtifactDetector implements ArtifactDetector {
 
   private final Set<String> types;
   private final boolean classesEnabled;
+  private final int repeatedLineMinimum;
 
-  /** Initializes a detector that reports every built-in type. */
+  /** Initializes a detector that reports every built-in type except the optional ones. */
   public CursorArtifactDetector() {
-    types = ALL_TYPES;
-    classesEnabled = true;
+    this(ALL_TYPES, DEFAULT_REPEATED_LINE_MINIMUM);
   }
 
   /**
    * Initializes a detector limited to selected artifact types.
    *
    * @param types The types to report, drawn from the {@code TYPE_*} constants on
-   *              {@link TextArtifact}. Must not be {@code null} or empty and must not
-   *              contain {@code null} or a type this detector does not recognize.
+   *              {@link TextArtifact}, including the optional ones. Must not be
+   *              {@code null} or empty and must not contain {@code null} or a type this
+   *              detector does not recognize.
    * @throws IllegalArgumentException Thrown if {@code types} is {@code null} or empty,
    *         or contains {@code null} or an unrecognized type.
    */
   public CursorArtifactDetector(Set<String> types) {
+    this(types, DEFAULT_REPEATED_LINE_MINIMUM);
+  }
+
+  private CursorArtifactDetector(Set<String> types, int repeatedLineMinimum) {
     ParamChecks.requireNonEmpty(types, "types");
     boolean hasClassType = false;
     for (final String type : types) {
       if (type == null) {
         throw new IllegalArgumentException("types must not contain null");
       }
-      if (!ALL_TYPES.contains(type)) {
+      if (!ALL_TYPES.contains(type) && !OPTIONAL_TYPES.contains(type)) {
         throw new IllegalArgumentException("types contains an unrecognized type: " + type);
       }
-      if (!TextArtifact.TYPE_MOJIBAKE.equals(type)) {
+      if (!SCAN_TYPES.contains(type)) {
         hasClassType = true;
       }
     }
     this.types = Set.copyOf(types);
+    this.repeatedLineMinimum = repeatedLineMinimum;
     classesEnabled = hasClassType;
+  }
+
+  /**
+   * Returns a detector that also reports {@link TextArtifact#TYPE_MOJIBAKE_SEQUENCE}.
+   *
+   * @return A detector with the same configuration plus mojibake sequences.
+   */
+  public CursorArtifactDetector withMojibakeSequences() {
+    return new CursorArtifactDetector(with(TextArtifact.TYPE_MOJIBAKE_SEQUENCE),
+        repeatedLineMinimum);
+  }
+
+  /**
+   * Returns a detector that also reports {@link TextArtifact#TYPE_REPEATED_LINE} for lines
+   * that occur at least the given number of times.
+   *
+   * @param minOccurrences The occurrences that make a line repeated. Must be at least 2.
+   *                       Three is the default: a line on two pages may be a coincidence,
+   *                       a line on three is a header or a footer.
+   * @return A detector with the same configuration plus repeated lines.
+   * @throws IllegalArgumentException Thrown if {@code minOccurrences} is less than 2.
+   */
+  public CursorArtifactDetector withRepeatedLines(int minOccurrences) {
+    if (minOccurrences < 2) {
+      throw new IllegalArgumentException("minOccurrences must be at least 2: " + minOccurrences);
+    }
+    return new CursorArtifactDetector(with(TextArtifact.TYPE_REPEATED_LINE), minOccurrences);
+  }
+
+  /**
+   * Adds one type to the configured types.
+   *
+   * @param type The type to add.
+   * @return The configured types plus {@code type}.
+   */
+  private Set<String> with(String type) {
+    final Set<String> added = new HashSet<>(types);
+    added.add(type);
+    return added;
   }
 
   /**
@@ -138,7 +208,17 @@ public final class CursorArtifactDetector implements ArtifactDetector {
     if (types.contains(TextArtifact.TYPE_MOJIBAKE)) {
       scanMojibake(text, mojibake);
     }
-    return merge(classes, mojibake);
+    List<TextArtifact> damage = mojibake;
+    if (types.contains(TextArtifact.TYPE_MOJIBAKE_SEQUENCE)) {
+      damage = mergeDisjoint(mojibake, MojibakeSequences.scan(text, mojibake,
+          TextArtifact.TYPE_MOJIBAKE_SEQUENCE));
+    }
+    final List<TextArtifact> found = merge(classes, damage);
+    if (types.contains(TextArtifact.TYPE_REPEATED_LINE)) {
+      return merge(RepeatedLines.scan(text, repeatedLineMinimum,
+          TextArtifact.TYPE_REPEATED_LINE), found);
+    }
+    return found;
   }
 
   /**
@@ -440,64 +520,18 @@ public final class CursorArtifactDetector implements ArtifactDetector {
     final int length = text.length();
     int i = 0;
     while (i < length) {
-      if (singleByte(text.charAt(i)) < 0x80) {
+      if (CodePages.windows1252(text.charAt(i)) < 0x80) {
         i++;
         continue;
       }
       final int start = i;
-      while (i < length && singleByte(text.charAt(i)) >= 0x80) {
+      while (i < length && CodePages.windows1252(text.charAt(i)) >= 0x80) {
         i++;
       }
       if (isUtf8(text, start, i)) {
         artifacts.add(new TextArtifact(new Span(start, i), TextArtifact.TYPE_MOJIBAKE));
       }
     }
-  }
-
-  /**
-   * Maps a character to its single-byte encoding. Characters up to U+00FF map to their
-   * identity byte, which covers ISO-8859-1 and keeps the C1 controls for text damaged
-   * through it. The other characters are the ones
-   * <a href="https://www.unicode.org/Public/MAPPINGS/VENDORS/MICSFT/WINDOWS/CP1252.TXT">
-   * Windows-1252</a> places at 0x80 to 0x9F.
-   *
-   * @param c The character.
-   * @return The byte value 0x00-0xFF, or -1 when the encoding has no byte for it.
-   */
-  private int singleByte(char c) {
-    if (c <= 0xFF) {
-      return c;
-    }
-    return switch (c) {
-      case '\u20AC' -> 0x80;
-      case '\u201A' -> 0x82;
-      case '\u0192' -> 0x83;
-      case '\u201E' -> 0x84;
-      case '\u2026' -> 0x85;
-      case '\u2020' -> 0x86;
-      case '\u2021' -> 0x87;
-      case '\u02C6' -> 0x88;
-      case '\u2030' -> 0x89;
-      case '\u0160' -> 0x8A;
-      case '\u2039' -> 0x8B;
-      case '\u0152' -> 0x8C;
-      case '\u017D' -> 0x8E;
-      case '\u2018' -> 0x91;
-      case '\u2019' -> 0x92;
-      case '\u201C' -> 0x93;
-      case '\u201D' -> 0x94;
-      case '\u2022' -> 0x95;
-      case '\u2013' -> 0x96;
-      case '\u2014' -> 0x97;
-      case '\u02DC' -> 0x98;
-      case '\u2122' -> 0x99;
-      case '\u0161' -> 0x9A;
-      case '\u203A' -> 0x9B;
-      case '\u0153' -> 0x9C;
-      case '\u017E' -> 0x9E;
-      case '\u0178' -> 0x9F;
-      default -> -1;
-    };
   }
 
   /**
@@ -516,7 +550,7 @@ public final class CursorArtifactDetector implements ArtifactDetector {
     boolean multiByte = false;
     int i = start;
     while (i < end) {
-      final int lead = singleByte(text.charAt(i));
+      final int lead = CodePages.windows1252(text.charAt(i));
       if (lead < 0x80) {
         i++;
         continue;
@@ -544,7 +578,7 @@ public final class CursorArtifactDetector implements ArtifactDetector {
       }
       int codePoint = lead & (0x3F >> continuations);
       for (int k = 1; k <= continuations; k++) {
-        final int continuation = singleByte(text.charAt(i + k));
+        final int continuation = CodePages.windows1252(text.charAt(i + k));
         if (continuation < 0x80 || continuation > 0xBF) {
           return false;
         }
@@ -561,11 +595,35 @@ public final class CursorArtifactDetector implements ArtifactDetector {
   }
 
   /**
-   * Merges ordered class and mojibake findings, prioritizing mojibake on overlap.
-   * Class spans extending beyond the mojibake span are retained as separate findings.
+   * Merges two ordered lists whose findings do not overlap each other.
    *
-   * @param classes The ordered per-code-point class findings.
-   * @param mojibake The ordered mojibake findings.
+   * @param first The first ordered findings.
+   * @param second The second ordered findings, disjoint from {@code first}.
+   * @return The ordered findings of both lists.
+   */
+  private List<TextArtifact> mergeDisjoint(List<TextArtifact> first,
+      List<TextArtifact> second) {
+    final List<TextArtifact> merged = new ArrayList<>(first.size() + second.size());
+    int f = 0;
+    int s = 0;
+    while (f < first.size() && s < second.size()) {
+      if (second.get(s).span().getStart() < first.get(f).span().getStart()) {
+        merged.add(second.get(s++));
+      } else {
+        merged.add(first.get(f++));
+      }
+    }
+    merged.addAll(first.subList(f, first.size()));
+    merged.addAll(second.subList(s, second.size()));
+    return merged;
+  }
+
+  /**
+   * Lays ordered findings over ordered base findings, prioritizing the top findings on
+   * overlap. Base spans extending beyond a top span are retained as separate findings.
+   *
+   * @param classes The ordered base findings, such as the per-code-point classes.
+   * @param mojibake The ordered top findings, such as mojibake.
    * @return The ordered, non-overlapping findings.
    */
   private List<TextArtifact> merge(List<TextArtifact> classes,

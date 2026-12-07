@@ -1,7 +1,13 @@
 The Windows-1252 mapping in
-opennlp.tools.artifacts.CursorArtifactDetector is derived from CP1252.TXT,
+opennlp.tools.artifacts.CodePages is derived from CP1252.TXT,
 table version 2.01 (1998-04-15), published at:
 https://www.unicode.org/Public/MAPPINGS/VENDORS/MICSFT/WINDOWS/CP1252.TXT
 
 Copyright © 1991-2026 Unicode, Inc.
 Distributed under the Unicode License V3 reproduced in LICENSE.
+
+The MacRoman mapping in opennlp.tools.artifacts.CodePages is derived from
+index-macintosh.txt of the WHATWG Encoding Standard (index date 2024-09-18),
+https://encoding.spec.whatwg.org/index-macintosh.txt
+Copyright WHATWG (Apple, Google, Mozilla, Microsoft).
+Licensed under the Creative Commons Attribution 4.0 International License.

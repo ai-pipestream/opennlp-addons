@@ -17,6 +17,7 @@
 
 package opennlp.tools.artifacts;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
@@ -72,6 +73,25 @@ public class ArtifactsManualExampleTest {
 
     assertEquals(1, damage.size());
     assertEquals(TextArtifact.TYPE_MOJIBAKE, damage.get(0).type());
+  }
+
+  /** The optional-types example prints the stated lines; the default reports nothing. */
+  @Test
+  void testOptionalTypesExamplePrintsTheStatedLines() {
+    final CursorArtifactDetector detector = new CursorArtifactDetector()
+        .withMojibakeSequences()
+        .withRepeatedLines(3);
+    final String text = "ACME Report\ncaf" + DAMAGED_E_ACUTE
+        + new String(new int[] {0x2026}, 0, 1) + "\nACME Report\nACME Report";
+
+    final List<String> printed = new ArrayList<>();
+    for (TextArtifact artifact : detector.detect(text)) {
+      printed.add(artifact.type() + " " + artifact.span());
+    }
+
+    assertEquals(List.of("repeated-line [0..11)", "mojibake-sequence [15..17)",
+        "repeated-line [19..30)", "repeated-line [31..42)"), printed);
+    assertEquals(List.of(), new CursorArtifactDetector().detect(text));
   }
 
   /** Masks reported characters without changing offsets. */
