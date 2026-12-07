@@ -21,6 +21,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.function.Function;
 
 import opennlp.tools.document.Annotation;
@@ -153,9 +155,14 @@ public final class PiiRewrite {
         .thenComparingInt(mention -> PiiTypePriority.rank(mention.type()))
         .thenComparingInt(mention -> mention.span().getStart()));
     final List<PiiMention> ordered = new ArrayList<>(candidates.size());
+    // Kept non-empty spans by start offset; they do not overlap one another.
+    final TreeMap<Integer, Integer> kept = new TreeMap<>();
     for (final PiiMention candidate : candidates) {
-      if (!overlapsAny(candidate, ordered)) {
+      if (!overlapsKept(candidate.span(), kept)) {
         ordered.add(candidate);
+        if (candidate.span().length() > 0) {
+          kept.put(candidate.span().getStart(), candidate.span().getEnd());
+        }
       }
     }
     // An empty mention at the start of a longer one is inserted before it.
@@ -165,20 +172,21 @@ public final class PiiRewrite {
   }
 
   /**
-   * Tests whether a candidate shares at least one character with a kept mention.
+   * Tests whether a candidate shares at least one character with a kept span.
    *
-   * @param candidate The candidate to place.
-   * @param kept The mentions kept so far.
-   * @return {@code true} if {@code candidate} overlaps any of {@code kept}.
+   * <p>Kept spans do not overlap, so only the kept span that starts last before the
+   * candidate ends can share a character with it. Empty candidates are visited after
+   * every non-empty one and an empty span shares no character with another empty span,
+   * so the kept empty spans need no entry.</p>
+   *
+   * @param candidate The candidate span to place.
+   * @param kept The non-empty kept spans, end offsets by start offset.
+   * @return {@code true} if {@code candidate} overlaps a kept span.
    */
-  private boolean overlapsAny(PiiMention candidate, List<PiiMention> kept) {
-    for (final PiiMention mention : kept) {
-      if (candidate.span().getStart() < mention.span().getEnd()
-          && mention.span().getStart() < candidate.span().getEnd()) {
-        return true;
-      }
-    }
-    return false;
+  private boolean overlapsKept(Span candidate, TreeMap<Integer, Integer> kept) {
+    final Map.Entry<Integer, Integer> before = kept.lowerEntry(
+        candidate.length() == 0 ? candidate.getStart() : candidate.getEnd());
+    return before != null && candidate.getStart() < before.getValue();
   }
 
   /**

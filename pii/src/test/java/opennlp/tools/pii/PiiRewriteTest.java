@@ -24,6 +24,7 @@ import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -280,6 +281,27 @@ class PiiRewriteTest {
     Assertions.assertEquals(2, rewrite.mapOffset(2));
     Assertions.assertEquals(2 + first.length(), rewrite.mapOffset(3));
     Assertions.assertEquals(2 + first.length() + second.length(), rewrite.mapOffset(5));
+  }
+
+  /**
+   * Checks that resolving many mentions stays close to linear: a million mentions and a
+   * longer mention over the first of them complete well inside the timeout.
+   */
+  @Test
+  @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+  void testManyMentionsComplete() {
+    final int count = 1_000_000;
+    final String text = "a-".repeat(count);
+    final List<PiiMention> mentions = new ArrayList<>(count + 1);
+    for (int i = 0; i < count; i++) {
+      mentions.add(new PiiMention(new Span(2 * i, 2 * i + 1), TYPE, "a"));
+    }
+    mentions.add(new PiiMention(new Span(0, 3), TYPE, "a-a"));
+
+    final PiiRewrite rewrite = new Pseudonymizer().rewrite(text, mentions);
+
+    Assertions.assertEquals(count - 1, rewrite.mentions().size());
+    Assertions.assertTrue(rewrite.text().startsWith("ID-1-ID-2-"));
   }
 
   /** Checks the positional-only annotation contract of remap. */
