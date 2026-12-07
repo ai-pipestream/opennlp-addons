@@ -27,7 +27,7 @@ import opennlp.tools.util.Span;
  * lead byte followed by the images of the continuation bytes that lead needs, in
  * Windows-1252 or MacRoman.
  *
- * <p>The round trip of {@link CursorArtifactDetector} needs a whole run of non-ASCII
+ * <p>The run check of {@link MojibakeRuns} needs a whole run of non-ASCII
  * characters to decode. It misses text that was damaged further: a genuine character next
  * to the image, a byte Windows-1252 leaves undefined replaced by U+FFFD, and UTF-8 read
  * as MacRoman. This scan looks at each sequence on its own, so it finds those too.</p>
@@ -41,14 +41,23 @@ import opennlp.tools.util.Span;
  * genuine text, a two-byte sequence must decode to U+00A0 to U+00FF and a three-byte one
  * must start with byte 0xE2 and decode to U+2000 to U+214F, the general punctuation,
  * currency and letterlike symbols. These are the ranges the character classes of
- * <a href="https://github.com/rspeer/python-ftfy">ftfy</a> single out.</p>
+ * <a href="https://github.com/rspeer/python-ftfy">ftfy</a> single out. A sequence with no
+ * sequence image next to it must also pass
+ * {@link Utf8Images#acceptsSingle(CharSequence, int, int, int)}.</p>
+ *
+ * <p>A U+FFFD in a continuation slot stands for one of the five bytes Windows-1252
+ * leaves undefined, 0x81, 0x8D, 0x8F, 0x90 and 0x9D; the sequence counts when one of
+ * them completes it to a character that passes these rules.</p>
  */
 final class MojibakeSequences {
 
   private static final int REPLACEMENT = 0xFFFD;
 
-  /** A continuation slot whose byte a decoder replaced with U+FFFD. */
-  private static final int LOST = -1;
+  /** The continuation slot value of a byte a decoder replaced with U+FFFD. */
+  private static final int LOST = 0;
+
+  /** The bytes Windows-1252 leaves undefined, which a decoder may replace with U+FFFD. */
+  private static final int[] UNDEFINED = {0x81, 0x8D, 0x8F, 0x90, 0x9D};
 
   private enum CodePage {
     WINDOWS_1252, MAC_ROMAN;
@@ -57,6 +66,9 @@ final class MojibakeSequences {
       return this == WINDOWS_1252 ? CodePages.windows1252(c) : CodePages.macRoman(c);
     }
   }
+
+  /** The code pages in the order they are tried. */
+  private static final CodePage[] PAGES = CodePage.values();
 
   private MojibakeSequences() {
   }
@@ -75,9 +87,10 @@ final class MojibakeSequences {
     int skipIndex = 0;
     int runStart = -1;
     int runEnd = -1;
+    boolean several = false;
     int i = 0;
     while (i < text.length()) {
-      final int length = sequenceLength(text, i);
+      final int length = sequenceLength(text, i, false);
       if (length == 0) {
         i++;
         continue;
@@ -93,18 +106,34 @@ final class MojibakeSequences {
       }
       if (runEnd == start) {
         runEnd = end;
+        several = true;
         continue;
       }
-      if (runStart >= 0) {
-        found.add(new TextArtifact(new Span(runStart, runEnd), type));
-      }
+      addRun(text, runStart, runEnd, several, type, found);
       runStart = start;
       runEnd = end;
+      several = false;
     }
-    if (runStart >= 0) {
-      found.add(new TextArtifact(new Span(runStart, runEnd), type));
-    }
+    addRun(text, runStart, runEnd, several, type, found);
     return found;
+  }
+
+  /**
+   * Reports a run of sequence images; a run of one image only when that image passes
+   * {@link Utf8Images#acceptsSingle(CharSequence, int, int, int)}.
+   *
+   * @param text The text.
+   * @param start The run start, or -1 when there is no run.
+   * @param end The run end.
+   * @param several Whether the run holds more than one sequence.
+   * @param type The artifact type to report.
+   * @param found The list to add the finding to.
+   */
+  private static void addRun(CharSequence text, int start, int end, boolean several,
+      String type, List<TextArtifact> found) {
+    if (start >= 0 && (several || sequenceLength(text, start, true) == end - start)) {
+      found.add(new TextArtifact(new Span(start, end), type));
+    }
   }
 
   /**
@@ -112,14 +141,15 @@ final class MojibakeSequences {
    *
    * @param text The text.
    * @param at The candidate lead.
+   * @param single Whether the sequence must also pass the test for a single image.
    * @return The image length in characters, or {@code 0} when none starts here.
    */
-  private static int sequenceLength(CharSequence text, int at) {
+  private static int sequenceLength(CharSequence text, int at, boolean single) {
     if (text.charAt(at) < 0x80) {
       return 0;
     }
-    for (final CodePage page : CodePage.values()) {
-      final int length = imageLength(page, text, at);
+    for (final CodePage page : PAGES) {
+      final int length = imageLength(page, text, at, single);
       if (length > 0) {
         return length;
       }
@@ -133,143 +163,88 @@ final class MojibakeSequences {
    * @param page The code page.
    * @param text The text.
    * @param at The candidate lead.
+   * @param single Whether the sequence must also pass the test for a single image.
    * @return The image length, or {@code 0} when the characters are no valid image.
    */
-  private static int imageLength(CodePage page, CharSequence text, int at) {
+  private static int imageLength(CodePage page, CharSequence text, int at, boolean single) {
     final int lead = page.byteOf(text.charAt(at));
-    final int continuations = continuations(lead);
+    final int continuations = Utf8Images.continuations(lead);
     if (continuations == 0 || at + continuations >= text.length()) {
       return 0;
     }
-    final int[] slots = new int[continuations];
+    int slots = 0;
     for (int k = 0; k < continuations; k++) {
       final char next = text.charAt(at + 1 + k);
       final int b = page.byteOf(next);
-      if (b >= 0x80 && b <= 0xBF) {
-        slots[k] = b;
-      } else if (next == REPLACEMENT && page == CodePage.WINDOWS_1252) {
+      if (Utf8Images.isContinuation(b)) {
+        slots |= b << (8 * k);
+      } else if (next != REPLACEMENT || page != CodePage.WINDOWS_1252) {
         // Only Windows-1252 leaves bytes in the continuation range undefined.
-        slots[k] = LOST;
-      } else {
         return 0;
       }
     }
-    if (slots[0] != LOST && !secondByteAllowed(lead, slots[0])) {
-      return 0;
-    }
-    final int scalar = decode(lead, slots);
-    final boolean accepted;
-    if (scalar == LOST) {
-      accepted = lostTarget(page, lead, continuations);
-    } else {
-      accepted = scalar >= minimum(continuations) && scalar <= maximum(continuations)
-          && (scalar < 0xD800 || scalar > 0xDFFF) && target(page, lead, continuations, scalar);
-    }
-    return accepted ? 1 + continuations : 0;
+    final Sequence sequence = new Sequence(page, text, at, lead, continuations, single);
+    return sequence.accepts(slots, 0, Utf8Images.leadBits(lead, continuations))
+        ? 1 + continuations : 0;
   }
 
   /**
-   * Counts the continuation bytes a UTF-8 lead byte needs.
+   * One candidate sequence image and the rules it must pass.
    *
-   * @param lead The byte, or -1.
-   * @return 1 to 3, or 0 when the byte cannot lead a multibyte sequence.
-   */
-  private static int continuations(int lead) {
-    if (lead >= 0xC2 && lead <= 0xDF) {
-      return 1;
-    }
-    if (lead >= 0xE0 && lead <= 0xEF) {
-      return 2;
-    }
-    if (lead >= 0xF0 && lead <= 0xF4) {
-      return 3;
-    }
-    return 0;
-  }
-
-  private static int minimum(int continuations) {
-    return continuations == 1 ? 0x80 : continuations == 2 ? 0x800 : 0x10000;
-  }
-
-  private static int maximum(int continuations) {
-    return continuations == 1 ? 0x7FF : continuations == 2 ? 0xFFFF : 0x10FFFF;
-  }
-
-  /**
-   * Applies the second-byte ranges of RFC 3629 that rule out overlong forms, surrogates
-   * and values past U+10FFFF before the sequence is complete.
-   *
+   * @param page The code page of the image.
+   * @param text The text.
+   * @param at The index of the lead image.
    * @param lead The lead byte.
-   * @param second The first continuation byte.
-   * @return {@code true} if the pair may start a well-formed sequence.
+   * @param continuations The continuation count of the lead.
+   * @param single Whether the sequence must also pass the test for a single image.
    */
-  private static boolean secondByteAllowed(int lead, int second) {
-    return switch (lead) {
-      case 0xE0 -> second >= 0xA0;
-      case 0xED -> second <= 0x9F;
-      case 0xF0 -> second >= 0x90;
-      case 0xF4 -> second <= 0x8F;
-      default -> true;
-    };
-  }
+  private record Sequence(CodePage page, CharSequence text, int at, int lead,
+      int continuations, boolean single) {
 
-  /**
-   * Decodes a complete sequence.
-   *
-   * @param lead The lead byte.
-   * @param slots The continuation bytes.
-   * @return The scalar value, or {@link #LOST} when a byte was replaced.
-   */
-  private static int decode(int lead, int[] slots) {
-    int scalar = lead & (0x3F >> slots.length);
-    for (final int slot : slots) {
-      if (slot == LOST) {
-        return LOST;
+    /**
+     * Decodes the continuation slots from an index on, trying each undefined byte in a
+     * lost slot, and tests whether a completion passes the rules.
+     *
+     * @param slots The continuation bytes, one per byte of the value from the lowest,
+     *              {@link #LOST} for a byte replaced with U+FFFD.
+     * @param index The first slot left to decode.
+     * @param partial The value decoded from the lead and the earlier slots.
+     * @return {@code true} if a completion passes.
+     */
+    boolean accepts(int slots, int index, int partial) {
+      if (index == continuations) {
+        return Utf8Images.isScalar(continuations, partial) && isTarget(partial)
+            && (!single || Utf8Images.acceptsSingle(text, at, continuations, partial));
       }
-      scalar = (scalar << 6) | (slot & 0x3F);
-    }
-    return scalar;
-  }
-
-  /**
-   * Tests whether a complete sequence decodes to a character mojibake is made of.
-   *
-   * @param page The code page.
-   * @param lead The lead byte.
-   * @param continuations The continuation count.
-   * @param scalar The decoded scalar value.
-   * @return {@code true} for a target character.
-   */
-  private static boolean target(CodePage page, int lead, int continuations, int scalar) {
-    if (page == CodePage.WINDOWS_1252) {
-      return continuations > 1 || (scalar >= 0xA0 && scalar <= 0x17F)
-          || (scalar >= 0x370 && scalar <= 0x4FF);
-    }
-    if (continuations == 1) {
-      return scalar >= 0xA0 && scalar <= 0xFF;
-    }
-    return continuations == 2 && lead == 0xE2 && scalar >= 0x2000 && scalar <= 0x214F;
-  }
-
-  /**
-   * Tests whether a sequence with a replaced byte could have decoded to a target. Only
-   * Windows-1252 has replaced bytes, and longer sequences decode to any scalar there.
-   *
-   * @param page The code page.
-   * @param lead The lead byte.
-   * @param continuations The continuation count.
-   * @return {@code true} if some completion is a target character.
-   */
-  private static boolean lostTarget(CodePage page, int lead, int continuations) {
-    if (continuations > 1) {
-      return page == CodePage.WINDOWS_1252;
-    }
-    final int low = (lead & 0x1F) << 6;
-    for (int scalar = low; scalar <= low + 0x3F; scalar++) {
-      if (target(page, lead, 1, scalar)) {
-        return true;
+      final int slot = (slots >>> (8 * index)) & 0xFF;
+      if (slot != LOST) {
+        return (index > 0 || Utf8Images.secondByteAllowed(lead, slot))
+            && accepts(slots, index + 1, Utf8Images.append(partial, slot));
       }
+      for (final int b : UNDEFINED) {
+        if ((index > 0 || Utf8Images.secondByteAllowed(lead, b))
+            && accepts(slots, index + 1, Utf8Images.append(partial, b))) {
+          return true;
+        }
+      }
+      return false;
     }
-    return false;
+
+    /**
+     * Tests whether a complete sequence decodes to a character mojibake is made of.
+     *
+     * @param scalar The decoded scalar value.
+     * @return {@code true} for a target character.
+     */
+    private boolean isTarget(int scalar) {
+      if (page == CodePage.WINDOWS_1252) {
+        return continuations > 1 || (scalar >= 0xA0 && scalar <= 0x17F)
+            || (scalar >= 0x370 && scalar <= 0x4FF);
+      }
+      if (continuations == 1) {
+        return scalar >= 0xA0 && scalar <= 0xFF;
+      }
+      return continuations == 2 && lead == 0xE2 && scalar >= 0x2000 && scalar <= 0x214F;
+    }
   }
 }

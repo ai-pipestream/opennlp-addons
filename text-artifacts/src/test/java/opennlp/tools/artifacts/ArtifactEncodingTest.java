@@ -135,19 +135,62 @@ public class ArtifactEncodingTest {
   }
 
   /**
-   * An upper-case accented letter or sharp s directly before a Windows-1252 punctuation
-   * mark, a no-break space or a sign is valid UTF-8 by coincidence and reported, as the
-   * manual says.
+   * A word that ends in an upper-case accented letter, a sharp s or a multiplication sign
+   * directly before a Windows-1252 punctuation mark, a no-break space or a sign is valid
+   * UTF-8 by coincidence, and is not reported. So is a lower-case accented letter before a
+   * no-break space and a guillemet, as French typography writes it.
+   *
+   * @param text The clean text.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"wei\u00DF\u201C", "NESTL\u00C9\u00AE", "CAF\u00C9\u2026",
+      "CAF\u00C9\u00A0!", "JOS\u00C9\u201D", "caf\u00E9\u00A0\u00BB", "caf\u00E9\u2019\u201D",
+      "3\u00D7\u00BD", "Fu\u00DF\u2013Weg"})
+  void testWordEndingBeforePunctuationIsNotMojibake(String text) {
+    assertEquals(List.of(), mojibake.detect(text), text);
+  }
+
+  /**
+   * A lead image that is common in mojibake keeps counting after a word, because the
+   * sequence decodes to a Latin Extended-A or Cyrillic letter: a capital A with ring,
+   * diaeresis or tilde, or an eth, before a quote is reported.
    *
    * @param text The clean text.
    * @param start The start of the reported run.
    */
   @ParameterizedTest
-  @CsvSource({"'wei\u00DF\u201C', 3", "'NESTL\u00C9\u00AE', 5", "'CAF\u00C9\u2026', 3",
-      "'CAF\u00C9\u00A0!', 3"})
-  void testCoincidentalUtf8IsReported(String text, int start) {
+  @CsvSource({"'T\u00C4M\u00C4\u201D', 3", "'IRM\u00C3\u201D', 3", "'P\u00C5\u201D', 1",
+      "'HVA\u00D0\u201D', 3"})
+  void testCommonMojibakeLeadBeforePunctuationIsReported(String text, int start) {
     assertEquals(List.of(new TextArtifact(new Span(start, start + 2),
         TextArtifact.TYPE_MOJIBAKE)), mojibake.detect(text));
+  }
+
+  /**
+   * A single sequence image after a letter or digit is reported when it has the shape or
+   * the decoded character of mojibake: an upper-case image after a lower-case letter, or
+   * a Latin, Greek, Vietnamese, punctuation, presentation form or emoji character.
+   *
+   * @param text The damaged text.
+   * @param start The start of the damaged run.
+   * @param end The end of the damaged run.
+   */
+  @ParameterizedTest
+  @CsvSource({
+      "'caf\u00C3\u00A9', 3, 5",
+      "'Az\u00C9\u2122rbaycan', 2, 4",
+      "'Bucure\u00C8\u2122ti', 6, 8",
+      "'10\u00CE\u00BCm', 2, 4",
+      "'don\u00E2\u20AC\u2122t', 3, 6",
+      "'Vi\u00E1\u00BB\u2021t', 2, 5",
+      "'ef\u00EF\u00AC\u0081cient', 2, 5",
+      "'text\u00EF\u00BF\u00BD', 4, 7",
+      "'hi\u00F0\u0178\u02DC\u20AC', 2, 6",
+      "'(\u00C8\u02DCtiin\u00C8\u203Aa)', 1, 3"
+  })
+  void testSingleSequenceAfterAWordIsReported(String text, int start, int end) {
+    assertEquals(new TextArtifact(new Span(start, end), TextArtifact.TYPE_MOJIBAKE),
+        mojibake.detect(text).get(0), text);
   }
 
   /**

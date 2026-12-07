@@ -35,6 +35,8 @@ class ArtifactOptionalTypesTest {
 
   private static final CursorArtifactDetector DEFAULT = new CursorArtifactDetector();
   private static final CursorArtifactDetector SEQUENCES = DEFAULT.withMojibakeSequences();
+  private static final CursorArtifactDetector SEQUENCES_ONLY =
+      new CursorArtifactDetector(Set.of(TextArtifact.TYPE_MOJIBAKE_SEQUENCE));
 
   private static TextArtifact artifact(int start, int end, String type) {
     return new TextArtifact(new Span(start, end), type);
@@ -122,14 +124,44 @@ class ArtifactOptionalTypesTest {
   }
 
   @Test
-  void testRoundTripReportsAnAccentedCapitalBeforeADash() {
-    // C9 96 is the UTF-8 of U+0256, outside the two-byte target ranges of the sequence rule.
+  void testAccentedCapitalBeforeADashIsNotMojibake() {
+    // C9 96 is the UTF-8 of U+0256: the run is valid UTF-8 by coincidence.
     final String text = "CAF\u00C9\u2013BAR";
 
-    Assertions.assertEquals(List.of(artifact(3, 5, TextArtifact.TYPE_MOJIBAKE)),
-        DEFAULT.detect(text));
-    Assertions.assertEquals(List.of(), new CursorArtifactDetector(
-        Set.of(TextArtifact.TYPE_MOJIBAKE_SEQUENCE)).detect(text));
+    Assertions.assertEquals(List.of(), DEFAULT.detect(text));
+    Assertions.assertEquals(List.of(), SEQUENCES_ONLY.detect(text));
+  }
+
+  @Test
+  void testSingleSequenceAfterAWordNeedsAMojibakeCharacter() {
+    // E9 A0 BB is the UTF-8 of U+983B, a CJK ideograph glued to a Latin word.
+    final String french = "caf\u00E9\u00A0\u00BB";
+
+    Assertions.assertEquals(List.of(), SEQUENCES_ONLY.detect(french));
+    Assertions.assertEquals(List.of(artifact(0, 3, TextArtifact.TYPE_MOJIBAKE_SEQUENCE)),
+        SEQUENCES_ONLY.detect("\u00E9\u00A0\u00BB"));
+    Assertions.assertEquals(List.of(artifact(3, 6, TextArtifact.TYPE_MOJIBAKE_SEQUENCE)),
+        SEQUENCES_ONLY.detect("don\u00E2\u20AC\u2122t"));
+  }
+
+  @Test
+  void testSequencesOfSeveralCharactersNeedNoMojibakeCharacter() {
+    // Two images in a row count even when each alone would not: U+983B twice.
+    final String text = "x\u00E9\u00A0\u00BB\u00E9\u00A0\u00BB\u2026";
+
+    Assertions.assertEquals(List.of(artifact(1, 7, TextArtifact.TYPE_MOJIBAKE_SEQUENCE)),
+        SEQUENCES_ONLY.detect(text));
+  }
+
+  @Test
+  void testALostByteIsOneOfTheUndefinedBytes() {
+    // C2 81, C2 8D, C2 8F, C2 90 and C2 9D decode to C1 controls, no target character.
+    Assertions.assertEquals(List.of(), SEQUENCES_ONLY.detect("\u00C2\uFFFD"));
+    // After E0 the second byte must be A0 or above, which no undefined byte is.
+    Assertions.assertEquals(List.of(), SEQUENCES_ONLY.detect("\u00E0\uFFFD\u00BB"));
+    // E2 80 9D is the right double quotation mark.
+    Assertions.assertEquals(List.of(artifact(0, 3, TextArtifact.TYPE_MOJIBAKE_SEQUENCE)),
+        SEQUENCES_ONLY.detect("\u00E2\u20AC\uFFFD"));
   }
 
   @Test

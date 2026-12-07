@@ -91,11 +91,18 @@ replacement [12..13)]]>
 			sign read through Latin-1 is reported as one mojibake span, not a separate control.
 			Controls outside the mojibake span remain separate findings.
 			Text such as <code>déjà vu</code> produces no finding because its reverse mapping
-			is not valid UTF-8. This check does not prove which decoder was used. A short
-			run can be valid UTF-8 by coincidence: an upper-case accented letter or
-			<code>ß</code> directly followed by a curly quote, an ellipsis, a no-break space
-			or a sign such as <code>®</code>, as in <code>weiß“</code> or
-			<code>NESTLÉ®</code>, is reported as mojibake.
+			is not valid UTF-8. This check does not prove which decoder was used. A run that
+			is a single UTF-8 sequence right after a letter or digit can be valid UTF-8 by
+			coincidence: a word that ends in an accented letter or <code>ß</code> directly
+			followed by a curly quote, an ellipsis, a no-break space or a sign, as in
+			<code>weiß“</code>, <code>NESTLÉ®</code> or French <code>café&#160;»</code> with a
+			no-break space. Such a run is reported only when it has the shape of mojibake, an
+			upper-case image right after a lower-case letter as in <code>cafÃ©</code>, or
+			decodes to a character mojibake is usually made of: Latin-1, Latin Extended-A,
+			Greek or basic Cyrillic for two bytes, and Vietnamese letters, punctuation,
+			symbols or presentation forms for three. The capitals Ã, Ä, Å and Ð still count
+			before a quote, as in Finnish <code>TÄMÄ”</code>, because they are the most
+			common mojibake leads.
 			<code>ArtifactsManualExampleTest</code> verifies the behavior shown here.
 		</para>
 		<para>

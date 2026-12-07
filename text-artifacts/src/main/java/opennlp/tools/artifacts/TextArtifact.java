@@ -75,7 +75,8 @@ public record TextArtifact(Span span, String type) {
   public static final String TYPE_UNICODE_TAG = "unicode-tag";
 
   /**
-   * A possible encoding error from reading UTF-8 bytes through a single-byte decoding.
+   * A possible encoding error from reading UTF-8 bytes through a single-byte decoding: a
+   * run of characters whose Windows-1252 bytes form well-formed UTF-8 as a whole.
    */
   public static final String TYPE_MOJIBAKE = "mojibake";
 

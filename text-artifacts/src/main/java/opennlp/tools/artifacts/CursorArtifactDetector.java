@@ -40,9 +40,13 @@ import opennlp.tools.util.normalizer.CodePointSet;
  * runs of two or more are reported. These rules do not validate orthography.</p>
  *
  * <p>Mojibake candidates are maximal non-ASCII runs for which Windows-1252 or ISO-8859-1
- * reverse mappings form valid UTF-8. This is a heuristic, not proof of an encoding
- * error. A mojibake finding takes precedence over overlapping character classes;
- * portions of those classes outside the finding remain reported.</p>
+ * reverse mappings form valid UTF-8. A run that is a single UTF-8 sequence right after a
+ * letter or digit must also look like the mojibake of a lower-case word or decode to a
+ * character mojibake is usually made of, so a word that ends in an accented letter before
+ * a quote or a no-break space, such as {@code JOS\u00C9\u201D}, is not reported. This is a
+ * heuristic, not proof of an encoding error. A mojibake finding takes precedence over
+ * overlapping character classes; portions of those classes outside the finding remain
+ * reported.</p>
  *
  * <p>Unicode tag characters are reported unless they follow U+1F3F4 BLACK FLAG and
  * match the region or subdivision syntax described in
@@ -201,13 +205,11 @@ public final class CursorArtifactDetector implements ArtifactDetector {
   public List<TextArtifact> detect(CharSequence text) {
     ParamChecks.requireNonNullArg(text, "text");
     final List<TextArtifact> classes = new ArrayList<>();
-    final List<TextArtifact> mojibake = new ArrayList<>();
     if (classesEnabled) {
       scanClasses(text, classes);
     }
-    if (types.contains(TextArtifact.TYPE_MOJIBAKE)) {
-      scanMojibake(text, mojibake);
-    }
+    final List<TextArtifact> mojibake = types.contains(TextArtifact.TYPE_MOJIBAKE)
+        ? MojibakeRuns.scan(text, TextArtifact.TYPE_MOJIBAKE) : List.of();
     List<TextArtifact> damage = mojibake;
     if (types.contains(TextArtifact.TYPE_MOJIBAKE_SEQUENCE)) {
       damage = mergeDisjoint(mojibake, MojibakeSequences.scan(text, mojibake,
@@ -506,92 +508,6 @@ public final class CursorArtifactDetector implements ArtifactDetector {
    */
   private int before(CharSequence text, int index) {
     return index > 0 ? Character.codePointBefore(text, index) : -1;
-  }
-
-  /**
-   * One pass finding mojibake: maximal runs of non-ASCII characters the single-byte
-   * encoding can represent, with bytes that decode as valid UTF-8 with at least one
-   * non-ASCII result.
-   *
-   * @param text The text to scan.
-   * @param artifacts The list to add findings to.
-   */
-  private void scanMojibake(CharSequence text, List<TextArtifact> artifacts) {
-    final int length = text.length();
-    int i = 0;
-    while (i < length) {
-      if (CodePages.windows1252(text.charAt(i)) < 0x80) {
-        i++;
-        continue;
-      }
-      final int start = i;
-      while (i < length && CodePages.windows1252(text.charAt(i)) >= 0x80) {
-        i++;
-      }
-      if (isUtf8(text, start, i)) {
-        artifacts.add(new TextArtifact(new Span(start, i), TextArtifact.TYPE_MOJIBAKE));
-      }
-    }
-  }
-
-  /**
-   * Validates the bytes as one or more complete, strictly well-formed UTF-8 sequences
-   * encoding at least one non-ASCII code point. Overlong forms, surrogate encodings, and
-   * values past U+10FFFF are rejected, as
-   * <a href="https://www.rfc-editor.org/rfc/rfc3629#section-3">RFC 3629, section 3</a>
-   * requires.
-   *
-   * @param text The source text.
-   * @param start The candidate start.
-   * @param end The candidate end.
-   * @return {@code true} if the complete range maps to valid multibyte UTF-8.
-   */
-  private boolean isUtf8(CharSequence text, int start, int end) {
-    boolean multiByte = false;
-    int i = start;
-    while (i < end) {
-      final int lead = CodePages.windows1252(text.charAt(i));
-      if (lead < 0x80) {
-        i++;
-        continue;
-      }
-      final int continuations;
-      final int min;
-      final int max;
-      if (lead >= 0xC2 && lead <= 0xDF) {
-        continuations = 1;
-        min = 0x80;
-        max = 0x7FF;
-      } else if (lead >= 0xE0 && lead <= 0xEF) {
-        continuations = 2;
-        min = 0x800;
-        max = 0xFFFF;
-      } else if (lead >= 0xF0 && lead <= 0xF4) {
-        continuations = 3;
-        min = 0x10000;
-        max = 0x10FFFF;
-      } else {
-        return false;
-      }
-      if (i + continuations >= end) {
-        return false;
-      }
-      int codePoint = lead & (0x3F >> continuations);
-      for (int k = 1; k <= continuations; k++) {
-        final int continuation = CodePages.windows1252(text.charAt(i + k));
-        if (continuation < 0x80 || continuation > 0xBF) {
-          return false;
-        }
-        codePoint = (codePoint << 6) | (continuation & 0x3F);
-      }
-      if (codePoint < min || codePoint > max
-          || (codePoint >= 0xD800 && codePoint <= 0xDFFF)) {
-        return false;
-      }
-      multiByte = true;
-      i += 1 + continuations;
-    }
-    return multiByte;
   }
 
   /**
