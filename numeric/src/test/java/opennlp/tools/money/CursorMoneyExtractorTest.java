@@ -406,6 +406,75 @@ public class CursorMoneyExtractorTest {
     assertEquals(currency, mention.currency(), text);
   }
 
+  /**
+   * Verifies that {@code pound} and {@code pounds} in a weight context name no currency:
+   * a following container or ounce, {@code of} and a commodity, {@code in weight},
+   * {@code per square inch}, or a weighing or lifting verb before the number.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {
+      "3 pounds of flour",
+      "bought 5 pounds of apples at the market",
+      "1 pound of butter",
+      "2 pounds of sugar",
+      "a 10 pound bag",
+      "30 pounds per square inch",
+      "30 pounds per sq in",
+      "he weighs 180 pounds",
+      "the parcel weighed 12 pounds",
+      "lost 15 pounds last month",
+      "gained 5 pounds",
+      "lifted 200 pounds",
+      "3 pounds 8 ounces",
+      "6 pounds in weight"
+  })
+  void testPoundsOfWeightAreNotSterling(String text) {
+    assertTrue(extractor.extract(text).isEmpty(), text);
+  }
+
+  /**
+   * Verifies that sterling amounts in pounds still read as GBP: scaled amounts, prices
+   * per unit, payments, losses at a place, and a trailing {@code sterling}, which the
+   * mention then covers.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = ';', value = {
+      "3 billion pounds; 3000000000; 0; 16",
+      "500 thousand pounds of funding; 500000; 0; 19",
+      "paid 50 pounds for the ticket; 50; 5; 14",
+      "raised 200 pounds of funding; 200; 7; 17",
+      "3 pounds sterling; 3; 0; 17",
+      "paid 25 pounds sterling yesterday; 25; 5; 23",
+      "tickets cost 10 pounds each; 10; 13; 22",
+      "he earns 20 pounds per hour; 20; 9; 18",
+      "Rice costs 2 pounds per kg.; 2; 11; 19",
+      "Apples cost 3 pounds per pound.; 3; 12; 20",
+      "Office rent is 40 pounds per square foot.; 40; 15; 24",
+      "Butter costs 5 pounds per box.; 5; 13; 21",
+      "she paid 50 pounds in cash; 50; 9; 18",
+      "he lost 50 pounds at the casino; 50; 8; 17",
+      "a fine of 500 pounds of his money; 500; 10; 20",
+      "stole 200 pounds of gold; 200; 6; 16"
+  })
+  void testPoundsOfMoneyAreSterling(String text, String amount, int start, int end) {
+    final MoneyAmount mention = single(text);
+    assertEquals(new Span(start, end), mention.span(), text);
+    assertEquals(0, new BigDecimal(amount).compareTo(mention.amount()), text);
+    assertEquals("GBP", mention.currency(), text);
+  }
+
+  /**
+   * Verifies that the ISO 4217 testing code {@code XTS} and the no-currency code
+   * {@code XXX} name no currency, in either position and with a sign or a scale word,
+   * while a withdrawn code such as {@code DEM} is still a currency.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"XTS 5", "5 XTS", "XXX 5", "5 XXX", "-XTS 10", "XXX 1.2 million"})
+  void testTestingAndNoCurrencyCodesYieldNoMention(String text) {
+    assertTrue(extractor.extract(text).isEmpty(), text);
+    assertEquals("DEM", single("DEM 5").currency());
+  }
+
   @Test
   void testCurrencyWordIsMatchedCaseInsensitively() {
     assertEquals("USD", single("50 Dollars").currency());

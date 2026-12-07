@@ -65,13 +65,17 @@ import opennlp.tools.util.StringUtil;
  * the ISO code it most commonly denotes, for example {@code $} to {@code USD}. Callers
  * working in another convention supply their own mapping through
  * {@link #CursorMoneyExtractor(Map)}. ISO codes are taken from
- * {@link Currency#getAvailableCurrencies()}.</p>
+ * {@link Currency#getAvailableCurrencies()}, except the testing code {@code XTS} and the
+ * no-currency code {@code XXX}, which name no amount. Withdrawn codes such as
+ * {@code DEM} are still read.</p>
  *
  * <p>English currency words use fixed defaults, including {@code dollar} for USD,
  * {@code rupee} for INR, and {@code pound} for GBP. Singular and plural forms are
  * supported. The words {@code peso}, {@code franc}, {@code krone}, and {@code won}
- * are excluded, as are subunits such as {@code cents}. Weight phrases such as
- * {@code 3 pounds of flour} are interpreted as GBP amounts.</p>
+ * are excluded, as are subunits such as {@code cents}. A trailing {@code sterling} joins
+ * the mention, as in {@code 3 pounds sterling}. An unscaled number of pounds in a weight
+ * context, such as {@code 3 pounds of flour} or {@code weighs 180 pounds}, names no
+ * currency; {@code 3 billion pounds} and {@code 10 pounds each} stay GBP.</p>
  *
  * <p>When the symbol table knows {@code $}, the dollar-prefixed region symbols name their
  * own currency whatever plain {@code $} denotes: {@code HK$}, {@code US$}, {@code A$} and
@@ -171,6 +175,13 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
   private static final String NO_REGION_CURRENCY = "region has no currency: ";
 
   private static final Set<String> ISO_CODES = isoCodes();
+
+  /**
+   * The ISO 4217 codes reserved for testing ({@code XTS}) and for transactions without a
+   * currency ({@code XXX}). Written in text they name no amount, so they never open or
+   * close a mention.
+   */
+  private static final Set<String> NO_CURRENCY_CODES = Set.of("XTS", "XXX");
 
   /**
    * The symbol table flattened into parallel arrays: the code point at an index denotes
@@ -480,7 +491,7 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
         return mention(text, start,
             new NumberScan.Result(number.value(), number.end() + 4), code, negative);
       }
-      final CurrencyWord word = currencyWordAt(text, number.end() + 1);
+      final CurrencyWord word = currencyWordAt(text, digitIndex, number, number.end() + 1);
       if (word != null) {
         return mention(text, start,
             new NumberScan.Result(number.value(), word.end()), word.currency(), negative);
@@ -499,18 +510,58 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
    * candidate is rejected there as it is when the word runs into further letters or
    * digits.</p>
    *
+   * <p>{@code pound} and {@code pounds} followed by {@code sterling} take that word into
+   * the mention. Otherwise, an unscaled number of pounds in a weight context, as
+   * {@link PoundWeight} reads it, names no currency, so {@code 3 pounds of flour} is no
+   * amount while {@code 3 billion pounds} is.</p>
+   *
    * @param text The text being scanned.
+   * @param digitIndex The offset of the first digit of the amount.
+   * @param number The scanned amount, scale word included.
    * @param start The offset of the first letter of the candidate word.
-   * @return The word, or {@code null} when the letters at {@code start} name no currency
-   *         or are part of a longer token.
+   * @return The word, or {@code null} when the letters at {@code start} name no currency,
+   *         are part of a longer token, or weigh rather than pay.
    */
-  private CurrencyWord currencyWordAt(CharSequence text, int start) {
+  private CurrencyWord currencyWordAt(CharSequence text, int digitIndex,
+      NumberScan.Result number, int start) {
     final int end = scan.wordEnd(text, start, MAX_CURRENCY_WORD_LENGTH);
     if (end < 0 || scan.charAt(text, end) == '-') {
       return null;
     }
-    final String currency = CURRENCY_WORDS.get(StringUtil.toLowerCase(text.subSequence(start, end)));
-    return currency == null ? null : new CurrencyWord(currency, end);
+    final String word = StringUtil.toLowerCase(text.subSequence(start, end));
+    final String currency = CURRENCY_WORDS.get(word);
+    if (currency == null) {
+      return null;
+    }
+    if ("pound".equals(word) || "pounds".equals(word)) {
+      final int sterlingEnd = sterlingEnd(text, end);
+      if (sterlingEnd > 0) {
+        return new CurrencyWord(currency, sterlingEnd);
+      }
+      final NumberScan.Result unscaled = scan.parse(text, digitIndex, false);
+      if (unscaled != null && unscaled.end() == number.end()
+          && PoundWeight.isWeight(scan, text, digitIndex, end)) {
+        return null;
+      }
+    }
+    return new CurrencyWord(currency, end);
+  }
+
+  /**
+   * Reads {@code sterling} after one whitespace character, as in {@code 3 pounds sterling}.
+   *
+   * @param text The text being scanned.
+   * @param index The offset behind {@code pound} or {@code pounds}.
+   * @return The exclusive end offset of {@code sterling}, or {@code -1} when the word does
+   *         not follow.
+   */
+  private int sterlingEnd(CharSequence text, int index) {
+    if (index >= text.length() || !scan.whitespaceAt(text, index)) {
+      return -1;
+    }
+    final int end = scan.wordEnd(text, index + 1, MAX_CURRENCY_WORD_LENGTH);
+    return end > 0 && "sterling".equals(StringUtil.toLowerCase(text.subSequence(index + 1, end)))
+        ? end : -1;
   }
 
   /**
@@ -554,7 +605,7 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
       return null;
     }
     final String code = text.subSequence(start, start + 3).toString();
-    return ISO_CODES.contains(code) ? code : null;
+    return ISO_CODES.contains(code) && !NO_CURRENCY_CODES.contains(code) ? code : null;
   }
 
   /**

@@ -465,8 +465,20 @@ List<MoneyAmount> mentions = new CursorMoneyExtractor()
 			<code>rupee</code> for INR, and <code>pound</code> for GBP. The words
 			<code>peso</code>, <code>franc</code>, <code>krone</code>, and <code>won</code>
 			are not supported. Subunits such as <code>cents</code> and hyphenated compounds
-			such as <code>euro-cent</code> are excluded. Weight phrases such as
-			<code>3 pounds of flour</code> are interpreted as GBP amounts.
+			such as <code>euro-cent</code> are excluded. A trailing <code>sterling</code> joins
+			the mention, as in <code>3 pounds sterling</code>. An unscaled number of pounds in
+			a weight context names no currency: a container or ounce after the word
+			(<code>a 10 pound bag</code>, <code>3 pounds 8 ounces</code>), <code>of</code> and
+			a commodity (<code>3 pounds of flour</code>), <code>in weight</code>,
+			<code>per square inch</code>, or a weighing or lifting verb before the number
+			(<code>weighs 180 pounds</code>). Scaled amounts and prices stay GBP:
+			<code>3 billion pounds</code>, <code>10 pounds each</code>,
+			<code>40 pounds per square foot</code>.
+		</para>
+		<para>
+			The ISO 4217 testing code <code>XTS</code> and the no-currency code
+			<code>XXX</code> name no amount. Withdrawn codes such as <code>DEM</code> are
+			still read.
 		</para>
 	</section>
 
