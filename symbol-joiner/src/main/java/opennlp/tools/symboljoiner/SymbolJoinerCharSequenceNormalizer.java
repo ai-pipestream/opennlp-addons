@@ -36,7 +36,8 @@ import opennlp.tools.util.normalizer.CharSequenceNormalizer;
  * <p>The complete input must be one supported symbol. This normalizer does not
  * tokenize or trim: {@code R&D}, {@code TSR®}, {@code (TM)}, and {@code " & "}
  * are unchanged. For a phrase such as {@code Dungeons & Dragons}, tokenize it
- * separately and normalize each token, preserving symbol tokens.</p>
+ * separately and normalize each token, preserving symbol tokens, or use
+ * {@link StandaloneSymbolCharSequenceNormalizer} on the running text.</p>
  *
  * <p>Unchanged input is returned as the supplied object. Matching does not convert
  * the input to a String. The shared instance is stateless and thread-safe.</p>
@@ -66,19 +67,8 @@ public class SymbolJoinerCharSequenceNormalizer implements CharSequenceNormalize
     if (text.length() != 1) {
       return text;
     }
-    return switch (text.charAt(0)) {
-      case '&', '\uFF06', '\uFE60' -> "and";
-      case '+', '\uFF0B', '\uFE62' -> "plus";
-      case '@', '\uFF20', '\uFE6B' -> "at";
-      case '%', '\uFF05', '\uFE6A' -> "percent";
-      case '§' -> "section";
-      case '¶' -> "paragraph";
-      case '°' -> "degree";
-      case '©' -> "copyright";
-      case '®' -> "registered";
-      case '™' -> "trademark";
-      default -> text;
-    };
+    final String word = SymbolWords.wordFor(text.charAt(0));
+    return word == null ? text : word;
   }
 
   /** {@return the shared instance after deserialization} */

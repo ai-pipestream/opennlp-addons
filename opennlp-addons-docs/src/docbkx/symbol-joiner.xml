@@ -69,4 +69,50 @@ for (int i = 0; i < spans.length; i++) {
 			original tokens, not character positions within the expanded words.
 		</para>
 	</section>
+
+	<section xml:id="tools.normalizer.symboltext">
+		<title>Normalizing symbols in running text</title>
+		<para>
+			<code>StandaloneSymbolCharSequenceNormalizer</code> applies the same map to
+			running text. A symbol is replaced when whitespace or the edge of the text is on
+			both sides of it, so no tokenizer is needed, and <code>R&amp;D</code>,
+			<code>100%</code> and a symbol followed by a variation selector are unchanged. It
+			is offset-aware, so it composes into an aligned pipeline, and each word maps back
+			to its symbol:
+		</para>
+		<programlisting language="java">
+<![CDATA[OffsetAwareNormalizer pipeline = TextNormalizer.builder()
+    .with(StandaloneSymbolCharSequenceNormalizer.getInstance())
+    .fullCaseFold()
+    .buildAligned();
+
+AlignedText aligned = pipeline.normalizeAligned("Dungeons & Dragons");
+// aligned.normalizedString(): "dungeons and dragons"
+// aligned.toOriginalSpan(9, 12): [9..10), the ampersand]]>
+		</programlisting>
+	</section>
+
+	<section xml:id="tools.normalizer.symbolsequences">
+		<title>Joining symbol sequences</title>
+		<para>
+			Many tokenizers split <code>C++</code>, <code>.NET</code>, <code>-&gt;</code> or
+			<code>R&amp;D</code> at each symbol. <code>SymbolSequenceTokenizer</code> wraps a
+			tokenizer and joins each run of touching tokens whose text is a listed sequence,
+			preferring the longest:
+		</para>
+		<programlisting language="java">
+<![CDATA[Tokenizer tokenizer = new SymbolSequenceTokenizer(SimpleTokenizer.INSTANCE);
+String[] tokens = tokenizer.tokenize("C++ and C# on .NET");
+// tokens: ["C++", "and", "C#", "on", ".NET"]]]>
+		</programlisting>
+		<para>
+			<code>DEFAULT_SEQUENCES</code> holds programming operators, language and framework
+			names written with symbols, abbreviations such as <code>I/O</code> and
+			<code>Q&amp;A</code>, and the UTF encoding names. Matching is case-sensitive, so
+			the table lists each accepted case form. A second constructor takes a custom
+			table, and <code>join(CharSequence, Span[])</code> joins spans from any source.
+			Tokens separated by a gap are never joined. <code>SymbolJoinerUsageExampleTest</code>
+			verifies both examples.
+		</para>
+	</section>
 </chapter>

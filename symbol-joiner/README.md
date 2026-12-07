@@ -25,12 +25,14 @@ Build and run the module tests from the repository root:
 mvn -pl symbol-joiner -am verify -Dopennlp.forkCount=1
 ```
 
-The module builds against core `3.0.0-SNAPSHOT`. Use exact versions when consuming
+The module builds against core `3.0.1-SNAPSHOT`. Use exact versions when consuming
 snapshots; Maven version ranges may select branch snapshots ahead of releases.
 
 ## Contents
 
 `SymbolJoinerCharSequenceNormalizer` replaces an input that is exactly one supported
 symbol, such as `&` or `™`, with a fixed English word, such as `and` or `trademark`.
-Any other input is returned unchanged. The manual chapter "Symbol joiner" shows how
-to apply it per token.
+Any other input is returned unchanged. `StandaloneSymbolCharSequenceNormalizer` applies
+the same map to symbols that stand alone in running text and keeps an alignment.
+`SymbolSequenceTokenizer` wraps a tokenizer and joins split sequences such as `C++`,
+`.NET` and `R&D` into one token. The manual chapter "Symbol joiner" shows each of them.

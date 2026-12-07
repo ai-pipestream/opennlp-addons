@@ -29,10 +29,14 @@ import java.util.concurrent.Executors;
 
 import org.junit.jupiter.api.Test;
 
+import opennlp.tools.tokenize.SimpleTokenizer;
+import opennlp.tools.tokenize.Tokenizer;
 import opennlp.tools.tokenize.WhitespaceTokenizer;
 import opennlp.tools.tokenize.uax29.WordTokenizer;
 import opennlp.tools.util.Span;
+import opennlp.tools.util.normalizer.AlignedText;
 import opennlp.tools.util.normalizer.CharSequenceNormalizer;
+import opennlp.tools.util.normalizer.OffsetAwareNormalizer;
 import opennlp.tools.util.normalizer.TextNormalizer;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -115,6 +119,29 @@ class SymbolJoinerUsageExampleTest {
       assertEquals("and", restored.normalize("\uFF06").toString());
       assertEquals("r&d", restored.normalize("R&D").toString());
     }
+  }
+
+  /** The running-text example composes into an aligned pipeline. */
+  @Test
+  void testStandaloneExample() {
+    OffsetAwareNormalizer pipeline = TextNormalizer.builder()
+        .with(StandaloneSymbolCharSequenceNormalizer.getInstance())
+        .fullCaseFold()
+        .buildAligned();
+
+    AlignedText aligned = pipeline.normalizeAligned("Dungeons & Dragons");
+
+    assertEquals("dungeons and dragons", aligned.normalizedString());
+    assertEquals(new Span(9, 10), aligned.toOriginalSpan(9, 12));
+  }
+
+  /** The sequence example joins the split symbols. */
+  @Test
+  void testSequenceExample() {
+    Tokenizer tokenizer = new SymbolSequenceTokenizer(SimpleTokenizer.INSTANCE);
+    String[] tokens = tokenizer.tokenize("C++ and C# on .NET");
+
+    assertArrayEquals(new String[] {"C++", "and", "C#", "on", ".NET"}, tokens);
   }
 
   /** The symbol normalizer does not supply character-level alignment. */

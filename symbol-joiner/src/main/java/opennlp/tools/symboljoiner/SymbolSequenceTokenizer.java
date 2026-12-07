@@ -1,0 +1,199 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License. You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package opennlp.tools.symboljoiner;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
+import java.util.TreeSet;
+
+import opennlp.tools.tokenize.Tokenizer;
+import opennlp.tools.util.ParamChecks;
+import opennlp.tools.util.Span;
+
+/**
+ * Joins touching tokens that spell a symbol sequence, such as {@code C++}, {@code .NET},
+ * {@code ->} or {@code R&D}, into one token.
+ *
+ * <p>Many tokenizers split these sequences at each symbol. This tokenizer runs a delegate
+ * and joins each run of tokens with no gap between them whose text is in its table. The
+ * longest listed match wins, and matching is case-sensitive, so the table lists the case
+ * forms it accepts. A run is extended only while its text is a prefix of a listed
+ * sequence. {@link #join(CharSequence, Span[])} applies the same rule to spans from any
+ * source. Joined spans carry no type; other spans are returned as given.</p>
+ *
+ * <p>An instance is safe for concurrent use when its delegate is.</p>
+ *
+ * @since 3.0.0
+ */
+public final class SymbolSequenceTokenizer implements Tokenizer {
+
+  /**
+   * The default table: operators of common programming languages, the names of
+   * programming languages and frameworks spelled with symbols, abbreviations written with
+   * a slash or an ampersand, and the UTF encoding names. Sorted and unmodifiable.
+   */
+  public static final List<String> DEFAULT_SEQUENCES = List.of(
+      "!=", "!==", "%=", "&&", "&=", "**", "*=", "++", "+=", "--", "-=", "->", "..", "...", "..=",
+      ".NET", ".net", "//", "/=", "::", ":=", "<-", "<->", "<<", "<<=", "<=", "<=>", "<>", "<|",
+      "<~", "==", "===", "=>", ">=", ">>", ">>=", ">>>", "A&E", "ASP.NET", "AT&T", "B&B", "C#",
+      "C++", "C/O", "D3.js", "F#", "I/O", "M&A", "N/A", "Next.js", "Node.js", "Nuxt.js",
+      "Objective-C", "P&L", "Q#", "Q&A", "R&D", "React.js", "S&L", "S&P", "Three.js", "UTF-16",
+      "UTF-32", "UTF-8", "VB.NET", "Vue.js", "W/O", "^=", "a/k/a", "asp.net", "c#", "c++", "c/o",
+      "d/b/a", "d3.js", "f#", "i/o", "n/a", "next.js", "node.js", "nuxt.js", "objective-c", "q#",
+      "r&d", "react.js", "three.js", "utf-16", "utf-32", "utf-8", "vb.net", "vue.js", "w/", "w/o",
+      "|=", "|>", "||", "~>");
+
+  private final Tokenizer delegate;
+  private final String[] sequences;
+  private final int longest;
+
+  /**
+   * Initializes a tokenizer with the {@link #DEFAULT_SEQUENCES}.
+   *
+   * @param delegate The tokenizer whose tokens are joined. Must not be {@code null}.
+   * @throws IllegalArgumentException Thrown if {@code delegate} is {@code null}.
+   */
+  public SymbolSequenceTokenizer(Tokenizer delegate) {
+    this(delegate, DEFAULT_SEQUENCES);
+  }
+
+  /**
+   * Initializes a tokenizer with a table of sequences.
+   *
+   * @param delegate The tokenizer whose tokens are joined. Must not be {@code null}.
+   * @param sequences The sequences to join. Must not be {@code null} or contain
+   *                  {@code null} or an empty string. It may be empty, which joins
+   *                  nothing. The collection is copied.
+   * @throws IllegalArgumentException Thrown if an argument is invalid.
+   */
+  public SymbolSequenceTokenizer(Tokenizer delegate, Collection<String> sequences) {
+    this.delegate = ParamChecks.requireNonNullArg(delegate, "delegate");
+    ParamChecks.requireNonNullArg(sequences, "sequences");
+    final TreeSet<String> sorted = new TreeSet<>();
+    for (final String sequence : sequences) {
+      if (sequence == null || sequence.isEmpty()) {
+        throw new IllegalArgumentException("sequences must not contain null or an empty string");
+      }
+      sorted.add(sequence);
+    }
+    this.sequences = sorted.toArray(new String[0]);
+    int max = 0;
+    for (final String sequence : this.sequences) {
+      max = Math.max(max, sequence.length());
+    }
+    longest = max;
+  }
+
+  /** {@return the table of sequences, sorted} */
+  public List<String> sequences() {
+    return List.of(sequences);
+  }
+
+  @Override
+  public String[] tokenize(String s) {
+    return Span.spansToStrings(tokenizePos(s), s);
+  }
+
+  @Override
+  public Span[] tokenizePos(String s) {
+    return join(s, delegate.tokenizePos(s));
+  }
+
+  /**
+   * Joins touching tokens whose text is a listed sequence.
+   *
+   * @param text The text the tokens cover. Must not be {@code null}.
+   * @param tokens The tokens in text order. Must not be {@code null}, contain
+   *               {@code null}, or reach past the text.
+   * @return The tokens with the listed sequences joined. Unjoined spans are the given
+   *         objects.
+   * @throws IllegalArgumentException Thrown if an argument is invalid.
+   */
+  public Span[] join(CharSequence text, Span[] tokens) {
+    ParamChecks.requireNonNullArg(text, "text");
+    ParamChecks.requireNonNullArg(tokens, "tokens");
+    for (final Span token : tokens) {
+      if (token == null) {
+        throw new IllegalArgumentException("tokens must not contain null");
+      }
+      if (token.getEnd() > text.length()) {
+        throw new IllegalArgumentException("tokens must lie within the text: " + token);
+      }
+    }
+    final List<Span> joined = new ArrayList<>(tokens.length);
+    int i = 0;
+    while (i < tokens.length) {
+      final int last = longestMatch(text, tokens, i);
+      joined.add(last == i ? tokens[i] : new Span(tokens[i].getStart(), tokens[last].getEnd()));
+      i = last + 1;
+    }
+    return joined.toArray(new Span[0]);
+  }
+
+  /**
+   * Finds the last token of the longest listed sequence that starts with a token.
+   *
+   * @param text The text.
+   * @param tokens The tokens.
+   * @param first The index of the first token.
+   * @return The index of the last token of the match, or {@code first} when none matches.
+   */
+  private int longestMatch(CharSequence text, Span[] tokens, int first) {
+    final int start = tokens[first].getStart();
+    int best = first;
+    for (int j = first; j < tokens.length; j++) {
+      if (j > first && tokens[j].getStart() != tokens[j - 1].getEnd()) {
+        break;
+      }
+      final int end = tokens[j].getEnd();
+      if (end - start > longest) {
+        break;
+      }
+      final String candidate = text.subSequence(start, end).toString();
+      final int at = lowerBound(candidate);
+      if (at == sequences.length || !sequences[at].startsWith(candidate)) {
+        break;
+      }
+      if (j > first && sequences[at].equals(candidate)) {
+        best = j;
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Finds the first table entry that is not less than a candidate. The entries that start
+   * with the candidate follow it directly.
+   *
+   * @param candidate The candidate text.
+   * @return The index of that entry, or the table length.
+   */
+  private int lowerBound(String candidate) {
+    int low = 0;
+    int high = sequences.length;
+    while (low < high) {
+      final int middle = (low + high) >>> 1;
+      if (sequences[middle].compareTo(candidate) < 0) {
+        low = middle + 1;
+      } else {
+        high = middle;
+      }
+    }
+    return low;
+  }
+}
