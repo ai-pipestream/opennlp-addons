@@ -40,8 +40,8 @@ import opennlp.tools.util.Span;
  * (all reported with the unit {@code %}); unit quantities with the unit immediately
  * attached ({@code 2.5km}) or separated by one whitespace character ({@code 80 kg});
  * and an optional leading minus. Digit grouping follows the shared strict rule. A number
- * grouped in a convention the scanner cannot parse, for example the Indian-grouped
- * {@code 1,00,000}, is rejected entirely rather than truncated to a wrong value, and the
+ * grouped in a way the scanner cannot parse, for example {@code 1,2345} in the US
+ * notation, is rejected entirely rather than truncated to a wrong value, and the
  * separator-adjoined tail of such a number never seeds a mention of its own. A bare
  * number without a percent marker or unit is never a quantity.</p>
  *
@@ -214,7 +214,7 @@ public final class CursorQuantityExtractor implements QuantityExtractor {
   /**
    * Matches a number followed by a percent marker or unit token at one position. A digit
    * that continues a comma-grouped number the scanner rejected never starts a mention,
-   * so the tail {@code 000} of {@code 1,00,000 kg} is not read as {@code 0 kg}.
+   * so the tail {@code 00} of {@code 1,00,00 kg} is not read as {@code 0 kg}.
    *
    * @param text The text being scanned.
    * @param start The offset the candidate mention would start at.
