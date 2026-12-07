@@ -106,12 +106,12 @@ public class CursorQuantityExtractorTest {
   /**
    * Verifies that a quantity grouped in a convention {@link opennlp.tools.extraction.NumberScan}
    * cannot parse is rejected entirely rather than truncated by restarting the scan inside
-   * the group: {@code 1,00,000 kg} must not report {@code 0 kg}, and {@code 1,2345 km}
+   * the group: {@code 1,00,00 kg} must not report {@code 0 kg}, and {@code 1,2345 km}
    * must not report {@code 2345 km}. Money already has this guard; quantity must match it.
    */
   @ParameterizedTest
   @ValueSource(strings = {
-      "1,00,000 kg",          // Indian grouping
+      "1,00,00 kg",           // Indian grouping without its final group of three
       "1,2345 km",            // long trailing group
       "12,34 m",              // short trailing group
       "1.234,5 kg"            // European decimal comma after a dot-read decimal

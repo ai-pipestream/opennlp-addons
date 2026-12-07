@@ -318,6 +318,39 @@ public class CursorTemporalExtractorTest {
   }
 
   /**
+   * Verifies that a count may have up to nine digits, leading zeros included, so
+   * {@code in 100 days} and {@code 1000 years ago} resolve like their short siblings.
+   * A tenth digit rejects the count rather than reading part of it.
+   */
+  @ParameterizedTest
+  @CsvSource({
+      "100 days ago,2026-04-08,DAY",
+      "in 100 days,2026-10-25,DAY",
+      "in 365 days,2027-07-17,DAY",
+      "120 weeks ago,2024-W13,WEEK",
+      "in 120 months,2036-07,MONTH",
+      "1000 years ago,1026,YEAR",
+      "in 07 days,2026-07-24,DAY",
+      "123456789 days ago,-335987-05-02,DAY"
+  })
+  void testLongCountsResolve(String text, String value, Granularity granularity) {
+    final List<TemporalExpression> mentions = extractor.extract(text, REFERENCE);
+    assertEquals(1, mentions.size(), text);
+    assertEquals(new Span(0, text.length()), mentions.get(0).span(), text);
+    assertEquals(value, mentions.get(0).value(), text);
+    assertEquals(granularity, mentions.get(0).granularity(), text);
+  }
+
+  /**
+   * Verifies that a count of ten or more digits yields no mention and no exception.
+   */
+  @Test
+  void testCountOfTenDigitsYieldsNoMention() {
+    assertTrue(extractor.extract("in 1000000000 days", REFERENCE).isEmpty());
+    assertTrue(extractor.extract("1234567890 years ago", REFERENCE).isEmpty());
+  }
+
+  /**
    * Verifies the guard rails: without a reference date no relative expression is
    * reported at all, near-miss phrasings stay untouched, and absolute mentions keep
    * working with a reference present.

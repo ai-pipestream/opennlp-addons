@@ -68,7 +68,7 @@ public class NumericExtractorBenchmark {
     @Setup(Level.Trial)
     public void setUp() {
       clean = exactLength("Filed 14 July 2026. Paid $1.2 million yesterday for 1,250 GB. ");
-      malformed = exactLength("Rejected $1.2.3 and 1,00,000 USD with 1.2.3 kg. ");
+      malformed = exactLength("Rejected $1.2.3 and 1,00,00 USD with 1.2.3 kg. ");
     }
 
     /**

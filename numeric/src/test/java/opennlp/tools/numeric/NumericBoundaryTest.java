@@ -51,51 +51,95 @@ class NumericBoundaryTest {
   private static final List<String> NUMERIC_SEPARATORS =
       List.of("\u00A0", "\u2009", "\u202F", "'", "\u2019", "\u066B", "\u066C");
 
-  /** {@return unsupported separators paired with each supported notation} */
-  private static Stream<Arguments> unsupportedSeparators() {
+  /** {@return the space, apostrophe, and Arabic separators paired with each notation} */
+  private static Stream<Arguments> extraSeparators() {
     return NUMERIC_SEPARATORS.stream().flatMap(separator ->
         Stream.of(NumberNotation.values()).map(notation -> Arguments.of(separator, notation)));
   }
 
   /**
-   * A recognized but unsupported numeric separator cannot terminate a valid prefix.
+   * The value of {@code 1<separator>234}: a fraction behind the Arabic decimal separator,
+   * a group behind every other one.
    *
-   * @param separator The unsupported grouping or decimal character.
+   * @param separator The separator between the digits.
+   * @return The expected value.
+   */
+  private static BigDecimal valueOf1234(String separator) {
+    return new BigDecimal("\u066B".equals(separator) ? "1.234" : "1234");
+  }
+
+  /**
+   * A space, apostrophe, or Arabic separator joins the digits into one number in either
+   * notation, and the digits behind it never seed a number of their own.
+   *
+   * @param separator The grouping or decimal character.
    * @param notation The selected number convention.
    */
   @ParameterizedTest
-  @MethodSource("unsupportedSeparators")
-  void testUnsupportedSeparatorRejectsScan(String separator, NumberNotation notation) {
-    Assertions.assertNull(new NumberScan(notation).parse("1" + separator + "234", 0, false));
+  @MethodSource("extraSeparators")
+  void testExtraSeparatorReadsWhole(String separator, NumberNotation notation) {
+    final NumberScan.Result scanned =
+        new NumberScan(notation).parse("1" + separator + "234", 0, false);
+    Assertions.assertEquals(5, scanned.end());
+    Assertions.assertEquals(0, valueOf1234(separator).compareTo(scanned.value()));
     Assertions.assertTrue(new NumberScan(notation).continuesNumber("1" + separator + "234", 2));
   }
 
   /**
-   * Money extraction rejects both the prefix and the tail of unsupported grouping.
+   * A malformed group behind a space, apostrophe, or Arabic separator cannot terminate a
+   * valid prefix: two digits where a group needs three reject the whole number.
    *
-   * @param separator The unsupported grouping or decimal character.
+   * @param separator The grouping or decimal character.
    * @param notation The selected number convention.
    */
   @ParameterizedTest
-  @MethodSource("unsupportedSeparators")
-  void testUnsupportedSeparatorRejectsMoney(String separator, NumberNotation notation) {
-    final CursorMoneyExtractor extractor = new CursorMoneyExtractor(notation);
-    Assertions.assertTrue(extractor.extract("$1" + separator + "234").isEmpty());
-    Assertions.assertTrue(extractor.extract("1" + separator + "234 USD").isEmpty());
-    Assertions.assertTrue(extractor.extract("USD 1" + separator + "234").isEmpty());
+  @MethodSource("extraSeparators")
+  void testMalformedExtraGroupRejectsScan(String separator, NumberNotation notation) {
+    final String text = "\u066B".equals(separator) ? "1\u066B2\u066B3" : "1" + separator + "23";
+    Assertions.assertNull(new NumberScan(notation).parse(text, 0, false), text);
   }
 
   /**
-   * Quantity extraction cannot restart at a trailing digit group.
+   * Money extraction reads the joined number before or after the currency, and rejects
+   * both the prefix and the tail of a malformed group.
    *
-   * @param separator The unsupported grouping or decimal character.
+   * @param separator The grouping or decimal character.
    * @param notation The selected number convention.
    */
   @ParameterizedTest
-  @MethodSource("unsupportedSeparators")
-  void testUnsupportedSeparatorRejectsQuantity(String separator, NumberNotation notation) {
-    Assertions.assertTrue(new CursorQuantityExtractor(notation)
-        .extract("1" + separator + "234 kg").isEmpty());
+  @MethodSource("extraSeparators")
+  void testExtraSeparatorInMoney(String separator, NumberNotation notation) {
+    final CursorMoneyExtractor extractor = new CursorMoneyExtractor(notation);
+    final BigDecimal value = valueOf1234(separator);
+    Assertions.assertEquals(0, value.compareTo(extractor.extract("$1" + separator + "234")
+        .getFirst().amount()));
+    Assertions.assertEquals(0, value.compareTo(extractor.extract("1" + separator + "234 USD")
+        .getFirst().amount()));
+    Assertions.assertEquals(0, value.compareTo(extractor.extract("USD 1" + separator + "234")
+        .getFirst().amount()));
+    if (!"\u066B".equals(separator)) {
+      Assertions.assertTrue(extractor.extract("$1" + separator + "23").isEmpty());
+      Assertions.assertTrue(extractor.extract("1" + separator + "23 USD").isEmpty());
+    }
+  }
+
+  /**
+   * Quantity extraction reads the joined number and cannot restart at a trailing group.
+   *
+   * @param separator The grouping or decimal character.
+   * @param notation The selected number convention.
+   */
+  @ParameterizedTest
+  @MethodSource("extraSeparators")
+  void testExtraSeparatorInQuantity(String separator, NumberNotation notation) {
+    final List<Quantity> quantities =
+        new CursorQuantityExtractor(notation).extract("1" + separator + "234 kg");
+    Assertions.assertEquals(1, quantities.size());
+    Assertions.assertEquals(new Span(0, 8), quantities.getFirst().span());
+    if (!"\u066B".equals(separator)) {
+      Assertions.assertTrue(new CursorQuantityExtractor(notation)
+          .extract("1" + separator + "23 kg").isEmpty());
+    }
   }
 
   /**
