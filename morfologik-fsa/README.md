@@ -25,15 +25,20 @@ Build and run the module tests from the repository root:
 mvn -pl morfologik-fsa -am verify -Dopennlp.forkCount=1
 ```
 
-This research module pins core `3.0.0-SNAPSHOT`. Use exact versions when consuming
-snapshots; Maven version ranges may select branch snapshots ahead of releases.
+The add-on builds against the OpenNLP core version set in the root pom.
 
-## Source
+## What it does
 
-Migrated from [ai-pipestream/opennlp OPENNLP-XXXX-morfologik-fsa](https://github.com/ai-pipestream/opennlp/tree/4516cc6f1bc901629892def78f6f8a84d2216a57).
-The original feature source and tests remain in that commit. Family contracts
-live in this module; shared document and normalization contracts come from core.
+The module reads Morfologik FSA5 and CFSA2 automata without a third-party
+dependency:
 
-The readers are provided by this module. The concurrency and tagless-dictionary
-fixes to the existing core Morfologik tag dictionary remain on the core
-OPENNLP-XXXX-morfologik-fsa branch; they are not duplicated in this artifact.
+- `MorfologikDictionaryReader` expands a `.dict` and `.info` pair into a
+  core `DictionaryLemmatizer`, and `PoliMorfDictionaryReader` does the same for
+  tab-separated PoliMorf tables.
+- `MorfologikDictionary` looks forms up in the automaton itself, so the heap
+  does not grow with the number of entries, and `MorfologikLemmatizer`
+  lemmatizes through it, with or without part-of-speech tags. Both are
+  immutable and thread-safe.
+
+The manual chapter "Morphological dictionary readers" in `opennlp-addons-docs`
+covers each of them. No dictionary data is bundled.
