@@ -78,11 +78,9 @@ public class NumericFalsePositiveTest {
       "1.2.3.4 is the address",
       "$1.2.3 is malformed",
       "1,2,3 euros is malformed",
-      // letter-prefixed currency symbols the single-code-point table cannot tell apart
-      "HK$50 in Kowloon",
-      "US$50 bid",
-      "NZ$50 offer",
-      "R$50 receipt",
+      // letter-prefixed currency symbols that name no known region
+      "FOO$50 in Kowloon",
+      "X$50 bid",
       // bare numbers and ordinary nouns after a number
       "the 100 things",
       "chapter 7 of 12",
@@ -175,16 +173,15 @@ public class NumericFalsePositiveTest {
   }
 
   /**
-   * Verifies the same for quantities, including the Indian grouping, which neither notation
-   * models and which must therefore be silent in both.
+   * Verifies the same for quantities, including the Indian grouping, which only the US
+   * notation reads and which must therefore be silent in the European one.
    */
   @ParameterizedTest
   @CsvSource(delimiter = ';', value = {
       "capacity 1.234,5 kg; LATIN_US",
       "capacity 12,34 kg; LATIN_US",
       "capacity 1,234.5 kg; LATIN_EU",
-      "capacity 1,00,000 kg; LATIN_EU",
-      "capacity 1,00,000 kg; LATIN_US"
+      "capacity 1,00,000 kg; LATIN_EU"
   })
   void testQuantityInTheOtherNotationYieldsNothing(String fixture, NumberNotation notation) {
     Assertions.assertEquals(List.of(),

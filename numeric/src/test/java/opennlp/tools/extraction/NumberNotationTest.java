@@ -139,14 +139,14 @@ public class NumberNotationTest {
   }
 
   /**
-   * Verifies that a grouping neither notation knows, the Indian grouping above all, is
-   * never read as a whole number in either of them: the scan fails outright or stops
-   * inside the text, and the typed extractors reject what does not end at a boundary.
+   * Verifies that a grouping neither notation knows is never read as a whole number in
+   * either of them: the scan fails outright or stops inside the text, and the typed
+   * extractors reject what does not end at a boundary. The comma-written Indian grouping
+   * is read by the US notation; see {@link NumberScanGroupingTest}.
    */
   @ParameterizedTest
   @ValueSource(strings = {
-      "1,00,000",             // Indian grouping written with commas
-      "1.00.000",             // the same shape written with dots
+      "1.00.000",             // Indian grouping written with dots
       "12,3456,789",          // groups of four
       "12.3456.789"           // groups of four in the other notation
   })
