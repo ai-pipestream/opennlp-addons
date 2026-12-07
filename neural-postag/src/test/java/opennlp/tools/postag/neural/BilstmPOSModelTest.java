@@ -97,8 +97,7 @@ class BilstmPOSModelTest {
         w -> new float[] {w.length(), 1.0f}, List.of("unseen"));
     final ByteArrayOutputStream buffer = new ByteArrayOutputStream();
     model.serialize(buffer);
-    // an adapter model is written under the new magic; adapter-less models keep 1-4
-    assertEquals("ONLP-BLPT-5", magicOf(buffer.toByteArray()));
+    assertEquals("ONLP-BLPT-6", magicOf(buffer.toByteArray()));
     final BilstmPOSModel loaded =
         BilstmPOSModel.load(new ByteArrayInputStream(buffer.toByteArray()));
     final String[] sentence = {"The", "dog", "sat", "unseen"};
@@ -211,13 +210,48 @@ class BilstmPOSModelTest {
             0.0d, 0.0d, 1.0d, 0.0d, false));
     final ByteArrayOutputStream buffer = new ByteArrayOutputStream();
     model.serialize(buffer);
-    assertEquals("ONLP-BLPT-4", magicOf(buffer.toByteArray()));
+    assertEquals("ONLP-BLPT-6", magicOf(buffer.toByteArray()));
     final BilstmPOSModel loaded =
         BilstmPOSModel.load(new ByteArrayInputStream(buffer.toByteArray()));
     assertEquals(model.isCrf(), loaded.isCrf());
     final String[] sentence = {"The", "dog", "sat"};
     assertArrayEquals(new BilstmPOSTagger(model).tag(sentence),
         new BilstmPOSTagger(loaded).tag(sentence));
+  }
+
+  @Test
+  void testTrainedModelKeysCharactersByCodePoint() throws IOException {
+    final String gothic = "\uD800\uDF30\uD800\uDF31";
+    final BilstmPOSModel model = BilstmPOSTrainer.train(
+        new CollectionObjectStream<>(List.of(
+            new POSSample(new String[] {"The", gothic}, new String[] {"D", "N"}))),
+        new BilstmPOSTrainer.Settings(8, 4, 4, 8, 3, 2, 5e-3d, 5.0d, 0.1d, 1, 12, 7L, 2, 0.0d, 0, false, 1,
+            0.0d, 0.0d, 1.0d, 0.0d, false));
+
+    final int[] ids = model.charIds(gothic);
+    assertEquals(2, ids.length);
+    assertTrue(ids[0] > 0 && ids[1] > 0 && ids[0] != ids[1]);
+    assertArrayEquals(new int[] {0}, model.charIds("\uD800"));
+
+    final ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+    model.serialize(buffer);
+    assertEquals("ONLP-BLPT-6", magicOf(buffer.toByteArray()));
+    final BilstmPOSModel loaded =
+        BilstmPOSModel.load(new ByteArrayInputStream(buffer.toByteArray()));
+    assertArrayEquals(ids, loaded.charIds(gothic));
+  }
+
+  @Test
+  void testMaximumWordLengthCountsCodePoints() throws IOException {
+    final String gothic = "\uD800\uDF30".repeat(7);
+    final BilstmPOSModel model = BilstmPOSTrainer.train(
+        new CollectionObjectStream<>(List.of(
+            new POSSample(new String[] {"The", gothic}, new String[] {"D", "N"}))),
+        new BilstmPOSTrainer.Settings(8, 4, 4, 8, 3, 2, 5e-3d, 5.0d, 0.1d, 1, 12, 7L, 2, 0.0d, 0, false, 1,
+            0.0d, 0.0d, 1.0d, 0.0d, false));
+
+    assertEquals(7, model.charIds(gothic).length);
+    assertEquals(12, model.charIds("\uD800\uDF30".repeat(13)).length);
   }
 
   @Test

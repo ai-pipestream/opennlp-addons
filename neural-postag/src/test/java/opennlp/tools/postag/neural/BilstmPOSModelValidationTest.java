@@ -66,6 +66,8 @@ class BilstmPOSModelValidationTest {
     for (boolean stacked : new boolean[] {false, true}) {
       for (boolean crf : new boolean[] {false, true}) {
         cases.add(Arguments.of(5, stacked, crf, true));
+        cases.add(Arguments.of(6, stacked, crf, false));
+        cases.add(Arguments.of(6, stacked, crf, true));
       }
     }
     return cases.stream();
@@ -284,7 +286,7 @@ class BilstmPOSModelValidationTest {
    * @throws IOException If fixture encoding fails.
    */
   @ParameterizedTest
-  @ValueSource(ints = {1, 2, 3, 4, 5})
+  @ValueSource(ints = {1, 2, 3, 4, 5, 6})
   void testTruncatedModel(int version) throws IOException {
     final byte[] bytes = new ModelData(version).bytes();
     for (int length = 0; length < bytes.length; length++) {
@@ -356,6 +358,44 @@ class BilstmPOSModelValidationTest {
   @Test
   void testAdapterWithoutPretrainedVectors() throws IOException {
     assertInvalid(new ModelData(5, false, false, false).bytes(), "adapter without vectors");
+    assertInvalid(new ModelData(6, false, false, false, true).bytes(),
+        "code-point adapter without vectors");
+  }
+
+  /**
+   * Formats before 6 keep their character table keyed by UTF-16 unit, so a supplementary
+   * letter still reads as its two surrogate rows and the model scores as it was trained.
+   *
+   * @param version The format version.
+   * @throws IOException If fixture encoding or loading fails.
+   */
+  @ParameterizedTest
+  @ValueSource(ints = {1, 2, 3, 4, 5})
+  void testLegacyCharacterTableIsReadByUtf16Unit(int version) throws IOException {
+    final ModelData fixture = new ModelData(version);
+    fixture.characters("\uD801");
+    final byte[] bytes = fixture.bytes();
+    final BilstmPOSModel model = BilstmPOSModel.load(new ByteArrayInputStream(bytes));
+
+    assertArrayEquals(new int[] {1, 0}, model.charIds("\uD801\uDC00"));
+    final ByteArrayOutputStream output = new ByteArrayOutputStream();
+    model.serialize(output);
+    assertArrayEquals(bytes, output.toByteArray());
+  }
+
+  /**
+   * Format 6 keys the character table by code point, so a supplementary letter is one
+   * character row.
+   *
+   * @throws IOException If fixture encoding or loading fails.
+   */
+  @Test
+  void testCodePointCharacterTableIsReadByCodePoint() throws IOException {
+    final ModelData fixture = new ModelData(6);
+    fixture.characters("\uD801\uDC00");
+    final BilstmPOSModel model = BilstmPOSModel.load(new ByteArrayInputStream(fixture.bytes()));
+
+    assertArrayEquals(new int[] {1, 0}, model.charIds("\uD801\uDC00\uD801\uDC01"));
   }
 
   /**
@@ -496,6 +536,7 @@ class BilstmPOSModelValidationTest {
     private final Map<String, Integer> counts = new LinkedHashMap<>();
     private final Map<String, Integer> offsets = new LinkedHashMap<>();
     private final Map<String, Double> values = new LinkedHashMap<>();
+    private final boolean adapter;
     private int duplicateVocabulary = -1;
     private boolean duplicateTag;
     private ByteArrayOutputStream buffer;
@@ -507,7 +548,7 @@ class BilstmPOSModelValidationTest {
      * @param version The binary format version.
      */
     private ModelData(int version) {
-      this(version, version >= 3, version % 2 == 0 || version == 5, true);
+      this(version, version >= 3, version % 2 == 0 || version >= 5, true);
     }
 
     /**
@@ -519,10 +560,25 @@ class BilstmPOSModelValidationTest {
      * @param pretrained Whether to include word vectors.
      */
     private ModelData(int version, boolean stacked, boolean crf, boolean pretrained) {
+      this(version, stacked, crf, pretrained, version == 5 || version == 6 && pretrained);
+    }
+
+    /**
+     * Creates a selected binary layout with an explicit adapter flag.
+     *
+     * @param version The format version.
+     * @param stacked Whether to include a second sentence layer.
+     * @param crf Whether to include CRF scores.
+     * @param pretrained Whether to include word vectors.
+     * @param adapter Whether to include an adapter block.
+     */
+    private ModelData(int version, boolean stacked, boolean crf, boolean pretrained,
+        boolean adapter) {
       this.version = version;
       this.stacked = stacked;
       this.crf = crf;
       this.pretrained = pretrained;
+      this.adapter = adapter;
       vocabularies.add(new LinkedHashMap<>());
       vocabularies.get(0).put("*UNK*", 0);
       vocabularies.get(0).put("cat", 1);
@@ -531,6 +587,17 @@ class BilstmPOSModelValidationTest {
       vocabularies.get(1).put("c", 1);
       vocabularies.add(new LinkedHashMap<>());
       vocabularies.get(2).put("cat", 0);
+    }
+
+    /**
+     * Replaces the known character of the character vocabulary.
+     *
+     * @param symbol The character table key for row one.
+     */
+    private void characters(String symbol) {
+      vocabularies.get(1).clear();
+      vocabularies.get(1).put("*UNK*", 0);
+      vocabularies.get(1).put(symbol, 1);
     }
 
     /**
@@ -543,9 +610,12 @@ class BilstmPOSModelValidationTest {
       buffer = new ByteArrayOutputStream();
       output = new DataOutputStream(buffer);
       output.writeUTF("ONLP-BLPT-" + version);
-      if (version == 5) {
+      if (version >= 5) {
         output.writeBoolean(stacked);
         output.writeBoolean(crf);
+      }
+      if (version == 6) {
+        output.writeBoolean(adapter);
       }
       vocabulary("words", 0);
       vocabulary("chars", 1);
@@ -583,7 +653,7 @@ class BilstmPOSModelValidationTest {
           }
         }
       }
-      if (version == 5) {
+      if (adapter) {
         matrix("adapter", 1, 1);
         vector("adapterBias", 1);
       }
