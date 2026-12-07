@@ -29,7 +29,7 @@ class PiiTermListTest {
 
   @Test
   void testSkipsBlankAndCommentLines() throws IOException {
-    final String file = "﻿# known test numbers\n555-0100\r\n\n   \n  # indented comment\n"
+    final String file = "\uFEFF# known test numbers\n555-0100\r\n\n   \n  # indented comment\n"
         + "  jane@example.com  \nlast";
 
     Assertions.assertEquals(List.of("555-0100", "jane@example.com", "last"),
