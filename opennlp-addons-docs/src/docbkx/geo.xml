@@ -402,6 +402,46 @@ List<GeoResolution> resolutions = geocoder.resolve(text, mentions);
 			</programlisting>
 		</para>
 	</section>
+	<section xml:id="tools.geo.linker">
+		<title>Entity linker</title>
+		<para>
+			<code>GeoEntityLinker</code> ranks each mention's candidates by five scores
+			and combines them with <code>LinkerWeights</code>: the similarity of the
+			mention to the candidate's closest name, the closeness of the candidate to
+			the other mentions' candidates, English country names and flag emoji near
+			the mention, the names of the candidate's enclosing regions near the
+			mention, and the candidate's log population. Evidence weighs less the
+			further it stands from the mention. A score without evidence is 0.5, so a
+			lone mention keeps the population favorite, and a repeated name does not
+			count as evidence for itself. <code>GeoEntityLinkerTest</code> covers the
+			behavior shown here.
+			<programlisting language="java"><![CDATA[
+GeoEntityLinker linker = GeoEntityLinker.builder(gazetteer)
+    .maxCandidates(3)
+    .build();
+String text = "Officials met in Springfield, Illinois after stops in Decatur and Chicago.";
+List<Span> mentions = new ArrayList<>();
+for (String name : List.of("Springfield", "Decatur", "Chicago")) {
+  mentions.add(new Span(text.indexOf(name), text.indexOf(name) + name.length()));
+}
+
+List<GeoResolution> resolutions = linker.resolve(text, mentions);
+// resolutions.get(0).entry() is Springfield, Illinois, although Springfield,
+// Missouri is larger: Decatur, Chicago and the word Illinois point to it.
+List<List<LinkedCandidate>> ranked = linker.link(text, mentions);
+// ranked.get(0) lists both Springfields with every score, best first.]]>
+			</programlisting>
+		</para>
+		<para>
+			Candidates come from <code>Gazetteer.lookupFuzzy</code>, which finds names
+			within a <code>FuzzyMetric</code> similarity of the mention, so a misspelled
+			<code>Springfeild</code> still finds Springfield. The gazetteers of this
+			module search near names; a gazetteer that does not override the method
+			finds exact names only. The default metric is the mean of normalized
+			Levenshtein and Jaro-Winkler similarity with a threshold of 0.8.
+		</para>
+	</section>
+
 	<section xml:id="tools.document.region-currency">
 		<title>Region ballot and currency signs</title>
 		<para>Location entity type labels use locale-independent, code-point case mapping

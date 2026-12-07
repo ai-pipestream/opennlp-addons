@@ -20,13 +20,16 @@ package opennlp.geo;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
+import opennlp.tools.geo.FuzzyMetric;
 import opennlp.tools.geo.Gazetteer;
 import opennlp.tools.geo.GazetteerEntry;
+import opennlp.tools.geo.GazetteerMatch;
 import opennlp.tools.util.ParamChecks;
 
 /**
@@ -107,6 +110,36 @@ public final class OverlayGazetteer implements Gazetteer {
       }
     }
     return Collections.unmodifiableList(merged);
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>The additions' matches come before the base's at equal similarity. The base is
+   * searched without a limit, so suppressed and replaced base records do not take the place
+   * of a match that would otherwise be returned.</p>
+   */
+  @Override
+  public List<GazetteerMatch> lookupFuzzy(CharSequence name, FuzzyMetric metric,
+      double minSimilarity, int limit) throws IOException {
+    GazetteerIndex.validateFuzzyArguments(name, metric, minSimilarity, limit);
+    final List<GazetteerMatch> merged = new ArrayList<>();
+    final List<GazetteerEntry> added = new ArrayList<>();
+    if (additions != null) {
+      for (final GazetteerMatch match : additions.lookupFuzzy(name, metric, minSimilarity,
+          limit)) {
+        merged.add(match);
+        added.add(match.entry());
+      }
+    }
+    for (final GazetteerMatch match : base.lookupFuzzy(name, metric, minSimilarity,
+        Integer.MAX_VALUE)) {
+      if (!suppressed(match.entry()) && !replaced(match.entry(), added)) {
+        merged.add(match);
+      }
+    }
+    merged.sort(Comparator.comparingDouble(GazetteerMatch::similarity).reversed());
+    return List.copyOf(merged.subList(0, Math.min(limit, merged.size())));
   }
 
   /**

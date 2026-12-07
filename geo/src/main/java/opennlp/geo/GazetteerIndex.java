@@ -24,8 +24,12 @@ import java.io.InputStreamReader;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -33,7 +37,9 @@ import java.util.Optional;
 import java.util.Set;
 
 import opennlp.tools.commons.ThreadSafe;
+import opennlp.tools.geo.FuzzyMetric;
 import opennlp.tools.geo.GazetteerEntry;
+import opennlp.tools.geo.GazetteerMatch;
 import opennlp.tools.util.InvalidFormatException;
 import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.StringUtil;
@@ -101,7 +107,16 @@ final class GazetteerIndex {
    */
   static final int KEEP_EMPTY_FIELDS = -1;
 
+  /** Matches by similarity descending, then candidates by the population prior. */
+  private static final Comparator<GazetteerMatch> BY_SIMILARITY =
+      Comparator.comparingDouble(GazetteerMatch::similarity).reversed()
+          .thenComparing(GazetteerMatch::entry, CandidateRanking.BY_PRIOR);
+
   private final Map<String, List<GazetteerEntry>> byName;
+  /** Every match key, by length in code points and then by key. */
+  private final String[] keysByLength;
+  /** The length in code points of each key of {@link #keysByLength}. */
+  private final int[] keyLengths;
   private final Map<IdKey, GazetteerEntry> byId;
   private final Map<String, GazetteerEntry> byCountry;
   private final Set<String> sources;
@@ -120,6 +135,13 @@ final class GazetteerIndex {
       ranked.put(indexed.getKey(), List.copyOf(candidates));
     }
     this.byName = ranked;
+    this.keysByLength = ranked.keySet().toArray(new String[0]);
+    Arrays.sort(keysByLength, Comparator.comparingInt(GazetteerIndex::codePointLength)
+        .thenComparing(Comparator.naturalOrder()));
+    this.keyLengths = new int[keysByLength.length];
+    for (int i = 0; i < keysByLength.length; i++) {
+      keyLengths[i] = codePointLength(keysByLength[i]);
+    }
     this.byId = Map.copyOf(builder.byId);
     this.byCountry = Map.copyOf(builder.byCountry);
     this.sources = Set.copyOf(builder.sources);
@@ -210,6 +232,152 @@ final class GazetteerIndex {
     }
     final List<GazetteerEntry> found = byName.get(key);
     return found == null ? List.of() : found;
+  }
+
+  /**
+   * Finds the candidates whose names are equal or close to a query. Exact matches come
+   * first at similarity 1. When they leave room under {@code limit}, every key with a length
+   * the metric's {@link FuzzyMetric#maxSimilarity(int, int) bound} lets through is scored, and
+   * the entries of the best keys are added, each entry once at its best similarity. Entries
+   * tied with the last accepted similarity are all considered, so the population prior and
+   * not the key order picks among them.
+   *
+   * @param name          The query, folded like the indexed names. Must not be {@code null}.
+   * @param metric        The similarity metric. Must not be {@code null}.
+   * @param minSimilarity The lowest similarity a match may have, in {@code [0, 1]}.
+   * @param limit         The most matches to return. Must be positive.
+   * @return The matches by similarity descending, then by the population prior.
+   * @throws IllegalArgumentException Thrown if an argument breaks its constraint.
+   */
+  List<GazetteerMatch> lookupFuzzy(CharSequence name, FuzzyMetric metric, double minSimilarity,
+      int limit) {
+    validateFuzzyArguments(name, metric, minSimilarity, limit);
+    final String key = foldKey(name);
+    if (key.isEmpty()) {
+      return List.of();
+    }
+    final Set<GazetteerEntry> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+    final List<GazetteerMatch> matches = new ArrayList<>();
+    for (final GazetteerEntry entry : byName.getOrDefault(key, List.of())) {
+      seen.add(entry);
+      matches.add(new GazetteerMatch(entry, 1.0));
+    }
+    if (minSimilarity < 1.0 && matches.size() < limit) {
+      final List<KeyHit> hits = nearKeys(key, metric, minSimilarity);
+      double cutoff = Double.NaN;
+      for (final KeyHit hit : hits) {
+        if (hit.similarity() < cutoff) {
+          break;
+        }
+        for (final GazetteerEntry entry : byName.get(hit.key())) {
+          if (seen.add(entry)) {
+            matches.add(new GazetteerMatch(entry, hit.similarity()));
+            if (matches.size() >= limit && Double.isNaN(cutoff)) {
+              cutoff = hit.similarity();
+            }
+          }
+        }
+      }
+    }
+    matches.sort(BY_SIMILARITY);
+    return List.copyOf(matches.subList(0, Math.min(limit, matches.size())));
+  }
+
+  /**
+   * Scores the keys other than {@code key} with a length that can reach the threshold.
+   *
+   * @param key           The folded query.
+   * @param metric        The similarity metric.
+   * @param minSimilarity The threshold.
+   * @return The keys at or above the threshold, by similarity descending, then by key.
+   */
+  private List<KeyHit> nearKeys(String key, FuzzyMetric metric, double minSimilarity) {
+    final int length = codePointLength(key);
+    // The bound peaks at the query's own length and falls for shorter and longer keys, so the accepted
+    // lengths form one range.
+    int shortest = length;
+    while (shortest > 1 && metric.maxSimilarity(length, shortest - 1) >= minSimilarity) {
+      shortest--;
+    }
+    final int longestKey = keyLengths.length == 0 ? 0 : keyLengths[keyLengths.length - 1];
+    int longest = length;
+    while (longest < longestKey && metric.maxSimilarity(length, longest + 1) >= minSimilarity) {
+      longest++;
+    }
+    final List<KeyHit> hits = new ArrayList<>();
+    for (int i = firstIndexOfLength(shortest); i < keyLengths.length && keyLengths[i] <= longest;
+         i++) {
+      final String candidate = keysByLength[i];
+      if (!candidate.equals(key)) {
+        final double similarity = metric.similarity(key, candidate);
+        if (similarity >= minSimilarity) {
+          hits.add(new KeyHit(candidate, similarity));
+        }
+      }
+    }
+    hits.sort(Comparator.comparingDouble(KeyHit::similarity).reversed()
+        .thenComparing(KeyHit::key));
+    return hits;
+  }
+
+  /**
+   * Finds the first key of at least a given length.
+   *
+   * @param length The length in code points.
+   * @return The index of the first key of {@link #keysByLength} that long or longer.
+   */
+  private int firstIndexOfLength(int length) {
+    int low = 0;
+    int high = keyLengths.length;
+    while (low < high) {
+      final int middle = (low + high) >>> 1;
+      if (keyLengths[middle] < length) {
+        low = middle + 1;
+      } else {
+        high = middle;
+      }
+    }
+    return low;
+  }
+
+  /**
+   * Checks the arguments of a fuzzy lookup as
+   * {@link opennlp.tools.geo.Gazetteer#lookupFuzzy(CharSequence, FuzzyMetric, double, int)}
+   * documents them.
+   *
+   * @param name          The query.
+   * @param metric        The similarity metric.
+   * @param minSimilarity The threshold.
+   * @param limit         The most matches to return.
+   * @throws IllegalArgumentException Thrown if {@code name} or {@code metric} is {@code null},
+   *     {@code minSimilarity} is not in {@code [0, 1]}, or {@code limit} is not positive.
+   */
+  static void validateFuzzyArguments(CharSequence name, FuzzyMetric metric,
+      double minSimilarity, int limit) {
+    ParamChecks.requireNonNullArg(name, "name");
+    ParamChecks.requireNonNullArg(metric, "metric");
+    if (!(minSimilarity >= 0.0 && minSimilarity <= 1.0)) {
+      throw new IllegalArgumentException("minSimilarity must be in [0, 1], got: " + minSimilarity);
+    }
+    ParamChecks.requirePositive(limit, "limit");
+  }
+
+  /**
+   * {@return the length of a key in code points}
+   *
+   * @param key The key.
+   */
+  private static int codePointLength(String key) {
+    return key.codePointCount(0, key.length());
+  }
+
+  /**
+   * One key the fuzzy search accepted.
+   *
+   * @param key        The match key.
+   * @param similarity Its similarity to the query.
+   */
+  private record KeyHit(String key, double similarity) {
   }
 
   /**

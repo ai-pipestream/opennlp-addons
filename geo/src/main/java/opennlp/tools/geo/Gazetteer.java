@@ -17,9 +17,12 @@
 package opennlp.tools.geo;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+
+import opennlp.tools.util.ParamChecks;
 
 /**
  * Name, identifier, and region lookup over a set of place records. A bundled table, a downloaded
@@ -44,6 +47,45 @@ public interface Gazetteer {
    *     implementation never throws it.
    */
   List<GazetteerEntry> lookup(CharSequence name) throws IOException;
+
+  /**
+   * Finds candidate entries with a name equal or close to the query, for misspelled or
+   * variant names. The query and the names are folded as {@link #lookup(CharSequence)} folds
+   * them, then compared with {@code metric}.
+   *
+   * <p>The default finds exact matches only: the first {@code limit} entries of
+   * {@link #lookup(CharSequence)}, each with similarity 1. A gazetteer that can search for
+   * near names overrides it.</p>
+   *
+   * @param name          The place name to look up. Must not be {@code null}.
+   * @param metric        The similarity between a folded query and a folded name. Must not
+   *                      be {@code null}.
+   * @param minSimilarity The lowest similarity a match may have, in {@code [0, 1]}; 1 means
+   *                      exact matches only.
+   * @param limit         The most matches to return. Must be positive.
+   * @return At most {@code limit} matches, each entry once at the similarity of its closest
+   *     name, by similarity descending and then in the order {@link #lookup(CharSequence)}
+   *     ranks candidates; never {@code null}.
+   * @throws IllegalArgumentException Thrown if {@code name} or {@code metric} is {@code null},
+   *     {@code minSimilarity} is not in {@code [0, 1]}, or {@code limit} is not positive.
+   * @throws IOException Thrown if a backing store or remote service fails. An in-memory
+   *     implementation never throws it.
+   */
+  default List<GazetteerMatch> lookupFuzzy(CharSequence name, FuzzyMetric metric,
+      double minSimilarity, int limit) throws IOException {
+    ParamChecks.requireNonNullArg(name, "name");
+    ParamChecks.requireNonNullArg(metric, "metric");
+    if (!(minSimilarity >= 0.0 && minSimilarity <= 1.0)) {
+      throw new IllegalArgumentException("minSimilarity must be in [0, 1], got: " + minSimilarity);
+    }
+    ParamChecks.requirePositive(limit, "limit");
+    final List<GazetteerEntry> exact = lookup(name);
+    final List<GazetteerMatch> matches = new ArrayList<>(Math.min(limit, exact.size()));
+    for (int i = 0; i < exact.size() && i < limit; i++) {
+      matches.add(new GazetteerMatch(exact.get(i), 1.0));
+    }
+    return matches;
+  }
 
   /**
    * Finds the entry with a source-scoped identifier.

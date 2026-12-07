@@ -22,8 +22,10 @@ import java.util.Optional;
 import java.util.Set;
 
 import opennlp.tools.commons.ThreadSafe;
+import opennlp.tools.geo.FuzzyMetric;
 import opennlp.tools.geo.Gazetteer;
 import opennlp.tools.geo.GazetteerEntry;
+import opennlp.tools.geo.GazetteerMatch;
 import opennlp.tools.util.ParamChecks;
 
 /**
@@ -69,6 +71,18 @@ public final class InMemoryGazetteer implements Gazetteer {
   public List<GazetteerEntry> lookup(CharSequence name) {
     ParamChecks.requireNonNullArg(name, "name");
     return index.lookup(name);
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>Names within the metric's reach of the query are scored one by one, so the cost grows
+   * with the number of names of similar length.</p>
+   */
+  @Override
+  public List<GazetteerMatch> lookupFuzzy(CharSequence name, FuzzyMetric metric,
+      double minSimilarity, int limit) {
+    return index.lookupFuzzy(name, metric, minSimilarity, limit);
   }
 
   /** {@inheritDoc} */
