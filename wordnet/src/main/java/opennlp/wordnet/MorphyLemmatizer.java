@@ -31,6 +31,14 @@ import opennlp.tools.wordnet.WordNetPOS;
  * locale-independent lowercase and spaces for underscores before lookup. Returned lemmas use
  * that folded form.
  *
+ * <p>A noun ending in {@code -ful} keeps the ending while the rules apply to what precedes
+ * it, so {@code spoonsful} gives {@code spoonful}. A collocation, a token whose words are
+ * separated by spaces, underscores or hyphens, is also lemmatized word by word: each word is
+ * replaced by its first exception or validated rule result, or kept, and the joined result must
+ * be in the lexicon, so {@code attorneys general} gives {@code attorney general}. A verb
+ * collocation first tries inflecting only its first word, so {@code gives ground} gives
+ * {@code give ground} even where {@code ground} is listed as a form of {@code grind}.</p>
+ *
  * <p>Part-of-speech tags map to a {@link WordNetPOS} by their conventional Penn Treebank
  * prefixes ({@code N}, {@code V}, {@code J}, {@code R}), the names {@code ADJ} and {@code ADV},
  * and the one-letter WordNet codes {@code n}, {@code v}, {@code a}, {@code r}, and {@code s}
@@ -73,6 +81,15 @@ public final class MorphyLemmatizer implements Lemmatizer {
   };
 
   private static final String[][] NO_RULES = {};
+
+  /** The noun ending kept while the rules apply to what precedes it. */
+  private static final String FUL = "ful";
+
+  /** Separates the words of a folded collocation. */
+  private static final char SPACE = ' ';
+
+  /** Separates the words of a hyphenated collocation. */
+  private static final char HYPHEN = '-';
 
   private final LexicalKnowledgeBase lexicon;
   private final MorphyExceptions exceptions;
@@ -183,17 +200,106 @@ public final class MorphyLemmatizer implements Lemmatizer {
     if (lexicon.contains(folded, pos)) {
       candidates.add(folded);
     }
+    for (final String candidate : detach(folded, pos)) {
+      addDistinct(candidates, candidate);
+    }
+    if (folded.indexOf(SPACE) >= 0 || folded.indexOf(HYPHEN) >= 0) {
+      addCollocationLemmas(folded, pos, candidates);
+    }
+    return candidates;
+  }
+
+  /**
+   * Applies the detachment rules to one word, keeping a noun's {@code -ful} ending aside.
+   *
+   * @param word The folded word.
+   * @param pos The part of speech.
+   * @return The rule results in the lexicon, in rule order, without repeats.
+   */
+  private List<String> detach(String word, WordNetPOS pos) {
+    String stem = word;
+    String ending = "";
+    if (pos == WordNetPOS.NOUN && word.length() > FUL.length() && word.endsWith(FUL)) {
+      stem = word.substring(0, word.length() - FUL.length());
+      ending = FUL;
+    }
+    final List<String> results = new ArrayList<>(1);
     for (final String[] rule : rulesFor(pos)) {
       final String suffix = rule[0];
-      if (folded.length() > suffix.length() && folded.endsWith(suffix)) {
-        final String candidate =
-            folded.substring(0, folded.length() - suffix.length()) + rule[1];
-        if (!candidates.contains(candidate) && lexicon.contains(candidate, pos)) {
-          candidates.add(candidate);
+      if (stem.length() > suffix.length() && stem.endsWith(suffix)) {
+        final String base = stem.substring(0, stem.length() - suffix.length()) + rule[1];
+        final String candidate = base + ending;
+        if (!results.contains(candidate) && lexicon.contains(base, pos)
+            && (ending.isEmpty() || lexicon.contains(candidate, pos))) {
+          results.add(candidate);
         }
       }
     }
-    return candidates;
+    return results;
+  }
+
+  /**
+   * Lemmatizes a collocation word by word and adds the results found in the lexicon.
+   *
+   * @param folded The folded collocation, holding a space or hyphen.
+   * @param pos The part of speech.
+   * @param candidates The candidates to add to, without repeats.
+   */
+  private void addCollocationLemmas(String folded, WordNetPOS pos, List<String> candidates) {
+    final StringBuilder everyWord = new StringBuilder(folded.length());
+    String firstWordOnly = null;
+    int start = 0;
+    for (int i = 0; i <= folded.length(); i++) {
+      if (i < folded.length() && folded.charAt(i) != SPACE && folded.charAt(i) != HYPHEN) {
+        continue;
+      }
+      final String word = folded.substring(start, i);
+      final String lemma = word.isEmpty() ? null : lemmaOfWord(word, pos);
+      everyWord.append(lemma == null ? word : lemma);
+      if (start == 0) {
+        firstWordOnly = lemma == null ? null : lemma + folded.substring(i);
+      }
+      if (i < folded.length()) {
+        everyWord.append(folded.charAt(i));
+      }
+      start = i + 1;
+    }
+    if (pos == WordNetPOS.VERB && firstWordOnly != null && lexicon.contains(firstWordOnly, pos)) {
+      addDistinct(candidates, firstWordOnly);
+    }
+    final String joined = everyWord.toString();
+    if (!joined.equals(folded) && lexicon.contains(joined, pos)) {
+      addDistinct(candidates, joined);
+    }
+  }
+
+  /**
+   * Finds the preferred lemma of one word of a collocation.
+   *
+   * @param word The folded word.
+   * @param pos The part of speech.
+   * @return The first exception-list base form, else the first validated rule result, else
+   *     {@code null}.
+   */
+  private String lemmaOfWord(String word, WordNetPOS pos) {
+    final List<String> irregular = exceptions.lookup(word, pos);
+    if (!irregular.isEmpty()) {
+      return irregular.get(0);
+    }
+    final List<String> detached = detach(word, pos);
+    return detached.isEmpty() ? null : detached.get(0);
+  }
+
+  /**
+   * Adds a candidate unless it is already present.
+   *
+   * @param candidates The candidates.
+   * @param candidate The candidate to add.
+   */
+  private static void addDistinct(List<String> candidates, String candidate) {
+    if (!candidates.contains(candidate)) {
+      candidates.add(candidate);
+    }
   }
 
   /**
