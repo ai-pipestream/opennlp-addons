@@ -263,4 +263,23 @@ public class PiiUsageExampleTest {
     Assertions.assertEquals(type, annotation.value().type());
     Assertions.assertEquals(normalized, annotation.value().normalized());
   }
+
+  /** Runs the allow and deny list example of the manual. */
+  @Test
+  void testAllowAndDenyLists() {
+    final String text =
+        "Mail help@example.com or jane@corp.org about Bluebird, card 4111 1111 1111 1111.";
+    final PiiAllowList allowed = PiiAllowList.of("4111 1111 1111 1111")
+        .withGlob("*@example.com");
+    final PiiExtractor extractor = new AllowListPiiExtractor(new CompositePiiExtractor(
+        new CursorPiiExtractor(),
+        new DenyListPiiExtractor("codename", List.of("Bluebird"))), allowed);
+
+    final List<PiiMention> mentions = extractor.extract(text);
+
+    Assertions.assertEquals(List.of("email", "codename"),
+        mentions.stream().map(PiiMention::type).toList());
+    Assertions.assertEquals(List.of("jane@corp.org", "Bluebird"), mentions.stream()
+        .map(m -> text.substring(m.span().getStart(), m.span().getEnd())).toList());
+  }
 }

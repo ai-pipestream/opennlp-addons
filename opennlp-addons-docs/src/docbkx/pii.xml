@@ -518,6 +518,46 @@ String maskedLink = new Masker('*').mask(link, PiiAnnotator.PII);
 		</para>
 	</section>
 
+	<section xml:id="tools.pii.lists">
+		<title>Allow and deny lists</title>
+		<para>
+			<code>AllowListPiiExtractor</code> wraps any extractor and drops the mentions
+			that a <code>PiiAllowList</code> permits, such as test card numbers, a
+			published support line or a company's own addresses. A mention is allowed
+			when the text it covers, or its normalized value, equals a term or matches a
+			whole-value pattern. A glob knows <code>*</code> for any run of characters,
+			<code>?</code> for one code point and <code>\x</code> for a literal
+			<code>x</code>. A shape also knows <code>d</code> for a Unicode digit,
+			<code>a</code> for a Unicode letter and <code>w</code> for either. Lists are
+			case-sensitive unless <code>ignoringCase()</code> is used, and apply to every
+			type unless <code>forTypes</code> limits them. No regular expressions are
+			involved.
+		</para>
+		<para>
+			<code>DenyListPiiExtractor</code> reports caller-supplied terms, such as
+			project code names or customer names, as mentions of one chosen type. Terms
+			match on word boundaries, leftmost first and then longest, and each mention
+			keeps the configured term as its normalized value. Compose it with other
+			extractors in a <code>CompositePiiExtractor</code>.
+			<programlisting language="java"><![CDATA[
+String text = "Mail help@example.com or jane@corp.org about Bluebird, card 4111 1111 1111 1111.";
+PiiAllowList allowed = PiiAllowList.of("4111 1111 1111 1111")
+    .withGlob("*@example.com");
+PiiExtractor extractor = new AllowListPiiExtractor(new CompositePiiExtractor(
+    new CursorPiiExtractor(),
+    new DenyListPiiExtractor("codename", List.of("Bluebird"))), allowed);
+List<PiiMention> mentions = extractor.extract(text);
+// email "jane@corp.org", codename "Bluebird"]]>
+			</programlisting>
+		</para>
+		<para>
+			<code>PiiTermList.read</code> reads a list with one term per line. It removes
+			a leading byte order mark, trims Unicode whitespace and skips blank lines and
+			lines starting with <code>#</code>. Lists come from the caller; none are
+			bundled.
+		</para>
+	</section>
+
 	<section xml:id="tools.pii.transforms">
 		<title>Pseudonymizing, tokenizing, and auditing</title>
 		<para>
