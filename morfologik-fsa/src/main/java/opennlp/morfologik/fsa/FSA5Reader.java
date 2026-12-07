@@ -22,6 +22,8 @@ import java.io.InputStream;
 import java.util.Arrays;
 import java.util.function.Consumer;
 
+import opennlp.tools.util.ParamChecks;
+
 /**
  * Loads FSA5 automata and supplies accepted byte sequences.
  *
@@ -132,6 +134,21 @@ public final class FSA5Reader implements FsaSequenceReader {
       throw new IllegalArgumentException("action must not be null");
     }
     traversal.forEachSequence(action);
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>The prefix is walked arc by arc, so the cost depends on the prefix and the matching
+   * sequences, not on the size of the automaton.</p>
+   */
+  @Override
+  public void forEachSuffix(byte[] prefix, Consumer<byte[]> action) {
+    if (prefix == null || prefix.length == 0) {
+      throw new IllegalArgumentException("prefix must not be null or empty");
+    }
+    ParamChecks.requireNonNullArg(action, "action");
+    traversal.forEachSuffix(prefix, action);
   }
 
   /**

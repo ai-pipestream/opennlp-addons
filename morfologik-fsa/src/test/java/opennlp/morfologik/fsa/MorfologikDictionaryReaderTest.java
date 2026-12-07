@@ -39,16 +39,6 @@ import opennlp.tools.lemmatizer.DictionaryLemmatizer;
  */
 public class MorfologikDictionaryReaderTest {
 
-  // A CFSA2 dictionary of cat+A+NN, cats+B+NNS, dogs+B+NNS, mice+Douse+NN (SUFFIX encoder, '+'
-  // separator, ISO-8859-1), built by morfologik's CFSA2Serializer.
-  private static final String DICTIONARY_BASE64 =
-      "XGZzYcYABxIAdXRtaWdkYVNEQkFvZWNzTitAXgMOHwYVw8TOzdHJzMHPzdHQcADMxc/RytHQ0GgAx8KRTxhLEQ==";
-
-  // The same dictionary serialized in the older FSA5 format, to prove both formats are read.
-  private static final String FSA5_DICTIONARY_BASE64 =
-      "XGZzYQVfKwIAAABeBmPIAWQwAW0GaQZjBmUGKwZEBm8GdQZzBmUGKwZOBk4DAG8G"
-          + "ZwZzBisGQgYrBk4GTgZTAwBhBnQGKxgCc2IBQfoA";
-
   private static final byte SEPARATOR = (byte) '+';
 
   /** Turkish folds {@code 'I'} to the dotless {@code 'ı'} (U+0131) instead of {@code 'i'}. */
@@ -59,7 +49,7 @@ public class MorfologikDictionaryReaderTest {
   }
 
   private static InputStream cfsa2() {
-    return new ByteArrayInputStream(Base64.getDecoder().decode(DICTIONARY_BASE64));
+    return new ByteArrayInputStream(Base64.getDecoder().decode(FsaTestData.DICTIONARY_BASE64));
   }
 
   private static InputStream info(String properties) {
@@ -168,7 +158,7 @@ public class MorfologikDictionaryReaderTest {
   @Test
   void testReadsFsa5DictionaryEndToEnd() throws IOException {
     final DictionaryLemmatizer lemmatizer = MorfologikDictionaryReader.read(
-        new ByteArrayInputStream(Base64.getDecoder().decode(FSA5_DICTIONARY_BASE64)),
+        new ByteArrayInputStream(Base64.getDecoder().decode(FsaTestData.FSA5_DICTIONARY_BASE64)),
         SEPARATOR, BaseFormEncoding.SUFFIX, StandardCharsets.ISO_8859_1);
 
     Assertions.assertArrayEquals(new String[] {"mouse"},

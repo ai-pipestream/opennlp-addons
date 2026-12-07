@@ -130,12 +130,51 @@ final class FsaTraversal {
    * @param action The action receiving a new array for each sequence.
    */
   void forEachSequence(Consumer<byte[]> action) {
-    if (root == 0) {
-      return;
+    if (root != 0) {
+      forEachSequenceBelow(root, action);
     }
+  }
+
+  /**
+   * Passes the remainder of every accepted sequence that starts with a prefix, walking the
+   * prefix arc by arc instead of enumerating the whole automaton.
+   *
+   * @param prefix The leading bytes the sequences must have.
+   * @param action The action receiving a new array with the bytes after {@code prefix} for
+   *               each such sequence; an empty array when {@code prefix} itself is accepted.
+   */
+  void forEachSuffix(byte[] prefix, Consumer<byte[]> action) {
+    int node = root;
+    for (int i = 0; i < prefix.length && node != 0; i++) {
+      int arc = firstArc.applyAsInt(node);
+      while (arc != 0 && (byte) label.applyAsInt(arc) != prefix[i]) {
+        arc = nextArc.applyAsInt(arc);
+      }
+      if (arc == 0) {
+        return;
+      }
+      node = destination.applyAsInt(arc);
+      if (i == prefix.length - 1) {
+        if (accepting.test(arc)) {
+          action.accept(new byte[0]);
+        }
+        if (node != 0) {
+          forEachSequenceBelow(node, action);
+        }
+      }
+    }
+  }
+
+  /**
+   * Passes the sequences accepted below a node, without the bytes that lead to the node.
+   *
+   * @param start The node to start from; must not be zero.
+   * @param action The action receiving a new array for each sequence.
+   */
+  private void forEachSequenceBelow(int start, Consumer<byte[]> action) {
     final GrowableByteSequence path = new GrowableByteSequence();
     final Stack stack = new Stack();
-    stack.push(root, firstArc.applyAsInt(root));
+    stack.push(start, firstArc.applyAsInt(start));
     while (!stack.isEmpty()) {
       final int arc = stack.arc();
       if (arc == 0) {

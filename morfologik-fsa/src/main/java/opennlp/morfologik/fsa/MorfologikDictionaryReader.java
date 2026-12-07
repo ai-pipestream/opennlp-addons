@@ -19,16 +19,12 @@ package opennlp.morfologik.fsa;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
-import java.nio.CharBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
 import java.nio.charset.CharsetDecoder;
-import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
-import java.util.Properties;
 
 import opennlp.tools.lemmatizer.DictionaryLemmatizer;
 import opennlp.tools.util.StringUtil;
@@ -92,9 +88,6 @@ public final class MorfologikDictionaryReader {
   private static final int REPLACE_FORM = 255;
 
   private static final String DICTIONARY_NULL = "dictionary must not be null";
-  private static final String KEY_SEPARATOR = "fsa.dict.separator";
-  private static final String KEY_ENCODING = "fsa.dict.encoding";
-  private static final String KEY_ENCODER = "fsa.dict.encoder";
 
   /** Prevents utility-class instantiation. */
   private MorfologikDictionaryReader() {
@@ -182,64 +175,15 @@ public final class MorfologikDictionaryReader {
     if (info == null) {
       throw new IllegalArgumentException("info must not be null");
     }
-    final Properties properties = new Properties();
-    properties.load(new InputStreamReader(info, StandardCharsets.UTF_8.newDecoder()));
-
-    final String separator = required(properties, KEY_SEPARATOR);
-    if (separator.length() != 1) {
-      throw new IllegalArgumentException(KEY_SEPARATOR + " must be a single character");
-    }
-    final Charset charset = Charset.forName(required(properties, KEY_ENCODING));
-    final BaseFormEncoding encoding =
-        // The encoder is an ASCII enum name from the .info properties format, as in Morfologik.
-        BaseFormEncoding.valueOf(StringUtil.toUpperCase(required(properties, KEY_ENCODER).trim()));
-    final byte separatorByte = separatorByte(separator, charset);
-    final String inputConversion = properties.getProperty(MorfologikInputConversion.PROPERTY);
-    final MorfologikInputConversion conversion = inputConversion == null ? null
-        : MorfologikInputConversion.parse(inputConversion);
-    final LemmatizerEntries entries = readEntries(dictionary, separatorByte, encoding, charset);
-    if (conversion == null || conversion.isEmpty()) {
+    final MorfologikMetadata metadata = MorfologikMetadata.read(info);
+    final LemmatizerEntries entries = readEntries(dictionary, metadata.separator(),
+        metadata.encoding(), metadata.charset());
+    if (metadata.conversion().isEmpty()) {
       return entries.toLemmatizer();
     }
-    final DictionaryLemmatizer lemmatizer = conversion.newLemmatizer();
+    final DictionaryLemmatizer lemmatizer = metadata.conversion().newLemmatizer();
     entries.copyTo(lemmatizer);
     return lemmatizer;
-  }
-
-  /**
-   * Encodes the metadata separator in the dictionary charset.
-   *
-   * @param separator The single separator character.
-   * @param charset The dictionary encoding.
-   * @return The separator byte.
-   * @throws IllegalArgumentException Thrown if the separator cannot encode as a single byte.
-   */
-  private static byte separatorByte(String separator, Charset charset) {
-    try {
-      final ByteBuffer encoded = charset.newEncoder().encode(CharBuffer.wrap(separator));
-      if (encoded.remaining() != 1) {
-        throw new IllegalArgumentException(KEY_SEPARATOR + " must encode as one byte in " + charset);
-      }
-      return encoded.get();
-    } catch (CharacterCodingException e) {
-      throw new IllegalArgumentException(KEY_SEPARATOR + " cannot be encoded in " + charset, e);
-    }
-  }
-
-  /**
-   * Looks up a metadata key that the dictionary must declare.
-   *
-   * @param properties The parsed {@code .info} metadata.
-   * @param key        The key to read.
-   * @return The declared value.
-   * @throws IllegalArgumentException Thrown if {@code key} is not declared.
-   */
-  private static String required(Properties properties, String key) {
-    final String value = properties.getProperty(key);
-    if (value == null) {
-      throw new IllegalArgumentException("missing required metadata key: " + key);
-    }
-    return value;
   }
 
   /**
@@ -346,7 +290,7 @@ public final class MorfologikDictionaryReader {
    * @param encoding The encoder.
    * @return The control byte count.
    */
-  private static int controlBytes(BaseFormEncoding encoding) {
+  static int controlBytes(BaseFormEncoding encoding) {
     return switch (encoding) {
       case NONE -> 0;
       case SUFFIX -> 1;
@@ -460,7 +404,7 @@ public final class MorfologikDictionaryReader {
    * @return The position of the first {@code value} at or after {@code from}, or {@code -1} if
    *         there is none.
    */
-  private static int indexOf(byte[] array, byte value, int from) {
+  static int indexOf(byte[] array, byte value, int from) {
     for (int i = from; i < array.length; i++) {
       if (array[i] == value) {
         return i;

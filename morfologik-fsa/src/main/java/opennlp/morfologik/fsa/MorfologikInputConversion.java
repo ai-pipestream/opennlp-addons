@@ -139,7 +139,7 @@ final class MorfologikInputConversion {
    * @param token The query token.
    * @return The substituted token, or the input object when no rule matches.
    */
-  private String apply(String token) {
+  String apply(String token) {
     StringBuilder result = null;
     for (Replacement replacement : replacements) {
       int index = result == null ? token.indexOf(replacement.from())

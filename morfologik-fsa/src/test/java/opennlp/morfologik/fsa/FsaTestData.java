@@ -17,10 +17,48 @@
 
 package opennlp.morfologik.fsa;
 
+import java.io.ByteArrayInputStream;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.Base64;
 
-/** Builds small FSA5 automata for dictionary-reader tests. */
+/** Builds small FSA5 automata and holds the dictionary fixtures of the reader tests. */
 final class FsaTestData {
+
+  /**
+   * A CFSA2 dictionary of cat+A+NN, cats+B+NNS, dogs+B+NNS, mice+Douse+NN (SUFFIX encoder,
+   * '+' separator, ISO-8859-1), built by morfologik's CFSA2Serializer.
+   */
+  static final String DICTIONARY_BASE64 =
+      "XGZzYcYABxIAdXRtaWdkYVNEQkFvZWNzTitAXgMOHwYVw8TOzdHJzMHPzdHQcADMxc/RytHQ0GgAx8KRTxhLEQ==";
+
+  /** The same dictionary serialized in the older FSA5 format. */
+  static final String FSA5_DICTIONARY_BASE64 =
+      "XGZzYQVfKwIAAABeBmPIAWQwAW0GaQZjBmUGKwZEBm8GdQZzBmUGKwZOBk4DAG8G"
+          + "ZwZzBisGQgYrBk4GTgZTAwBhBnQGKxgCc2IBQfoA";
+
+  /**
+   * An unminimized FSA5 trie (SUFFIX encoder, '+' separator, UTF-8) of
+   * Warszawa+A+subst:sg:nom:f, Warszawy+Ba+subst:sg:gen:f, mice+Douse+NN, lead+A+NN,
+   * lead+A+VB, led+Bad+VBD, axes+B+NNS, axes+Cis+NNS, Häuser+Gaus+NN and the tagless xyz+A.
+   */
+  static final String UTF8_DICTIONARY_BASE64 =
+      "XGZzYQVfKwIAAgBeUgpOAwBOMgArSgBzYgB1egBhkgBHqgArwgBy2gBl8gBzCgF1IgGkOgHDUgFm"
+          + "AwA6ggFtmgFvsgFuygE64gFn+gFzEgI6KgJ0QgJzWgJicgJ1igJzogIrugJB0gIr6gJmAwA6GgNu"
+          + "MgNlSgNnYgM6egNnkgNzqgM6wgN02gNz8gNiCgR1IgRzOgQrUgRhagRCggQrmgRhAAN5sgR3ygRh"
+          + "+gR6EgVzKgVyQgVhWgVTAwBOigVOogUrugVTAwBO6gVOAgYrGgZzMgZpSgZC0AVDYgYregZzqgZl"
+          + "wgZ42gZOAwBCAwBOCAdWIgcrOgdBagcrggdkmgdEAwBCygdW4gcr+gdkEghhKghCQggrWghhsAdk"
+          + "cghlighOAwBO0ggr6ghlAglzGgl1MglvSglEYgkregllkgljqglpwglBAwAr8gl6Cgp5IgpIaAFX"
+          + "cAVh8AZsuAht2Al4Ogo=";
+
+  /** The {@code .info} metadata of {@link #DICTIONARY_BASE64}. */
+  static final String ISO_INFO =
+      "fsa.dict.separator=+\nfsa.dict.encoding=ISO-8859-1\nfsa.dict.encoder=SUFFIX\n";
+
+  /** The {@code .info} metadata of {@link #UTF8_DICTIONARY_BASE64}. */
+  static final String UTF8_INFO =
+      "fsa.dict.separator=+\nfsa.dict.encoding=UTF-8\nfsa.dict.encoder=SUFFIX\n";
 
   private static final byte[] HEADER = {
       '\\', 'f', 's', 'a', 0x05, '_', '+', 0x01, 0, 0x02, 0, 0x06
@@ -28,6 +66,26 @@ final class FsaTestData {
 
   /** Prevents utility-class instantiation. */
   private FsaTestData() {
+  }
+
+  /**
+   * Opens a base64 fixture.
+   *
+   * @param base64 The fixture.
+   * @return A stream over the decoded bytes.
+   */
+  static InputStream stream(String base64) {
+    return new ByteArrayInputStream(Base64.getDecoder().decode(base64));
+  }
+
+  /**
+   * Opens {@code .info} metadata.
+   *
+   * @param properties The metadata text.
+   * @return A stream over its UTF-8 bytes.
+   */
+  static InputStream info(String properties) {
+    return new ByteArrayInputStream(properties.getBytes(StandardCharsets.UTF_8));
   }
 
   /**

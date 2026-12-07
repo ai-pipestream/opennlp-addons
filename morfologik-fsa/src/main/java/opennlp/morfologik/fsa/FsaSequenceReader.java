@@ -49,6 +49,19 @@ public interface FsaSequenceReader {
   void forEachSequence(Consumer<byte[]> action);
 
   /**
+   * Passes the remainder of every accepted byte sequence that starts with {@code prefix} to
+   * {@code action}, in the automaton's stored order. Each remainder is a fresh array owned by
+   * the callee; it is empty when {@code prefix} itself is accepted.
+   *
+   * @param prefix The leading bytes of the sequences to pass. Must not be {@code null} or
+   *               empty.
+   * @param action The action to run for each remainder. Must not be {@code null}.
+   * @throws IllegalArgumentException Thrown if {@code prefix} is {@code null} or empty, or
+   *         {@code action} is {@code null}.
+   */
+  void forEachSuffix(byte[] prefix, Consumer<byte[]> action);
+
+  /**
    * Checks the ASCII {@code \fsa} signature and presence of a version byte.
    *
    * @param bytes The automaton bytes. Must not be {@code null}.
