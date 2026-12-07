@@ -139,6 +139,35 @@ class StaticEmbeddingModelQuantizedTest {
   }
 
   @Test
+  void testQuantizerExpandsATokenMapping(@TempDir Path directory) throws IOException {
+    writeModelDirectory(directory, false);
+    // Point every token at one of four shared rows, as Model2Vec vocabulary quantization does.
+    final int tokens = WORDS.length + 3;
+    final Random random = new Random(13);
+    final float[][] sharedRows = new float[4][DIMENSION];
+    for (final float[] row : sharedRows) {
+      for (int d = 0; d < DIMENSION; d++) {
+        row[d] = (float) random.nextGaussian();
+      }
+    }
+    final long[] mapping = new long[tokens];
+    for (int token = 0; token < tokens; token++) {
+      mapping[token] = token % sharedRows.length;
+    }
+    SafetensorsTestFiles.writeWithMapping(directory.resolve(ModelFileNames.SAFETENSORS),
+        sharedRows, mapping);
+    final StaticEmbeddingModel floatModel = StaticEmbeddingModel.load(directory);
+    final ModelQuantizer.Result result = deployQuantized(directory, 4);
+    assertEquals(tokens, result.rowCount());
+    final StaticEmbeddingModel quantizedModel = StaticEmbeddingModel.load(directory);
+    for (final String text : SENTENCES) {
+      final double cosine = cosine(floatModel.embed(text), quantizedModel.embed(text));
+      assertTrue(Double.isNaN(cosine) || cosine >= 0.98,
+          "4-bit embedding of '" + text + "' has cosine " + cosine);
+    }
+  }
+
+  @Test
   void testQuantizedDirectoryLoadsAfterTheSafetensorsIsRemoved(@TempDir Path directory)
       throws IOException {
     writeModelDirectory(directory, false);
