@@ -30,9 +30,6 @@ import java.util.function.Consumer;
  */
 public interface FsaSequenceReader {
 
-  /** ASCII {@code \fsa}, the shared magic header of both automaton formats. */
-  byte[] MAGIC = {0x5c, 0x66, 0x73, 0x61};
-
   /** Version byte of the FSA5 format. */
   int VERSION_FSA5 = 0x05;
 

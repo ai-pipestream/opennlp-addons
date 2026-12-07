@@ -21,13 +21,12 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.Isolated;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-/** Checks header validation independently of the public reference array. */
-@Isolated
+/** Checks the shared {@code \fsa} signature check of both automaton formats. */
 class FsaHeaderTest {
 
   /** Null byte arrays follow the public argument-validation contract. */
@@ -36,18 +35,13 @@ class FsaHeaderTest {
     assertThrows(IllegalArgumentException.class, () -> FsaSequenceReader.requireFsaHeader(null));
   }
 
-  /** Mutating the reference array cannot change the accepted file signature. */
+  /** The signature is checked byte by byte. */
   @Test
-  void testReferenceArrayCannotChangeValidation() {
-    final byte[] original = FsaSequenceReader.MAGIC.clone();
-    try {
-      FsaSequenceReader.MAGIC[0] = 'x';
-      final byte[] valid = FsaTestData.singleSequence(new byte[] {'a'});
-      assertDoesNotThrow(() -> FsaSequenceReader.read(new ByteArrayInputStream(valid)));
-      valid[0] = 'x';
-      assertThrows(IOException.class, () -> FsaSequenceReader.read(new ByteArrayInputStream(valid)));
-    } finally {
-      System.arraycopy(original, 0, FsaSequenceReader.MAGIC, 0, original.length);
-    }
+  void testSignatureIsChecked() {
+    final byte[] valid = FsaTestData.singleSequence(new byte[] {'a'});
+    assertDoesNotThrow(() -> FsaSequenceReader.read(new ByteArrayInputStream(valid)));
+    valid[0] = 'x';
+    assertEquals("not an FSA automaton: bad magic header", assertThrows(IOException.class,
+        () -> FsaSequenceReader.read(new ByteArrayInputStream(valid))).getMessage());
   }
 }
