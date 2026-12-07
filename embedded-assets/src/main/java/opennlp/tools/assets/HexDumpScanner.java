@@ -39,9 +39,11 @@ final class HexDumpScanner {
   static final int HEADER_BYTES = 64;
 
   private final CharSequence text;
+  private final int start;
   private final byte[] header = new byte[HEADER_BYTES];
   private int bytes;
   private int end;
+  private int scannedEnd;
 
   /**
    * Scans the dump starting at an index.
@@ -51,8 +53,30 @@ final class HexDumpScanner {
    */
   HexDumpScanner(CharSequence text, int start) {
     this.text = text;
+    this.start = start;
     this.end = start;
-    scan(start);
+    this.scannedEnd = start;
+    scan();
+  }
+
+  /**
+   * Returns the index the scan started at.
+   *
+   * @return The start of the dump, when there is one.
+   */
+  int start() {
+    return start;
+  }
+
+  /**
+   * Returns the end of the last pair the scan read, whether or not it found a dump. A dump
+   * that starts at a later pair of the same run is a part of this run, not a dump of its
+   * own.
+   *
+   * @return The end of the run read, equal to the start when no pair starts there.
+   */
+  int scannedEnd() {
+    return scannedEnd;
   }
 
   /**
@@ -82,7 +106,8 @@ final class HexDumpScanner {
     return Arrays.copyOf(header, Math.min(bytes, HEADER_BYTES));
   }
 
-  private void scan(int start) {
+  /** Reads the run of pairs at the start index. */
+  private void scan() {
     if (start > 0 && touches(text.charAt(start - 1))) {
       return;
     }
@@ -116,6 +141,7 @@ final class HexDumpScanner {
       add(p);
       last = p;
     }
+    scannedEnd = last;
     if (last < text.length() && touches(text.charAt(last))) {
       bytes = 0;
       return;

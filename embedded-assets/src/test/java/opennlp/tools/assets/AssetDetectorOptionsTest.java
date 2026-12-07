@@ -102,6 +102,22 @@ class AssetDetectorOptionsTest {
     Assertions.assertTrue(detector.detect(hex(" ", "").substring(0, 60)).isEmpty());
   }
 
+  /**
+   * A run is judged from its first pair: signature bytes later in a run do not start a dump
+   * of their own, while the same bytes after a break in the run do.
+   */
+  @Test
+  void testDumpIsJudgedFromItsFirstPair() {
+    final CursorAssetDetector detector = plain.withHexDumps();
+
+    Assertions.assertTrue(detector.detect("ff ff " + hex(" ", "")).isEmpty());
+    Assertions.assertTrue(detector.detect("0xff, 0xff, " + hex(", ", "0x")).isEmpty());
+    final String text = "ff ff; " + hex(" ", "");
+    final List<EmbeddedAsset> assets = detector.detect(text);
+    Assertions.assertEquals(1, assets.size());
+    Assertions.assertEquals(text.indexOf("89"), assets.getFirst().span().getStart());
+  }
+
   @Test
   void testMixedSeparatorsOnOneLineEndTheDump() {
     final String dump = hex(" ", "");

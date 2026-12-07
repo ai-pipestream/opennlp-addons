@@ -224,8 +224,9 @@ public final class CursorAssetDetector implements AssetDetector {
    * for its line. No ASCII letter, digit or {@code _} may touch the run. A dump is
    * reported only when it holds at least 32 bytes and its decoded bytes start with a
    * recognized binary signature, so hashes and identifiers written in hex are not
-   * reported. Its {@link EmbeddedAsset#encoding() encoding} is
-   * {@link EmbeddedAsset.Encoding#HEX}.</p>
+   * reported. A run is judged from its first pair: when it is not reported, a signature
+   * further inside the run does not start a dump. Its
+   * {@link EmbeddedAsset#encoding() encoding} is {@link EmbeddedAsset.Encoding#HEX}.</p>
    *
    * @return The new detector.
    */
@@ -272,6 +273,9 @@ public final class CursorAssetDetector implements AssetDetector {
     ParamChecks.requireNonNullArg(text, "text");
     final List<EmbeddedAsset> assets = new ArrayList<>();
     final int length = text.length();
+    // Hex dumps are judged from their first pair, so the scan does not start a dump again
+    // inside a run it has already read.
+    int hexResume = 0;
     int i = 0;
     while (i < length) {
       final int uriEnd = tryDataUri(text, i, assets);
@@ -289,10 +293,11 @@ public final class CursorAssetDetector implements AssetDetector {
         i = jwtEnd;
         continue;
       }
-      if (hexDumps && HexDumpScanner.hexValue(text.charAt(i)) >= 0) {
-        final int hexEnd = tryHexDump(text, i, assets);
-        if (hexEnd > i) {
-          i = hexEnd;
+      if (hexDumps && i >= hexResume && HexDumpScanner.hexValue(text.charAt(i)) >= 0) {
+        final HexDumpScanner dump = new HexDumpScanner(text, i);
+        hexResume = dump.scannedEnd();
+        if (tryHexDump(text, dump, assets)) {
+          i = dump.end();
           continue;
         }
       }
@@ -450,27 +455,27 @@ public final class CursorAssetDetector implements AssetDetector {
   }
 
   /**
-   * Recognizes a hex dump with a recognized binary signature starting at an index.
+   * Reports a scanned hex dump when it holds enough bytes and starts with a recognized
+   * binary signature.
    *
    * @param text The text.
-   * @param start The candidate start.
+   * @param dump The dump scanned from the candidate start.
    * @param assets The list to add a finding to.
-   * @return The index after the dump when one was recognized, or {@code start}.
+   * @return {@code true} if the dump was reported.
    */
-  private int tryHexDump(CharSequence text, int start, List<EmbeddedAsset> assets) {
-    final HexDumpScanner dump = new HexDumpScanner(text, start);
-    if (dump.end() == start || dump.bytes() < MIN_BARE_PAYLOAD) {
-      return start;
+  private boolean tryHexDump(CharSequence text, HexDumpScanner dump, List<EmbeddedAsset> assets) {
+    if (dump.end() == dump.start() || dump.bytes() < MIN_BARE_PAYLOAD) {
+      return false;
     }
     final byte[] header = dump.header();
     final KnownMagics.Format format = formatOf(header, text, null);
     if (format == null) {
-      return start;
+      return false;
     }
-    final Span span = new Span(start, dump.end());
+    final Span span = new Span(dump.start(), dump.end());
     assets.add(asset(span, span, format.name(), format.mediaType(), dump.bytes(), header,
         EmbeddedAsset.Encoding.HEX));
-    return dump.end();
+    return true;
   }
 
   /**
