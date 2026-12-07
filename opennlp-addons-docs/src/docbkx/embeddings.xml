@@ -57,14 +57,19 @@
 	<section xml:id="tools.embeddings.providers">
 		<title>Dependencies and provider selection</title>
 		<para>
-			Static inference needs only <code>embeddings-core</code>; it does not depend on ONNX
-			Runtime or any other native library. Distillation runs the teacher through a
-			<code>TeacherEncoderProvider</code>; <code>embeddings-onnx</code> supplies the default
-			one, built on ONNX Runtime, and is needed only to distill.
+			<code>embeddings</code> includes <code>embeddings-core</code> and the
+			default <code>embeddings-onnx</code> teacher provider. Static inference needs only
+			<code>embeddings-core</code>; it does not depend on ONNX Runtime or any other native
+			library, so exclude <code>embeddings-onnx</code>, or depend directly on
+			<code>embeddings-core</code>, when no distillation runs. Distillation runs the teacher
+			through a <code>TeacherEncoderProvider</code>, and <code>embeddings-onnx</code>
+			supplies the default one, built on ONNX Runtime. CLI commands and a self-contained
+			binary archive are in <code>embeddings-cli</code>; the embedding library does not
+			depend on CLI tooling.
 		</para>
 		<programlisting language="xml"><![CDATA[<dependency>
   <groupId>org.apache.opennlp.addons</groupId>
-  <artifactId>embeddings-core</artifactId>
+  <artifactId>embeddings</artifactId>
   <version>${opennlp-addons.version}</version>
 </dependency>]]></programlisting>
 		<para>
@@ -219,8 +224,8 @@ List<Neighbor> related = model.mostSimilar("coffee espresso", 3);]]></programlis
 			an <code>EmbeddingException</code> before output files are written.
 		</para>
 		<para>
-			The <code>distill</code> overloads that take a list of terms add domain terms to the
-			table.
+			The <code>distill</code> overloads that take a list of terms, and the
+			<code>-terms</code> option of the command line tool, add domain terms to the table.
 			Each term, a whole word or a multi-word phrase such as a domain vocabulary entry, is
 			segmented by the teacher's own tokenizer, encoded through the teacher as one
 			sequence, and appended to the table as an extra row, recorded in the model directory
@@ -236,6 +241,62 @@ List<Neighbor> related = model.mostSimilar("coffee espresso", 3);]]></programlis
 		</para>
 	</section>
 
+	<section xml:id="tools.embeddings.cmdline">
+		<title>Command Line Tools</title>
+		<para>
+			The <code>embeddings-cli</code> module builds zip and tar.gz archives with runtime
+			dependencies, logging configuration and the <code>bin/opennlp-embeddings</code> launcher.
+			The shorter <code>bin/embeddings</code> name and Windows launchers are also included.
+			Invoked without arguments it lists
+			the available tools, and every tool prints its help when invoked with the
+			<code>help</code> parameter.
+		</para>
+		<section xml:id="tools.embeddings.cmdline.distill">
+			<title>Distill Model Tool</title>
+			<para>
+				The <code>DistillModel</code> tool compresses a sentence-transformer teacher into a
+				static embedding table. The teacher is either a Hugging Face model id
+				(<code>org/model</code>, or <code>org/model@revision</code> to pin a branch, tag, or
+				commit; the required files download once into a local cache) or a local directory
+				holding the teacher's <code>tokenizer.json</code> and <code>onnx/model.onnx</code>.
+				The following command distills a teacher into the directory given by
+				<code>-out</code>:
+				<screen>
+<![CDATA[$ bin/opennlp-embeddings DistillModel -teacher hf-id-or-path -out dir [-pcaDims num] [-terms file]]]>
+				</screen>
+				<code>-pcaDims</code> is the number of principal components to keep and defaults
+				to 256. The run ends by assembling the output directory and verifying it with
+				<code>StaticEmbeddingModel.load</code>, then prints a summary naming the tokenizer
+				family, row count, dimension reduction, and variance retained by PCA. The summary is
+				printed only after the directory loads successfully.
+			</para>
+			<para>
+				<code>-terms</code> names an optional term file with one term per line; text after a
+				tab is ignored, so a learned vocabulary TSV works unchanged. The section on
+				<link linkend="tools.embeddings.distill">distilling a static model</link> describes
+				how terms become rows of the table.
+			</para>
+		</section>
+		<section xml:id="tools.embeddings.cmdline.assemble">
+			<title>Assemble Model Tool</title>
+			<para>
+				The <code>AssembleModel</code> tool completes a downloaded distillation in place so
+				<code>StaticEmbeddingModel.load</code> can open it. A Model2Vec distillation writes
+				<code>model.safetensors</code>, <code>tokenizer.json</code>, and
+				<code>config.json</code>; for a WordPiece model the tool derives the missing
+				<code>vocab.txt</code> and <code>tokenizer_config.json</code> from
+				<code>tokenizer.json</code>, and for a SentencePiece model it checks that the
+				trained <code>.model</code> file copied from the teacher is present. A missing file is
+				reported with its expected name. The tool never overwrites an existing file.
+				<screen>
+<![CDATA[$ bin/opennlp-embeddings AssembleModel -modelDir dir]]>
+				</screen>
+				The tool then verifies the directory by loading it and prints the loaded model's
+				family, row count, and dimension, along with a line for every file it wrote.
+			</para>
+		</section>
+	</section>
+
 	<section xml:id="tools.embeddings.benchmarks">
 		<title>Loading and Inference Benchmarks</title>
 		<para>
@@ -244,7 +305,7 @@ List<Neighbor> related = model.mostSimilar("coffee espresso", 3);]]></programlis
 			classpath and <code>-t 1 -prof gc</code> to collect timing and allocation statistics.
 			Use <code>-p modelDir=/path/to/model</code> for a local model. The default
 			<code>synthetic</code> fixture is a generated 29,528 by 256 F32 table and requires
-			no downloads.
+			no downloads. The module README provides build and launch commands.
 		</para>
 		<para>
 			Embedding throughput and allocated bytes are reported per input text. Top-10 search
