@@ -63,7 +63,8 @@ import opennlp.tools.util.StringUtil;
  * <p>With a reference date, {@link #extract(CharSequence, LocalDate)} additionally
  * resolves relative expressions: {@code today}, {@code yesterday}, {@code tomorrow};
  * {@code last}, {@code this}, or {@code next} day, week, month, quarter, or year; and
- * counts from 0 to 99 of those units with {@code ago} or a leading {@code in}.
+ * counts of one to nine ASCII digits, from 0 to 999999999, of those units with
+ * {@code ago} or a leading {@code in}.
  * Results have {@link TemporalExpression.Origin#RELATIVE} origin and the requested
  * granularity. Without a reference date, relative expressions are omitted.</p>
  *
@@ -94,6 +95,9 @@ public final class CursorTemporalExtractor implements TemporalExtractor {
   private static final int MAX_YEAR = 2999;
 
   private static final String DAY_UNIT = "day";
+
+  /** The most digits a relative count may have, so its value fits an {@code int}. */
+  private static final int MAX_COUNT_DIGITS = 9;
 
   private static final DateTimeFormatter YEAR_FORMAT = new DateTimeFormatterBuilder()
       .appendValue(ChronoField.YEAR, 4, 10, SignStyle.EXCEEDS_PAD)
@@ -265,7 +269,7 @@ public final class CursorTemporalExtractor implements TemporalExtractor {
         if (!scan.whitespaceAt(text, keyword.end())) {
           return null;
         }
-        final NumberInText count = shortNumber(text, keyword.end() + 1);
+        final NumberInText count = countNumber(text, keyword.end() + 1);
         if (count == null || !scan.whitespaceAt(text, count.end())) {
           return null;
         }
@@ -290,7 +294,7 @@ public final class CursorTemporalExtractor implements TemporalExtractor {
    * @return The resolved mention, or {@code null} when no counted form starts here.
    */
   private TemporalExpression countAgo(CharSequence text, int start, LocalDate reference) {
-    final NumberInText count = shortNumber(text, start);
+    final NumberInText count = countNumber(text, start);
     if (count == null || !scan.whitespaceAt(text, count.end())) {
       return null;
     }
@@ -608,10 +612,31 @@ public final class CursorTemporalExtractor implements TemporalExtractor {
   }
 
   /**
-   * Reads a one or two digit number that is not part of a longer digit run.
+   * Reads the count of a relative expression: one to nine ASCII digits, leading zeros
+   * allowed, not followed by a further digit.
    *
    * @param text The text being scanned.
-   * @param start The offset of the first digit of the candidate number.
+   * @param start The offset of the first digit of the candidate count.
+   * @return The count, or {@code null} when no such number starts at {@code start}.
+   */
+  private NumberInText countNumber(CharSequence text, int start) {
+    int i = start;
+    int value = 0;
+    while (StringUtil.isAsciiDigit(scan.charAt(text, i)) && i - start < MAX_COUNT_DIGITS) {
+      value = value * 10 + (scan.charAt(text, i) - '0');
+      i++;
+    }
+    if (i == start || StringUtil.isAsciiDigit(scan.charAt(text, i))) {
+      return null;
+    }
+    return new NumberInText(value, i);
+  }
+
+  /**
+   * Reads a day of the month: one or two ASCII digits not followed by a third.
+   *
+   * @param text The text being scanned.
+   * @param start The offset of the first candidate digit.
    * @return The number, or {@code null} when no such number starts at {@code start}.
    */
   private NumberInText shortNumber(CharSequence text, int start) {

@@ -51,6 +51,11 @@ import opennlp.tools.util.StringUtil;
  * came from by span, so a geocoder returning a span it was not given is rejected rather
  * than silently producing a layer nothing downstream can align.</p>
  *
+ * <p>A {@link MentionPolicy} can keep mentions away from the geocoder before it runs. The
+ * default passes every location mention on; {@link MentionPolicy#EXCLUDE_SINGLE_ASCII_LETTERS}
+ * drops mentions of one ASCII letter, which gazetteers often list as abbreviations, such
+ * as {@code S} for S\u00E3o Paulo, and which a tagger tends to emit by mistake.</p>
+ *
  * <p>The annotator holds no per-call state; it is safe to share between threads
  * whenever its geocoder honors the {@link Geocoder} thread-safety contract.</p>
  *
@@ -65,8 +70,21 @@ public final class GeocodeAnnotator implements DocumentAnnotator {
   public static final LayerKey<GeoResolution> LOCATIONS =
       Layers.key("locations", GeoResolution.class);
 
+  /** Which location mentions reach the geocoder. */
+  public enum MentionPolicy {
+    /** Every location mention reaches the geocoder. */
+    ALL,
+    /**
+     * A mention of exactly one ASCII letter, such as {@code C} or {@code s}, is dropped.
+     * Longer mentions and single letters outside ASCII, such as {@code \u00C5}, reach the
+     * geocoder.
+     */
+    EXCLUDE_SINGLE_ASCII_LETTERS
+  }
+
   private final Geocoder geocoder;
   private final Set<String> locationTypes;
+  private final MentionPolicy mentionPolicy;
 
   /**
    * Initializes the annotator for entities typed {@code location}.
@@ -88,7 +106,24 @@ public final class GeocodeAnnotator implements DocumentAnnotator {
    *         {@code locationTypes} is empty or contains a {@code null} or blank entry.
    */
   public GeocodeAnnotator(Geocoder geocoder, Set<String> locationTypes) {
+    this(geocoder, locationTypes, MentionPolicy.ALL);
+  }
+
+  /**
+   * Initializes the annotator with a mention policy.
+   *
+   * @param geocoder The geocoder resolving location mentions. Must not be {@code null}.
+   * @param locationTypes The entity type labels treated as locations, matched
+   *                      case-insensitively. Must not be {@code null} or empty.
+   * @param mentionPolicy Which location mentions reach the geocoder. Must not be
+   *                      {@code null}.
+   * @throws IllegalArgumentException Thrown if a parameter is {@code null}, or if
+   *         {@code locationTypes} is empty or contains a {@code null} or blank entry.
+   */
+  public GeocodeAnnotator(Geocoder geocoder, Set<String> locationTypes,
+      MentionPolicy mentionPolicy) {
     this.geocoder = ParamChecks.requireNonNullArg(geocoder, "geocoder");
+    this.mentionPolicy = ParamChecks.requireNonNullArg(mentionPolicy, "mentionPolicy");
     ParamChecks.requireNonEmpty(locationTypes, "locationTypes");
     final Set<String> lowered = new HashSet<>(locationTypes.size());
     for (final String type : locationTypes) {
@@ -100,9 +135,9 @@ public final class GeocodeAnnotator implements DocumentAnnotator {
   /**
    * {@inheritDoc}
    *
-   * <p>Entities whose type is in the configured set, compared case-insensitively,
-   * become the mention spans of one geocoder call, and every returned resolution
-   * becomes one annotation at its mention's span. A document without qualifying
+   * <p>Entities whose type is in the configured set, compared case-insensitively, and
+   * that the {@link MentionPolicy} admits become the mention spans of one geocoder call,
+   * and every returned resolution becomes one annotation at its mention's span. A document without qualifying
    * mentions gets an empty layer without any geocoder call.</p>
    *
    * @param document The document to annotate. Must not be {@code null} and must carry
@@ -123,7 +158,8 @@ public final class GeocodeAnnotator implements DocumentAnnotator {
     DocumentAnnotators.requireLayers(document, Layers.ENTITIES);
     final List<Span> mentions = new ArrayList<>();
     for (final Annotation<String> entity : document.get(Layers.ENTITIES)) {
-      if (locationTypes.contains(StringUtil.toLowerCase(entity.value()))) {
+      if (locationTypes.contains(StringUtil.toLowerCase(entity.value()))
+          && admitted(document.text(), entity.span())) {
         mentions.add(entity.span());
       }
     }
@@ -151,6 +187,22 @@ public final class GeocodeAnnotator implements DocumentAnnotator {
       }
     }
     return document.with(LOCATIONS, resolved);
+  }
+
+  /**
+   * Applies the mention policy to one location mention.
+   *
+   * @param text The document text.
+   * @param mention The mention span.
+   * @return {@code true} if the mention reaches the geocoder.
+   */
+  private boolean admitted(CharSequence text, Span mention) {
+    if (mentionPolicy == MentionPolicy.ALL || mention.length() != 1
+        || mention.getEnd() > text.length()) {
+      return true;
+    }
+    final char c = text.charAt(mention.getStart());
+    return !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'));
   }
 
   /**

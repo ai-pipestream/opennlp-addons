@@ -321,7 +321,8 @@ Document document = NumericPacks.temporal(LocalDate.of(2021, 1, 1))
 		</para>
 		<para>
 			Week values use the ISO week-based year, which can differ from the calendar
-			year near January 1. Relative counts from 0 to 99 support days, weeks, months,
+			year near January 1. Relative counts of 1 to 9 digits, as in
+			<code>in 100 days</code> or <code>1000 years ago</code>, support days, weeks, months,
 			quarters, and years. Reference and resolved dates support the full
 			<code>LocalDate</code> range. If a shift exceeds that range, the expression has
 			no result and extraction continues. Absolute dates written in text remain
@@ -391,27 +392,67 @@ Document american = NumericPacks.fullPipeline().analyze(text);
 		<para>
 			Both notations read the decimal digits of every script, the Unicode category Nd,
 			and normalize them to ASCII: Arabic-Indic, Devanagari or fullwidth digits yield the
-			same amount as ASCII digits. The grouping rule applies whichever script is used, so
-			the Indian grouping of 1,00,000 is rejected whole. Nonbreaking spaces (U+00A0 and
-			U+202F), thin spaces (U+2009), apostrophes (U+0027 and U+2019), and Arabic numeric
-			separators (U+066B and U+066C) between digits reject an amount rather than
-			produce a partial value. This does not add support for those formats. Ordinary
-			spaces separate tokens and are not interpreted as grouping. Calendar dates are
-			read in ASCII digits only, as ISO 8601 writes them.
+			same amount as ASCII digits. Three more groupings read in both notations, in any
+			digit script. <code>LATIN_US</code> reads the Indian lakh and crore groups: one or
+			two leading digits, groups of two, and a final group of three, as in
+			<code>12,34,567</code>. A no-break space (U+00A0), narrow no-break space (U+202F),
+			thin space (U+2009), apostrophe (U+0027), or right single quote (U+2019) may
+			separate groups of three, as in the Swiss <code>1'234'567</code>; such a number
+			may mark its fraction with a dot or a comma. The Arabic separators group digits
+			(U+066C) and mark the fraction (U+066B). One number uses one group separator, and
+			a malformed group rejects the whole amount rather than produce a partial value.
+			Ordinary spaces separate tokens and are not interpreted as grouping. Calendar dates
+			are read in ASCII digits only, as ISO 8601 writes them.
 			<programlisting language="java"><![CDATA[
 MoneyAmount grouped = new CursorMoneyExtractor(NumberNotation.LATIN_US)
     .extract("1,234 USD").getFirst(); // amount: 1234
 MoneyAmount decimal = new CursorMoneyExtractor(NumberNotation.LATIN_EU)
     .extract("1,234 USD").getFirst(); // amount: 1.234
+MoneyAmount lakh = new CursorMoneyExtractor()
+    .extract("\u20B91,00,000").getFirst(); // amount: 100000 INR
+MoneyAmount spaced = new CursorMoneyExtractor()
+    .extract("$1\u202F234").getFirst(); // amount: 1234
 
-List<MoneyAmount> rejected = new CursorMoneyExtractor().extract("$1\u202F234");
-// empty: the narrow nonbreaking space is not a supported grouping separator]]>
+List<MoneyAmount> rejected = new CursorMoneyExtractor().extract("$1\u202F23");
+// empty: a group behind a space separator needs three digits]]>
 			</programlisting>
 		</para>
 		<para>
-			Scientific notation is not supported: <code>1e-3kg</code> does not produce a
-			quantity, and <code>$1e-3</code> does not produce a currency amount. The exponent
-			is not extracted as a separate value.
+			Scientific notation reads as one number: an <code>e</code> or <code>E</code>, an
+			optional sign, and at most three exponent digits scale the value by a power of ten,
+			so <code>2.5e-3kg</code> is a quantity of 0.0025 kg and <code>$1e3</code> is 1000
+			USD. No scale marker may follow the exponent, and a malformed exponent such as
+			<code>1.e-3</code> or <code>1e-3e-4</code> rejects the whole number.
+		</para>
+	</section>
+
+	<section xml:id="tools.numeric.symbols">
+		<title>Currency symbols and codes</title>
+		<para>
+			An amount names its currency with a symbol before or after the number, an ISO 4217
+			code before or after it, or a spelled-out word after it. A minus sign before a
+			symbol or a code negates the amount, so <code>-$5</code> and <code>-USD 5</code>
+			are both minus five dollars. A hyphen behind a digit or a letter is prose, as in
+			the range <code>USD 10-USD 20</code>.
+		</para>
+		<para>
+			Each symbol maps to the currency it most commonly denotes, <code>$</code> to USD by
+			default. The dollar-prefixed region symbols name their own currency whatever plain
+			<code>$</code> denotes: <code>HK$</code>, <code>US$</code>, <code>A$</code> and
+			<code>AU$</code>, <code>C$</code> and <code>CA$</code>, <code>NZ$</code>,
+			<code>S$</code> and <code>SG$</code>, <code>NT$</code> and <code>TW$</code>,
+			<code>MX$</code>, <code>R$</code> for the Brazilian real, and <code>Z$</code>. A
+			symbol behind any other Latin letter, as in <code>FOO$50</code>, belongs to a symbol
+			the table does not know and yields no amount. A symbol directly behind Chinese or
+			Russian prose still matches.
+			<programlisting language="java"><![CDATA[
+List<MoneyAmount> mentions = new CursorMoneyExtractor()
+    .extract("HK$50, US$1.5M and -USD 5");
+
+// HK$50 -> 50 HKD
+// US$1.5M -> 1500000 USD
+// -USD 5 -> -5 USD]]>
+			</programlisting>
 		</para>
 	</section>
 
@@ -435,8 +476,20 @@ List<MoneyAmount> mentions = new CursorMoneyExtractor()
 			<code>rupee</code> for INR, and <code>pound</code> for GBP. The words
 			<code>peso</code>, <code>franc</code>, <code>krone</code>, and <code>won</code>
 			are not supported. Subunits such as <code>cents</code> and hyphenated compounds
-			such as <code>euro-cent</code> are excluded. Weight phrases such as
-			<code>3 pounds of flour</code> are interpreted as GBP amounts.
+			such as <code>euro-cent</code> are excluded. A trailing <code>sterling</code> joins
+			the mention, as in <code>3 pounds sterling</code>. An unscaled number of pounds in
+			a weight context names no currency: a container or ounce after the word
+			(<code>a 10 pound bag</code>, <code>3 pounds 8 ounces</code>), <code>of</code> and
+			a commodity (<code>3 pounds of flour</code>), <code>in weight</code>,
+			<code>per square inch</code>, or a weighing or lifting verb before the number
+			(<code>weighs 180 pounds</code>). Scaled amounts and prices stay GBP:
+			<code>3 billion pounds</code>, <code>10 pounds each</code>,
+			<code>40 pounds per square foot</code>.
+		</para>
+		<para>
+			The ISO 4217 testing code <code>XTS</code> and the no-currency code
+			<code>XXX</code> name no amount. Withdrawn codes such as <code>DEM</code> are
+			still read.
 		</para>
 	</section>
 
@@ -486,7 +539,8 @@ List<Quantity> mentions = new CursorQuantityExtractor(Set.of("kg"))
 			Recognized currency amounts take precedence over measurements, including
 			custom units. The quantity extractor uses the selected number notation and
 			the default <code>CursorMoneyExtractor</code> currency-symbol table. This
-			avoids interpreting the scale suffix in <code>$3m</code> as meters, while
+			avoids interpreting the scale suffix in <code>$3m</code> or <code>A$3m</code> as
+			meters, while
 			preserving separate measurements and their original offsets.
 			<programlisting language="java"><![CDATA[
 String text = "Paid $3m for 3m of pipe and 5kg of fittings; USD 2m remained.";

@@ -433,6 +433,18 @@ List<Annotation<MoneyAmount>> money = document.get(MoneyAnnotator.MONEY);
 // "$8" -> 8 MXN because Mexico wins the ballot]]>
 		</programlisting>
 		<para>
+			Gazetteers list single letters as alternate names: the bundled table has
+			<code>C</code> for C&#243;rdoba and <code>S</code> for S&#227;o Paulo. A stray
+			one-letter location from a tagger would then resolve to a large city. The
+			mention policy <code>EXCLUDE_SINGLE_ASCII_LETTERS</code> leaves such mentions out
+			of the geocoder call; the default, <code>ALL</code>, passes each mention on.
+		</para>
+		<programlisting language="java">
+				<![CDATA[
+GeocodeAnnotator annotator = new GeocodeAnnotator(geocoder, Set.of("location"),
+    GeocodeAnnotator.MentionPolicy.EXCLUDE_SINGLE_ASCII_LETTERS);]]>
+		</programlisting>
+		<para>
 			The ranked rows are plain values: each carries the country code and its
 			confidence share, in rank order.
 		</para>

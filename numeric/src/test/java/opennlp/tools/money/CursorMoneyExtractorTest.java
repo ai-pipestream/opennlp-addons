@@ -89,22 +89,94 @@ public class CursorMoneyExtractorTest {
   }
 
   /**
-   * Verifies that a known symbol directly preceded by an ASCII letter is read as part
-   * of a longer, multi-character symbol the table does not know and yields no mention:
-   * {@code HK$50} must not report a wrong 50 USD. The table holds single code points
-   * only, so it cannot tell {@code US$}, which happens to denote the default currency
-   * of {@code $}, from {@code HK$}, which does not; {@code US$} is therefore rejected
-   * as well rather than matched by accident.
+   * Verifies the dollar-prefixed region symbols: {@code HK$50} is Hong Kong dollars and
+   * {@code US$50} is US dollars, whatever plain {@code $} denotes in the table. The
+   * mention covers the prefix, a leading minus, and any scale marker.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = ';', value = {
+      "HK$50; 50; HKD",
+      "US$50; 50; USD",
+      "NZ$50; 50; NZD",
+      "R$50; 50; BRL",
+      "A$50; 50; AUD",
+      "AU$1,200.50; 1200.50; AUD",
+      "CA$75; 75; CAD",
+      "C$75; 75; CAD",
+      "S$20; 20; SGD",
+      "SG$20; 20; SGD",
+      "NT$300; 300; TWD",
+      "TW$300; 300; TWD",
+      "MX$90; 90; MXN",
+      "Z$10; 10; ZWL",
+      "-HK$50; -50; HKD",
+      "US$ 1.5M; 1500000.0; USD"
+  })
+  void testDollarPrefixedRegionSymbols(String text, String amount, String currency) {
+    final MoneyAmount mention = single(text);
+    assertEquals(new Span(0, text.length()), mention.span(), text);
+    assertEquals(0, new BigDecimal(amount).compareTo(mention.amount()), text);
+    assertEquals(currency, mention.currency(), text);
+  }
+
+  /**
+   * Verifies that a region prefix names its own currency even where plain {@code $}
+   * denotes another, and that several prefixed amounts in one sentence each resolve.
+   */
+  @Test
+  void testDollarPrefixIsIndependentOfThePlainSymbol() {
+    final CursorMoneyExtractor australian = CursorMoneyExtractor.forRegion(Locale.of("en", "AU"));
+    assertEquals("AUD", australian.extract("$5").get(0).currency());
+    assertEquals("USD", australian.extract("US$5").get(0).currency());
+    assertEquals(List.of("HKD", "NZD", "BRL", "USD", "AUD"),
+        extractor.extract("HK$50 NZ$50 R$50 US$50 A$50").stream()
+            .map(MoneyAmount::currency).toList());
+  }
+
+  /**
+   * Verifies that a known symbol directly preceded by a Latin letter that forms no known
+   * region prefix is read as part of a longer symbol the table does not know and yields
+   * no mention, so {@code FOO$50} and {@code Ü$5} never report a wrong amount in
+   * the currency of plain {@code $}. A prefix glued to a preceding word is no prefix.
    */
   @ParameterizedTest
   @ValueSource(strings = {
-      "HK$50",               // Hong Kong dollar
-      "NZ$50",               // New Zealand dollar
-      "R$50",                // Brazilian real
-      "US$50"                // rejected too: the table knows no multi-character symbols
+      "FOO$50",              // unknown three-letter prefix
+      "X$50",                // unknown one-letter prefix
+      "wordA$50",            // prefix glued to a word
+      "\u00DC$5",           // Latin letter with diaeresis
+      "gi\u00E1$50",        // Vietnamese word
+      "\u0110\u1EA1$50"    // Vietnamese letters from Latin Extended Additional
   })
   void testSymbolAfterLetterIsALongerSymbolAndYieldsNoMention(String text) {
     assertTrue(extractor.extract(text).isEmpty(), text);
+  }
+
+  /**
+   * Verifies that a symbol directly after prose in a script without Latin letters still
+   * matches, since Chinese and Russian write prices without a space.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = ';', value = {
+      "\u4EF7\u683C\u00A5100; 100; JPY",
+      "\u552E\u4EF7\u20AC50; 50; EUR",
+      "\u0426\u0435\u043D\u0430\u20AC50; 50; EUR",
+      "\u4EF7\u683C$100; 100; USD"
+  })
+  void testSymbolAfterNonLatinProseMatches(String text, String amount, String currency) {
+    final MoneyAmount mention = single(text);
+    assertEquals(0, new BigDecimal(amount).compareTo(mention.amount()), text);
+    assertEquals(currency, mention.currency(), text);
+  }
+
+  /**
+   * Verifies that region prefixes need {@code $} in the symbol table: a table that knows
+   * only the euro sign reads no dollars at all.
+   */
+  @Test
+  void testDollarPrefixNeedsTheDollarSign() {
+    final CursorMoneyExtractor euroOnly = new CursorMoneyExtractor(Map.of(0x20AC, "EUR"));
+    assertTrue(euroOnly.extract("HK$50").isEmpty());
   }
 
   /**
@@ -205,17 +277,53 @@ public class CursorMoneyExtractorTest {
   }
 
   /**
+   * Verifies that a minus sign before an ISO code negates the amount and opens the span,
+   * as it does before a symbol: {@code -USD 5} is minus five dollars, not plus five.
+   */
+  @Test
+  void testNegativeCodeFirstKeepsTheSign() {
+    final MoneyAmount atStart = single("-USD 5");
+    assertEquals(new Span(0, 6), atStart.span());
+    assertEquals(0, new BigDecimal("-5").compareTo(atStart.amount()));
+    assertEquals("USD", atStart.currency());
+
+    final MoneyAmount scaled = single("balance -EUR 1.2 million today");
+    assertEquals(new Span(8, 24), scaled.span());
+    assertEquals(0, new BigDecimal("-1200000").compareTo(scaled.amount()));
+    assertEquals("EUR", scaled.currency());
+  }
+
+  /**
+   * Verifies that a hyphen before an ISO code is a minus sign only at a sign boundary:
+   * in the range {@code USD 10-USD 20} and the compound {@code pre-USD 5} it is prose
+   * punctuation, and both amounts stay positive.
+   */
+  @Test
+  void testHyphenBeforeCodeAfterDigitOrLetterIsNotAMinus() {
+    final List<MoneyAmount> range = extractor.extract("USD 10-USD 20");
+    assertEquals(2, range.size());
+    assertEquals(new Span(0, 6), range.get(0).span());
+    assertEquals(0, new BigDecimal("10").compareTo(range.get(0).amount()));
+    assertEquals(new Span(7, 13), range.get(1).span());
+    assertEquals(0, new BigDecimal("20").compareTo(range.get(1).amount()));
+
+    final MoneyAmount compound = single("pre-USD 5 deal");
+    assertEquals(new Span(4, 9), compound.span());
+    assertEquals(0, new BigDecimal("5").compareTo(compound.amount()));
+  }
+
+  /**
    * Verifies that an amount grouped in a convention the scanner cannot parse is
    * rejected entirely rather than truncated to a wildly wrong value: the
-   * Indian-grouped {@code \u20B91,00,000} (rupee sign) must not report 1 INR, and
-   * {@code 1,00,000 USD} must not report 0 USD off a restarted scan over the tail
-   * {@code 000}.
+   * malformed {@code \u20B91,00,00} (rupee sign) must not report 1 INR, and
+   * {@code 1,00,00 USD} must not report 0 USD off a restarted scan over the tail
+   * {@code 00}.
    */
   @ParameterizedTest
   @ValueSource(strings = {
-      "\u20B91,00,000",       // symbol first, Indian grouping
-      "1,00,000 USD",         // number first, Indian grouping
-      "USD 1,00,000",         // code first, Indian grouping
+      "\u20B91,00,00",        // symbol first, groups of two without a group of three
+      "1,00,00 USD",          // number first, the same
+      "USD 1,00,00",          // code first, the same
       "$1,23",                // short trailing group
       "\u20AC1.234,56"        // European decimal comma after a dot-read decimal
   })
@@ -295,6 +403,75 @@ public class CursorMoneyExtractorTest {
     assertEquals(new Span(0, text.length()), mention.span(), text);
     assertEquals(0, new BigDecimal(amount).compareTo(mention.amount()), text);
     assertEquals(currency, mention.currency(), text);
+  }
+
+  /**
+   * Verifies that {@code pound} and {@code pounds} in a weight context name no currency:
+   * a following container or ounce, {@code of} and a commodity, {@code in weight},
+   * {@code per square inch}, or a weighing or lifting verb before the number.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {
+      "3 pounds of flour",
+      "bought 5 pounds of apples at the market",
+      "1 pound of butter",
+      "2 pounds of sugar",
+      "a 10 pound bag",
+      "30 pounds per square inch",
+      "30 pounds per sq in",
+      "he weighs 180 pounds",
+      "the parcel weighed 12 pounds",
+      "lost 15 pounds last month",
+      "gained 5 pounds",
+      "lifted 200 pounds",
+      "3 pounds 8 ounces",
+      "6 pounds in weight"
+  })
+  void testPoundsOfWeightAreNotSterling(String text) {
+    assertTrue(extractor.extract(text).isEmpty(), text);
+  }
+
+  /**
+   * Verifies that sterling amounts in pounds still read as GBP: scaled amounts, prices
+   * per unit, payments, losses at a place, and a trailing {@code sterling}, which the
+   * mention then covers.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = ';', value = {
+      "3 billion pounds; 3000000000; 0; 16",
+      "500 thousand pounds of funding; 500000; 0; 19",
+      "paid 50 pounds for the ticket; 50; 5; 14",
+      "raised 200 pounds of funding; 200; 7; 17",
+      "3 pounds sterling; 3; 0; 17",
+      "paid 25 pounds sterling yesterday; 25; 5; 23",
+      "tickets cost 10 pounds each; 10; 13; 22",
+      "he earns 20 pounds per hour; 20; 9; 18",
+      "Rice costs 2 pounds per kg.; 2; 11; 19",
+      "Apples cost 3 pounds per pound.; 3; 12; 20",
+      "Office rent is 40 pounds per square foot.; 40; 15; 24",
+      "Butter costs 5 pounds per box.; 5; 13; 21",
+      "she paid 50 pounds in cash; 50; 9; 18",
+      "he lost 50 pounds at the casino; 50; 8; 17",
+      "a fine of 500 pounds of his money; 500; 10; 20",
+      "stole 200 pounds of gold; 200; 6; 16"
+  })
+  void testPoundsOfMoneyAreSterling(String text, String amount, int start, int end) {
+    final MoneyAmount mention = single(text);
+    assertEquals(new Span(start, end), mention.span(), text);
+    assertEquals(0, new BigDecimal(amount).compareTo(mention.amount()), text);
+    assertEquals("GBP", mention.currency(), text);
+  }
+
+  /**
+   * Verifies that the ISO 4217 testing code {@code XTS} and the no-currency code
+   * {@code XXX} name no currency, in either position and with a sign or a scale word,
+   * while a withdrawn code such as {@code DEM} is still a currency.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"XTS 5", "5 XTS", "XXX 5", "5 XXX", "-XTS 10", "XXX 1.2 million"})
+  void testTestingAndNoCurrencyCodesYieldNoMention(String text) {
+    assertTrue(extractor.extract(text).isEmpty(), text);
+    assertEquals("DEM", single("DEM 5").currency());
   }
 
   @Test
@@ -436,7 +613,8 @@ public class CursorMoneyExtractorTest {
     assertEquals(0, new BigDecimal("1234.50").compareTo(swissAmount.amount()));
     assertEquals("CHF", swissAmount.currency());
     assertEquals("USD", swiss.extract("$5").get(0).currency());
-    assertTrue(swiss.extract("CHF 1'234.50").isEmpty());
+    assertEquals(0, new BigDecimal("1234.50")
+        .compareTo(swiss.extract("CHF 1'234.50").get(0).amount()));
   }
 
   @Test
@@ -527,16 +705,31 @@ public class CursorMoneyExtractorTest {
   }
 
   /**
-   * Verifies that the grouping rule applies to every digit script: the Indian grouping
-   * of {@code 1,00,000} is rejected whole in Arabic-Indic digits as it is in ASCII.
+   * Verifies that the Indian grouping reads in every digit script and in every money
+   * shape: {@code 1,00,000} is one lakh in Arabic-Indic digits as it is in ASCII, before
+   * or after the currency.
    */
   @ParameterizedTest
   @ValueSource(strings = {
       "1,00,000 USD",
+      "USD 1,00,000",
+      "\u20B91,00,000",
       "\u0661,\u0660\u0660,\u0660\u0660\u0660 USD"
   })
-  void testIndianGroupingIsRejectedInEveryDigitScript(String text) {
-    assertTrue(extractor.extract(text).isEmpty(), text);
+  void testIndianGroupingReadsInEveryDigitScript(String text) {
+    final MoneyAmount mention = single(text);
+    assertEquals(new Span(0, text.length()), mention.span(), text);
+    assertEquals(0, new BigDecimal("100000").compareTo(mention.amount()), text);
+  }
+
+  /**
+   * Verifies that an Indian rupee amount in crores keeps its fraction and sign.
+   */
+  @Test
+  void testIndianGroupingKeepsFractionAndSign() {
+    final MoneyAmount mention = single("-\u20B912,34,56,789.50");
+    assertEquals(0, new BigDecimal("-123456789.50").compareTo(mention.amount()));
+    assertEquals("INR", mention.currency());
   }
 
   @Test

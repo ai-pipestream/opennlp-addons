@@ -24,27 +24,37 @@ import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.StringUtil;
 
 /**
- * Scans decimal digits with strict grouping, an optional fractional part, and optional
- * scale markers for the typed extractors.
+ * Scans decimal digits with strict grouping, an optional fractional part, an optional
+ * exponent, and optional scale markers for the typed extractors.
  *
  * <p>Digits are the decimal digits of every script, the Unicode category {@code Nd}, so
  * Arabic-Indic, Devanagari or fullwidth digits read like ASCII ones; the normalized value
  * is always written in ASCII digits. Which character groups digits and which marks the
  * fraction is the {@link NumberNotation} the scanner is constructed with. Grouping is
  * strict: once a group separator appears, the leading group must have at most three digits
- * and every further group exactly three. A scan that
- * stops at another numeric separator directly followed by a digit fails entirely instead
- * of truncating, because the text continues a number this scanner cannot parse, for
- * example the Indian-grouped {@code 1,00,000}, a repeated decimal separator, or a European
- * {@code 1.234,56} read in {@link NumberNotation#LATIN_US}. Nonbreaking and thin spaces,
- * apostrophes, and Arabic numeric separators between digits also reject the scan;
- * they are not converted to the selected notation. One Unicode whitespace character
- * separates a number from a following scale word.
- * Scientific notation such as {@code 1e-3} is not supported and rejects the scan.
- * With scaling enabled, an immediate suffix ({@code k}, {@code m}, {@code b},
- * {@code bn}) or a following word ({@code thousand} to {@code trillion}) multiplies the
- * value, and an immediate letter that is no scale marker invalidates the scan
- * entirely.</p>
+ * and every further group exactly three. Three more groupings are read in both
+ * notations:</p>
+ * <ul>
+ *   <li>In {@link NumberNotation#LATIN_US}, the Indian lakh and crore groups: one or two
+ *   leading digits, groups of two, and a final group of three, as in {@code 12,34,567}.</li>
+ *   <li>A no-break, thin, or narrow no-break space, an apostrophe, or a right single quote
+ *   between groups of three, as in {@code 1'234'567}. Such a number may mark its fraction
+ *   with a dot or a comma, since neither groups it.</li>
+ *   <li>The Arabic thousands separator U+066C between groups of three and the Arabic
+ *   decimal separator U+066B before the fraction.</li>
+ * </ul>
+ * <p>One number uses one group separator. A scan that stops at another numeric separator
+ * directly followed by a digit fails entirely instead of truncating, because the text
+ * continues a number this scanner cannot parse, for example {@code 1,2345} in the US
+ * notation, a repeated decimal separator, or a European {@code 1.234,56} read in
+ * {@link NumberNotation#LATIN_US}. One Unicode whitespace character separates a number
+ * from a following scale word. A scientific-notation exponent, {@code e} or {@code E} with
+ * an optional sign and at most three digits, scales the value by a power of ten, as in
+ * {@code 2.5e-3}; no scale marker may follow it, and a separator before the marker or a
+ * second exponent rejects the scan. With scaling enabled, an immediate suffix
+ * ({@code k}, {@code m}, {@code b}, {@code bn}) or a following word ({@code thousand} to
+ * {@code trillion}) multiplies the value, and an immediate letter that is no scale marker
+ * invalidates the scan entirely.</p>
  *
  * @since 3.0.0
  */
@@ -53,6 +63,15 @@ public final class NumberScan {
 
   /** The sentinel returned by {@link #codePointAt(CharSequence, int)} out of bounds. */
   public static final int NO_CODE_POINT = -1;
+
+  /** The Arabic decimal separator, U+066B. */
+  private static final char ARABIC_DECIMAL_SEPARATOR = '\u066B';
+
+  /** The Arabic thousands separator, U+066C. */
+  private static final char ARABIC_GROUP_SEPARATOR = '\u066C';
+
+  /** The most digits an exponent may have, which bounds the size of the value. */
+  private static final int MAX_EXPONENT_DIGITS = 3;
 
   /** The length of the longest recognized scale word, {@code thousand} and {@code trillion}. */
   private static final int MAX_SCALE_WORD_LENGTH = 8;
@@ -89,39 +108,106 @@ public final class NumberScan {
    *                   {@code false} to stop after the decimal part.
    * @return The scanned {@link Result}, with a dot decimal
    *         separator, or {@code null} when no number starts at {@code start}, the scan
-   *         stops at another separator directly followed by a digit, or an immediate
-   *         letter suffix is not a scale marker, or a scientific-notation exponent follows.
+   *         stops at another separator directly followed by a digit, an immediate
+   *         letter suffix is not a scale marker, or the exponent is malformed.
    */
   public Result parse(CharSequence text, int start, boolean applyScale) {
-    final char group = notation.groupSeparator();
-    final char decimal = notation.decimalSeparator();
     final StringBuilder normalized = new StringBuilder();
     int i = appendDigits(text, start, normalized);
     if (i == start) {
       return null;
     }
-    if (charAt(text, i) == group && normalized.length() <= 3) {
-      while (charAt(text, i) == group && groupOfThree(text, i + 1)) {
-        i = appendDigits(text, i + 1, normalized);
+    final char separator = charAt(text, i);
+    boolean spaceGrouped = false;
+    if (normalized.length() <= 3) {
+      if (separator == notation.groupSeparator() && groupOfThree(text, i + 1)) {
+        while (charAt(text, i) == separator && groupOfThree(text, i + 1)) {
+          i = appendDigits(text, i + 1, normalized);
+        }
+      } else if (separator == notation.groupSeparator() && notation == NumberNotation.LATIN_US
+          && normalized.length() <= 2 && groupOfTwo(text, i + 1)) {
+        i = indianGroups(text, i, normalized);
+        if (i < 0) {
+          return null;
+        }
+      } else if (unambiguousGroupSeparator(separator) && groupOfThree(text, i + 1)) {
+        while (charAt(text, i) == separator && groupOfThree(text, i + 1)) {
+          i = appendDigits(text, i + 1, normalized);
+        }
+        spaceGrouped = true;
       }
     }
-    if (charAt(text, i) == decimal && Character.isDigit(codePointAt(text, i + 1))) {
+    final char mark = charAt(text, i);
+    if ((mark == notation.decimalSeparator() || mark == ARABIC_DECIMAL_SEPARATOR
+        || (spaceGrouped && (mark == '.' || mark == ',')))
+        && Character.isDigit(codePointAt(text, i + 1))) {
       normalized.append('.');
       i = appendDigits(text, i + 1, normalized);
     }
-    if ((charAt(text, i) == group || charAt(text, i) == decimal
-        || unsupportedSeparator(charAt(text, i)))
-        && Character.isDigit(codePointAt(text, i + 1))) {
+    if (numericSeparator(charAt(text, i)) && Character.isDigit(codePointAt(text, i + 1))) {
       // Another separator followed by a digit continues the malformed number. Returning
       // a valid prefix here would let a typed extractor report the wrong value.
       return null;
     }
-    if (exponentAt(text, i)
-        || ((charAt(text, i) == group || charAt(text, i) == decimal) && exponentAt(text, i + 1))) {
+    if (numericSeparator(charAt(text, i)) && exponentAt(text, i + 1)) {
       return null;
     }
     final BigDecimal value = new BigDecimal(normalized.toString());
+    if (exponentAt(text, i)) {
+      return exponent(text, i, value, applyScale);
+    }
     return applyScale ? parseScale(text, i, value) : new Result(value, i);
+  }
+
+  /**
+   * Reads the Indian lakh and crore groups behind one or two leading digits: groups of two
+   * digits, then a final group of three, as in {@code 12,34,567}.
+   *
+   * @param text The text being scanned.
+   * @param index The offset of the first group separator.
+   * @param normalized The buffer receiving the ASCII digits.
+   * @return The exclusive end offset of the final group, or {@code -1} when the groups of
+   *         two end without a group of three.
+   */
+  private int indianGroups(CharSequence text, int index, StringBuilder normalized) {
+    final char group = notation.groupSeparator();
+    int i = index;
+    while (charAt(text, i) == group && groupOfTwo(text, i + 1)) {
+      i = appendDigits(text, i + 1, normalized);
+    }
+    if (charAt(text, i) != group || !groupOfThree(text, i + 1)) {
+      return -1;
+    }
+    return appendDigits(text, i + 1, normalized);
+  }
+
+  /**
+   * Reads a scientific-notation exponent and applies it to the mantissa. No scale marker
+   * may follow an exponent, so {@code 1e3k} is no number.
+   *
+   * @param text The text being scanned.
+   * @param marker The offset of the {@code e} or {@code E}.
+   * @param mantissa The value scanned before the marker.
+   * @param applyScale {@code true} if the caller reads scale markers, in which case a
+   *                   letter directly behind the exponent fails the scan.
+   * @return The scaled {@link Result}, or {@code null} when the exponent has more than
+   *         {@value #MAX_EXPONENT_DIGITS} digits or a letter follows it.
+   */
+  private Result exponent(CharSequence text, int marker, BigDecimal mantissa,
+      boolean applyScale) {
+    int i = marker + 1;
+    final boolean negative = charAt(text, i) == '-';
+    if (charAt(text, i) == '+' || negative) {
+      i++;
+    }
+    final StringBuilder digits = new StringBuilder();
+    final int end = appendDigits(text, i, digits);
+    if (end - i > MAX_EXPONENT_DIGITS || (applyScale && Character.isLetter(codePointAt(text, end)))) {
+      return null;
+    }
+    final int power = Integer.parseInt(digits.toString());
+    final BigDecimal value = mantissa.scaleByPowerOfTen(negative ? -power : power);
+    return new Result(value.scale() < 0 ? value.setScale(0) : value, end);
   }
 
   /**
@@ -136,9 +222,7 @@ public final class NumberScan {
    */
   public boolean continuesNumber(CharSequence text, int index) {
     final char before = charAt(text, index - 1);
-    if ((before == notation.groupSeparator() || before == notation.decimalSeparator()
-        || unsupportedSeparator(before))
-        && digitBefore(text, index - 1)) {
+    if (numericSeparator(before) && digitBefore(text, index - 1)) {
       return true;
     }
     final int exponent = index - (before == '+' || before == '-' ? 2 : 1);
@@ -201,16 +285,31 @@ public final class NumberScan {
   }
 
   /**
-   * Identifies numeric separators that neither supported notation consumes.
+   * Identifies a group separator that no notation uses as a decimal mark: a no-break,
+   * thin, or narrow no-break space, an apostrophe, a right single quote, or the Arabic
+   * thousands separator.
    *
    * @param separator The character between digits.
-   * @return Whether the character indicates unsupported grouping or a decimal separator.
+   * @return Whether the character can only group digits.
    */
-  private boolean unsupportedSeparator(char separator) {
+  private boolean unambiguousGroupSeparator(char separator) {
     return switch (separator) {
-      case '\u00A0', '\u2009', '\u202F', '\'', '\u2019', '\u066B', '\u066C' -> true;
+      case '\u00A0', '\u2009', '\u202F', '\'', '\u2019', ARABIC_GROUP_SEPARATOR -> true;
       default -> false;
     };
+  }
+
+  /**
+   * Identifies every character that separates digits inside one number: the notation's
+   * own two, the dot and the comma, the unambiguous group separators, and the Arabic
+   * decimal separator.
+   *
+   * @param separator The character between digits.
+   * @return Whether the character continues a number when a digit follows it.
+   */
+  private boolean numericSeparator(char separator) {
+    return separator == '.' || separator == ',' || separator == ARABIC_DECIMAL_SEPARATOR
+        || unambiguousGroupSeparator(separator);
   }
 
   /**
@@ -290,6 +389,23 @@ public final class NumberScan {
       i += Character.charCount(codePointAt(text, i));
     }
     return i == start || i - start > maxLength || !boundaryAfter(text, i) ? -1 : i;
+  }
+
+  /**
+   * Checks whether exactly two digits, not followed by a third, start at a position.
+   *
+   * @param text The text being scanned.
+   * @param start The offset of the first digit of the candidate group.
+   * @return {@code true} if a complete group of two digits starts at {@code start}.
+   */
+  private boolean groupOfTwo(CharSequence text, int start) {
+    final int first = codePointAt(text, start);
+    if (!Character.isDigit(first)) {
+      return false;
+    }
+    final int second = codePointAt(text, start + Character.charCount(first));
+    return Character.isDigit(second) && !Character.isDigit(
+        codePointAt(text, start + Character.charCount(first) + Character.charCount(second)));
   }
 
   /**

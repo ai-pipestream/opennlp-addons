@@ -173,7 +173,7 @@ public class NumericManualExampleTest {
         mentions.get(1).span().getCoveredText(text).toString());
   }
 
-  /** The selected notation determines ambiguous values; unsupported grouping is rejected. */
+  /** The selected notation determines ambiguous values; malformed grouping is rejected. */
   @Test
   void testAmbiguousNotationListing() {
     final MoneyAmount grouped = new CursorMoneyExtractor(NumberNotation.LATIN_US)
@@ -182,7 +182,9 @@ public class NumericManualExampleTest {
         .extract("1,234 USD").getFirst();
     Assertions.assertEquals(0, new BigDecimal("1234").compareTo(grouped.amount()));
     Assertions.assertEquals(0, new BigDecimal("1.234").compareTo(decimal.amount()));
-    Assertions.assertEquals(List.of(), new CursorMoneyExtractor().extract("$1\u202F234"));
+    Assertions.assertEquals(0, new BigDecimal("1234").compareTo(
+        new CursorMoneyExtractor().extract("$1\u202F234").getFirst().amount()));
+    Assertions.assertEquals(List.of(), new CursorMoneyExtractor().extract("$1\u202F23"));
   }
 
   /** The pipeline distinguishes a currency scale suffix from a measurement unit. */
