@@ -300,6 +300,87 @@ public class GeocodeAnnotatorTest {
     assertTrue(thrown.getMessage().contains("mention"), thrown.getMessage());
   }
 
+  /**
+   * The bundled gazetteer lists {@code C} for C\u00F3rdoba and {@code S} for S\u00E3o
+   * Paulo as alternate names, so a tagger's stray single-letter location turns into a
+   * large city. Excluding single ASCII letters keeps the real names and drops the
+   * letters before the geocoder sees them; by default every mention is still passed on.
+   */
+  @Test
+  void testSingleAsciiLettersCanBeExcluded() {
+    final Geocoder geocoder = new opennlp.geo.PopulationPriorGeocoder(
+        opennlp.geo.BundledGazetteer.getInstance());
+    final String text = "Dublin c C S Sao Paulo Cordoba";
+    final Document input = Document.of(text).with(Layers.ENTITIES, List.of(
+        new Annotation<>(new Span(0, 6), "location"),
+        new Annotation<>(new Span(7, 8), "location"),
+        new Annotation<>(new Span(9, 10), "location"),
+        new Annotation<>(new Span(11, 12), "location"),
+        new Annotation<>(new Span(13, 22), "location"),
+        new Annotation<>(new Span(23, 30), "location")));
+
+    final List<Annotation<GeoResolution>> all = new GeocodeAnnotator(geocoder)
+        .annotate(input).get(GeocodeAnnotator.LOCATIONS);
+    assertEquals(List.of("Dublin", "c", "C", "S", "Sao Paulo", "Cordoba"), all.stream()
+        .map(a -> a.span().getCoveredText(text).toString()).distinct().toList());
+
+    final List<Annotation<GeoResolution>> names = new GeocodeAnnotator(geocoder,
+        Set.of("location"), GeocodeAnnotator.MentionPolicy.EXCLUDE_SINGLE_ASCII_LETTERS)
+        .annotate(input).get(GeocodeAnnotator.LOCATIONS);
+    assertEquals(List.of("Dublin", "Sao Paulo", "Cordoba"), names.stream()
+        .map(a -> a.span().getCoveredText(text).toString()).distinct().toList());
+  }
+
+  /**
+   * Only a mention of exactly one ASCII letter is excluded: an accented or CJK letter, a
+   * two-letter abbreviation, and a letter with a combining mark reach the geocoder.
+   */
+  @Test
+  void testOnlySingleAsciiLettersAreExcluded() {
+    final List<String> seen = new ArrayList<>();
+    final Geocoder recording = (text, mentions) -> {
+      for (final Span mention : mentions) {
+        seen.add(mention.getCoveredText(text).toString());
+      }
+      return List.of();
+    };
+    final String text = "s \u00C5 \u6771 St S\u00E3o Paulo c\u0301";
+    final List<Annotation<String>> entities = new ArrayList<>();
+    int start = 0;
+    for (final String token : text.split(" ")) {
+      entities.add(new Annotation<>(new Span(start, start + token.length()), "location"));
+      start += token.length() + 1;
+    }
+    new GeocodeAnnotator(recording, Set.of("location"),
+        GeocodeAnnotator.MentionPolicy.EXCLUDE_SINGLE_ASCII_LETTERS)
+        .annotate(Document.of(text).with(Layers.ENTITIES, entities));
+    assertEquals(List.of("\u00C5", "\u6771", "St", "S\u00E3o", "Paulo", "c\u0301"), seen);
+  }
+
+  /**
+   * A document whose only location mentions are excluded gets an empty layer without a
+   * geocoder call.
+   */
+  @Test
+  void testExcludingEveryMentionSkipsTheGeocoder() {
+    final Geocoder failing = (text, mentions) -> {
+      throw new AssertionError("the geocoder must not be called");
+    };
+    final Document input = Document.of("a b").with(Layers.ENTITIES, List.of(
+        new Annotation<>(new Span(0, 1), "location"),
+        new Annotation<>(new Span(2, 3), "location")));
+    assertTrue(new GeocodeAnnotator(failing, Set.of("location"),
+        GeocodeAnnotator.MentionPolicy.EXCLUDE_SINGLE_ASCII_LETTERS)
+        .annotate(input).get(GeocodeAnnotator.LOCATIONS).isEmpty());
+  }
+
+  @Test
+  void testMentionPolicyValidation() {
+    final Geocoder geocoder = GeoTestUtil.tableGeocoder(Map.of(), 0.5);
+    assertThrows(IllegalArgumentException.class,
+        () -> new GeocodeAnnotator(geocoder, Set.of("location"), null));
+  }
+
   @Test
   void testTypeSetValidation() {
     final Geocoder geocoder = GeoTestUtil.tableGeocoder(Map.of(), 0.5);
