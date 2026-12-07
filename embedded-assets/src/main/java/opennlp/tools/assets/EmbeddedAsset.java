@@ -17,6 +17,7 @@
 
 package opennlp.tools.assets;
 
+import java.util.Arrays;
 import java.util.Base64;
 
 import opennlp.tools.util.ParamChecks;
@@ -197,7 +198,8 @@ public record EmbeddedAsset(Span span, Span payload, String format, String media
    * base64url alphabet are accepted, and a quoted-printable soft line break ({@code =}
    * before CRLF or LF, followed by more payload) is skipped. The alphabets may not be
    * mixed. For {@link Encoding#HEX}, the hexadecimal digit pairs are read and their
-   * {@code 0x} prefixes, separators and line breaks skipped.</p>
+   * {@code 0x} prefixes, separators and line breaks skipped. The result holds the bytes
+   * the payload encodes; {@link #decodedLength()} is not consulted.</p>
    *
    * @param text The original text this asset's spans refer to. Must not be
    *             {@code null}.
@@ -280,16 +282,16 @@ public record EmbeddedAsset(Span span, Span payload, String format, String media
    * Reads the hexadecimal digit pairs of the payload.
    *
    * @param text The original text.
-   * @return The decoded bytes.
-   * @throws IllegalArgumentException Thrown if the payload holds an odd digit or a
-   *         character that is not a digit, a {@code 0x} prefix, a separator or a line
+   * @return The decoded bytes, one for each pair.
+   * @throws IllegalArgumentException Thrown if the payload holds a digit without a partner
+   *         or a character that is not a digit, a {@code 0x} prefix, a separator or a line
    *         break.
    */
   private byte[] decodeHex(CharSequence text) {
-    final byte[] bytes = new byte[(int) decodedLength];
+    final int end = payload.getEnd();
+    final byte[] bytes = new byte[payload.length() / 2];
     int count = 0;
     int i = payload.getStart();
-    final int end = payload.getEnd();
     while (i < end) {
       final char c = text.charAt(i);
       if (c == '0' && i + 3 < end && (text.charAt(i + 1) == 'x' || text.charAt(i + 1) == 'X')
@@ -299,22 +301,34 @@ public record EmbeddedAsset(Span span, Span payload, String format, String media
         continue;
       }
       final int high = HexDumpScanner.hexValue(c);
-      if (high >= 0) {
-        final int low = i + 1 < end ? HexDumpScanner.hexValue(text.charAt(i + 1)) : -1;
-        if (low < 0 || count == bytes.length) {
-          throw new IllegalArgumentException("payload contains an unpaired hex digit");
-        }
-        bytes[count++] = (byte) (high << 4 | low);
-        i += 2;
-      } else if (c == ' ' || c == ':' || c == ',' || c == '\t' || c == '\r' || c == '\n') {
+      if (high < 0) {
+        requireHexSeparator(c);
         i++;
-      } else {
-        throw new IllegalArgumentException("payload contains a non-hex character");
+        continue;
       }
+      final int low = i + 1 < end ? HexDumpScanner.hexValue(text.charAt(i + 1)) : -1;
+      if (low < 0) {
+        if (i + 1 < end) {
+          requireHexSeparator(text.charAt(i + 1));
+        }
+        throw new IllegalArgumentException("payload contains an unpaired hex digit");
+      }
+      bytes[count++] = (byte) (high << 4 | low);
+      i += 2;
     }
-    if (count != bytes.length) {
-      throw new IllegalArgumentException("payload holds fewer bytes than its decoded length");
+    return Arrays.copyOf(bytes, count);
+  }
+
+  /**
+   * Checks a character between hex pairs.
+   *
+   * @param c The character.
+   * @throws IllegalArgumentException Thrown if {@code c} is not a space, tab, colon, comma
+   *         or line break.
+   */
+  private void requireHexSeparator(char c) {
+    if (c != ' ' && c != ':' && c != ',' && c != '\t' && c != '\r' && c != '\n') {
+      throw new IllegalArgumentException("payload contains a non-hex character");
     }
-    return bytes;
   }
 }
