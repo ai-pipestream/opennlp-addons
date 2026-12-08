@@ -56,7 +56,10 @@ import opennlp.tools.util.StringUtil;
  * {@link Layers#POS_TAGS} from the chosen tag set, {@link CorefAnnotator#GOLD_CHAINS}
  * with one chain per entity id in order of first mention, and, when {@code # speaker}
  * comments are present, {@link CorefAnnotator#SPEAKERS} over each such sentence.
- * Multiword token ranges and empty nodes are skipped.</p>
+ * Multiword token ranges and empty nodes add no tokens. The brackets of an empty node
+ * still count: a mention opened there starts at the next word and one closed there ends
+ * at the previous word, while a mention that covers only empty nodes, such as a dropped
+ * subject, has no text and is left out of the gold layer.</p>
  *
  * @since 3.0.0
  */
@@ -67,6 +70,12 @@ public class ConlluCorefDocumentStream implements ObjectStream<Document> {
   private static final String ENTITY = "Entity";
   private static final String SPACE_AFTER = "SpaceAfter";
   private static final String EMPTY_ENTITY_ID = "entity id must not be empty";
+
+  /**
+   * The start of a mention opened on an empty node, which begins at the next word once
+   * that word is read.
+   */
+  private static final int NEXT_WORD = -1;
 
   private final InputStreamFactory in;
   private final ConlluTagset tagset;
@@ -218,6 +227,14 @@ public class ConlluCorefDocumentStream implements ObjectStream<Document> {
         if (dash > 0) {
           multiwordEnd = fields[0].substring(dash + 1);
           multiwordGlue = "No".equals(misc(fields[9], SPACE_AFTER));
+        } else {
+          final String entity = misc(fields[9], ENTITY);
+          if (entity != null) {
+            // An empty node has no text: what opens here starts at the next word, and
+            // what closes here ends with the previous word of the sentence.
+            brackets(entity, NEXT_WORD, sentenceStart < 0 ? NEXT_WORD : text.length(),
+                openStarts, entities);
+          }
         }
         continue;
       }
@@ -239,6 +256,7 @@ public class ConlluCorefDocumentStream implements ObjectStream<Document> {
       final int start = text.length();
       text.append(fields[1]);
       final int end = text.length();
+      startPendingMentions(openStarts, start);
       tokens.add(new Annotation<>(new Span(start, end), fields[1]));
       tags.add(new Annotation<>(new Span(start, end),
           tagset == ConlluTagset.U ? fields[3] : fields[4]));
@@ -419,11 +437,13 @@ public class ConlluCorefDocumentStream implements ObjectStream<Document> {
   }
 
   /**
-   * Applies one token's bracket notation.
+   * Applies one row's bracket notation. A mention that covers no word, one opened and
+   * closed on empty nodes with no word between, has no text and is left out.
    *
    * @param entity The Entity attribute value.
-   * @param start The token start offset.
-   * @param end The token end offset.
+   * @param start The word start offset, or {@link #NEXT_WORD} on an empty node.
+   * @param end The word end offset, or on an empty node the end of the previous word of
+   *            the sentence, {@link #NEXT_WORD} before the first word.
    * @param openStarts The open mention starts by entity id.
    * @param entities The completed mention spans by entity id.
    * @throws InvalidFormatException Thrown if the bracket notation is malformed.
@@ -443,7 +463,9 @@ public class ConlluCorefDocumentStream implements ObjectStream<Document> {
         }
         final String id = canonicalId(entity.substring(i + 1, j));
         if (j < entity.length() && entity.charAt(j) == ')') {
-          entities.computeIfAbsent(id, key -> new ArrayList<>()).add(new Span(start, end));
+          if (start != NEXT_WORD) {
+            entities.computeIfAbsent(id, key -> new ArrayList<>()).add(new Span(start, end));
+          }
           j++;
         } else {
           entities.computeIfAbsent(id, key -> new ArrayList<>());
@@ -463,9 +485,26 @@ public class ConlluCorefDocumentStream implements ObjectStream<Document> {
         if (starts == null || starts.isEmpty()) {
           throw new InvalidFormatException("entity " + id + " is closed but not open");
         }
-        entities.computeIfAbsent(id, key -> new ArrayList<>())
-            .add(new Span(starts.remove(starts.size() - 1), end));
+        final int mentionStart = starts.remove(starts.size() - 1);
+        if (mentionStart != NEXT_WORD) {
+          entities.computeIfAbsent(id, key -> new ArrayList<>())
+              .add(new Span(mentionStart, end));
+        }
         i = j + 1;
+      }
+    }
+  }
+
+  /**
+   * Starts the mentions opened on empty nodes since the previous word at a word.
+   *
+   * @param openStarts The open mention starts by entity id.
+   * @param start The word start offset.
+   */
+  private void startPendingMentions(Map<String, List<Integer>> openStarts, int start) {
+    for (final List<Integer> starts : openStarts.values()) {
+      for (int i = starts.size() - 1; i >= 0 && starts.get(i) == NEXT_WORD; i--) {
+        starts.set(i, start);
       }
     }
   }
