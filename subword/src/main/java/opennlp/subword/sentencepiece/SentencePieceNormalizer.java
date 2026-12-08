@@ -96,9 +96,10 @@ final class SentencePieceNormalizer implements Serializable {
         throw new InvalidFormatException(
             "The precompiled character map replacement block is not null-terminated.");
       }
-      trie = new DoubleArrayTrie(precompiledCharsMap, 4, (int) trieSize);
-      blob = precompiledCharsMap;
       replacementsFrom = 4 + (int) trieSize;
+      trie = new DoubleArrayTrie(precompiledCharsMap, 4, (int) trieSize,
+          precompiledCharsMap.length - replacementsFrom);
+      blob = precompiledCharsMap;
     }
     this.addDummyPrefix = addDummyPrefix;
     this.removeExtraWhitespaces = removeExtraWhitespaces;
@@ -293,8 +294,10 @@ final class SentencePieceNormalizer implements Serializable {
       if (match >= 0) {
         final int value = (int) (match >>> 32);
         final int length = (int) (match & 0xFFFFFFFFL);
-        final int replacementFrom = replacementsFrom + value;
-        if (replacementFrom < blob.length) {
+        // A value past the replacement strings names no rule, as in the reference. Comparing it
+        // with the replacement length rather than adding it to their start cannot overflow.
+        if (value < blob.length - replacementsFrom) {
+          final int replacementFrom = replacementsFrom + value;
           int replacementTo = replacementFrom;
           while (blob[replacementTo] != 0) {
             replacementTo++;
@@ -308,8 +311,9 @@ final class SentencePieceNormalizer implements Serializable {
       }
     }
 
-    final int charLength = Math.min(utf8Length(input[from]), inputLength - from);
-    if (isMalformed(input, from, charLength)) {
+    final int charLength = sequenceLength(input, from, inputLength);
+    if (charLength < 0) {
+      // As in the reference, a malformed sequence becomes U+FFFD for one byte at a time.
       chunk.data = REPLACEMENT_CHAR;
       chunk.from = 0;
       chunk.to = REPLACEMENT_CHAR.length;
@@ -342,67 +346,77 @@ final class SentencePieceNormalizer implements Serializable {
   }
 
   /**
-   * Checks a single code point for well-formedness: correct trail-byte count and no unpaired
-   * surrogate or out-of-range value.
+   * Returns the length of the UTF-8 sequence at {@code from}. For a well-formed sequence, that is
+   * its length. For malformed bytes, it is the negated length of their maximal subpart: the
+   * longest start of a well-formed sequence, or the first byte alone, which a decoder replaces
+   * with one U+FFFD. The well-formed sequences are those of the Unicode Standard, table 3-7: no
+   * overlong form, no surrogate, nothing past U+10FFFF.
    *
-   * @param input  The UTF-8 input buffer.
-   * @param from   The offset of the lead byte.
-   * @param length The candidate sequence length.
-   * @return {@code true} when the sequence is malformed.
+   * @param bytes The UTF-8 buffer.
+   * @param from  The offset of the first byte; below {@code to}.
+   * @param to    The exclusive end of the valid bytes.
+   * @return The length of a well-formed sequence, from one to four, or the negated length of a
+   *     maximal subpart, from minus one to minus three.
    */
-  private boolean isMalformed(byte[] input, int from, int length) {
-    if ((input[from] & 0x80) == 0) {
-      return false;
-    }
-    if ((input[from] & 0xC0) == 0x80 || length < utf8Length(input[from])) {
-      return true;
-    }
-    for (int i = from + 1; i < from + length; i++) {
-      if ((input[i] & 0xC0) != 0x80) {
-        return true;
-      }
-    }
-    final int codePoint = codePointAt(input, from, length);
-    return codePoint < 0 || (codePoint >= 0xD800 && codePoint <= 0xDFFF) || codePoint > 0x10FFFF
-        || length != minimalUtf8Length(codePoint);
-  }
-
-  /**
-   * Decodes the code point of a UTF-8 sequence of the given length.
-   *
-   * @param input  The UTF-8 input buffer.
-   * @param from   The offset of the lead byte.
-   * @param length The sequence length in bytes, from one to four.
-   * @return The decoded code point.
-   */
-  private int codePointAt(byte[] input, int from, int length) {
-    return switch (length) {
-      case 1 -> input[from] & 0x7F;
-      case 2 -> (input[from] & 0x1F) << 6 | (input[from + 1] & 0x3F);
-      case 3 -> (input[from] & 0x0F) << 12 | (input[from + 1] & 0x3F) << 6
-          | (input[from + 2] & 0x3F);
-      default -> (input[from] & 0x07) << 18 | (input[from + 1] & 0x3F) << 12
-          | (input[from + 2] & 0x3F) << 6 | (input[from + 3] & 0x3F);
-    };
-  }
-
-  /**
-   * Returns the number of bytes the shortest UTF-8 encoding of a code point uses, which detects
-   * overlong encodings.
-   *
-   * @param codePoint The code point.
-   * @return The minimal encoding length in bytes, from one to four.
-   */
-  private int minimalUtf8Length(int codePoint) {
-    if (codePoint < 0x80) {
+  static int sequenceLength(byte[] bytes, int from, int to) {
+    final int lead = bytes[from] & 0xFF;
+    if (lead < 0x80) {
       return 1;
     }
-    if (codePoint < 0x800) {
-      return 2;
+    final int length;
+    // The range of the second byte; the later ones are always 0x80 to 0xBF.
+    int low = 0x80;
+    int high = 0xBF;
+    if (lead >= 0xC2 && lead <= 0xDF) {
+      length = 2;
+    } else if (lead >= 0xE0 && lead <= 0xEF) {
+      length = 3;
+      if (lead == 0xE0) {
+        low = 0xA0;
+      } else if (lead == 0xED) {
+        high = 0x9F;
+      }
+    } else if (lead >= 0xF0 && lead <= 0xF4) {
+      length = 4;
+      if (lead == 0xF0) {
+        low = 0x90;
+      } else if (lead == 0xF4) {
+        high = 0x8F;
+      }
+    } else {
+      return -1;
     }
-    if (codePoint < 0x10000) {
-      return 3;
+    for (int i = 1; i < length; i++) {
+      if (from + i >= to) {
+        return -i;
+      }
+      final int b = bytes[from + i] & 0xFF;
+      if (b < low || b > high) {
+        return -i;
+      }
+      low = 0x80;
+      high = 0xBF;
     }
-    return 4;
+    return length;
+  }
+
+  /**
+   * Decodes the code point of a well-formed UTF-8 sequence.
+   *
+   * @param bytes  The UTF-8 buffer.
+   * @param from   The offset of the lead byte.
+   * @param length The sequence length in bytes, from one to four, as
+   *               {@link #sequenceLength(byte[], int, int)} returns it.
+   * @return The decoded code point.
+   */
+  static int codePointAt(byte[] bytes, int from, int length) {
+    return switch (length) {
+      case 1 -> bytes[from] & 0x7F;
+      case 2 -> (bytes[from] & 0x1F) << 6 | (bytes[from + 1] & 0x3F);
+      case 3 -> (bytes[from] & 0x0F) << 12 | (bytes[from + 1] & 0x3F) << 6
+          | (bytes[from + 2] & 0x3F);
+      default -> (bytes[from] & 0x07) << 18 | (bytes[from + 1] & 0x3F) << 12
+          | (bytes[from + 2] & 0x3F) << 6 | (bytes[from + 3] & 0x3F);
+    };
   }
 }

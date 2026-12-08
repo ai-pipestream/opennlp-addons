@@ -119,17 +119,24 @@ class SentencePieceAlignmentTest {
     assertEquals(input.length(), previousEnd, "the last span must reach the end of the input");
   }
 
-  @Test
-  void testUnpairedSurrogateIsDeterministic() {
-    final String input = "a" + (char) 0xD83C + "b";
-    final List<SubwordPiece> first = unigram().encode(input);
-    final List<SubwordPiece> second = unigram().encode(input);
-    assertEquals(first, second);
-    int covered = 0;
-    for (final SubwordPiece piece : first) {
-      covered = Math.max(covered, piece.end());
+  /**
+   * UTF-8 cannot encode an unpaired surrogate, so it is read as U+FFFD: the text encodes and
+   * normalizes as if it held U+FFFD there, which also has one UTF-16 unit.
+   *
+   * @param input The text with an unpaired surrogate.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"a\uD83Cb", "a\uDF55b", "\uD83C", "ab\uD83C", "\uDF55\uD83Cb"})
+  void testUnpairedSurrogateReadsAsReplacementCharacter(String input) {
+    final StringBuilder replaced = new StringBuilder(input);
+    for (int i = 0; i < replaced.length(); i++) {
+      if (Character.isSurrogate(replaced.charAt(i))) {
+        replaced.setCharAt(i, '\uFFFD');
+      }
     }
-    assertEquals(input.length(), covered);
+
+    assertEquals(unigram().encode(replaced), unigram().encode(input));
+    assertEquals(unigram().normalize(replaced).toString(), unigram().normalize(input).toString());
   }
 
   private String cp(int codePoint) {

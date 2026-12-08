@@ -30,8 +30,8 @@ import opennlp.tools.util.InvalidFormatException;
  * <p>Each unit is one little-endian 32-bit word encoding a label, an offset to the unit's
  * children, and a leaf flag; traversal XORs the offset with the next key byte. Only the longest
  * prefix match is needed here, so this walks the byte key once and remembers the last accepting
- * state. The constructor checks that every unit a walk can reach lies inside the trie, so a
- * lookup never leaves it.</p>
+ * state. The constructor checks every unit as the reference library does when it loads a model,
+ * so a lookup never leaves the trie and every leaf names a replacement.</p>
  *
  * @see <a href="https://github.com/s-yata/darts-clone">Darts-clone</a>
  */
@@ -56,30 +56,37 @@ final class DoubleArrayTrie implements Serializable {
   private final int[] units;
 
   /**
-   * Wraps serialized trie units and checks that every reachable unit lies inside the trie.
+   * Wraps serialized trie units and checks them.
    *
-   * @param data   The bytes holding the units; must not be {@code null}.
-   * @param offset The offset of the first unit byte.
-   * @param length The number of bytes; the caller checks that it is a positive multiple of 1024,
-   *               so that the units form whole blocks of {@value #BLOCK_UNITS}.
-   * @throws InvalidFormatException Thrown if a unit references children outside the trie.
+   * @param data        The bytes holding the units; must not be {@code null}.
+   * @param offset      The offset of the first unit byte.
+   * @param length      The number of bytes; the caller checks that it is a positive multiple of
+   *                    1024, so that the units form whole blocks of {@value #BLOCK_UNITS}.
+   * @param valueLimit  The number of replacement bytes; every leaf value must be below it.
+   * @throws InvalidFormatException Thrown if the root is not a plain node, a node references
+   *     children outside the trie, or a leaf value is not below {@code valueLimit}.
    */
-  DoubleArrayTrie(byte[] data, int offset, int length) throws InvalidFormatException {
+  DoubleArrayTrie(byte[] data, int offset, int length, int valueLimit)
+      throws InvalidFormatException {
     units = new int[length / Integer.BYTES];
     for (int i = 0; i < units.length; i++) {
       final int base = offset + i * Integer.BYTES;
       units[i] = (data[base] & 0xFF) | (data[base + 1] & 0xFF) << 8
           | (data[base + 2] & 0xFF) << 16 | (data[base + 3] & 0xFF) << 24;
     }
-    checkReachableUnits();
+    checkNodes();
+    checkLeaves(valueLimit);
   }
 
   /**
-   * Restores the units of a serialized trie and applies the check of the constructor to them.
+   * Restores the units of a serialized trie and applies the node checks of the constructor to
+   * them. The replacement strings are not part of the trie, so leaf values are not checked here;
+   * the normalizer treats a value past its replacement strings as no rule.
    *
    * @param in The stream to read from.
    * @throws IOException Thrown if the stream cannot be read, or, as an
-   *     {@link InvalidObjectException}, if a unit references children outside the trie.
+   *     {@link InvalidObjectException}, if the root is not a plain node or a node references
+   *     children outside the trie.
    * @throws ClassNotFoundException Thrown if a class of the stream is not found.
    */
   private void readObject(ObjectInputStream in) throws IOException, ClassNotFoundException {
@@ -89,7 +96,7 @@ final class DoubleArrayTrie implements Serializable {
           + BLOCK_UNITS + ".");
     }
     try {
-      checkReachableUnits();
+      checkNodes();
     } catch (InvalidFormatException e) {
       final InvalidObjectException invalid = new InvalidObjectException(e.getMessage());
       invalid.initCause(e);
@@ -98,34 +105,44 @@ final class DoubleArrayTrie implements Serializable {
   }
 
   /**
-   * Walks every unit reachable from the root and checks that its children lie inside the trie.
-   * The units form whole blocks of {@value #BLOCK_UNITS}, and a key byte changes only the low
-   * eight bits of a child position, so a children position inside the trie keeps every child
-   * and leaf read of {@link #longestPrefixMatch} inside it.
+   * Checks the root and every other node unit as the reference library does: the root has no
+   * label, no leaf and a non-zero offset, and the children of every node lie inside the trie. The
+   * units form whole blocks of {@value #BLOCK_UNITS}, and a key byte changes only the low eight
+   * bits of a child position, so every child and leaf read of {@link #longestPrefixMatch} stays
+   * inside the trie. Units no key reaches are checked too.
    *
-   * @throws InvalidFormatException Thrown if a reachable unit references children outside the
-   *     trie.
+   * @throws InvalidFormatException Thrown if the root is not a plain node, or a node references
+   *     children outside the trie.
    */
-  private void checkReachableUnits() throws InvalidFormatException {
-    final boolean[] visited = new boolean[units.length];
-    // Every unit is pushed at most once, so the stack never holds more than all of them.
-    final int[] pending = new int[units.length];
-    int top = 0;
-    pending[top++] = 0;
-    visited[0] = true;
-    while (top > 0) {
-      final int node = pending[--top];
-      final int children = node ^ offset(units[node]);
-      if (children >= units.length) {
+  private void checkNodes() throws InvalidFormatException {
+    final int root = units[0];
+    if ((root & LEAF_FLAG_AND_LABEL_MASK) != 0 || ((root >>> HAS_LEAF_BIT) & 1) == 1
+        || offset(root) == 0) {
+      throw new InvalidFormatException(
+          "The precompiled character map trie has an invalid root unit.");
+    }
+    for (int i = 0; i < units.length; i++) {
+      final int unit = units[i];
+      if (unit >= 0 && (i ^ offset(unit)) >= units.length) {
         throw new InvalidFormatException("The precompiled character map trie references a unit"
             + " outside its " + units.length + " units.");
       }
-      for (int b = 0; b < BLOCK_UNITS; b++) {
-        final int child = children ^ b;
-        if (!visited[child] && (units[child] & LEAF_FLAG_AND_LABEL_MASK) == b) {
-          visited[child] = true;
-          pending[top++] = child;
-        }
+    }
+  }
+
+  /**
+   * Checks that every leaf unit names a replacement offset below the given limit, as the
+   * reference library does. Units no key reaches are checked too.
+   *
+   * @param valueLimit The number of replacement bytes.
+   * @throws InvalidFormatException Thrown if a leaf value is not below {@code valueLimit}.
+   */
+  private void checkLeaves(int valueLimit) throws InvalidFormatException {
+    for (final int unit : units) {
+      if (unit < 0 && (unit & LEAF_VALUE_MASK) >= valueLimit) {
+        throw new InvalidFormatException("The precompiled character map trie holds the"
+            + " replacement offset " + (unit & LEAF_VALUE_MASK) + ", outside its " + valueLimit
+            + " replacement bytes.");
       }
     }
   }

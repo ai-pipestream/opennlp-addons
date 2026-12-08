@@ -204,18 +204,107 @@ results.sort(Comparator.comparingDouble(Scored::score).reversed());]]>
 	<section xml:id="tools.embeddings.safetensors">
 		<title>The safetensors Reader</title>
 		<para>
-			Weights are read with a small reader for the safetensors format. It parses a JSON
-			header and raw tensor bytes without deserializing Java or Python objects. Only the
-			header is read eagerly; tensor data streams
+			Weights are read with a small reader for the safetensors format: an 8-byte
+			little-endian header length, a JSON header that gives the dtype, shape and byte range of
+			each tensor, then the tensor data. The reader parses the header without deserializing
+			Java or Python objects. Only the header is read eagerly; tensor data streams
 			directly into the decoded array, so the file size is not limited by Java's
 			int-indexed arrays. One decoded tensor is capped at the maximum Java array length
-			(about 2.1 billion float elements), checked explicitly.
+			(2,147,483,639 elements), checked explicitly.
 		</para>
 		<para>
 			<code>SafetensorsFile</code> is public, so applications can inspect or read the
-			tensors of any safetensors file. <code>F32</code>, <code>F16</code> and
-			<code>BF16</code> tensors decode to <code>float</code>; a malformed header or an
-			unsupported dtype raises an <code>InvalidFormatException</code>.
+			tensors of any safetensors file. <code>tensorNames()</code> lists the tensors in header
+			order, and <code>tensorInfo(name)</code> returns a <code>TensorInfo</code> with the
+			dtype as the header writes it, the shape, outermost dimension first, and the byte range.
+			<code>readFloats(name)</code> decodes <code>F32</code>, <code>F16</code> (IEEE half),
+			<code>BF16</code> (bfloat16), <code>F64</code> and <code>I8</code> tensors to
+			<code>float</code>. The 16-bit types and <code>I8</code> widen exactly;
+			<code>F64</code> rounds to the nearest <code>float</code>, so a value beyond the
+			<code>float</code> range becomes an infinity. An <code>I8</code> table is read
+			without a scale, as the rounded integers Model2Vec stores. <code>readInts(name)</code>
+			decodes <code>I32</code> and <code>I64</code> tensors to <code>int</code> and rejects
+			an <code>I64</code> value outside the <code>int</code> range. A tensor of any other
+			dtype is listed but not decoded: asking for it raises an
+			<code>InvalidFormatException</code> that names the dtypes the method accepts.
+		</para>
+		<para>
+			<code>read</code> checks the whole layout before it returns, as the reference reader
+			does, and raises an <code>InvalidFormatException</code> that names the file for:
+		</para>
+		<itemizedlist>
+			<listitem>
+				<para>a file shorter than the length prefix, or a header length that is negative,
+				over the limit of 100,000,000 bytes, or past the end of the file;</para>
+			</listitem>
+			<listitem>
+				<para>a header that is not UTF-8, or not a JSON object of tensor records and an
+				optional <code>__metadata__</code> map of strings. A syntax error gives its offset,
+				counted in characters from the start of the JSON header;</para>
+			</listitem>
+			<listitem>
+				<para>a tensor record that lacks or repeats <code>dtype</code>,
+				<code>shape</code> or <code>data_offsets</code>, a negative dimension or offset,
+				or a tensor name declared twice, also when an escape spells it differently;</para>
+			</listitem>
+			<listitem>
+				<para>byte ranges that overlap, leave a gap, or do not cover the data section
+				exactly;</para>
+			</listitem>
+			<listitem>
+				<para>a byte range that does not hold exactly the bytes its shape needs, for every
+				dtype the format defines, and a shape whose size overflows a <code>long</code>. A
+				dtype the reader does not know is listed with the byte range its header
+				gives.</para>
+			</listitem>
+		</itemizedlist>
+		<para>
+			Unknown fields in a tensor record are skipped, the header may be padded with trailing
+			spaces, and the data section does not have to start at an aligned offset. A
+			<code>__metadata__</code> of <code>null</code> reads as no metadata.
+			<code>SafetensorsFileTest</code> and <code>SafetensorsHeaderParserTest</code> pin each
+			of these rules and their messages.
+		</para>
+		<para>
+			A <code>SafetensorsFile</code> is immutable and safe for concurrent use: each decode
+			opens its own channel and fills a new array. The file must stay in place and unchanged
+			between <code>read</code> and a later decode; a file truncated in between makes the
+			decode raise an <code>EOFException</code>.
+		</para>
+		<para>
+			The add-ons that produce an embedding table write it in the same format: one
+			<code>F32</code> tensor named <code>embeddings</code> with the shape rows by columns,
+			and the header padded with spaces so the data starts at a multiple of 8 bytes, as the
+			reference writer does. <code>SafetensorsWriterTest</code> checks this layout byte for
+			byte.
+		</para>
+		<para>
+			To see what a file holds, list its tensors. A quantized Model2Vec table adds an
+			<code>I64</code> tensor named <code>mapping</code> that gives the matrix row of each
+			token id. <code>SafetensorsExampleTest.testListsTheTensorsAndReadsAMapping</code> runs
+			this example on such a file, where <code>summary</code> becomes
+			<code>[embeddings F32 [2, 3], mapping I64 [4]]</code>.
+		</para>
+		<programlisting language="java">
+			<![CDATA[
+SafetensorsFile file =
+    SafetensorsFile.read(Path.of("model.safetensors"));
+List<String> summary = new ArrayList<>();
+for (String name : file.tensorNames()) {
+  TensorInfo info = file.tensorInfo(name);
+  summary.add(name + " " + info.dtype() + " "
+      + Arrays.toString(info.shape()));
+}
+int[] rowOfToken = file.readInts("mapping");
+float[] table = file.readFloats("embeddings");]]>
+		</programlisting>
+		<para>
+			An embedding table is the one 2-D tensor that <code>readFloats</code> decodes, rows by
+			columns. <code>singleMatrixTensorName()</code> finds it without guessing from tensor
+			names; a file with no such tensor, or with more than one, raises an
+			<code>InvalidFormatException</code> that lists the tensors to choose from.
+			<code>SafetensorsExampleTest.testReadsTheSingleMatrix</code> runs this example on a 2 by
+			3 table.
 		</para>
 		<programlisting language="java">
 			<![CDATA[
