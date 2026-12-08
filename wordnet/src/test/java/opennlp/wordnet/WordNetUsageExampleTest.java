@@ -16,8 +16,10 @@
  */
 package opennlp.wordnet;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -25,6 +27,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import opennlp.tools.util.InvalidFormatException;
 import opennlp.tools.wordnet.LexicalKnowledgeBase;
 import opennlp.tools.wordnet.Synset;
 import opennlp.tools.wordnet.WordNetPOS;
@@ -32,6 +35,7 @@ import opennlp.tools.wordnet.WordNetRelation;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /** Runs the examples from the WordNet manual chapter against the test fixtures. */
 public class WordNetUsageExampleTest {
@@ -47,6 +51,7 @@ public class WordNetUsageExampleTest {
     assertEquals("mini-n1", senses.get(0).id());
     assertEquals(List.of("dog", "domestic dog"), senses.get(0).lemmas());
     assertEquals("a domesticated canid", senses.get(0).gloss());
+    assertEquals("mini-n1", lexicon.lookup("Domestic_Dog", WordNetPOS.NOUN).get(0).id());
 
     final MorphyLemmatizer lemmatizer = new MorphyLemmatizer(lexicon,
         MorphyExceptions.load(WndbReaderTest.fixtureDirectory()));
@@ -92,6 +97,65 @@ public class WordNetUsageExampleTest {
       assertEquals("omw-es-02084071-n",
           spanish.knowledgeBase().lookup("perro", WordNetPOS.NOUN).get(0).id());
     }
+  }
+
+  /**
+   * Lemmatize a sentence through the list form with Universal Dependencies tags, as the
+   * chapter's Morphy listing shows; a token with no lemma yields the unknown marker.
+   */
+  @Test
+  void testLemmatizeListForm() throws IOException {
+    final MorphyLemmatizer lemmatizer = new MorphyLemmatizer(WnLmfReaderTest.fixture(),
+        MorphyExceptions.load(WndbReaderTest.fixtureDirectory()));
+    assertEquals(List.of(List.of("run"), List.of("walk"), List.of("man"), List.of("O")),
+        lemmatizer.lemmatize(List.of("running", "walked", "men", "flew"),
+            List.of("VERB", "VERB", "NOUN", "VERB")));
+  }
+
+  /**
+   * Look up lemmas in Russian, Hindi and Japanese from one resource as the chapter's script
+   * listing shows: capitals, a decomposed nukta and a supplementary-plane kanji all match.
+   */
+  @Test
+  void testLookupInOtherScripts() throws IOException {
+    try (InputStream in = WordNetUsageExampleTest.class
+        .getResourceAsStream("unicode-wn-lmf.xml")) {
+      assertNotNull(in, "Fixture unicode-wn-lmf.xml must be on the test classpath");
+      final WnLmfResource resource = WnLmfReader.readResource(in, "unicode-wn-lmf.xml");
+      final LexicalKnowledgeBase russian = resource.lexicon("t-ru").orElseThrow().knowledgeBase();
+      final LexicalKnowledgeBase hindi = resource.lexicon("t-hi").orElseThrow().knowledgeBase();
+      final LexicalKnowledgeBase japanese = resource.lexicon("t-ja").orElseThrow().knowledgeBase();
+
+      assertEquals("t-ru-dog",
+          russian.lookup("\u0421\u041e\u0411\u0410\u041a\u0410", WordNetPOS.NOUN).get(0).id());
+      final Synset pen = hindi.lookup("\u0915\u093c\u0932\u092e", WordNetPOS.NOUN).get(0);
+      assertEquals("t-hi-pen", pen.id());
+      assertEquals(List.of("\u0958\u0932\u092e"), pen.lemmas());
+      assertEquals("t-ja-hokke", japanese.lookup("\ud867\ude3d", WordNetPOS.NOUN).get(0).id());
+    }
+  }
+
+  /**
+   * Catch the format error for a sense whose synset is not declared, as the chapter's
+   * malformed input listing shows.
+   */
+  @Test
+  void testReportMalformedInput() {
+    final String document = """
+        <LexicalResource>
+          <Lexicon id="ex" label="Example" language="en" version="1">
+            <LexicalEntry id="ex-cat-n">
+              <Lemma writtenForm="cat" partOfSpeech="n"/>
+              <Sense id="ex-cat-n-1" synset="ex-feline"/>
+            </LexicalEntry>
+          </Lexicon>
+        </LexicalResource>
+        """;
+    final InvalidFormatException e = assertThrows(InvalidFormatException.class,
+        () -> WnLmfReader.read(
+            new ByteArrayInputStream(document.getBytes(StandardCharsets.UTF_8)), "cats.xml"));
+    assertEquals("Malformed WN-LMF document cats.xml: Sense ex-cat-n-1 at line 5 references "
+        + "undeclared synset ex-feline", e.getMessage());
   }
 
   /**

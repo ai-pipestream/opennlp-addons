@@ -26,13 +26,16 @@
 			Global WordNet Association WN-LMF XML interchange format, and
 			<code>WndbReader</code> for the classic Princeton WordNet database file
 			layout. Both return an immutable, thread-safe knowledge base.
+			<code>MorphyLemmatizer</code> lemmatizes tokens against a loaded
+			lexicon with WordNet's Morphy algorithm.
 		</para>
 		<para>
 			<code>WnLmfReader</code> requires a <code>LexicalResource</code> root
 			with lexicons as direct children. Parsed entries, senses, synsets,
 			relations and dependency declarations must have their WN-LMF parent;
-			each lexical entry must contain a lemma. Incorrect placement or a
-			missing lemma raises <code>InvalidFormatException</code> with the
+			each lexical entry must contain a lemma whose written form is not
+			blank. Incorrect placement or a missing or blank lemma raises
+			<code>InvalidFormatException</code> with the
 			resource name and source line. Elements outside the reader's supported
 			subset are skipped with all descendants, which cannot add lexical
 			content or dependencies. Skipped XML must still be well formed. The
@@ -40,10 +43,13 @@
 		</para>
 		<para>
 			A sense must point to a synset with the same part of speech and a
-			member lemma matching after case and underscore normalization. Missing
-			targets or members and mismatched parts of speech raise <code>InvalidFormatException</code>
+			member lemma that matches after the lemma folding described in
+			<xref linkend="tools.wordnet.lookup"/>. Missing targets or members and
+			mismatched parts of speech raise <code>InvalidFormatException</code>
 			with the source name and line. An explicit <code>members</code> list
 			orders the lemmas; it cannot exclude a sense's lemma from the synset.
+			A synset whose <code>members</code> attribute is missing or blank takes
+			its lemmas from the senses that point to it.
 		</para>
 	</section>
 
@@ -54,12 +60,19 @@
 			for a local Princeton-style
 			<code>dict</code> directory. The examples below use the miniature
 			fixtures from the module's tests; replace the paths with a full lexicon
-			in application code. <code>WordNetUsageExampleTest</code> checks these
-			results.
+			in application code.
 			<programlisting language="java"><![CDATA[
-LexicalKnowledgeBase lexicon = WnLmfReader.read(Path.of("en-wordnet.xml"));
-// or: LexicalKnowledgeBase lexicon = WndbReader.read(Path.of("dict"));]]>
+LexicalKnowledgeBase lexicon =
+    WnLmfReader.read(Path.of("en-wordnet.xml"));
+// or: lexicon = WndbReader.read(Path.of("dict"));]]>
 			</programlisting>
+			The example is checked by <code>WordNetUsageExampleTest</code>.
+		</para>
+		<para>
+			A WN-LMF document declares its encoding in the XML prolog. WNDB files
+			are read as ISO-8859-1, the encoding the <code>wndb(5WN)</code> format
+			defines, so a Latin-1 lemma such as <code>caf&#xe9;</code> is read from
+			its single byte.
 		</para>
 	</section>
 
@@ -72,7 +85,6 @@ LexicalKnowledgeBase lexicon = WnLmfReader.read(Path.of("en-wordnet.xml"));
 			lookup index separate. The single-lexicon <code>read</code> methods reject a
 			multi-lexicon document with an error that points to
 			<code>readResource</code>; equal lemmas in different languages remain separate.
-			<code>WordNetUsageExampleTest</code> checks this example:
 			<programlisting language="java"><![CDATA[
 WnLmfResource resource =
     WnLmfReader.readResource(inputStream, "omw-multilingual.xml");
@@ -86,6 +98,7 @@ Synset dog = spanish.knowledgeBase()
     .lookup("perro", WordNetPOS.NOUN).get(0);
 dog.id();  // "omw-es-02084071-n"]]>
 			</programlisting>
+			The example is checked by <code>WordNetUsageExampleTest</code>.
 		</para>
 		<para>
 			A <code>WnLmfLexicon</code> exposes its id, label, language, version,
@@ -106,18 +119,95 @@ dog.id();  // "omw-es-02084071-n"]]>
 	<section xml:id="tools.wordnet.lookup">
 		<title>Lookup</title>
 		<para>
-			Lookups are scoped by part of speech and fold case and underscores the
-			same way the readers index lemmas. When a WN-LMF synset contains several
-			<code>Definition</code> elements, <code>gloss()</code> joins them in document
-			order with <code>; </code>. Against the miniature WN-LMF fixture,
-			the noun <code>dog</code> has one sense:
+			Lookups are scoped by part of speech. The readers index every lemma
+			in a folded form, and lookup folds the query the same way:
+		</para>
+		<orderedlist>
+			<listitem>
+				<para>
+					The text is put in Unicode Normalization Form C, so a decomposed
+					accent or Hangul syllable matches its precomposed spelling.
+				</para>
+			</listitem>
+			<listitem>
+				<para>
+					Each run of underscores and Unicode whitespace, such as a no-break
+					or ideographic space, becomes one space, and leading and trailing
+					runs are removed. WordNet writes the spaces of a multiword lemma as
+					underscores.
+				</para>
+			</listitem>
+			<listitem>
+				<para>
+					Every code point is lowercased the same way in every locale,
+					including letters outside the Basic Multilingual Plane, and the
+					result is put in Normalization Form C again, because a lowercase
+					letter can compose with a following mark.
+				</para>
+			</listitem>
+		</orderedlist>
+		<para>
+			Accents, other marks and joiners such as the zero width non-joiner
+			are kept, because they distinguish words. The fold lowercases rather
+			than applying full Unicode case folding: the German sharp s and the
+			Greek final sigma are kept, so a Greek query written all in capitals
+			does not find a lemma that ends in a final sigma. Synsets return each
+			lemma as the source writes it. When a WN-LMF synset contains several
+			<code>Definition</code> elements, <code>gloss()</code> joins them in
+			document order with <code>; </code>. Against the miniature WN-LMF
+			fixture, the noun <code>dog</code> has one sense:
 			<programlisting language="java"><![CDATA[
 List<Synset> senses = lexicon.lookup("dog", WordNetPOS.NOUN);
 // senses.size() = 1
 // senses.get(0).id() = "mini-n1"
 // senses.get(0).lemmas() = ["dog", "domestic dog"]
-// senses.get(0).gloss() = "a domesticated canid"]]>
+// senses.get(0).gloss() = "a domesticated canid"
+
+lexicon.lookup("Domestic_Dog", WordNetPOS.NOUN).get(0).id();
+// "mini-n1"]]>
 			</programlisting>
+			The example is checked by <code>WordNetUsageExampleTest</code>.
+		</para>
+	</section>
+
+	<section xml:id="tools.wordnet.scripts">
+		<title>Lookup in other languages and scripts</title>
+		<para>
+			WN-LMF wordnets exist for many languages, and the fold works the same
+			for every script. The listing reads a test resource with one small
+			lexicon each for Greek, Russian, Hindi, Japanese, Korean, Persian and
+			the Deseret alphabet. A Russian query in capitals finds its lemma, a
+			Hindi query that writes the nukta as a combining mark finds the lemma
+			written with the precomposed letter, and a supplementary-plane kanji
+			is found like any other character. The queries are written as Java
+			escapes:
+			<programlisting language="java"><![CDATA[
+WnLmfResource resource =
+    WnLmfReader.readResource(inputStream, "unicode-wn-lmf.xml");
+LexicalKnowledgeBase russian =
+    resource.lexicon("t-ru").orElseThrow().knowledgeBase();
+LexicalKnowledgeBase hindi =
+    resource.lexicon("t-hi").orElseThrow().knowledgeBase();
+LexicalKnowledgeBase japanese =
+    resource.lexicon("t-ja").orElseThrow().knowledgeBase();
+
+// "dog" in Cyrillic capitals
+russian.lookup("\u0421\u041e\u0411\u0410\u041a\u0410",
+    WordNetPOS.NOUN).get(0).id();  // "t-ru-dog"
+
+// "pen" with KA followed by the combining nukta
+Synset pen = hindi.lookup("\u0915\u093c\u0932\u092e",
+    WordNetPOS.NOUN).get(0);
+pen.id();      // "t-hi-pen"
+// the precomposed letter, as the lexicon writes it
+pen.lemmas();  // ["\u0958\u0932\u092e"]
+
+// a kanji outside the Basic Multilingual Plane, U+29E3D
+japanese.lookup("\ud867\ude3d", WordNetPOS.NOUN).get(0).id();
+// "t-ja-hokke"]]>
+			</programlisting>
+			The example is checked by <code>WordNetUsageExampleTest</code>, and
+			<code>UnicodeLookupTest</code> covers the other scripts of the resource.
 		</para>
 	</section>
 
@@ -137,16 +227,21 @@ List<String> parents = dog.related(WordNetRelation.HYPERNYM);
 
 Synset parent = lexicon.synset(parents.get(0)).orElseThrow();
 // parent.lemmas() = ["canid"]
-// parent.gloss() = "a carnivorous mammal with nonretractile claws"
+// parent.gloss() =
+//     "a carnivorous mammal with nonretractile claws"
 
 // one-step navigation, back down the hyponym relation:
-// lexicon.related("mini-n2", WordNetRelation.HYPONYM) = ["mini-n1"]]]>
+// lexicon.related("mini-n2", WordNetRelation.HYPONYM)
+//     = ["mini-n1"]]]>
 			</programlisting>
 		</para>
 		<para>
 			The reader covers every typed <code>SynsetRelation</code> and
 			<code>SenseRelation</code> declared by WN-LMF 1.4. Sense relations are
-			represented at the synset level. The <code>other</code> relation is skipped
+			represented at the synset level: a sense relation to another sense
+			links the two senses' synsets, and a sense relation whose target is a
+			synset, such as <code>domain_topic</code>, links the source sense's
+			synset to it. The <code>other</code> relation is skipped
 			because it supplies no type the API can preserve;
 			any other unknown relation name fails with the source line. A relation
 			that is valid only on <code>SenseRelation</code> or only on
@@ -160,21 +255,49 @@ Synset parent = lexicon.synset(parents.get(0)).orElseThrow();
 			The expanded relation vocabulary is navigated through the same API. For
 			example, semantic-role relations can resolve the participants of an event:
 			<programlisting language="java"><![CDATA[
-Synset purchase = lexicon.lookup("purchase", WordNetPOS.VERB).get(0);
+Synset purchase =
+    lexicon.lookup("purchase", WordNetPOS.VERB).get(0);
 
-String agentId = purchase.related(WordNetRelation.INVOLVED_AGENT).get(0);
-String instrumentId = purchase.related(WordNetRelation.INVOLVED_INSTRUMENT).get(0);
+String agentId =
+    purchase.related(WordNetRelation.INVOLVED_AGENT).get(0);
+String instrumentId =
+    purchase.related(WordNetRelation.INVOLVED_INSTRUMENT).get(0);
 
-lexicon.synset(agentId).orElseThrow().lemmas();       // ["buyer"]
-lexicon.synset(instrumentId).orElseThrow().lemmas(); // ["payment card"]]]>
+lexicon.synset(agentId).orElseThrow().lemmas();
+// ["buyer"]
+lexicon.synset(instrumentId).orElseThrow().lemmas();
+// ["payment card"]]]>
 			</programlisting>
-			This listing is mirrored by
-			<code>WordNetUsageExampleTest.testNavigateSemanticRoleRelations</code>.
+			The example is checked by <code>WordNetUsageExampleTest</code>.
 		</para>
 		<para>
 			Some multilingual resources retain an unlexicalized synset as the target
 			of a relation. Such a synset is available through <code>synset(id)</code>
 			with an empty lemma list, but is not included in lemma lookup.
+		</para>
+	</section>
+
+	<section xml:id="tools.wordnet.errors">
+		<title>Malformed input</title>
+		<para>
+			Both readers and <code>MorphyExceptions.load</code> report malformed
+			data with <code>InvalidFormatException</code>, an
+			<code>IOException</code>, whose message names the source and the line.
+			A <code>null</code> argument or a path that is not a directory raises
+			<code>IllegalArgumentException</code> instead. A lexicon whose sense
+			points to an undeclared synset is rejected:
+			<programlisting language="java"><![CDATA[
+// cats.xml, line 5:
+// <Sense id="ex-cat-n-1" synset="ex-feline"/>
+try {
+  WnLmfReader.read(inputStream, "cats.xml");
+} catch (InvalidFormatException e) {
+  e.getMessage();
+  // "Malformed WN-LMF document cats.xml: Sense ex-cat-n-1
+  //  at line 5 references undeclared synset ex-feline"
+}]]>
+			</programlisting>
+			The example is checked by <code>WordNetUsageExampleTest</code>.
 		</para>
 	</section>
 
@@ -213,13 +336,42 @@ mvn -pl wordnet -am -Dopennlp.forkCount=1 \
 			<code>adv.exc</code>). Exception hits are returned first; regular
 			detachments are kept only when the candidate is in the lexicon. Unknown
 			forms yield the marker <code>O</code>.
+			<code>MorphyExceptions.load</code> reads the four lists from a WNDB
+			<code>dict</code> directory as ISO-8859-1; each line holds an inflected
+			form followed by its base forms, with underscores for spaces. The
+			lexicon can come from either reader.
 			<programlisting language="java"><![CDATA[
-MorphyExceptions exceptions = MorphyExceptions.load(Path.of("dict"));
-MorphyLemmatizer lemmatizer = new MorphyLemmatizer(lexicon, exceptions);
+MorphyExceptions exceptions =
+    MorphyExceptions.load(Path.of("dict"));
+MorphyLemmatizer lemmatizer =
+    new MorphyLemmatizer(lexicon, exceptions);
 
-lemmatizer.lemmatize(new String[] {"mice"}, new String[] {"NNS"})[0];  // "mouse"
-lemmatizer.lemmatize(new String[] {"dogs"}, new String[] {"NNS"})[0];  // "dog"]]>
+lemmatizer.lemmatize(new String[] {"mice"},
+    new String[] {"NNS"})[0];  // "mouse"
+lemmatizer.lemmatize(new String[] {"dogs"},
+    new String[] {"NNS"})[0];  // "dog"]]>
 			</programlisting>
+			The example is checked by <code>WordNetUsageExampleTest</code>.
+		</para>
+		<para>
+			A tag maps to a part of speech by its Penn Treebank prefix
+			(<code>N</code>, <code>V</code>, <code>J</code>, <code>R</code>), by the
+			Universal Dependencies names <code>ADJ</code> and <code>ADV</code>, or by
+			the WordNet codes <code>n</code>, <code>v</code>, <code>a</code>,
+			<code>r</code> and <code>s</code>, ignoring case, so Universal
+			Dependencies tags such as <code>NOUN</code> and <code>VERB</code> work
+			too. A tag that maps to no part of speech yields the unknown marker.
+			The list form returns every lemma of a token; the array form returns
+			the first. A token on an exception list gives the list's base forms
+			followed by the token itself when the lexicon contains it, so the verb
+			<code>lay</code> gives <code>lie</code> and <code>lay</code>.
+			<programlisting language="java"><![CDATA[
+lemmatizer.lemmatize(
+    List.of("running", "walked", "men", "flew"),
+    List.of("VERB", "VERB", "NOUN", "VERB"));
+// [["run"], ["walk"], ["man"], ["O"]]]]>
+			</programlisting>
+			The example is checked by <code>WordNetUsageExampleTest</code>.
 		</para>
 		<para>
 			As in WordNet, a noun ending in <code>-ful</code> keeps the ending while the
@@ -230,7 +382,15 @@ lemmatizer.lemmatize(new String[] {"dogs"}, new String[] {"NNS"})[0];  // "dog"]
 			so <code>attorneys general</code> gives <code>attorney general</code> and
 			<code>mothers-in-law</code> gives <code>mother-in-law</code>. A verb
 			collocation first tries inflecting only its first word, so
-			<code>gives ground</code> gives <code>give ground</code>.
+			<code>gives ground</code> gives <code>give ground</code>. No rule
+			applies to a noun that ends in <code>ss</code> or has at most two
+			letters, so <code>boss</code> does not also give <code>bos</code>.
+		</para>
+		<para>
+			The detachment rules are WordNet's English suffix rules. With a
+			lexicon for another language they find only lemmas whose inflection
+			happens to follow English; the exception lists and the lexicon lookup
+			work for any language and script.
 		</para>
 	</section>
 </chapter>
