@@ -39,6 +39,9 @@ Each add-on is published as its own Maven artifact, so an application can take a
 Currently, the repository has the following modules:
 
 * `opennlp-addons-docs` : The DocBook sources of the add-ons manual.
+* `coref` : Coreference resolution as a document layer, with rule sieves, trainable ranking models and the CoNLL scorer.
+* `coref-formats` : A reader for gold coreference chains in CoNLL-U with `Entity` brackets.
+* `coref-dl` : Contextual token vectors for the coreference ranker from an ONNX encoder.
 
 ## Getting Started
 

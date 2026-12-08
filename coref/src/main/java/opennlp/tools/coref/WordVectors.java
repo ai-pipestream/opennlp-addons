@@ -20,7 +20,8 @@ package opennlp.tools.coref;
 /**
  * Supplies a vector per word for the ranking features that compare mention heads by
  * meaning, so {@code the firm} can find {@code Microsoft}. Any static word embedding
- * serves; a text embedder adapts as {@code word -> embedder.embed(word)}.
+ * serves; a text embedder adapts with a small class that returns the embedder's
+ * dimension and its vector for each word.
  *
  * <p>Thread safety is implementation specific.</p>
  *

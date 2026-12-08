@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE chapter PUBLIC "-//OASIS//DTD DocBook XML 5.0//EN"
-"http://docbook.org/xml/5.0/dtd/docbook.dtd"[
-]>
+"http://docbook.org/xml/5.0/dtd/docbook.dtd">
 <!--
    Licensed to the Apache Software Foundation (ASF) under one
    or more contributor license agreements.  See the NOTICE file
@@ -20,118 +19,43 @@
    specific language governing permissions and limitations
    under the License.
 -->
-<chapter xml:id="tools.coref">
-	<title>Coreference</title>
-	<para>The addon artifacts are <code>org.apache.opennlp.addons:coref</code>,
-		<code>coref-formats</code>, and the optional <code>coref-dl</code>.
-		Only the last requires ONNX at runtime. Evaluation figures below were recorded
-		before migration; the original evaluation harness remains available.
-	</para>
-	<section xml:id="tools.document.coref">
-		<title>Document-layer coreference</title>
-		<para>
-			<code>CorefAnnotator</code> clusters the mentions of a document into
-			coreference chains without a model, following the entity-centric,
-			precision-ranked sieves of Lee et al. (Computational Linguistics 2013). It
-			requires the sentence, token, POS-tag, and entity layers and provides
-			<code>CorefAnnotator.CHAINS</code>: each annotation covers one mention and
-			carries a <code>CorefMention</code> with a chain id, a kind (entity, nominal,
-			or pronoun), and the index of the entity it came from. Singletons are
-			reported too, so no mention is lost; consumers interested only in links
-			filter by chain size.
-		</para>
-		<para>
-			Mentions are the entities, the noun phrases from optional
-			<code>ParserAnnotator.PHRASES</code> and <code>ChunkerAnnotator.CHUNKS</code>
-			layers, the personal pronouns, and standalone demonstratives
-			(<emphasis>That was costly</emphasis>). When both phrase layers contain the same
-			span, the parser head is used. A noun phrase headed by an entity extends
-			the entity mention to the complete phrase. Possessors remain separate mentions.
-			Chunks joined by <emphasis>of</emphasis> or <emphasis>and</emphasis> form an
-			additional candidate (<emphasis>the law of negligence</emphasis>,
-			<emphasis>Kim and Lee</emphasis>). Pleonastic <emphasis>it</emphasis> is excluded.
-			The rule sieves do not resolve demonstratives,
-			which mostly point at clauses; a ranker decides them. Each
-			mention carries the number, gender, animacy, and person the text supports,
-			read from pronoun forms, plural tags, name titles, a bundled first-name list
-			built from the public-domain Social Security Administration name tables, and
-			lists of gendered and animate nouns. Nine sieves then run in order of
-			decreasing precision, and each links an anaphor to the first candidate whose
-			cluster passes: exact and relaxed string match, acronym
-			and person-name containment, strict head match with two relaxations, proper
-			and relaxed head match, and pronoun resolution within three sentences under
-			number, gender, animacy, person, and entity type agreement. A name never
-			absorbs a compound such as <emphasis>Kansas City</emphasis>, indefinite and
-			bare common noun phrases are antecedents only, and clusters whose known
-			entity types differ never merge.
-		</para>
-		<para>
-			First and second person pronouns refer to the speaker and the addressee,
-			so they chain per speaker: the value of an optional
-			<code>CorefAnnotator.SPEAKERS</code> layer covering each mention, or, without
-			one, the narrator outside quotation marks and one speaker per quotation, joined
-			to the person a verb of speech attributes the quotation to.
-		</para>
-		<para>
-			Given a <code>CorefModel</code>, the annotator ranks instead of applying the
-			head-match and pronoun sieves: after the speaker and string sieves, each
-			remaining mention takes the candidate antecedent the model scores highest. A
-			model from <code>CorefTrainer.trainRanking</code> is a mention ranker after
-			Durrett and Klein (EMNLP 2013), trained by softmax over each mention's
-			candidates and the option of starting a new chain, and links when the best
-			candidate outscores that option; a model from <code>CorefTrainer.train</code>
-			is a pair classifier and links when the best link probability reaches
-			<code>CorefAnnotator.DEFAULT_THRESHOLD</code>. The features are the
-			sieve tests as predicates, head words, mention shapes, distance, attribute
-			pairs, cluster size, speaker equality, their conjunctions, and, when the
-			annotator is given <code>WordVectors</code>, the bucketed cosine similarity
-			of the two heads. Given <code>TokenVectors</code>, an encoder that returns one
-			contextual vector per token of a sentence, each mention also has a span vector
-			and the model adds the bucketed cosine of two span vectors and real-valued
-			features, their elementwise product and absolute difference, and the anaphor's
-			vector for the new-chain option; <code>TokenVectorsDL</code> in
-			<code>opennlp-dl</code> wraps a BERT-style ONNX encoder for that purpose. A
-			vector provider declares its dimension, and <code>CorefModel</code> records the
-			contextual dimension used during training. The annotator rejects a missing or
-			mismatched encoder before inference. Training reads
-			documents that carry the annotator's input layers and a
-			<code>CorefAnnotator.GOLD_CHAINS</code> layer, the <code>gold:</code>
-			counterpart of the chains layer; <code>ConlluCorefDocumentStream</code> in
-			<code>coref-formats</code> reads such documents from CoNLL-U with
-			<code>Entity</code> brackets, the encoding of OntoGUM, the Universal Anaphora
-			releases, and the CorefUD collection, including its rich entity ids and
-			discontinuous mention parts. When a document contains singleton gold entities,
-			training treats its gold layer as complete for that annotation scheme and excludes
-			unmatched detected mentions. This supports corpora that mark selected mention
-			types, such as LitBank, alongside OntoNotes-style data.
-		</para>
-		<programlisting language="java">
-				<![CDATA[
-ObjectStream<Document> gold = new ConlluCorefDocumentStream(inputStreamFactory, ConlluTagset.X);
-ObjectStream<Document> training = /* add entity and chunk layers to each document */;
-CorefModel model = CorefTrainer.trainRanking("eng", training, new CorefAnnotator());
-Document resolved = new CorefAnnotator(model).annotate(document);]]>
-		</programlisting>
-		<para>
-			<code>CorefScorer</code> computes the MUC, B-cubed, and CEAF metrics and the
-			CoNLL average defined by Pradhan et al. (ACL 2014). Measured with it on the OntoGUM corpus with
-			gold sentences, tokens, and tags, predicted entities and chunks, and the corpus
-			speaker lines, the rule-based annotator scores a CoNLL average of 46.8 on the
-			test split and the mention ranker trained on all OntoGUM training documents
-			scores 50.0. A ranker trained on the 59 CC BY training documents scores 49.4.
-			These results are not directly comparable with the 39.7 that Zhu, Pradhan, and
-			Zeldes (ACL 2021) report for the Stanford deterministic system because that
-			system used fully predicted input. Two Reddit documents per OntoGUM split have
-			redacted text; <code>opennlp.coref.skip.redacted</code> omits them. The harness
-			is <code>OntoGumCorefEvalTest</code>, which also reads CorefUD files.
-			<code>GapCorefEvalTest</code> checks fully predicted input on GAP. The CC BY
-			ranker scores 46.1 development F1 and 45.5 test F1, compared with the GAP
-			paper's reported 50.5 development F1 for Stanford dcoref.
-			<code>CorefPipelineExampleTest</code> asserts the behavior shown here.
-		</para>
-		<programlisting language="java">
-				<![CDATA[
-Document document = DocumentAnalyzer.builder()
+<chapter xml:id="tools.coref" xmlns="http://docbook.org/ns/docbook">
+  <title>Coreference</title>
+  <para>Coreference resolution finds the mentions of a document that refer to the same
+        entity, such as <emphasis>Anna Berg</emphasis>, <emphasis>she</emphasis> and
+        <emphasis>Berg</emphasis>, and groups them into chains. Three artifacts provide it:</para>
+  <itemizedlist>
+    <listitem><para><code>coref</code>: the annotator, its rules and ranking models, the
+          trainer and the scorer.</para></listitem>
+    <listitem><para><code>coref-formats</code>: a reader for gold chains in CoNLL-U with
+          <code>Entity</code> brackets.</para></listitem>
+    <listitem><para><code>coref-dl</code>: contextual token vectors from an ONNX encoder.
+          Only this artifact needs ONNX Runtime.</para></listitem>
+  </itemizedlist>
+  <programlisting language="xml"><![CDATA[<dependency>
+  <groupId>org.apache.opennlp.addons</groupId>
+  <artifactId>coref</artifactId>
+  <version>${opennlp-addons.version}</version>
+</dependency>]]></programlisting>
+
+  <section xml:id="tools.coref.annotator">
+    <title>Resolving coreference in a document</title>
+    <para><code>CorefAnnotator</code> is a <code>DocumentAnnotator</code>. It requires the
+          sentence, token, POS tag and entity layers and provides
+          <code>CorefAnnotator.CHAINS</code>. Each annotation of that layer covers one mention
+          and carries a <code>CorefMention</code>: the chain identifier, the kind of mention
+          (<code>entity</code>, <code>nominal</code> or <code>pronoun</code>) and, for an
+          entity mention, the index of its annotation in the entity layer. Chains are numbered
+          from zero in the order of their first mention, and every detected mention is
+          reported, including mentions that form a chain of their own; an application that
+          needs only links keeps the chains with two or more mentions. Without word or token
+          vectors the annotator keeps no state between calls, so one instance can serve several
+          threads.</para>
+    <para>The annotator checks its input and rejects a document with an
+          <code>IllegalArgumentException</code> that names the problem: a missing required
+          layer, token and tag layers that do not align, overlapping or unordered spans, or a
+          token, entity, chunk or phrase outside the sentences.</para>
+    <programlisting language="java"><![CDATA[Document document = DocumentAnalyzer.builder()
     .add(sentenceAnnotator)
     .add(tokenAndPosAnnotator)
     .add(entityAnnotator)
@@ -141,7 +65,221 @@ Document document = DocumentAnalyzer.builder()
 
 List<Annotation<CorefMention>> chains = document.get(CorefAnnotator.CHAINS);
 // chain 0: Ada Lovelace, Lovelace, She
-// chain 1: Orion Labs, its]]>
-		</programlisting>
-	</section>
+// chain 1: Orion Labs, its]]></programlisting>
+    <para><code>CorefPipelineExampleTest.testPipelineClustersRecurringNameAndPronouns</code>
+          runs this example with simple sentence, token and entity annotators.</para>
+    <para>The no-argument constructor resolves gendered pronouns to entities of type
+          <code>person</code> and neutral pronouns to <code>organization</code> and
+          <code>location</code>. The constructor with two type sets takes other labels; they
+          are compared without regard to case.</para>
+  </section>
+
+  <section xml:id="tools.coref.mentions">
+    <title>Mentions</title>
+    <para>Mentions are the entities, the noun phrases of the optional
+          <code>ParserAnnotator.PHRASES</code> and <code>ChunkerAnnotator.CHUNKS</code>
+          layers, the personal pronouns, and standalone demonstratives
+          (<emphasis>That was costly</emphasis>). When both phrase layers contain the same
+          span, the parser head is used. A noun phrase headed by an entity extends the entity
+          mention to the complete phrase. Possessors remain separate mentions. Chunks joined
+          by <emphasis>of</emphasis> or <emphasis>and</emphasis> form an additional candidate
+          (<emphasis>the law of negligence</emphasis>, <emphasis>Kim and Lee</emphasis>).
+          Pleonastic <emphasis>it</emphasis> is left out.</para>
+    <para>Each mention carries the number, gender, animacy and person the text supports,
+          read from pronoun forms, plural tags, name titles, a bundled first-name list built
+          from the public-domain Social Security Administration name tables, and lists of
+          gendered and animate nouns. A title such as <emphasis>Mrs</emphasis> or
+          <emphasis>Dr</emphasis> counts with and without its period.</para>
+  </section>
+
+  <section xml:id="tools.coref.sieves">
+    <title>Rule sieves</title>
+    <para>Without a model, the annotator follows the entity-centric, precision-ranked sieves
+          of Lee et al. (Computational Linguistics 2013). Nine sieves run in order of
+          decreasing precision: exact and relaxed string match, acronym and person-name
+          containment, strict head match with two relaxations, proper and relaxed head match,
+          and pronoun resolution within three sentences under number, gender, animacy, person
+          and entity type agreement. Each sieve visits the chains in text order and links a
+          chain to the first candidate antecedent, in salience order, whose chain passes the
+          test. A name never absorbs a compound such as <emphasis>Kansas City</emphasis>,
+          indefinite and bare common noun phrases are antecedents only, and chains whose
+          known entity types differ never merge. The sieves do not resolve demonstratives,
+          which mostly point at clauses; a ranking model decides them.</para>
+    <para>A chain is resolved through the mention that leads it: its first mention that is
+          not a first or second person pronoun. <code>CorefResolutionTest</code> pins the
+          decisions of every sieve on small documents.</para>
+  </section>
+
+  <section xml:id="tools.coref.speakers">
+    <title>Speakers and quotations</title>
+    <para>First and second person pronouns refer to the speaker and the addressee, so they
+          chain per speaker. The optional <code>CorefAnnotator.SPEAKERS</code> layer names the
+          speaker of the text each annotation covers, typically a sentence or a turn:</para>
+    <programlisting language="java"><![CDATA[List<Annotation<String>> sentences = document.get(Layers.SENTENCES);
+Document transcript = document.with(CorefAnnotator.SPEAKERS, List.of(
+    new Annotation<>(sentences.get(0).span(), "Interviewer"),
+    new Annotation<>(sentences.get(1).span(), "Berg"),
+    new Annotation<>(sentences.get(2).span(), "Interviewer"),
+    new Annotation<>(sentences.get(3).span(), "Berg")));
+Document resolved = new CorefAnnotator().annotate(transcript);]]></programlisting>
+    <para>For the transcript <emphasis>You joined Nordic Bank in 2019. Yes, I did. Why did you
+          choose it? My mother worked there and I liked her stories.</emphasis> the two
+          <emphasis>you</emphasis> of the interviewer form one chain and Berg's
+          <emphasis>I</emphasis>, <emphasis>My</emphasis> and <emphasis>I</emphasis> another.
+          The speaker labels are not mentions, so no pronoun links to a name through them.
+          <code>CorefResolutionTest.testInterviewTranscriptWithSpeakersLayer</code> runs this
+          example.</para>
+    <para>Without the layer, text outside quotation marks belongs to the narrator and each
+          quotation to a speaker of its own. A quotation is attributed to a person mention
+          outside it, in the sentence of its opening or closing mark, within a couple of tokens
+          of a verb of speech such as <emphasis>said</emphasis> or <emphasis>told</emphasis>; its first person
+          singular pronouns then join that person's chain. In <emphasis>"I love my work," said
+          Berg.</emphasis> the quoted <emphasis>I</emphasis> and <emphasis>my</emphasis> join
+          Berg, and through Berg an earlier <emphasis>Anna Berg</emphasis>.
+          <code>CorefResolutionTest.testNewsStoryWithQuotedSpeech</code> resolves a short news
+          story with three quotations.</para>
+  </section>
+
+  <section xml:id="tools.coref.formats">
+    <title>Reading gold chains from CoNLL-U</title>
+    <para><code>ConlluCorefDocumentStream</code> in <code>coref-formats</code> reads
+          documents with gold chains from CoNLL-U with <code>Entity</code> brackets in the MISC
+          column, the encoding of OntoGUM, the Universal Anaphora releases and the CorefUD
+          collection. Each <code># newdoc</code> comment starts a document. A document
+          carries the sentence, token and POS tag layers, with tags from the chosen
+          <code>ConlluTagset</code>, the <code>CorefAnnotator.GOLD_CHAINS</code> layer and,
+          when the file has <code># speaker</code> comments, the speakers layer.</para>
+    <programlisting language="java"><![CDATA[ObjectStream<Document> documents = new ConlluCorefDocumentStream(
+    new MarkableFileInputStreamFactory(conlluFile), ConlluTagset.U);
+Document document = documents.read();
+List<Annotation<CorefMention>> gold = document.get(CorefAnnotator.GOLD_CHAINS);
+documents.close();]]></programlisting>
+    <para><code>CorefTrainingExampleTest.testReadingExample</code> runs this example on two
+          short news documents.</para>
+    <para>The reader rebuilds the document text from the word forms and honors
+          <code>SpaceAfter=No</code>, also on multiword tokens. A rich entity id such as
+          <code>e3-person-new</code> counts by the part before its first hyphen, and each part of
+          a discontinuous mention is read as a mention of its entity. Brackets on empty nodes
+          count: a mention opened there starts at the next word, one closed there ends at the
+          previous word, and a mention that covers only empty nodes, such as a dropped subject,
+          has no text and is left out. A byte order mark at the start of the input is ignored.
+          Every mention must close in the sentence it opens in. Malformed input is rejected with
+          an <code>InvalidFormatException</code> whose message starts with the line number, for
+          example <code>line 12: entity 3 crosses a sentence boundary</code>.</para>
+  </section>
+
+  <section xml:id="tools.coref.training">
+    <title>Training and loading a model</title>
+    <para>A <code>CorefModel</code> replaces the head-match and pronoun sieves. The speaker and
+          string sieves still run first; then each chain that no sieve has resolved takes the
+          candidate antecedent the model scores highest. <code>CorefTrainer</code> trains two
+          kinds of model from documents that carry the annotator's input layers and a
+          <code>CorefAnnotator.GOLD_CHAINS</code> layer:</para>
+    <itemizedlist>
+      <listitem><para><code>trainRanking</code> trains a mention ranker after Durrett and Klein
+            (EMNLP 2013) by softmax over each mention's candidates and the option of starting a
+            new chain, with AdaGrad for <code>DEFAULT_EPOCHS</code> epochs. The annotator links
+            when the best candidate outscores starting a new chain.</para></listitem>
+      <listitem><para><code>train</code> trains a pair classifier with the OpenNLP trainer the
+            <code>TrainingParameters</code> select. The annotator links when the best link
+            probability reaches its threshold, <code>CorefAnnotator.DEFAULT_THRESHOLD</code>
+            unless the constructor sets another.</para></listitem>
+    </itemizedlist>
+    <para>The gold chain identifiers are labels only: they need not start at zero or follow
+          the text. A gold mention span may belong to one chain only. When a document contains
+          singleton gold entities, training treats its gold layer as complete and ignores
+          detected mentions it does not contain, which supports corpora that mark selected
+          mention types, such as LitBank, alongside OntoNotes-style data. The features are the
+          sieve tests, head words, mention shapes, distance, attribute pairs, chain size,
+          speaker equality and their conjunctions.</para>
+    <programlisting language="java"><![CDATA[ObjectStream<Document> gold = new ConlluCorefDocumentStream(
+    new MarkableFileInputStreamFactory(conlluFile), ConlluTagset.U);
+ObjectStream<Document> training = new FilterObjectStream<Document, Document>(gold) {
+  @Override
+  public Document read() throws IOException {
+    Document document = samples.read();
+    return document == null ? null : entityAnnotator.annotate(document);
+  }
+};
+CorefModel model = CorefTrainer.trainRanking("eng", training, new CorefAnnotator());
+training.close();
+model.serialize(modelPath);
+
+CorefAnnotator annotator = new CorefAnnotator(new CorefModel(modelPath));
+Document resolved = annotator.annotate(document);]]></programlisting>
+    <para><code>CorefTrainingExampleTest.testTrainingExample</code> runs this example. The
+          reader supplies no entity layer, so the example adds one with
+          <code>entityAnnotator</code>, which stands for a name finder, before training; chunk
+          or parse layers are added the same way. The model file records whether the model
+          ranks and the dimension of the token vectors it was trained with. Reading a model
+          whose ranking flag is not <code>true</code> or <code>false</code>, or whose dimension
+          is not a non-negative number, fails with an <code>IllegalArgumentException</code>
+          whose cause, an <code>InvalidFormatException</code>, describes the bad entry.</para>
+  </section>
+
+  <section xml:id="tools.coref.vectors">
+    <title>Word and token vectors</title>
+    <para>A ranking model can also compare mentions by meaning. Given <code>WordVectors</code>,
+          a lookup from a lowercased word to a vector, the features include the bucketed cosine
+          similarity of the two heads. Given <code>TokenVectors</code>, an encoder that returns
+          one contextual vector per token of a sentence, each mention gets a span vector and the
+          model adds the bucketed cosine of two span vectors and real-valued features: their
+          elementwise product and absolute difference, and the anaphor's vector for the
+          new-chain option. Both providers declare their dimension, and the annotator rejects
+          a vector of another length or with a non-finite value. Pass the providers to the
+          six-argument <code>CorefAnnotator</code> constructor, both for training and for
+          resolving: <code>CorefModel</code> records the token-vector dimension it was trained
+          with, and the annotator rejects a missing or mismatched encoder when it is built.</para>
+    <para><code>TokenVectorsDL</code> in <code>coref-dl</code> implements
+          <code>TokenVectors</code> with a BERT-style encoder exported to ONNX whose first output
+          is the last hidden state. A word's vector is the mean of its wordpiece hidden states,
+          and long sentences are encoded in windows of at most 512 pieces, split between words.
+          <code>TokenVectorsDLTest</code> checks the windowing with a stand-in model; its test
+          with a real encoder runs when <code>opennlp.dl.encoder.dir</code> names a directory with
+          <code>model.onnx</code> and <code>vocab.txt</code>.</para>
+    <para>An encoder created from model files owns an ONNX session and must be closed. The
+          annotator and the trainer use the vector providers they are given but never close them,
+          so the code that creates the encoder closes it after the last document, for example
+          with try-with-resources around training and resolution.</para>
+  </section>
+
+  <section xml:id="tools.coref.scoring">
+    <title>Scoring</title>
+    <para><code>CorefScorer</code> computes the MUC, B-cubed, CEAF-m and CEAF-e metrics and
+          the CoNLL average as the reference implementation of Pradhan et al. (ACL 2014) does,
+          and also reports mention detection. A key or response is a list of entities, each a
+          set of mentions; any value with <code>equals</code> identifies a mention, typically
+          its span. Each call to <code>add</code> scores one document, and the scores sum the
+          numerators and denominators over all documents.</para>
+    <programlisting language="java"><![CDATA[List<Set<String>> key = List.of(Set.of("a", "b", "c"), Set.of("d", "e", "f", "g"));
+List<Set<String>> response =
+    List.of(Set.of("a", "b"), Set.of("c", "d"), Set.of("f", "g", "h", "i"));
+CorefScorer scorer = new CorefScorer();
+scorer.add(key, response);
+CorefScores scores = scorer.scores();
+// scores.muc() has recall, precision and F1 of 0.4]]></programlisting>
+    <para>This is the worked example of section 4 of the paper;
+          <code>CorefScorerTest</code> runs it and checks every metric.
+          <code>CorefScorerReferenceTest</code> checks the scorer against 23 test cases of the
+          reference scorer's own test suite.</para>
+  </section>
+
+  <section xml:id="tools.coref.evaluation">
+    <title>Evaluation</title>
+    <para>On the OntoGUM corpus, with gold sentences, tokens and tags, predicted entities and
+          chunks, and the corpus speaker lines, the rule-based annotator scores a CoNLL average
+          of 46.8 on the test split and the mention ranker trained on all OntoGUM training
+          documents scores 50.0. A ranker trained on the 59 CC BY training documents scores
+          49.4. These results are not directly comparable with the 39.7 that Zhu, Pradhan, and
+          Zeldes (ACL 2021) report for the Stanford deterministic system, which used fully
+          predicted input. Two Reddit documents per OntoGUM split have redacted text;
+          <code>opennlp.coref.skip.redacted</code> omits them.</para>
+    <para>On GAP, with fully predicted input, the CC BY ranker scores 46.1 development F1 and
+          45.5 test F1, compared with the 50.5 development F1 the GAP paper reports for Stanford
+          dcoref.</para>
+    <para>The harnesses are <code>OntoGumCorefEvalTest</code>, which runs when
+          <code>opennlp.coref.gum.dir</code> names a GUM checkout and also reads CorefUD files,
+          and <code>GapCorefEvalTest</code>, which runs when <code>opennlp.coref.gap.dir</code>
+          names the GAP data. Corpora and models stay outside the repository.</para>
+  </section>
 </chapter>

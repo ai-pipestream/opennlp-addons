@@ -133,7 +133,11 @@ public class CorefResolutionTest {
    * its surface forms.
    */
   private List<List<String>> chains(Document document, CorefAnnotator annotator) {
-    final Document resolved = annotator.annotate(document);
+    return rendered(annotator.annotate(document));
+  }
+
+  /** Renders every chain of two or more mentions of a resolved document as its text. */
+  private List<List<String>> rendered(Document resolved) {
     final List<Annotation<CorefMention>> layer = resolved.get(CorefAnnotator.CHAINS);
     final List<List<String>> chains = new ArrayList<>();
     for (final Annotation<CorefMention> mention : layer) {
@@ -620,30 +624,34 @@ public class CorefResolutionTest {
    * An interview transcript with a speakers layer, which replaces quotation marks as the
    * source of speakers. Each speaker's first person pronouns form one chain and the
    * interviewer's two you mentions another; the speaker labels are not mentions, so no
-   * pronoun links to a name through them.
+   * pronoun links to a name through them. The coreference chapter of the manual shows the
+   * code that adds the speakers layer and resolves the transcript.
    */
   @Test
   void testInterviewTranscriptWithSpeakersLayer() {
-    final Fixture fixture = new Fixture()
+    Document document = new Fixture()
         .sentence("You/PRP", "joined/VBD", "Nordic/NNP", "Bank/NNP", "in/IN", "2019/CD",
             "./.")
         .sentence("Yes/UH", ",/,", "I/PRP", "did/VBD", "./.")
         .sentence("Why/WRB", "did/VBD", "you/PRP", "choose/VB", "it/PRP", "?/.")
         .sentence("My/PRP$", "mother/NN", "worked/VBD", "there/RB", "and/CC", "I/PRP",
             "liked/VBD", "her/PRP$", "stories/NNS", "./.")
-        .entity("Nordic Bank", "organization");
-    final Document plain = fixture.document(false);
-    final List<Annotation<String>> sentences = plain.get(Layers.SENTENCES);
-    final Document document = plain.with(CorefAnnotator.SPEAKERS, List.of(
+        .entity("Nordic Bank", "organization")
+        .document(false);
+
+    List<Annotation<String>> sentences = document.get(Layers.SENTENCES);
+    Document transcript = document.with(CorefAnnotator.SPEAKERS, List.of(
         new Annotation<>(sentences.get(0).span(), "Interviewer"),
         new Annotation<>(sentences.get(1).span(), "Berg"),
         new Annotation<>(sentences.get(2).span(), "Interviewer"),
         new Annotation<>(sentences.get(3).span(), "Berg")));
+    Document resolved = new CorefAnnotator().annotate(transcript);
 
     Assertions.assertEquals(List.of(
             List.of("You", "you"),
             List.of("Nordic Bank", "it"),
             List.of("I", "My", "I")),
-        chains(document));
+        rendered(resolved));
   }
+
 }

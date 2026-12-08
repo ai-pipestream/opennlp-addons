@@ -31,21 +31,28 @@ can group, highlight, or inspect every mention.
 
 - Mention candidates come from entity, pronoun, chunk, and parser phrase layers.
 - The deterministic resolver applies speaker, string, head, attribute, and pronoun
-  rules in precision order.
+  rules in precision order. First and second person pronouns chain per speaker, from
+  an optional speakers layer or from quotation marks and verbs of speech.
 - `CorefTrainer` trains pairwise or mention-ranking models from a
   `gold:opennlp:chains` layer.
 - `ConlluCorefDocumentStream` reads gold chains from OntoGUM and CorefUD CoNLL-U data.
 - Optional `WordVectors` and `TokenVectors` providers add lexical and contextual
   similarity features. `TokenVectorsDL` supplies contextual vectors from a BERT-style
   ONNX encoder. Each provider declares its vector dimension, and `CorefModel` records
-  the contextual dimension required at inference.
+  the contextual dimension required at inference. The annotator never closes a
+  provider; the code that creates `TokenVectorsDL` closes it.
 - `CorefScorer` reports MUC, B-cubed, CEAF-m, CEAF-e, mention detection, and the CoNLL
-  average.
+  average, and agrees with the test cases of the reference scorer.
 
-## Recorded evaluation
+The Coreference chapter of the add-ons manual describes each feature, and its code
+examples run in `CorefPipelineExampleTest`, `CorefResolutionTest`,
+`CorefTrainingExampleTest`, and `CorefScorerTest`.
 
-These measurements predate the addon migration. They have not been rerun as part
-of the relocation; the original evaluation harness and model configuration remain.
+## Evaluation
+
+The figures below come from `OntoGumCorefEvalTest` and `GapCorefEvalTest` in
+`coref-formats`, which run when the corpora are available and keep all corpus data and
+models outside the repository.
 
 The OntoGUM runs use gold sentences, tokens, and POS tags, with predicted entities and
 chunks. They are not a direct comparison with systems evaluated on fully predicted
@@ -64,8 +71,7 @@ The CC BY ranker is above the random baseline but does not yet match dcoref on t
 fully predicted input.
 
 The proposed distributable model uses only the 59 CC BY OntoGUM training documents.
-The corpus annotations are CC BY 4.0; the evaluation harness keeps all corpus data and
-models outside the repository.
+The corpus annotations are CC BY 4.0.
 
 ## Prior art and products
 
@@ -79,8 +85,7 @@ models outside the repository.
 - `org.apache.opennlp.addons:coref-formats`: CoNLL-U gold-chain reader.
 - `org.apache.opennlp.addons:coref-dl`: optional ONNX token-vector adapter.
 
-Java package names are unchanged. The resolver and reader do not have an ONNX
-runtime dependency. Core supplies Document, typed layers, standard NLP annotators,
+The resolver and reader do not have an ONNX runtime dependency. Core supplies Document, typed layers, standard NLP annotators,
 and the shared deep-learning API used by the optional adapter.
 
 ## Remaining work

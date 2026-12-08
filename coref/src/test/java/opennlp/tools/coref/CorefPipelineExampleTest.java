@@ -328,22 +328,27 @@ public class CorefPipelineExampleTest {
   /**
    * Runs the full pipeline over the example text and asserts the exact clustering: one
    * chain holding the full name, the bare surname, and the gendered pronoun, and a
-   * second chain holding the organization and the neutral pronoun.
+   * second chain holding the organization and the neutral pronoun. The coreference
+   * chapter of the manual shows the pipeline code of this test.
    */
   @Test
   void testPipelineClustersRecurringNameAndPronouns() {
-    final Document document = DocumentAnalyzer.builder()
-        .add(new PeriodSentenceAnnotator())
-        .add(new WhitespaceTokenTagAnnotator())
-        .add(new FixedEntityAnnotator(List.of(
-            entity(TEXT, "Ada Lovelace", 0, "person"),
-            entity(TEXT, "Orion Labs", 0, "organization"),
-            entity(TEXT, "Lovelace", 13, "person"))))
+    DocumentAnnotator sentenceAnnotator = new PeriodSentenceAnnotator();
+    DocumentAnnotator tokenAndPosAnnotator = new WhitespaceTokenTagAnnotator();
+    DocumentAnnotator entityAnnotator = new FixedEntityAnnotator(List.of(
+        entity(TEXT, "Ada Lovelace", 0, "person"),
+        entity(TEXT, "Orion Labs", 0, "organization"),
+        entity(TEXT, "Lovelace", 13, "person")));
+
+    Document document = DocumentAnalyzer.builder()
+        .add(sentenceAnnotator)
+        .add(tokenAndPosAnnotator)
+        .add(entityAnnotator)
         .add(new CorefAnnotator())
         .build()
-        .analyze(TEXT);
+        .analyze("Ada Lovelace advised Orion Labs. Lovelace saw its potential. She was right.");
 
-    final List<Annotation<CorefMention>> chains = document.get(CorefAnnotator.CHAINS);
+    List<Annotation<CorefMention>> chains = document.get(CorefAnnotator.CHAINS);
     Assertions.assertEquals(5, chains.size());
     Assertions.assertEquals(List.of("Ada Lovelace", "Orion Labs", "Lovelace", "its", "She"),
         surfaces(document, chains));

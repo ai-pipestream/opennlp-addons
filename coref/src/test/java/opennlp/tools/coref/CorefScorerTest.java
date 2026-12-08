@@ -43,10 +43,17 @@ public class CorefScorerTest {
   private static final List<Set<String>> RESPONSE =
       List.of(Set.of("a", "b"), Set.of("c", "d"), Set.of("f", "g", "h", "i"));
 
+  /**
+   * Scores the worked example. The coreference chapter of the manual shows this code.
+   */
   private CorefScores scoreExample() {
-    final CorefScorer scorer = new CorefScorer();
-    scorer.add(KEY, RESPONSE);
-    return scorer.scores();
+    List<Set<String>> key = List.of(Set.of("a", "b", "c"), Set.of("d", "e", "f", "g"));
+    List<Set<String>> response =
+        List.of(Set.of("a", "b"), Set.of("c", "d"), Set.of("f", "g", "h", "i"));
+    CorefScorer scorer = new CorefScorer();
+    scorer.add(key, response);
+    CorefScores scores = scorer.scores();
+    return scores;
   }
 
   @Test

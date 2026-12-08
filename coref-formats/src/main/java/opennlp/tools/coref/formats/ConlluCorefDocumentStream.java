@@ -62,11 +62,9 @@ import opennlp.tools.util.StringUtil;
  * at the previous word, while a mention that covers only empty nodes, such as a dropped
  * subject, has no text and is left out of the gold layer.</p>
  *
- * <p>Every mention must close in the sentence it opens in, as the CorefUD format
- * requires; a mention that spans sentences is written there as the parts of a
- * discontinuous mention, and each part is read as a mention of its entity. Malformed
- * rows, unbalanced brackets and a mention left open at a sentence end are rejected with
- * an {@link InvalidFormatException} that names the line.</p>
+ * <p>Every mention must close in the sentence it opens in. Malformed rows, unbalanced
+ * brackets and a mention left open at the end of a sentence are rejected with an
+ * {@link InvalidFormatException} that names the line.</p>
  *
  * @since 3.0.0
  */
