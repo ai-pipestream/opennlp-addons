@@ -153,7 +153,7 @@ public class ConlluPOSTaggerEvalTest {
 
     final List<String> lexicon;
     final String lexiconPath = System.getProperty(LEXICON_PROPERTY);
-    if (lexiconPath != null && !lexiconPath.isBlank()) {
+    if (lexiconPath != null && !StringUtil.isUnicodeBlank(lexiconPath)) {
       lexicon = Files.readAllLines(Path.of(lexiconPath));
     }
     else {
@@ -397,7 +397,7 @@ public class ConlluPOSTaggerEvalTest {
 
     final List<String> lexicon;
     final String lexiconPath = System.getProperty(LEXICON_PROPERTY);
-    if (lexiconPath != null && !lexiconPath.isBlank()) {
+    if (lexiconPath != null && !StringUtil.isUnicodeBlank(lexiconPath)) {
       lexicon = Files.readAllLines(Path.of(lexiconPath));
     }
     else {
@@ -444,7 +444,7 @@ public class ConlluPOSTaggerEvalTest {
     record(runLabel + "-oov-novec-acc", profile[3], config);
 
     final String saveModel = System.getProperty(SAVE_MODEL_PROPERTY);
-    if (saveModel != null && !saveModel.isBlank()) {
+    if (saveModel != null && !StringUtil.isUnicodeBlank(saveModel)) {
       model.serialize(Path.of(saveModel));
       logger.info("model written to {}", saveModel);
     }
@@ -499,7 +499,7 @@ public class ConlluPOSTaggerEvalTest {
         if (line.startsWith("#")) {
           continue;
         }
-        if (line.isBlank()) {
+        if (StringUtil.isUnicodeBlank(line)) {
           emit(tokens, tags);
           continue;
         }
@@ -569,7 +569,7 @@ public class ConlluPOSTaggerEvalTest {
         if (line.startsWith("#")) {
           continue;
         }
-        if (line.isBlank()) {
+        if (StringUtil.isUnicodeBlank(line)) {
           emit(tokens, tags, xpos, feats);
           continue;
         }
