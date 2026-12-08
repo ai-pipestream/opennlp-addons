@@ -952,9 +952,11 @@ public final class StaticEmbeddingModel implements TextEmbedder {
 
   /**
    * Feeds the matrix row of every poolable subword piece of a text to the action, while the
-   * token budget lasts. Every piece that covers text spends one token, unknown pieces included,
-   * as Model2Vec truncates before it drops unknown tokens; the zero-width frame pieces a
-   * tokenizer adds around an encoding spend nothing.
+   * token budget lasts. Every piece the tokenizer emits spends one token, unknown pieces and a
+   * word-boundary marker that covers no character included, as Model2Vec truncates before it
+   * drops unknown tokens. Only the frame pieces a WordPiece encoder adds around an encoding,
+   * which cover no character and are never pooled, spend nothing: Model2Vec encodes without
+   * them.
    *
    * @param text   The text to tokenize.
    * @param action Receives each piece's row.
@@ -964,10 +966,12 @@ public final class StaticEmbeddingModel implements TextEmbedder {
     final List<SubwordPiece> pieces = tokenizer.encode(text);
     for (int i = 0; i < pieces.size() && budget[0] > 0; i++) {
       final SubwordPiece piece = pieces.get(i);
-      if (piece.end() > piece.start()) {
-        budget[0]--;
+      final boolean skipped = skipPieceId.test(piece.id());
+      if (skipped && piece.end() == piece.start()) {
+        continue;
       }
-      if (skipPieceId.test(piece.id())) {
+      budget[0]--;
+      if (skipped) {
         continue;
       }
       final int row = vocabulary.id(piece.piece());
