@@ -17,7 +17,6 @@
 
 package opennlp.tools.money;
 
-import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Currency;
 import java.util.List;
@@ -28,13 +27,11 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 import opennlp.tools.commons.ThreadSafe;
-import opennlp.tools.document.Annotation;
 import opennlp.tools.document.Document;
 import opennlp.tools.document.DocumentAnnotator;
 import opennlp.tools.document.DocumentAnnotators;
 import opennlp.tools.document.LayerKey;
 import opennlp.tools.geo.DocumentRegionAnnotator;
-import opennlp.tools.geo.RegionVote;
 
 /**
  * Money extraction that resolves ambiguous currency symbols per document: reads the
@@ -59,8 +56,10 @@ import opennlp.tools.geo.RegionVote;
  * written {@code CHF}, uses the default extractor: the default symbol table and the
  * {@code LATIN_US} notation.</p>
  *
- * <p>The annotator is safe to share between threads: the per-country cache is a
- * concurrent map and the extractors themselves hold no per-call state.</p>
+ * <p>The money layer is added by a {@link MoneyAnnotator} over the chosen extractor, so
+ * it is checked the same way: a document that already carries it is rejected before
+ * any extraction. The annotator is safe to share between threads: the per-country
+ * cache is a concurrent map and the annotators in it hold no per-call state.</p>
  *
  * @since 3.0.0
  */
@@ -75,8 +74,9 @@ public final class RegionAwareMoneyAnnotator implements DocumentAnnotator {
       Comparator.comparing((Locale locale) -> !Locale.ENGLISH.getLanguage()
           .equals(locale.getLanguage())).thenComparing(Locale::toLanguageTag);
 
-  private final CursorMoneyExtractor defaultExtractor = new CursorMoneyExtractor();
-  private final Map<String, CursorMoneyExtractor> byCountry = new ConcurrentHashMap<>();
+  private final MoneyAnnotator defaultAnnotator =
+      new MoneyAnnotator(new CursorMoneyExtractor());
+  private final Map<String, MoneyAnnotator> byCountry = new ConcurrentHashMap<>();
   private final double minMargin;
 
   /**
@@ -119,36 +119,30 @@ public final class RegionAwareMoneyAnnotator implements DocumentAnnotator {
   @Override
   public Document annotate(Document document) {
     DocumentAnnotators.requireLayers(document, DocumentRegionAnnotator.REGIONS);
-    final List<Annotation<RegionVote>> ballot =
-        document.get(DocumentRegionAnnotator.REGIONS);
-    final CursorMoneyExtractor extractor =
-        DocumentRegionAnnotator.winner(ballot, minMargin)
-            .map(vote -> extractorFor(vote.countryCode()))
-            .orElse(defaultExtractor);
-    final List<Annotation<MoneyAmount>> mentions = new ArrayList<>();
-    for (final MoneyAmount amount : extractor.extract(document.text())) {
-      mentions.add(new Annotation<>(amount.span(), amount));
-    }
-    return document.with(MoneyAnnotator.MONEY, mentions);
+    return DocumentRegionAnnotator.winner(document.get(DocumentRegionAnnotator.REGIONS),
+            minMargin)
+        .map(vote -> annotatorFor(vote.countryCode()))
+        .orElse(defaultAnnotator)
+        .annotate(document);
   }
 
   /**
-   * Resolves and caches the extractor for a winning country. A country without a
-   * qualifying locale maps to the default extractor, and that outcome is cached too, so
+   * Resolves and caches the money annotator for a winning country. A country without a
+   * qualifying locale maps to the default annotator, and that outcome is cached too, so
    * the locale scan runs at most once per country.
    *
    * @param countryCode The winning country code. Must not be {@code null}.
-   * @return The extractor for the country, or the default one if the code is no ISO
-   *         3166-1 alpha-2 code or the country has no qualifying locale. Never
+   * @return The annotator over the country's extractor, or the default one if the code
+   *         is no ISO 3166-1 alpha-2 code or the country has no qualifying locale. Never
    *         {@code null}.
    */
-  private CursorMoneyExtractor extractorFor(String countryCode) {
+  private MoneyAnnotator annotatorFor(String countryCode) {
     if (!ISO_COUNTRIES.contains(countryCode)) {
-      return defaultExtractor;
+      return defaultAnnotator;
     }
     return byCountry.computeIfAbsent(countryCode, code -> localeOf(code)
-        .map(CursorMoneyExtractor::forRegion)
-        .orElse(defaultExtractor));
+        .map(locale -> new MoneyAnnotator(CursorMoneyExtractor.forRegion(locale)))
+        .orElse(defaultAnnotator));
   }
 
   /**
