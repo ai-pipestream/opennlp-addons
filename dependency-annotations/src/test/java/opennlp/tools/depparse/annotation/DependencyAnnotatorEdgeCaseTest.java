@@ -32,11 +32,8 @@ import opennlp.tools.depparse.DependencyParser;
 import opennlp.tools.depparse.DependencyTree;
 import opennlp.tools.document.Annotation;
 import opennlp.tools.document.Document;
-import opennlp.tools.document.DocumentAnalyzer;
 import opennlp.tools.document.LayerKey;
 import opennlp.tools.document.Layers;
-import opennlp.tools.sentdetect.SentenceDetectorAnnotator;
-import opennlp.tools.tokenize.TokenizerAnnotator;
 import opennlp.tools.util.Span;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -204,18 +201,6 @@ public class DependencyAnnotatorEdgeCaseTest {
     final IllegalArgumentException stray = assertThrows(IllegalArgumentException.class,
         () -> new DependencyAnnotator(SIZE_MATCHING).annotate(strayToken));
     assertEquals(STRAY_TOKEN, stray.getMessage());
-  }
-
-  @Test
-  void testPipelineWithoutATaggerFailsAtBuildTime() {
-    final DocumentAnalyzer.Builder builder = DocumentAnalyzer.builder()
-        .add(new SentenceDetectorAnnotator(TestPipelineComponents.PERIOD_SPLITTER))
-        .add(new TokenizerAnnotator(TestPipelineComponents.WORD_TOKENIZER))
-        .add(new DependencyAnnotator(FIXED));
-    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
-        builder::build);
-    assertEquals("annotator DependencyAnnotator requires layer opennlp:pos<String>, "
-        + "which no earlier annotator provides", e.getMessage());
   }
 
   @Test

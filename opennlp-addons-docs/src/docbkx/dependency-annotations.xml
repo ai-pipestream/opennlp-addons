@@ -25,7 +25,9 @@
 	<para>The <code>org.apache.opennlp.addons:dependency-annotations</code> artifact
 		adds the dependency layer to documents. It requires the core dependency parser API
 		in <code>opennlp.tools.depparse</code>. Parser implementations, training and corpus
-		readers remain in core.
+		readers remain in core: the Dependency Parser chapter of the Apache OpenNLP manual
+		describes <code>DependencyParserME</code> and <code>FeedforwardDependencyParser</code>
+		and how to train and load their models.
 	</para>
 	<section xml:id="tools.dependency.annotator">
 		<title>DependencyAnnotator</title>
@@ -35,9 +37,13 @@
 			parses each sentence separately, and shifts sentence-local arcs so every
 			head and dependent is an index into the document-wide token layer. Each
 			arc annotation sits on its dependent token's span in original text
-			coordinates. The required layers must be present, but they may be empty:
-			a document without content yields a present-but-empty arc layer.
-			<code>DependencyAnnotatorPipelineTest</code> asserts the behavior shown here.
+			coordinates. In the example below, <code>sentenceDetector</code>,
+			<code>tokenizer</code>, <code>tagger</code> and <code>parser</code> are any
+			implementations of the core interfaces, for example a
+			<code>SentenceDetectorME</code>, a <code>TokenizerME</code>, a
+			<code>POSTaggerME</code> and a <code>DependencyParserME</code> loaded from
+			their models. The test <code>testAnnotatingADocument</code> in
+			<code>DependencyAnnotatorExampleTest</code> runs this example.
 			<programlisting language="java">
 <![CDATA[DocumentAnalyzer analyzer = DocumentAnalyzer.builder()
     .add(new SentenceDetectorAnnotator(sentenceDetector))
@@ -51,10 +57,104 @@ List<Annotation<DependencyArc>> arcs =
     document.get(DependencyAnnotator.DEPENDENCIES);
 
 Annotation<DependencyArc> bob = arcs.get(2);
-CharSequence original = bob.span().getCoveredText(document.text()); // "Bob"
+CharSequence original =
+    bob.span().getCoveredText(document.text()); // "Bob"
 Annotation<String> head =
     document.get(Layers.TOKENS).get(bob.value().head()); // "sent"]]>
 			</programlisting>
+		</para>
+	</section>
+	<section xml:id="tools.dependency.layer">
+		<title>The dependency layer</title>
+		<para>
+			<code>DependencyAnnotator.DEPENDENCIES</code> holds one
+			<code>DependencyArc</code> per token, in token layer order, so the arc at
+			position <emphasis>i</emphasis> belongs to the token at position
+			<emphasis>i</emphasis>. Its <code>dependent</code> is that position and its
+			<code>head</code> is the position of the governing token in the same token
+			layer, or <code>DependencyArc.ROOT_HEAD</code> for the root of a sentence.
+			Arcs never cross a sentence boundary, and every sentence that holds tokens has
+			exactly one root, so the layer is a forest with one tree per sentence. Spans
+			are offsets into the document text in UTF-16 code units, like every other
+			layer, and token values reach the parser unchanged, including supplementary
+			characters.
+		</para>
+		<para>
+			The example below lists every arc of a two-sentence document as
+			<code>relation(head, dependent)</code>. The second <code>Bob</code> is token 5
+			of the document and its head <code>read</code> is token 6, although the parser
+			saw them as tokens 0 and 1 of their sentence. The test
+			<code>testReadingTheDependencyLayer</code> in
+			<code>DependencyAnnotatorExampleTest</code> runs this example.
+			<programlisting language="java">
+<![CDATA[Document document =
+    analyzer.analyze("Alice sent Bob a message. Bob read it.");
+List<Annotation<String>> tokens = document.get(Layers.TOKENS);
+List<Annotation<DependencyArc>> arcs =
+    document.get(DependencyAnnotator.DEPENDENCIES);
+List<String> relations = new ArrayList<>();
+for (Annotation<DependencyArc> arc : arcs) {
+  DependencyArc value = arc.value();
+  String head = value.head() == DependencyArc.ROOT_HEAD
+      ? "ROOT" : tokens.get(value.head()).value();
+  relations.add(value.relation() + "(" + head + ", "
+      + tokens.get(value.dependent()).value() + ")");
+}
+// [nsubj(sent, Alice), root(ROOT, sent), iobj(sent, Bob),
+//  det(message, a), obj(sent, message), nsubj(read, Bob),
+//  root(ROOT, read), obj(read, it)]]]>
+			</programlisting>
+		</para>
+	</section>
+	<section xml:id="tools.dependency.input">
+		<title>Input requirements and errors</title>
+		<para>
+			The required layers must be present, but they may be empty: a document without
+			content yields a present-but-empty arc layer. The tag layer must hold exactly one
+			tag per token. The sentence and token layers must be in text order: each
+			sentence takes the run of tokens whose spans it encloses, and a sentence without
+			tokens is skipped. Every token must lie inside a sentence. A token outside every
+			sentence, a token straddling two sentences, and a sentence layer out of text
+			order are all rejected with the span of the first token the walk cannot place,
+			for example <code>token at [4..6) lies outside every sentence</code>.
+		</para>
+		<para>
+			The annotator rejects a document that already carries the dependency layer, and
+			a parser that returns <code>null</code> or a tree whose size differs from the
+			sentence's token count. All of these rejections are
+			<code>IllegalArgumentException</code>s. An exception thrown by the parser itself
+			reaches the caller unchanged. <code>DependencyAnnotatorEdgeCaseTest</code>
+			covers each of these cases with its exact message.
+		</para>
+		<para>
+			A pipeline is checked when it is built, so a missing upstream annotator fails
+			before any text is analyzed. The message names the annotator and a required
+			layer that no earlier annotator provides. The test
+			<code>testPipelineWithoutATaggerFailsAtBuildTime</code> in
+			<code>DependencyAnnotatorExampleTest</code> runs this example.
+			<programlisting language="java">
+<![CDATA[DocumentAnalyzer.builder()
+    .add(new SentenceDetectorAnnotator(sentenceDetector))
+    .add(new TokenizerAnnotator(tokenizer))
+    .add(new DependencyAnnotator(parser))
+    .build();
+// throws IllegalArgumentException: annotator DependencyAnnotator
+// requires layer opennlp:pos<String>, which no earlier annotator
+// provides]]>
+			</programlisting>
+		</para>
+	</section>
+	<section xml:id="tools.dependency.threads">
+		<title>Thread safety</title>
+		<para>
+			<code>DependencyAnnotator</code> holds no per-call state, so it is as
+			thread-safe as the parser it wraps. The core parsers
+			<code>DependencyParserME</code> and <code>FeedforwardDependencyParser</code> are
+			thread-safe, so one annotator over either, and a <code>DocumentAnalyzer</code>
+			built from thread-safe annotators, can serve many threads at once.
+			The test <code>testOneAnnotatorServesConcurrentDocuments</code> in
+			<code>DependencyAnnotatorPipelineTest</code> shares one annotator between eight
+			threads and checks every result.
 		</para>
 	</section>
 </chapter>
