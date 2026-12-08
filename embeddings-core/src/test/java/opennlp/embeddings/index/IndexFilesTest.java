@@ -55,6 +55,33 @@ class IndexFilesTest {
     assertNoTemporaryFiles(directory);
   }
 
+  /**
+   * Only a line feed or a carriage return ends an id. Other Unicode line terminators and
+   * supplementary characters stay inside the id they belong to.
+   */
+  @Test
+  void testIdsKeepOtherLineTerminatorsAndSupplementaryCharacters(@TempDir Path directory)
+      throws IOException {
+    final List<String> ids =
+        List.of("Alice\u2028Queen", "Rabbit\u0085Hole", "Mock\u2029Turtle", "\uD83D\uDC07");
+    files(directory).write(ids, file -> Files.write(file, new byte[] {1}));
+
+    assertEquals(ids, files(directory).readIds());
+  }
+
+  /** Text files saved with carriage return and line feed endings still read. */
+  @Test
+  void testReadAcceptsCarriageReturnLineFeedEndings(@TempDir Path directory)
+      throws IOException {
+    files(directory).write(List.of("Alice"), file -> Files.write(file, new byte[] {1}));
+    Files.writeString(directory.resolve(IDS_FILE), "Alice\r\nQueen\r\n", StandardCharsets.UTF_8);
+    Files.writeString(directory.resolve(IndexFiles.MANIFEST_FILE), "OPENNLP-VECTOR-INDEX-1\r\n"
+        + "vectors=" + sha256(directory.resolve(VECTORS_FILE)) + "\r\n"
+        + "ids=" + sha256(directory.resolve(IDS_FILE)) + "\r\n", StandardCharsets.US_ASCII);
+
+    assertEquals(List.of("Alice", "Queen"), files(directory).readIds());
+  }
+
   @Test
   void testWriteReplacesAnExistingIndex(@TempDir Path directory) throws IOException {
     files(directory).write(List.of("Alice"), file -> Files.write(file, new byte[] {1}));

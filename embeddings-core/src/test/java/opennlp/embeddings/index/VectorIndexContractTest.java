@@ -16,10 +16,15 @@
  */
 package opennlp.embeddings.index;
 
+import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.Random;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.function.IntFunction;
-import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Named;
@@ -31,7 +36,6 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -198,6 +202,8 @@ class VectorIndexContractTest {
     index.freeze();
 
     assertEquals(2, index.topK(axis(0), 100).size());
+    assertEquals(List.of("a", "b"),
+        index.topK(axis(0), Integer.MAX_VALUE).stream().map(VectorIndex.Hit::id).toList());
   }
 
   @ParameterizedTest
@@ -344,6 +350,27 @@ class VectorIndexContractTest {
         .toList());
   }
 
+  /**
+   * Multiplying a vector by a power of two changes no bit of its cosine, so twenty such
+   * multiples tie and the first five added are returned, in the order they were added.
+   */
+  @ParameterizedTest
+  @MethodSource("indexes")
+  void testManyTiesBeyondKRetainInsertionOrder(IntFunction<VectorIndex> factory) {
+    final VectorIndex index = factory.apply(DIMENSION);
+    final float[] direction = {1f, -2f, 3f, 0f, 0.5f, 0f, -1f, 4f};
+    index.add("other", axis(5));
+    for (int i = 0; i < 20; i++) {
+      index.add("multiple-" + i, scaled(direction, (float) Math.scalb(1.0, i - 10)));
+    }
+    index.freeze();
+
+    final List<VectorIndex.Hit> hits = index.topK(direction, 5);
+    assertEquals(List.of("multiple-0", "multiple-1", "multiple-2", "multiple-3", "multiple-4"),
+        hits.stream().map(VectorIndex.Hit::id).toList());
+    assertEquals(1, hits.stream().mapToDouble(VectorIndex.Hit::score).distinct().count());
+  }
+
   @ParameterizedTest
   @MethodSource("indexes")
   void testAddedVectorsAreCopied(IntFunction<VectorIndex> factory) {
@@ -394,23 +421,63 @@ class VectorIndexContractTest {
 
   @ParameterizedTest
   @MethodSource("indexes")
-  void testConcurrentQueriesReturnTheSameResults(IntFunction<VectorIndex> factory) {
+  void testConcurrentQueriesReturnTheSameResults(IntFunction<VectorIndex> factory)
+      throws InterruptedException, ExecutionException {
+    final Random random = new Random(29);
     final VectorIndex index = factory.apply(DIMENSION);
-    for (int d = 0; d < DIMENSION; d++) {
-      index.add("direction-" + d, axis(d));
+    for (int row = 0; row < 300; row++) {
+      index.add("passage-" + row, gaussian(random));
     }
     index.freeze();
-    final List<VectorIndex.Hit> expected = index.topK(axis(3), 4);
-    final AtomicReference<List<VectorIndex.Hit>> mismatch = new AtomicReference<>();
+    final List<float[]> queries = new ArrayList<>();
+    final List<List<VectorIndex.Hit>> expected = new ArrayList<>();
+    for (int q = 0; q < 32; q++) {
+      queries.add(gaussian(random));
+      expected.add(index.topK(queries.get(q), 10));
+    }
 
-    IntStream.range(0, 1_000).parallel().forEach(ignored -> {
-      final List<VectorIndex.Hit> actual = index.topK(axis(3), 4);
-      if (!expected.equals(actual)) {
-        mismatch.compareAndSet(null, actual);
+    final ExecutorService threads = Executors.newFixedThreadPool(8);
+    try {
+      final List<Callable<List<List<VectorIndex.Hit>>>> rounds = new ArrayList<>();
+      for (int round = 0; round < 16; round++) {
+        rounds.add(() -> queries.stream().map(query -> index.topK(query, 10)).toList());
       }
-    });
+      for (final Future<List<List<VectorIndex.Hit>>> answered : threads.invokeAll(rounds)) {
+        assertEquals(expected, answered.get());
+      }
+    } finally {
+      threads.shutdownNow();
+    }
+  }
 
-    assertNull(mismatch.get());
+  /** {@return a vector of standard normal values} */
+  private float[] gaussian(Random random) {
+    final float[] vector = new float[DIMENSION];
+    for (int d = 0; d < DIMENSION; d++) {
+      vector[d] = (float) random.nextGaussian();
+    }
+    return vector;
+  }
+
+  /**
+   * The smallest positive float squares to zero in float arithmetic, but the indexes accumulate
+   * norms in double precision, so a vector of such values keeps its direction.
+   */
+  @ParameterizedTest
+  @MethodSource("indexes")
+  void testSubnormalVectorsKeepTheirDirection(IntFunction<VectorIndex> factory) {
+    final VectorIndex index = factory.apply(DIMENSION);
+    index.add("first-axis", scaled(axis(0), Float.MIN_VALUE));
+    index.add("second-axis", scaled(axis(1), Float.MIN_VALUE));
+    index.freeze();
+
+    final List<VectorIndex.Hit> first = index.topK(scaled(axis(0), Float.MIN_VALUE), 2);
+    final List<VectorIndex.Hit> second = index.topK(axis(1), 2);
+    assertEquals(List.of("first-axis", "second-axis"),
+        first.stream().map(VectorIndex.Hit::id).toList());
+    assertEquals(List.of("second-axis", "first-axis"),
+        second.stream().map(VectorIndex.Hit::id).toList());
+    assertTrue(first.get(0).score() > 0.9, "self similarity: " + first.get(0).score());
   }
 
   @ParameterizedTest

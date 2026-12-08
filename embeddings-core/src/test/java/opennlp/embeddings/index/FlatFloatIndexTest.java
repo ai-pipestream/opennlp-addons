@@ -57,6 +57,31 @@ class FlatFloatIndexTest {
     assertEquals(0.0, hits.get(2).score(), 1e-12);
   }
 
+  /**
+   * Rows orthogonal to the query score exactly zero whatever their signs, as does a zero row, so
+   * they tie and keep the order they were added in.
+   */
+  @Test
+  void testOrthogonalRowsTieAtZeroInInsertionOrder() {
+    final FlatFloatIndex index = new FlatFloatIndex(4);
+    index.add("up", new float[] {0f, 1f, 0f, 0f});
+    index.add("back", new float[] {-1f, 0f, 0f, 0f});
+    index.add("down", new float[] {0f, -1f, 0f, 0f});
+    index.add("same", new float[] {2f, 0f, 0f, 0f});
+    index.add("zero", new float[] {0f, 0f, 0f, 0f});
+    index.add("far", new float[] {0f, 0f, -3f, 5f});
+    index.freeze();
+
+    assertEquals(List.of(
+            new VectorIndex.Hit("same", 1.0),
+            new VectorIndex.Hit("up", 0.0),
+            new VectorIndex.Hit("down", 0.0),
+            new VectorIndex.Hit("zero", 0.0),
+            new VectorIndex.Hit("far", 0.0),
+            new VectorIndex.Hit("back", -1.0)),
+        index.topK(new float[] {1f, 0f, 0f, 0f}, 6));
+  }
+
   @Test
   void testAnInverseVectorScoresMinusOne() {
     final FlatFloatIndex index = new FlatFloatIndex(3);

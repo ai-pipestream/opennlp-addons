@@ -21,8 +21,10 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 
@@ -32,6 +34,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import opennlp.embeddings.QuantizedEmbeddingMatrix;
 import opennlp.tools.util.InvalidFormatException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -113,6 +116,54 @@ class TurboQuantIndexTest {
     final double recall = overlap / (queries * k);
     assertTrue(recall >= (bits == 4 ? 0.85 : 0.6),
         "recall@" + k + " at " + bits + " bits: " + recall);
+  }
+
+  /**
+   * A quantized score is the cosine between the query and the row as the quantized file decodes
+   * it, so an exact index over the decoded rows gives every row the same score, to float
+   * rounding.
+   */
+  @ParameterizedTest
+  @ValueSource(ints = {2, 3, 4})
+  void testScoresAreExactCosinesOfTheDecodedRows(int bits, @TempDir Path dir)
+      throws IOException {
+    final TurboQuantIndex quantized = quantized(collection(), bits);
+    quantized.write(dir);
+    final QuantizedEmbeddingMatrix matrix =
+        QuantizedEmbeddingMatrix.read(dir.resolve(TurboQuantIndex.VECTORS_FILE));
+    final FlatFloatIndex decoded = new FlatFloatIndex(DIMENSION);
+    for (int row = 0; row < matrix.rowCount(); row++) {
+      decoded.add("v" + row, matrix.decodeRow(row));
+    }
+    decoded.freeze();
+
+    final Random random = new Random(SEED + 2);
+    for (int q = 0; q < 10; q++) {
+      final float[] query = new float[DIMENSION];
+      for (int d = 0; d < DIMENSION; d++) {
+        query[d] = (float) random.nextGaussian();
+      }
+      final Map<String, Double> quantizedScores = new HashMap<>();
+      for (final VectorIndex.Hit hit : quantized.topK(query, COUNT)) {
+        quantizedScores.put(hit.id(), hit.score());
+      }
+      for (final VectorIndex.Hit hit : decoded.topK(query, COUNT)) {
+        assertEquals(hit.score(), quantizedScores.get(hit.id()), 1e-6, hit.id());
+      }
+    }
+  }
+
+  @Test
+  void testAZeroRowScoresZeroAfterReload(@TempDir Path dir) throws IOException {
+    final TurboQuantIndex index = new TurboQuantIndex(3, 4, 42);
+    index.add("Alice", new float[] {1f, 0f, 0f});
+    index.add("blank", new float[] {0f, 0f, 0f});
+    index.freeze();
+    index.write(dir);
+
+    final List<VectorIndex.Hit> hits = TurboQuantIndex.read(dir).topK(new float[] {2f, 0f, 0f}, 2);
+    assertEquals(List.of("Alice", "blank"), hits.stream().map(VectorIndex.Hit::id).toList());
+    assertEquals(0.0, hits.get(1).score());
   }
 
   @Test
