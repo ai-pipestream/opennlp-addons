@@ -169,7 +169,7 @@ public final class SafetensorsFile {
         throw new InvalidFormatException(
             "File " + file + " does not contain a valid UTF-8 header", e);
       }
-      final SafetensorsHeaderParser.Result parsed = SafetensorsHeaderParser.parse(headerJson);
+      final SafetensorsHeaderParser.Result parsed = SafetensorsHeaderParser.parse(headerJson, file);
       final long dataStart = HEADER_LENGTH_PREFIX_BYTES + headerLength;
       final long dataLength = fileSize - dataStart;
       final Map<String, TensorInfo> tensorsByName =

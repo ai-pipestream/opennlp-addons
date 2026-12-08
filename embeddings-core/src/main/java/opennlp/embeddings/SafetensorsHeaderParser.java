@@ -16,6 +16,7 @@
  */
 package opennlp.embeddings;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -30,6 +31,9 @@ import opennlp.tools.util.ParamChecks;
  * string map, which may also be {@code null}. Input outside that structure is rejected.
  */
 final class SafetensorsHeaderParser {
+
+  /** What error messages call the header text. */
+  private static final String HEADER_NAME = "safetensors header";
 
   private static final String METADATA_KEY = "__metadata__";
 
@@ -47,13 +51,18 @@ final class SafetensorsHeaderParser {
 
   private final JsonCursor cursor;
 
-  /** Wraps the header text in a cursor; driven by {@link #parse(String)}. */
-  private SafetensorsHeaderParser(String text) {
-    this.cursor = new JsonCursor(text, "safetensors header");
+  /**
+   * Wraps the header text in a cursor; driven by {@link #parse(String, String)}.
+   *
+   * @param text      The header's JSON text.
+   * @param inputName What the text is, for error messages.
+   */
+  private SafetensorsHeaderParser(String text, String inputName) {
+    this.cursor = new JsonCursor(text, inputName);
   }
 
   /**
-   * Parses a safetensors header.
+   * Parses a safetensors header, naming it "safetensors header" in error messages.
    *
    * @param headerJson The header's JSON text, decoded from the file's header bytes. Must not be
    *                   {@code null}.
@@ -63,9 +72,39 @@ final class SafetensorsHeaderParser {
    * @throws InvalidFormatException Thrown if {@code headerJson} is malformed.
    */
   static Result parse(String headerJson) throws InvalidFormatException {
+    return parse(headerJson, HEADER_NAME);
+  }
+
+  /**
+   * Parses the safetensors header of a file.
+   *
+   * @param headerJson The header's JSON text, decoded from the file's header bytes. Must not be
+   *                   {@code null}.
+   * @param file       The file the header was read from, named in error messages. Must not be
+   *                   {@code null}.
+   * @return The parse result: the declared tensors, in header order, and the
+   *     {@code __metadata__} string map (empty when the header has none).
+   * @throws IllegalArgumentException Thrown if an argument is {@code null}.
+   * @throws InvalidFormatException Thrown if {@code headerJson} is malformed.
+   */
+  static Result parse(String headerJson, Path file) throws InvalidFormatException {
+    ParamChecks.requireNonNullArg(file, "file");
+    return parse(headerJson, HEADER_NAME + " of " + file);
+  }
+
+  /**
+   * Parses a safetensors header under the given name.
+   *
+   * @param headerJson The header's JSON text. Must not be {@code null}.
+   * @param inputName  What the text is, for error messages.
+   * @return The parse result.
+   * @throws IllegalArgumentException Thrown if {@code headerJson} is {@code null}.
+   * @throws InvalidFormatException Thrown if {@code headerJson} is malformed.
+   */
+  private static Result parse(String headerJson, String inputName)
+      throws InvalidFormatException {
     ParamChecks.requireNonNullArg(headerJson, "headerJson");
-    final SafetensorsHeaderParser parser = new SafetensorsHeaderParser(headerJson);
-    return parser.parseTop();
+    return new SafetensorsHeaderParser(headerJson, inputName).parseTop();
   }
 
   /** {@return the parsed header: its tensors in header order and the {@code __metadata__} map} */
