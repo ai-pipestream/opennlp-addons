@@ -31,6 +31,12 @@ IF "%JAVA_CMD%" == "" (
 	)
 )
 
+REM # JAVA_HEAP sets the maximum heap, for example JAVA_HEAP=8g; without it the JVM default applies.
+SET HEAP=
+IF NOT "%JAVA_HEAP%" == "" (
+	SET HEAP="-Xmx%JAVA_HEAP%"
+)
+
 REM #  Should work with Windows XP and greater.  If not, specify the path to where it is installed.
 IF "%OPENNLP_HOME%" == "" (
 	SET OPENNLP_HOME=%~sp0..
@@ -46,6 +52,6 @@ FOR %%A IN ("%OPENNLP_HOME%\lib\*.jar") DO (
 )
 set CLASSPATH=!CLASSPATH!"
 
-%JAVA_CMD% -Xmx1024m "-Dlog4j.configurationFile=%OPENNLP_HOME%\conf\log4j2.xml" -cp %CLASSPATH% opennlp.embeddings.cmdline.CLI %*
+%JAVA_CMD% %HEAP% "-Dlog4j.configurationFile=%OPENNLP_HOME%\conf\log4j2.xml" -cp %CLASSPATH% opennlp.embeddings.cmdline.CLI %*
 
 ENDLOCAL
