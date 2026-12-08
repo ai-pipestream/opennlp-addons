@@ -34,6 +34,7 @@ import opennlp.tools.util.StringUtil;
  * <p>This is the layout published by PoliMorf, the successor grammatical dictionary of Polish
  * (BSD 2-Clause), and emitted by exporting a morfologik dictionary to text; it is otherwise
  * language-agnostic. This reader groups distinct lemmas by form and tag in first-seen order.
+ * A byte order mark at the start of the table is skipped.
  * A {@code #} in a lemma is retained, not treated as an alternative separator.
  * Columns after the tag are ignored.
  * Dictionary data is supplied by the caller; none is bundled with OpenNLP.</p>
@@ -98,6 +99,9 @@ public final class PoliMorfDictionaryReader {
       int lineNumber = 0;
       while ((line = reader.readLine()) != null) {
         lineNumber++;
+        if (lineNumber == 1) {
+          line = StringUtil.stripByteOrderMark(line);
+        }
         if (StringUtil.isUnicodeBlank(line)) {
           continue;
         }
