@@ -150,8 +150,8 @@ final class PoundWeight {
   }
 
   /**
-   * Checks for ASCII digits and an ounce unit, with or without a space between them, as
-   * in {@code 3 pounds 8 ounces}.
+   * Checks for decimal digits of any script and an ounce unit, with or without a space
+   * between them, as in {@code 3 pounds 8 ounces}.
    *
    * @param scan The scanner supplying the word and whitespace rules.
    * @param text The text being scanned.
@@ -160,8 +160,8 @@ final class PoundWeight {
    */
   private static boolean ouncesAt(NumberScan scan, CharSequence text, int start) {
     int i = start;
-    while (i < text.length() && text.charAt(i) >= '0' && text.charAt(i) <= '9') {
-      i++;
+    while (Character.isDigit(scan.codePointAt(text, i))) {
+      i += Character.charCount(scan.codePointAt(text, i));
     }
     if (i == start) {
       return false;
