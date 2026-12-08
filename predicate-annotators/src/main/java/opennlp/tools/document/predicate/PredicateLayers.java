@@ -21,6 +21,7 @@ import java.util.LinkedHashSet;
 import java.util.Set;
 
 import opennlp.tools.document.LayerKey;
+import opennlp.tools.util.ParamChecks;
 
 /**
  * Combines the layers a predicate annotator requires with the extra layers its predicate
@@ -41,9 +42,7 @@ final class PredicateLayers {
    *         {@code null}.
    */
   static Set<LayerKey<?>> union(Set<LayerKey<?>> required, LayerKey<?>... layers) {
-    if (layers == null) {
-      throw new IllegalArgumentException("layers must not be null");
-    }
+    ParamChecks.requireNonNullArg(layers, "layers");
     final Set<LayerKey<?>> union = new LinkedHashSet<>(required);
     for (final LayerKey<?> layer : layers) {
       if (layer == null) {

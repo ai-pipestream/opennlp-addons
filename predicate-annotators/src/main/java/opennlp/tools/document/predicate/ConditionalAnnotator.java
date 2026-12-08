@@ -26,6 +26,7 @@ import opennlp.tools.document.Document;
 import opennlp.tools.document.DocumentAnnotator;
 import opennlp.tools.document.DocumentAnnotators;
 import opennlp.tools.document.LayerKey;
+import opennlp.tools.util.ParamChecks;
 
 /**
  * Chooses an annotator according to a condition over the document. The two-argument
@@ -55,12 +56,8 @@ public final class ConditionalAnnotator implements DocumentAnnotator {
    * @throws IllegalArgumentException Thrown if a parameter is {@code null}.
    */
   public ConditionalAnnotator(Predicate<Document> condition, DocumentAnnotator delegate) {
-    if (condition == null) {
-      throw new IllegalArgumentException("condition must not be null");
-    }
-    if (delegate == null) {
-      throw new IllegalArgumentException("delegate must not be null");
-    }
+    ParamChecks.requireNonNullArg(condition, "condition");
+    ParamChecks.requireNonNullArg(delegate, "delegate");
     this.condition = condition;
     this.whenTrue = delegate;
     this.whenFalse = null;
@@ -84,15 +81,9 @@ public final class ConditionalAnnotator implements DocumentAnnotator {
    */
   public ConditionalAnnotator(Predicate<Document> condition, DocumentAnnotator whenTrue,
       DocumentAnnotator whenFalse) {
-    if (condition == null) {
-      throw new IllegalArgumentException("condition must not be null");
-    }
-    if (whenTrue == null) {
-      throw new IllegalArgumentException("whenTrue must not be null");
-    }
-    if (whenFalse == null) {
-      throw new IllegalArgumentException("whenFalse must not be null");
-    }
+    ParamChecks.requireNonNullArg(condition, "condition");
+    ParamChecks.requireNonNullArg(whenTrue, "whenTrue");
+    ParamChecks.requireNonNullArg(whenFalse, "whenFalse");
     final Set<LayerKey<?>> trueProvided = Set.copyOf(whenTrue.provides());
     final Set<LayerKey<?>> falseProvided = Set.copyOf(whenFalse.provides());
     if (!trueProvided.equals(falseProvided)) {

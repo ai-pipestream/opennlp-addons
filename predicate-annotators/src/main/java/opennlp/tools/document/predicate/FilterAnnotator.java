@@ -28,6 +28,7 @@ import opennlp.tools.document.Document;
 import opennlp.tools.document.DocumentAnnotator;
 import opennlp.tools.document.DocumentAnnotators;
 import opennlp.tools.document.LayerKey;
+import opennlp.tools.util.ParamChecks;
 
 /**
  * Writes the annotations of one layer that pass a predicate to a second layer. A
@@ -78,18 +79,12 @@ public final class FilterAnnotator<T> implements DocumentAnnotator {
    */
   public FilterAnnotator(LayerKey<T> source, LayerKey<T> target,
       BiPredicate<Document, Annotation<T>> keep) {
-    if (source == null) {
-      throw new IllegalArgumentException("source must not be null");
-    }
-    if (target == null) {
-      throw new IllegalArgumentException("target must not be null");
-    }
+    ParamChecks.requireNonNullArg(source, "source");
+    ParamChecks.requireNonNullArg(target, "target");
     if (source.equals(target)) {
       throw new IllegalArgumentException("target must differ from source");
     }
-    if (keep == null) {
-      throw new IllegalArgumentException("keep must not be null");
-    }
+    ParamChecks.requireNonNullArg(keep, "keep");
     this.source = source;
     this.target = target;
     this.keep = keep;
@@ -136,9 +131,7 @@ public final class FilterAnnotator<T> implements DocumentAnnotator {
    */
   private static <T> BiPredicate<Document, Annotation<T>> documentAware(
       Predicate<Annotation<T>> keep) {
-    if (keep == null) {
-      throw new IllegalArgumentException("keep must not be null");
-    }
+    ParamChecks.requireNonNullArg(keep, "keep");
     return (document, annotation) -> keep.test(annotation);
   }
 
