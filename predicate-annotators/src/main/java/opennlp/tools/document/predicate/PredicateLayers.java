@@ -24,12 +24,22 @@ import opennlp.tools.document.LayerKey;
 import opennlp.tools.util.ParamChecks;
 
 /**
- * Combines the layers a predicate annotator requires with the extra layers its predicate
- * reads.
+ * Copies the layers a predicate annotator declares and combines them with the extra
+ * layers its predicate reads, keeping their iteration order.
  */
 final class PredicateLayers {
 
   private PredicateLayers() {
+  }
+
+  /**
+   * Returns a copy of an annotator's declared layers in their iteration order.
+   *
+   * @param layers The declared layers. Never {@code null}.
+   * @return An unmodifiable set in iteration order. Never {@code null}.
+   */
+  static Set<LayerKey<?>> copyOf(Set<LayerKey<?>> layers) {
+    return Collections.unmodifiableSet(new LinkedHashSet<>(layers));
   }
 
   /**

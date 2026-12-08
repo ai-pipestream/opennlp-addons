@@ -17,7 +17,8 @@
 
 package opennlp.tools.document.predicate;
 
-import java.util.HashSet;
+import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Predicate;
@@ -32,6 +33,12 @@ import opennlp.tools.util.ParamChecks;
  * Chooses an annotator according to a condition over the document. The two-argument
  * form adds the true branch's provided layers empty when the condition does not hold.
  * The three-argument form runs an explicit false branch with the same output layers.
+ *
+ * <p>{@link #requires()} lists the true branch's layers, then the false branch's, then
+ * the layers given to {@link #requiring(LayerKey...)}, each once and in that order, so a
+ * document that lacks several of them is always reported with the same one.
+ * {@link #provides()} keeps the true branch's order, which is also the order in which a
+ * skipped delegate's layers are added.</p>
  *
  * <p>This annotator is safe for concurrent use when its condition and delegates are.</p>
  *
@@ -61,8 +68,8 @@ public final class ConditionalAnnotator implements DocumentAnnotator {
     this.condition = condition;
     this.whenTrue = delegate;
     this.whenFalse = null;
-    required = Set.copyOf(delegate.requires());
-    provided = Set.copyOf(delegate.provides());
+    required = PredicateLayers.copyOf(delegate.requires());
+    provided = PredicateLayers.copyOf(delegate.provides());
     requiredLayers = required.toArray(LayerKey<?>[]::new);
   }
 
@@ -84,17 +91,17 @@ public final class ConditionalAnnotator implements DocumentAnnotator {
     ParamChecks.requireNonNullArg(condition, "condition");
     ParamChecks.requireNonNullArg(whenTrue, "whenTrue");
     ParamChecks.requireNonNullArg(whenFalse, "whenFalse");
-    final Set<LayerKey<?>> trueProvided = Set.copyOf(whenTrue.provides());
-    final Set<LayerKey<?>> falseProvided = Set.copyOf(whenFalse.provides());
+    final Set<LayerKey<?>> trueProvided = PredicateLayers.copyOf(whenTrue.provides());
+    final Set<LayerKey<?>> falseProvided = PredicateLayers.copyOf(whenFalse.provides());
     if (!trueProvided.equals(falseProvided)) {
       throw new IllegalArgumentException("branches must provide the same layers");
     }
-    final Set<LayerKey<?>> branchRequirements = new HashSet<>(whenTrue.requires());
+    final Set<LayerKey<?>> branchRequirements = new LinkedHashSet<>(whenTrue.requires());
     branchRequirements.addAll(whenFalse.requires());
     this.condition = condition;
     this.whenTrue = whenTrue;
     this.whenFalse = whenFalse;
-    required = Set.copyOf(branchRequirements);
+    required = Collections.unmodifiableSet(branchRequirements);
     provided = trueProvided;
     requiredLayers = required.toArray(LayerKey<?>[]::new);
   }
