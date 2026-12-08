@@ -114,8 +114,9 @@ Document document = DocumentAnalyzer.builder()
 			quote. One additional empty field at the end of a header or record is accepted.
 			Quotes must be positive; an explicit <code>EUR</code> quote must equal 1.
 			Malformed tables raise <code>InvalidFormatException</code>, as every table
-			loader of the add-ons does; reading and UTF-8 decoding failures raise
-			<code>IOException</code>.
+			loader of the add-ons does, with a message that begins with the line number,
+			such as <code>line 2: not a reference history rate for USD: 1.08x in row: ...</code>.
+			Reading and UTF-8 decoding failures raise <code>IOException</code>.
 		</para>
 		<para>
 			The most recent reference date on or before the requested date is used, up to

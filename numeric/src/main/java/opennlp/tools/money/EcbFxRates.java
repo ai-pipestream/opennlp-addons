@@ -55,7 +55,9 @@ import opennlp.tools.util.StringUtil;
  * is accepted; other control characters are rejected. Dates must be unique, and records
  * must include all columns. A header or record may end with one additional empty field.
  * Blank quotes and {@code N/A} indicate unavailable currencies; numeric quotes must be
- * positive. An explicit {@code EUR} quote must equal 1.</p>
+ * positive. An explicit {@code EUR} quote must equal 1. The message of a format error
+ * begins with the 1-based number of the line at fault, counting the header and blank
+ * lines.</p>
  *
  * <p>A lookup selects the latest reference date on or before the requested date, up to
  * {@link #MAX_STALENESS_DAYS} days earlier. Both currencies must be available on that
@@ -131,134 +133,215 @@ public final class EcbFxRates implements FxRates {
    */
   public static EcbFxRates load(InputStream in) throws IOException {
     ParamChecks.requireNonNullArg(in, "in");
-    final BufferedReader reader =
+    return new EcbFxRates(new HistoryReader(
         new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8.newDecoder()
             .onMalformedInput(CodingErrorAction.REPORT)
-            .onUnmappableCharacter(CodingErrorAction.REPORT)));
-    final String firstLine = reader.readLine();
-    final String header = firstLine == null ? null : StringUtil.stripByteOrderMark(firstLine);
-    if (header == null || !header.startsWith(HEADER_PREFIX)) {
-      throw new InvalidFormatException("not a reference history CSV: header is " + header);
+            .onUnmappableCharacter(CodingErrorAction.REPORT)))).read());
+  }
+
+  /**
+   * Reads the lines of one history CSV and names the line of each format error.
+   */
+  private static final class HistoryReader {
+
+    private final BufferedReader reader;
+    private int lineNumber;
+
+    /**
+     * Initializes a reader at the first line.
+     *
+     * @param reader The decoded CSV content. It is read fully but not closed.
+     */
+    private HistoryReader(BufferedReader reader) {
+      this.reader = reader;
     }
-    final List<String> currencies = currencyColumns(header);
-    final TreeMap<LocalDate, Map<String, BigDecimal>> table = new TreeMap<>();
-    String line;
-    while ((line = reader.readLine()) != null) {
-      if (StringUtil.isUnicodeBlank(line)) {
-        continue;
+
+    /**
+     * Reads the header and every record.
+     *
+     * @return The quotes of each reference date. Never empty.
+     * @throws IOException Thrown if reading or UTF-8 decoding fails.
+     * @throws InvalidFormatException Thrown if the content is not in the expected format.
+     */
+    private TreeMap<LocalDate, Map<String, BigDecimal>> read() throws IOException {
+      final String firstLine = nextLine();
+      if (firstLine == null) {
+        throw new InvalidFormatException("the reference history is empty");
       }
-      final List<String> fields = fields(line);
-      final int columns = currencies.size();
-      if (fields.size() != columns
-          && !(fields.size() == columns + 1 && fields.getLast().isEmpty())) {
-        throw new InvalidFormatException("expected " + columns
-            + " reference history columns in row: " + line);
+      final String header = StringUtil.stripByteOrderMark(firstLine);
+      if (!header.startsWith(HEADER_PREFIX)) {
+        throw malformed("not a reference history CSV: header is " + header);
       }
-      final LocalDate date;
-      try {
-        date = LocalDate.parse(fields.getFirst());
-      } catch (DateTimeParseException e) {
-        throw new InvalidFormatException("not a reference history row: " + line, e);
-      }
-      final Map<String, BigDecimal> rates = new HashMap<>();
-      for (int i = 1; i < columns; i++) {
-        final String value = fields.get(i);
-        final String currency = currencies.get(i);
-        if (!value.isEmpty() && !NOT_AVAILABLE.equals(value)) {
-          final BigDecimal rate;
-          try {
-            rate = new BigDecimal(value);
-          } catch (NumberFormatException e) {
-            throw new InvalidFormatException("not a reference history rate for "
-                + currency + ": " + value + " in row: " + line, e);
+      final List<String> currencies = currencyColumns(header);
+      final TreeMap<LocalDate, Map<String, BigDecimal>> table = new TreeMap<>();
+      String line;
+      while ((line = nextLine()) != null) {
+        if (StringUtil.isUnicodeBlank(line)) {
+          continue;
+        }
+        final List<String> fields = fields(line);
+        final int columns = currencies.size();
+        if (fields.size() != columns
+            && !(fields.size() == columns + 1 && fields.getLast().isEmpty())) {
+          throw malformed("expected " + columns + " reference history columns in row: " + line);
+        }
+        final LocalDate date;
+        try {
+          date = LocalDate.parse(fields.getFirst());
+        } catch (DateTimeParseException e) {
+          throw malformed("not a reference history row: " + line, e);
+        }
+        final Map<String, BigDecimal> rates = new HashMap<>();
+        for (int i = 1; i < columns; i++) {
+          final String value = fields.get(i);
+          final String currency = currencies.get(i);
+          if (!value.isEmpty() && !NOT_AVAILABLE.equals(value)) {
+            rates.put(currency, rate(currency, value, line));
           }
-          if (rate.signum() <= 0) {
-            throw new InvalidFormatException("reference history rate must be positive for "
-                + currency + " in row: " + line);
-          }
-          if (BASE_CURRENCY.equals(currency) && rate.compareTo(BigDecimal.ONE) != 0) {
-            throw new InvalidFormatException("reference history EUR rate must equal 1 in row: " + line);
-          }
-          rates.put(currency, rate);
+        }
+        if (table.putIfAbsent(date, rates) != null) {
+          throw malformed("duplicate reference history date: " + date);
         }
       }
-      if (table.putIfAbsent(date, rates) != null) {
-        throw new InvalidFormatException("duplicate reference history date: " + date);
+      if (table.isEmpty()) {
+        throw new InvalidFormatException("the reference history contains no rows");
       }
+      return table;
     }
-    if (table.isEmpty()) {
-      throw new InvalidFormatException("the reference history contains no rows");
-    }
-    return new EcbFxRates(table);
-  }
 
-  /**
-   * Parses unique currency columns with an optional empty final column.
-   *
-   * @param header The CSV header beginning with {@link #HEADER_PREFIX}.
-   * @return The date column followed by the currency codes.
-   * @throws InvalidFormatException Thrown if no currency is present, a code is malformed,
-   *         or a currency is repeated.
-   */
-  private static List<String> currencyColumns(String header) throws InvalidFormatException {
-    final List<String> columns = fields(header);
-    if (columns.getLast().isEmpty()) {
-      columns.removeLast();
-    }
-    if (columns.size() < 2) {
-      throw new InvalidFormatException("reference history header must name a currency");
-    }
-    final Set<String> seen = new HashSet<>();
-    for (int i = 1; i < columns.size(); i++) {
-      final String code = columns.get(i);
-      if (!currencyCode(code)) {
-        throw new InvalidFormatException("invalid reference history currency code: " + code);
+    /**
+     * Parses one available quote.
+     *
+     * @param currency The currency of the column.
+     * @param value The trimmed field, neither empty nor {@link #NOT_AVAILABLE}.
+     * @param line The record, for the error message.
+     * @return The positive quote. Exactly 1 for the base currency.
+     * @throws InvalidFormatException Thrown if the field is not a positive decimal, or is
+     *         a euro quote other than 1.
+     */
+    private BigDecimal rate(String currency, String value, String line)
+        throws InvalidFormatException {
+      final BigDecimal rate;
+      try {
+        rate = new BigDecimal(value);
+      } catch (NumberFormatException e) {
+        throw malformed("not a reference history rate for "
+            + currency + ": " + value + " in row: " + line, e);
       }
-      if (!seen.add(code)) {
-        throw new InvalidFormatException("duplicate reference history currency code: " + code);
+      if (rate.signum() <= 0) {
+        throw malformed("reference history rate must be positive for "
+            + currency + " in row: " + line);
       }
+      if (BASE_CURRENCY.equals(currency) && rate.compareTo(BigDecimal.ONE) != 0) {
+        throw malformed("reference history EUR rate must equal 1 in row: " + line);
+      }
+      return rate;
     }
-    return columns;
-  }
 
-  /**
-   * Checks the syntax of a currency code without depending on a currency registry version.
-   *
-   * @param code The trimmed currency column name.
-   * @return Whether the code contains 3 uppercase ASCII letters.
-   */
-  private static boolean currencyCode(String code) {
-    if (code.length() != 3) {
-      return false;
+    /**
+     * Parses unique currency columns with an optional empty final column.
+     *
+     * @param header The CSV header beginning with {@link #HEADER_PREFIX}.
+     * @return The date column followed by the currency codes.
+     * @throws InvalidFormatException Thrown if no currency is present, a code is malformed,
+     *         or a currency is repeated.
+     */
+    private List<String> currencyColumns(String header) throws InvalidFormatException {
+      final List<String> columns = fields(header);
+      if (columns.getLast().isEmpty()) {
+        columns.removeLast();
+      }
+      if (columns.size() < 2) {
+        throw malformed("reference history header must name a currency");
+      }
+      final Set<String> seen = new HashSet<>();
+      for (int i = 1; i < columns.size(); i++) {
+        final String code = columns.get(i);
+        if (!currencyCode(code)) {
+          throw malformed("invalid reference history currency code: " + code);
+        }
+        if (!seen.add(code)) {
+          throw malformed("duplicate reference history currency code: " + code);
+        }
+      }
+      return columns;
     }
-    for (int i = 0; i < code.length(); i++) {
-      if (code.charAt(i) < 'A' || code.charAt(i) > 'Z') {
+
+    /**
+     * Checks the syntax of a currency code without depending on a currency registry version.
+     *
+     * @param code The trimmed currency column name.
+     * @return Whether the code contains 3 uppercase ASCII letters.
+     */
+    private boolean currencyCode(String code) {
+      if (code.length() != 3) {
         return false;
       }
-    }
-    return true;
-  }
-
-  /**
-   * Separates unquoted CSV fields, preserving empty fields and trimming Unicode whitespace.
-   *
-   * @param line The input line.
-   * @return The fields in input order.
-   * @throws InvalidFormatException Thrown if the line holds a control character that is not
-   *         Unicode whitespace.
-   */
-  private static List<String> fields(String line) throws InvalidFormatException {
-    for (int i = 0; i < line.length(); i++) {
-      final char value = line.charAt(i);
-      if (Character.isISOControl(value) && !StringUtil.isUnicodeWhitespace(value)) {
-        throw new InvalidFormatException("invalid control character at CSV offset " + i);
+      for (int i = 0; i < code.length(); i++) {
+        // ISO 4217 alphabetic codes are 3 uppercase ASCII letters.
+        if (code.charAt(i) < 'A' || code.charAt(i) > 'Z') {
+          return false;
+        }
       }
+      return true;
     }
-    final List<String> fields = new ArrayList<>();
-    for (final String field : StringUtil.split(line, FIELD_SEPARATOR, KEEP_EMPTY_FIELDS)) {
-      fields.add(StringUtil.trimUnicodeWhitespace(field));
+
+    /**
+     * Separates unquoted CSV fields, preserving empty fields and trimming Unicode whitespace.
+     *
+     * @param line The input line.
+     * @return The fields in input order.
+     * @throws InvalidFormatException Thrown if the line holds a control character that is not
+     *         Unicode whitespace.
+     */
+    private List<String> fields(String line) throws InvalidFormatException {
+      for (int i = 0; i < line.length(); i++) {
+        final char value = line.charAt(i);
+        if (Character.isISOControl(value) && !StringUtil.isUnicodeWhitespace(value)) {
+          throw malformed("invalid control character at offset " + i);
+        }
+      }
+      final List<String> fields = new ArrayList<>();
+      for (final String field : StringUtil.split(line, FIELD_SEPARATOR, KEEP_EMPTY_FIELDS)) {
+        fields.add(StringUtil.trimUnicodeWhitespace(field));
+      }
+      return fields;
     }
-    return fields;
+
+    /**
+     * Reads the next line and counts it.
+     *
+     * @return The line without its terminator, or {@code null} at the end of the input.
+     * @throws IOException Thrown if reading or UTF-8 decoding fails.
+     */
+    private String nextLine() throws IOException {
+      final String line = reader.readLine();
+      if (line != null) {
+        lineNumber++;
+      }
+      return line;
+    }
+
+    /**
+     * Creates the error for the line read last.
+     *
+     * @param message What is wrong with the line.
+     * @return The error, its message prefixed with the 1-based line number.
+     */
+    private InvalidFormatException malformed(String message) {
+      return new InvalidFormatException("line " + lineNumber + ": " + message);
+    }
+
+    /**
+     * Creates the error for the line read last.
+     *
+     * @param message What is wrong with the line.
+     * @param cause The parse failure.
+     * @return The error, its message prefixed with the 1-based line number.
+     */
+    private InvalidFormatException malformed(String message, Exception cause) {
+      return new InvalidFormatException("line " + lineNumber + ": " + message, cause);
+    }
   }
 
   /**
