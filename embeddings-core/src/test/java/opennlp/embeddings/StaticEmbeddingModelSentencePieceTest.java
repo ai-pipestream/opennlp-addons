@@ -310,6 +310,17 @@ class StaticEmbeddingModelSentencePieceTest {
             .loadSentencePiece(model, json, tensors, null)).getMessage());
   }
 
+  @Test
+  void testLoadSentencePieceRejectsAMissingModelFile(@TempDir Path dir) throws IOException {
+    writeModelDirectory(dir, null);
+    final Path absent = dir.resolve("absent.model");
+
+    assertEquals("File does not exist or is not a regular file: " + absent,
+        assertThrows(IllegalArgumentException.class, () -> StaticEmbeddingModel.loadSentencePiece(
+            absent, dir.resolve("tokenizer.json"), dir.resolve("model.safetensors"),
+            Normalization.NONE)).getMessage());
+  }
+
   /**
    * Loads through the explicit SentencePiece overload from a directory written by
    * {@link #writeModelDirectory(Path, Boolean)}.
