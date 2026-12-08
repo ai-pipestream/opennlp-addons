@@ -410,13 +410,18 @@ public final class BilstmPOSTrainer {
    *                    length and finite-value requirements as
    *                    {@link #train(ObjectStream, Settings, Function)}. It must
    *                    return a vector for at least one training or lexicon word.
-   * @param lexicon Additional words to store vectors for, or {@code null} for none;
-   *                ignored when {@code wordVectors} is {@code null}.
+   * @param lexicon Additional words to store vectors for, normalized like the training
+   *                words, or {@code null} for none. Must be {@code null} when
+   *                {@code wordVectors} is {@code null}, and must not contain
+   *                {@code null}; words the source has no vector for and words too long
+   *                for the model format are skipped.
    * @return A trained {@link BilstmPOSModel}. Never {@code null}.
    * @throws IOException Thrown if reading the samples fails.
    * @throws IllegalArgumentException Thrown if samples or settings are {@code null},
-   *         the samples contain no token, or {@code wordVectors} violates its
-   *         contract, or the combined word representation exceeds {@link Integer#MAX_VALUE}.
+   *         a lexicon is given without {@code wordVectors}, the samples contain no
+   *         token, {@code wordVectors} violates its contract, the combined word
+   *         representation exceeds {@link Integer#MAX_VALUE}, or a tag is too long for
+   *         the model format.
    * @throws IllegalStateException Thrown if training is interrupted, a worker fails,
    *         or training arithmetic produces a non-finite value.
    */
@@ -425,6 +430,9 @@ public final class BilstmPOSTrainer {
       Iterable<? extends CharSequence> lexicon) throws IOException {
     if (samples == null || settings == null) {
       throw new IllegalArgumentException("samples and settings must not be null");
+    }
+    if (lexicon != null && wordVectors == null) {
+      throw new IllegalArgumentException("a lexicon requires wordVectors");
     }
     final List<MultiTaskSample> corpus = new ArrayList<>();
     MultiTaskSample sample;
