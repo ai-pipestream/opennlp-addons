@@ -25,6 +25,8 @@ import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
 
+import opennlp.tools.util.StringUtil;
+
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -68,7 +70,7 @@ class LightStemmerLicenseIT {
     assertNotNull(entry, name);
     try (InputStream input = jar.getInputStream(entry)) {
       return new String(input.readAllBytes(), StandardCharsets.UTF_8).lines()
-          .map(String::strip).collect(Collectors.joining(" "));
+          .map(StringUtil::trimUnicodeWhitespace).collect(Collectors.joining(" "));
     }
   }
 }
