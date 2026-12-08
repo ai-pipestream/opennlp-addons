@@ -25,6 +25,14 @@ import opennlp.tools.util.StringUtil;
  * The symbolic feature template of the feedforward tagger: a five word window, two
  * suffixes and three word shapes around the position, and the two previously assigned
  * tags.
+ *
+ * <p>The words of the window are passed on as written; {@link FeedforwardPOSModel}
+ * lowercases them for its vocabulary. The suffixes are taken from the lowercased word
+ * and count code points. A shape sorts a word into one of six classes by whether it
+ * holds letters and digits and by the case of its letters, also by code point:
+ * {@link Character#isLetter(int)}, {@link Character#isDigit(int)} and
+ * {@link Character#isUpperCase(int)} decide, so letters and digits of every script
+ * count, and a title-case letter or a letter without case counts as not uppercase.</p>
  */
 final class FeedforwardPOSContext {
 
@@ -59,22 +67,34 @@ final class FeedforwardPOSContext {
   /** The length of the longer of the two suffix features. */
   static final int LONG_SUFFIX_LENGTH = 3;
 
-  /** The shape of a word written entirely in lowercase letters. */
+  /**
+   * The shape of a word with a letter and no digit that is neither all caps nor
+   * capitalized, such as {@code dog}, {@code hello-world} or {@code iPhone}.
+   */
   static final String SHAPE_LOWER = "*lower*";
 
-  /** The shape of a word whose first character is an uppercase letter. */
+  /**
+   * The shape of a word with a letter and no digit whose first character is uppercase
+   * and whose letters are not all uppercase, such as {@code Paris} or {@code Mr.}.
+   */
   static final String SHAPE_CAP = "*cap*";
 
-  /** The shape of a word whose letters are all uppercase. */
+  /**
+   * The shape of a word with a letter and no digit whose letters are all uppercase,
+   * such as {@code USA} or {@code U.S.}.
+   */
   static final String SHAPE_ALLCAPS = "*allcaps*";
 
-  /** The shape of a word holding digits but no letter. */
+  /** The shape of a word with a digit and no letter, such as {@code 2020} or {@code 1,000}. */
   static final String SHAPE_DIGIT = "*digit*";
 
-  /** The shape of a word holding both letters and digits. */
+  /** The shape of a word with both a letter and a digit, such as {@code B2B}. */
   static final String SHAPE_ALNUM = "*alnum*";
 
-  /** The shape of a word holding neither a letter nor a digit. */
+  /**
+   * The shape of a word with neither a letter nor a digit, such as {@code --} or the
+   * empty word.
+   */
   static final String SHAPE_OTHER = "*other*";
 
   /** Every shape {@link #shape(String)} can return, in a fixed order. */
@@ -88,7 +108,8 @@ final class FeedforwardPOSContext {
   /**
    * Extracts the symbolic features for one position.
    *
-   * @param sentence The sentence tokens.
+   * @param sentence The sentence tokens. Must not be {@code null} or contain
+   *                 {@code null}.
    * @param index The position to tag.
    * @param previousTag The tag assigned at {@code index - 1}, or {@code null} at the
    *                    sentence start.
@@ -132,9 +153,13 @@ final class FeedforwardPOSContext {
   }
 
   /**
-   * Classifies a word's surface shape.
+   * Classifies a word's surface shape by code point. A word with both a letter and a
+   * digit is {@link #SHAPE_ALNUM}, one with only digits {@link #SHAPE_DIGIT}, and one
+   * with neither {@link #SHAPE_OTHER}. A word with letters is {@link #SHAPE_ALLCAPS} if
+   * every letter is uppercase, otherwise {@link #SHAPE_CAP} if its first character is
+   * uppercase, and otherwise {@link #SHAPE_LOWER}.
    *
-   * @param word The word.
+   * @param word The word. Must not be {@code null}.
    * @return One of {@link #SHAPES}. Never {@code null}.
    */
   static String shape(String word) {

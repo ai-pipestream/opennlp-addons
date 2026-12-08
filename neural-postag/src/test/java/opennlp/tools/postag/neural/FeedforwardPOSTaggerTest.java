@@ -139,23 +139,54 @@ public class FeedforwardPOSTaggerTest {
   }
 
   /**
-   * Pins every shape class {@link FeedforwardPOSContext#shape(String)} can return. The
-   * Deseret rows are supplementary-plane letters, which a {@code char} loop would see as
-   * surrogates and classify as {@code *other*}.
+   * Pins every shape class {@link FeedforwardPOSContext#shape(String)} can return. A
+   * word with a letter and a digit is alphanumeric whatever its case; a word whose
+   * letters are all uppercase is all caps; otherwise a word whose first character is
+   * uppercase is capitalized, even when that character is not a letter, and any other
+   * word with a letter is lowercase, even with uppercase letters inside. Title-case
+   * letters and letters without case count as not uppercase, and digits of every
+   * script count. The Deseret and mathematical rows are supplementary-plane
+   * characters, which a {@code char} loop would see as surrogates and classify as
+   * {@code *other*}.
+   *
+   * @param word The word to classify.
+   * @param expected The expected shape.
    */
   @ParameterizedTest
   @CsvSource({
       "Paris, *cap*",
+      "Mr., *cap*",
+      "McDonald's, *cap*",
+      "Hello-World, *cap*",
       "USA, *allcaps*",
+      "U.S., *allcaps*",
+      "ALL-CAPS, *allcaps*",
+      "X, *allcaps*",
       "2020, *digit*",
+      "3.5, *digit*",
+      "'1,000', *digit*",
       "B2B, *alnum*",
+      "3rd, *alnum*",
       "--, *other*",
+      "., *other*",
+      "$, *other*",
       "dog, *lower*",
+      "x, *lower*",
+      "hello-world, *lower*",
+      "iPhone, *lower*",
       "'', *other*",
+      "\u01C5, *lower*",
+      "\u01C4\u01C5, *cap*",
+      "\u4E2D\u6587, *lower*",
+      "\u0663, *digit*",
+      "\u24B6b, *cap*",
       "\uD801\uDC00\uD801\uDC28, *cap*",
       "\uD801\uDC00\uD801\uDC01, *allcaps*",
       "\uD801\uDC28\uD801\uDC29, *lower*",
-      "\uD801\uDC281, *alnum*"})
+      "\uD801\uDC281, *alnum*",
+      "\uD835\uDC00\uD835\uDC01\uD835\uDC02, *allcaps*",
+      "\uD835\uDFCE, *digit*",
+      "\uD83D\uDE00, *other*"})
   void testShapes(String word, String expected) {
     assertEquals(expected, FeedforwardPOSContext.shape(word));
   }
@@ -174,9 +205,28 @@ public class FeedforwardPOSTaggerTest {
       "running, 3, ing",
       "a\uD801\uDC28, 2, a\uD801\uDC28",
       "\uD801\uDC28\uD801\uDC29\uD801\uDC2A, 2, \uD801\uDC29\uD801\uDC2A",
-      "ab\uD801\uDC28, 2, b\uD801\uDC28"})
+      "ab\uD801\uDC28, 2, b\uD801\uDC28",
+      "caf\u00E9, 3, af\u00E9"})
   void testSuffixes(String word, int length, String expected) {
     assertEquals(expected, FeedforwardPOSContext.suffix(word, length));
+  }
+
+  /**
+   * Pins the feature template of one position: five words around it as written, the
+   * two- and three-character suffixes of the lowercased word, the shapes of the
+   * previous, current and next word, and the two previous tags, with {@code null} for
+   * every slot outside the sentence. Only the word lookup keeps symbols starting with
+   * {@code *} as written; the suffixes lowercase the whole token.
+   */
+  @Test
+  void testFeatureTemplate() {
+    assertArrayEquals(new String[] {null, null, "*ABCD", "Mr.", null, "cd", "bcd",
+        null, "*allcaps*", "*cap*", null, null},
+        FeedforwardPOSContext.extract(new String[] {"*ABCD", "Mr."}, 0, null, null));
+    assertArrayEquals(new String[] {"The", "Dog", "barks", "at", "cats", "ks", "rks",
+        "*cap*", "*lower*", "*lower*", "NN", "DT"},
+        FeedforwardPOSContext.extract(new String[] {"The", "Dog", "barks", "at", "cats"}, 2,
+            "NN", "DT"));
   }
 
   /**
