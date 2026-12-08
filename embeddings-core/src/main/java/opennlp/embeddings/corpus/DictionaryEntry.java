@@ -17,10 +17,8 @@
 
 package opennlp.embeddings.corpus;
 
-import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.IOException;
-import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -95,6 +93,9 @@ public record DictionaryEntry(String headword, String definition) {
   /**
    * Reads entries from the TSV interchange form.
    *
+   * <p>The file is UTF-8. A byte order mark at its start is skipped, and so are lines that are
+   * empty or hold only Unicode whitespace.</p>
+   *
    * @param file The file to read. Must not be {@code null}.
    * @return The entries in file order. Never {@code null}.
    * @throws IOException Thrown if reading fails.
@@ -107,29 +108,19 @@ public record DictionaryEntry(String headword, String definition) {
       throw new IllegalArgumentException(FILE_NULL);
     }
     final List<DictionaryEntry> entries = new ArrayList<>();
-    try (BufferedReader in = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
-      String line;
-      int lineNumber = 0;
-      while ((line = in.readLine()) != null) {
-        lineNumber++;
-        if (StringUtil.isUnicodeBlank(line)) {
-          continue;
-        }
-        final int tab = line.indexOf('\t');
-        if (tab < 0 || line.indexOf('\t', tab + 1) >= 0) {
-          throw new InvalidFormatException(
-              "Line " + lineNumber + " of " + file + " must hold exactly one tab");
-        }
-        try {
-          entries.add(new DictionaryEntry(line.substring(0, tab), line.substring(tab + 1)));
-        } catch (IllegalArgumentException e) {
-          throw new InvalidFormatException(
-              "Invalid dictionary entry on line " + lineNumber + " of " + file, e);
-        }
+    InterchangeLines.read(file, (line, lineNumber) -> {
+      final int tab = line.indexOf('\t');
+      if (tab < 0 || line.indexOf('\t', tab + 1) >= 0) {
+        throw new InvalidFormatException(
+            "Line " + lineNumber + " of " + file + " must hold exactly one tab");
       }
-    } catch (CharacterCodingException e) {
-      throw new InvalidFormatException("Invalid UTF-8 in " + file, e);
-    }
+      try {
+        entries.add(new DictionaryEntry(line.substring(0, tab), line.substring(tab + 1)));
+      } catch (IllegalArgumentException e) {
+        throw new InvalidFormatException(
+            "Invalid dictionary entry on line " + lineNumber + " of " + file, e);
+      }
+    });
     return entries;
   }
 

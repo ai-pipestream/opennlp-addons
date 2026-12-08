@@ -17,10 +17,8 @@
 
 package opennlp.embeddings.corpus;
 
-import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.IOException;
-import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -124,6 +122,9 @@ public record CasePassage(String id, String caseName, String cite, String date,
   /**
    * Reads passages from the JSON Lines interchange form.
    *
+   * <p>The file is UTF-8. A byte order mark at its start is skipped, and so are lines that are
+   * empty or hold only Unicode whitespace.</p>
+   *
    * @param file The file to read. Must not be {@code null}.
    * @return The passages in file order. Never {@code null}.
    * @throws IOException Thrown if reading fails.
@@ -137,34 +138,24 @@ public record CasePassage(String id, String caseName, String cite, String date,
       throw new IllegalArgumentException(FILE_NULL);
     }
     final List<CasePassage> passages = new ArrayList<>();
-    try (BufferedReader in = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
-      String line;
-      int lineNumber = 0;
-      while ((line = in.readLine()) != null) {
-        lineNumber++;
-        if (StringUtil.isUnicodeBlank(line)) {
-          continue;
-        }
-        final String inputName = file + " line " + lineNumber;
-        final Object value = JsonText.parse(line, inputName);
-        if (!(value instanceof Map<?, ?> object)) {
-          throw new InvalidFormatException("Expected a JSON object in " + inputName);
-        }
-        try {
-          passages.add(new CasePassage(
-              stringField(object, "id", inputName),
-              stringField(object, "case", inputName),
-              stringField(object, "cite", inputName),
-              stringField(object, "date", inputName),
-              stringField(object, "vol", inputName),
-              stringField(object, "text", inputName)));
-        } catch (IllegalArgumentException e) {
-          throw new InvalidFormatException("Invalid passage in " + inputName, e);
-        }
+    InterchangeLines.read(file, (line, lineNumber) -> {
+      final String inputName = file + " line " + lineNumber;
+      final Object value = JsonText.parse(line, inputName);
+      if (!(value instanceof Map<?, ?> object)) {
+        throw new InvalidFormatException("Expected a JSON object in " + inputName);
       }
-    } catch (CharacterCodingException e) {
-      throw new InvalidFormatException("Invalid UTF-8 in " + file, e);
-    }
+      try {
+        passages.add(new CasePassage(
+            stringField(object, "id", inputName),
+            stringField(object, "case", inputName),
+            stringField(object, "cite", inputName),
+            stringField(object, "date", inputName),
+            stringField(object, "vol", inputName),
+            stringField(object, "text", inputName)));
+      } catch (IllegalArgumentException e) {
+        throw new InvalidFormatException("Invalid passage in " + inputName, e);
+      }
+    });
     return passages;
   }
 

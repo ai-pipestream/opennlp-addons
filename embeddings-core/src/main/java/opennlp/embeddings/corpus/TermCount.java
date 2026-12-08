@@ -17,10 +17,8 @@
 
 package opennlp.embeddings.corpus;
 
-import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.IOException;
-import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -112,6 +110,9 @@ public record TermCount(String term, long count, boolean fromDictionary) {
   /**
    * Reads terms from the TSV interchange form.
    *
+   * <p>The file is UTF-8. A byte order mark at its start is skipped, and so are lines that are
+   * empty or hold only Unicode whitespace.</p>
+   *
    * @param file The file to read. Must not be {@code null}.
    * @return The terms in file order. Never {@code null}.
    * @throws IOException Thrown if reading fails.
@@ -125,50 +126,40 @@ public record TermCount(String term, long count, boolean fromDictionary) {
       throw new IllegalArgumentException(FILE_NULL);
     }
     final List<TermCount> terms = new ArrayList<>();
-    try (BufferedReader in = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
-      String line;
-      int lineNumber = 0;
-      while ((line = in.readLine()) != null) {
-        lineNumber++;
-        if (StringUtil.isUnicodeBlank(line)) {
-          continue;
-        }
-        final int firstTab = line.indexOf('\t');
-        final int secondTab = firstTab < 0 ? -1 : line.indexOf('\t', firstTab + 1);
-        if (firstTab < 0 || secondTab < 0 || line.indexOf('\t', secondTab + 1) >= 0) {
-          throw new InvalidFormatException(
-              "Line " + lineNumber + " of " + file + " must hold three tab-separated cells");
-        }
-        final String term = line.substring(0, firstTab);
-        final String countText = line.substring(firstTab + 1, secondTab);
-        final String source = line.substring(secondTab + 1);
-        final long count;
-        try {
-          count = Long.parseLong(countText);
-        } catch (NumberFormatException e) {
-          throw new InvalidFormatException(
-              "Invalid count '" + countText + "' on line " + lineNumber + " of " + file);
-        }
-        final boolean fromDictionary = switch (source) {
-          case SOURCE_DICTIONARY -> true;
-          case SOURCE_CORPUS -> false;
-          default -> throw new InvalidFormatException(
-              "Unknown source '" + source + "' on line " + lineNumber + " of " + file);
-        };
-        if (count < 0) {
-          throw new InvalidFormatException(
-              "Negative count on line " + lineNumber + " of " + file);
-        }
-        try {
-          terms.add(new TermCount(term, count, fromDictionary));
-        } catch (IllegalArgumentException e) {
-          throw new InvalidFormatException(
-              "Invalid vocabulary term on line " + lineNumber + " of " + file, e);
-        }
+    InterchangeLines.read(file, (line, lineNumber) -> {
+      final int firstTab = line.indexOf('\t');
+      final int secondTab = firstTab < 0 ? -1 : line.indexOf('\t', firstTab + 1);
+      if (firstTab < 0 || secondTab < 0 || line.indexOf('\t', secondTab + 1) >= 0) {
+        throw new InvalidFormatException(
+            "Line " + lineNumber + " of " + file + " must hold three tab-separated cells");
       }
-    } catch (CharacterCodingException e) {
-      throw new InvalidFormatException("Invalid UTF-8 in " + file, e);
-    }
+      final String term = line.substring(0, firstTab);
+      final String countText = line.substring(firstTab + 1, secondTab);
+      final String source = line.substring(secondTab + 1);
+      final long count;
+      try {
+        count = Long.parseLong(countText);
+      } catch (NumberFormatException e) {
+        throw new InvalidFormatException(
+            "Invalid count '" + countText + "' on line " + lineNumber + " of " + file);
+      }
+      final boolean fromDictionary = switch (source) {
+        case SOURCE_DICTIONARY -> true;
+        case SOURCE_CORPUS -> false;
+        default -> throw new InvalidFormatException(
+            "Unknown source '" + source + "' on line " + lineNumber + " of " + file);
+      };
+      if (count < 0) {
+        throw new InvalidFormatException(
+            "Negative count on line " + lineNumber + " of " + file);
+      }
+      try {
+        terms.add(new TermCount(term, count, fromDictionary));
+      } catch (IllegalArgumentException e) {
+        throw new InvalidFormatException(
+            "Invalid vocabulary term on line " + lineNumber + " of " + file, e);
+      }
+    });
     return terms;
   }
 }
