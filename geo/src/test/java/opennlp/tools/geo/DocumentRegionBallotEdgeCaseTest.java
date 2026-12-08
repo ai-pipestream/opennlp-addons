@@ -419,7 +419,8 @@ public class DocumentRegionBallotEdgeCaseTest {
 
     final IllegalArgumentException thrown =
         assertThrows(IllegalArgumentException.class, () -> annotator.annotate(document));
-    assertTrue(thrown.getMessage().contains("locations"), thrown.getMessage());
+    assertEquals("document lacks the required layer opennlp:locations<GeoResolution>",
+        thrown.getMessage());
   }
 
   /**
@@ -435,6 +436,7 @@ public class DocumentRegionBallotEdgeCaseTest {
 
     final IllegalArgumentException thrown =
         assertThrows(IllegalArgumentException.class, () -> annotator.annotate(document));
-    assertTrue(thrown.getMessage().contains("entities"), thrown.getMessage());
+    assertEquals("document lacks the required layer opennlp:entities<String>",
+        thrown.getMessage());
   }
 }

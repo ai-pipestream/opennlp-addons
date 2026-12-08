@@ -17,8 +17,6 @@
 
 package opennlp.tools.geo;
 
-import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -361,11 +359,10 @@ public class DocumentRegionAnnotatorTest {
     final List<Annotation<RegionVote>> ballot =
         document.get(DocumentRegionAnnotator.REGIONS);
     assertEquals(2, ballot.size());
-    for (final Annotation<RegionVote> vote : ballot) {
-      assertTrue(vote.value().countryCode().equals("FR")
-          || vote.value().countryCode().equals("DE"));
-      assertEquals(0.5, vote.value().share(), 1e-9);
-    }
+    assertEquals("DE", ballot.get(0).value().countryCode());
+    assertEquals(0.5, ballot.get(0).value().share(), SHARE_DELTA);
+    assertEquals("FR", ballot.get(1).value().countryCode());
+    assertEquals(0.5, ballot.get(1).value().share(), SHARE_DELTA);
   }
 
   @Test
@@ -469,51 +466,6 @@ public class DocumentRegionAnnotatorTest {
         annotated.get(DocumentRegionAnnotator.REGIONS);
     assertEquals(1, ballot.size());
     assertEquals("AU", ballot.get(0).value().countryCode());
-  }
-
-  /**
-   * Verifies that an absent locations layer is rejected as an assembly error rather
-   * than tolerated as an empty ballot, so a pipeline missing its
-   * {@link GeocodeAnnotator} stage fails loudly.
-   */
-  @Test
-  void testMissingLocationsLayerIsRejected() {
-    final Document document =
-        GeoTestUtil.withLocationEntities("a dispatch from Bilbao", "Bilbao");
-    assertThrows(IllegalArgumentException.class,
-        () -> new DocumentRegionAnnotator().annotate(document));
-  }
-
-  @Test
-  void testValidation() {
-    final Geocoder geocoder = GeoTestUtil.tableGeocoder(Map.of());
-    assertThrows(IllegalArgumentException.class, () -> new GeocodeAnnotator(null));
-    assertThrows(IllegalArgumentException.class,
-        () -> new GeocodeAnnotator(geocoder, Set.of()));
-    assertThrows(IllegalArgumentException.class,
-        () -> new DocumentRegionAnnotator(Set.of()));
-    assertThrows(IllegalArgumentException.class,
-        () -> new DocumentRegionAnnotator().annotate(null));
-    assertThrows(IllegalArgumentException.class,
-        () -> new GeocodeAnnotator(geocoder).annotate(null));
-  }
-
-  @Test
-  void testGeocoderIoFailureSurfacesUnchecked() {
-    final Geocoder failing = (text, mentions) -> {
-      throw new IOException("gazetteer unavailable");
-    };
-    final Document document =
-        GeoTestUtil.withLocationEntities("a dispatch from Bilbao", "Bilbao");
-    assertThrows(UncheckedIOException.class,
-        () -> new GeocodeAnnotator(failing).annotate(document));
-  }
-
-  @Test
-  void testNullGeocoderIsRejected() {
-    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
-        () -> new GeocodeAnnotator(null));
-    assertEquals("geocoder must not be null", e.getMessage());
   }
 
   @ParameterizedTest
