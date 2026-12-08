@@ -18,7 +18,6 @@ package opennlp.embeddings.index;
 
 import java.util.List;
 
-import opennlp.tools.util.StringUtil;
 import opennlp.tools.util.java.Experimental;
 
 /**
@@ -51,14 +50,9 @@ public interface VectorIndex {
      * @throws IllegalArgumentException Thrown if {@code id} or {@code score} is invalid.
      */
     public Hit {
-      if (StringUtil.isUnicodeBlank(id)) {
-        throw new IllegalArgumentException("Id must not be null or blank");
-      }
-      if (id.indexOf('\n') >= 0 || id.indexOf('\r') >= 0) {
-        throw new IllegalArgumentException("Id must not contain a carriage return or line feed");
-      }
+      IndexQueries.checkedId(id);
       if (!Double.isFinite(score) || score < -1.0 || score > 1.0) {
-        throw new IllegalArgumentException("Score must be finite and between -1 and 1, got "
+        throw new IllegalArgumentException("score must be finite and between -1 and 1, got "
             + score);
       }
     }

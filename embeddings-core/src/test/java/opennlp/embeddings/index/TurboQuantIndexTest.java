@@ -138,8 +138,12 @@ class TurboQuantIndexTest {
 
     final TurboQuantIndex empty = new TurboQuantIndex(DIMENSION, 4, 42);
     empty.freeze();
-    assertThrows(IllegalStateException.class, () -> empty.write(dir));
-    assertThrows(IllegalArgumentException.class, () -> empty.write(null));
+    final IllegalStateException emptyError =
+        assertThrows(IllegalStateException.class, () -> empty.write(dir));
+    assertEquals("An empty index cannot be persisted", emptyError.getMessage());
+    final IllegalArgumentException nullError =
+        assertThrows(IllegalArgumentException.class, () -> empty.write(null));
+    assertEquals("directory must not be null", nullError.getMessage());
   }
 
   /**
@@ -191,13 +195,20 @@ class TurboQuantIndexTest {
 
     final TurboQuantIndex empty = new TurboQuantIndex(DIMENSION, 4, 42);
     empty.freeze();
-    assertThrows(IllegalStateException.class, empty::bytesPerVector);
+    final IllegalStateException e = assertThrows(IllegalStateException.class,
+        empty::bytesPerVector);
+    assertEquals("An empty index stores no vectors", e.getMessage());
   }
 
   @Test
   void testReadRejectsAMissingFile(@TempDir Path dir) {
-    assertThrows(IllegalArgumentException.class, () -> TurboQuantIndex.read(dir));
-    assertThrows(IllegalArgumentException.class, () -> TurboQuantIndex.read(null));
+    final IllegalArgumentException missing =
+        assertThrows(IllegalArgumentException.class, () -> TurboQuantIndex.read(dir));
+    assertEquals("Index directory " + dir + " does not contain vectors.onq, ids.txt, and "
+        + "manifest.sha256", missing.getMessage());
+    final IllegalArgumentException nullError =
+        assertThrows(IllegalArgumentException.class, () -> TurboQuantIndex.read(null));
+    assertEquals("directory must not be null", nullError.getMessage());
   }
 
   /**
@@ -267,8 +278,10 @@ class TurboQuantIndexTest {
   }
 
   @ParameterizedTest
-  @ValueSource(ints = {0, 1, 5, 32})
+  @ValueSource(ints = {Integer.MIN_VALUE, -1, 0, 1, 5, 32})
   void testAnUnsupportedBitWidthIsRejected(int bits) {
-    assertThrows(IllegalArgumentException.class, () -> new TurboQuantIndex(DIMENSION, bits, 42));
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> new TurboQuantIndex(DIMENSION, bits, 42));
+    assertEquals("bits must be between 2 and 4, got " + bits, e.getMessage());
   }
 }

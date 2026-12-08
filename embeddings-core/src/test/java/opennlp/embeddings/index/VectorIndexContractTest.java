@@ -66,21 +66,44 @@ class VectorIndexContractTest {
     return scaled;
   }
 
+  /** {@return each case once per index, with the index factory as the first argument} */
+  private static Stream<Arguments> withEachIndex(Arguments... cases) {
+    return indexes().flatMap(index -> Stream.of(cases).map(single -> {
+      final Object[] values = single.get();
+      final Object[] combined = new Object[values.length + 1];
+      combined[0] = index.get()[0];
+      System.arraycopy(values, 0, combined, 1, values.length);
+      return Arguments.of(combined);
+    }));
+  }
+
   @Test
-  void testHitValidation() {
+  void testHitScoresMayReachBothEndsOfTheCosineRange() {
     assertEquals(-1.0, new VectorIndex.Hit("inverse", -1.0).score());
     assertEquals(1.0, new VectorIndex.Hit("same", 1.0).score());
-    assertThrows(IllegalArgumentException.class, () -> new VectorIndex.Hit(null, 0.0));
-    assertThrows(IllegalArgumentException.class, () -> new VectorIndex.Hit(" ", 0.0));
-    assertThrows(IllegalArgumentException.class, () -> new VectorIndex.Hit("two\nlines", 0.0));
-    assertThrows(IllegalArgumentException.class, () -> new VectorIndex.Hit("two\rlines", 0.0));
-    assertThrows(IllegalArgumentException.class, () -> new VectorIndex.Hit("row", Double.NaN));
-    assertThrows(IllegalArgumentException.class,
-        () -> new VectorIndex.Hit("row", Double.NEGATIVE_INFINITY));
-    assertThrows(IllegalArgumentException.class,
-        () -> new VectorIndex.Hit("row", Double.POSITIVE_INFINITY));
-    assertThrows(IllegalArgumentException.class, () -> new VectorIndex.Hit("row", -1.01));
-    assertThrows(IllegalArgumentException.class, () -> new VectorIndex.Hit("row", 1.01));
+  }
+
+  static Stream<Arguments> invalidHits() {
+    return Stream.of(
+        Arguments.of(null, 0.0, "id must not be null or blank"),
+        Arguments.of(" ", 0.0, "id must not be null or blank"),
+        Arguments.of("two\nlines", 0.0, "id must not contain a carriage return or line feed"),
+        Arguments.of("two\rlines", 0.0, "id must not contain a carriage return or line feed"),
+        Arguments.of("row", Double.NaN, "score must be finite and between -1 and 1, got NaN"),
+        Arguments.of("row", Double.NEGATIVE_INFINITY,
+            "score must be finite and between -1 and 1, got -Infinity"),
+        Arguments.of("row", Double.POSITIVE_INFINITY,
+            "score must be finite and between -1 and 1, got Infinity"),
+        Arguments.of("row", -1.01, "score must be finite and between -1 and 1, got -1.01"),
+        Arguments.of("row", 1.01, "score must be finite and between -1 and 1, got 1.01"));
+  }
+
+  @ParameterizedTest
+  @MethodSource("invalidHits")
+  void testAnInvalidHitIsRejected(String id, double score, String message) {
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> new VectorIndex.Hit(id, score));
+    assertEquals(message, e.getMessage());
   }
 
   /**
@@ -89,13 +112,25 @@ class VectorIndexContractTest {
    */
   @ParameterizedTest
   @ValueSource(strings = {"\u00A0", "\u3000", "\u2028"})
-  void testUnicodeBlankIdsAreRejected(String blank) {
-    assertThrows(IllegalArgumentException.class, () -> new VectorIndex.Hit(blank, 0.0));
-    indexes().map(arguments -> (IntFunction<VectorIndex>) ((Named<?>) arguments.get()[0])
-        .getPayload()).forEach(factory -> {
-          final VectorIndex index = factory.apply(DIMENSION);
-          assertThrows(IllegalArgumentException.class, () -> index.add(blank, axis(0)));
-        });
+  void testUnicodeBlankHitIdsAreRejected(String blank) {
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> new VectorIndex.Hit(blank, 0.0));
+    assertEquals("id must not be null or blank", e.getMessage());
+  }
+
+  static Stream<Arguments> unicodeBlankIds() {
+    return withEachIndex(Arguments.of("\u00A0"), Arguments.of("\u3000"),
+        Arguments.of("\u2028"));
+  }
+
+  /** Every index treats a Unicode whitespace id as blank, as {@link VectorIndex.Hit} does. */
+  @ParameterizedTest
+  @MethodSource("unicodeBlankIds")
+  void testUnicodeBlankIdsAreRejected(IntFunction<VectorIndex> factory, String blank) {
+    final VectorIndex index = factory.apply(DIMENSION);
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> index.add(blank, axis(0)));
+    assertEquals("id must not be null or blank", e.getMessage());
   }
 
   @ParameterizedTest
@@ -176,54 +211,85 @@ class VectorIndexContractTest {
   void testTheFreezeBoundaryIsEnforcedBothWays(IntFunction<VectorIndex> factory) {
     final VectorIndex index = factory.apply(DIMENSION);
     index.add("a", axis(0));
-    assertThrows(IllegalStateException.class, () -> index.topK(axis(0), 1));
+    final IllegalStateException early =
+        assertThrows(IllegalStateException.class, () -> index.topK(axis(0), 1));
+    assertEquals("The index is not frozen; freeze() ends the build phase", early.getMessage());
     index.freeze();
     index.freeze();
-    assertThrows(IllegalStateException.class, () -> index.add("b", axis(1)));
+    final IllegalStateException late =
+        assertThrows(IllegalStateException.class, () -> index.add("b", axis(1)));
+    assertEquals("The index is frozen; vectors can no longer be added", late.getMessage());
     assertEquals(1, index.size());
     assertEquals(DIMENSION, index.dimension());
   }
 
-  @ParameterizedTest
-  @MethodSource("indexes")
-  void testBuildPhaseValidation(IntFunction<VectorIndex> factory) {
-    final VectorIndex index = factory.apply(DIMENSION);
-    index.add("a", axis(0));
+  /** {@return a vector along the second axis with one value replaced} */
+  private static float[] withValue(int dimension, float value) {
+    final float[] vector = new float[DIMENSION];
+    vector[1] = 1f;
+    vector[dimension] = value;
+    return vector;
+  }
 
-    assertThrows(IllegalArgumentException.class, () -> index.add(null, axis(1)));
-    assertThrows(IllegalArgumentException.class, () -> index.add("  ", axis(1)));
-    assertThrows(IllegalArgumentException.class, () -> index.add("b\nc", axis(1)));
-    assertThrows(IllegalArgumentException.class, () -> index.add("b\rc", axis(1)));
-    assertThrows(IllegalArgumentException.class, () -> index.add("a", axis(1)));
-    assertThrows(IllegalArgumentException.class, () -> index.add("b", null));
-    assertThrows(IllegalArgumentException.class, () -> index.add("b", new float[3]));
-    final float[] infinite = axis(1);
-    infinite[2] = Float.POSITIVE_INFINITY;
-    assertThrows(IllegalArgumentException.class, () -> index.add("b", infinite));
-    final float[] notANumber = axis(1);
-    notANumber[2] = Float.NaN;
-    assertThrows(IllegalArgumentException.class, () -> index.add("b", notANumber));
+  /** {@return every index paired with each invalid id or vector and its message} */
+  static Stream<Arguments> invalidAdds() {
+    return withEachIndex(
+        Arguments.of(null, withValue(1, 1f), "id must not be null or blank"),
+        Arguments.of("  ", withValue(1, 1f), "id must not be null or blank"),
+        Arguments.of("b\nc", withValue(1, 1f),
+            "id must not contain a carriage return or line feed"),
+        Arguments.of("b\rc", withValue(1, 1f),
+            "id must not contain a carriage return or line feed"),
+        Arguments.of("a", withValue(1, 1f), "id 'a' is already indexed"),
+        Arguments.of("b", null, "vector must not be null"),
+        Arguments.of("b", new float[3], "vector has length 3 but this index has dimension 8"),
+        Arguments.of("b", withValue(2, Float.POSITIVE_INFINITY),
+            "vector 'b' has a non-finite value at dimension 2: Infinity"),
+        Arguments.of("b", withValue(2, Float.NaN),
+            "vector 'b' has a non-finite value at dimension 2: NaN"));
   }
 
   @ParameterizedTest
-  @MethodSource("indexes")
-  void testQueryValidation(IntFunction<VectorIndex> factory) {
+  @MethodSource("invalidAdds")
+  void testAnInvalidAddIsRejectedAndChangesNothing(IntFunction<VectorIndex> factory, String id,
+                                                   float[] vector, String message) {
+    final VectorIndex index = factory.apply(DIMENSION);
+    index.add("a", axis(0));
+
+    final IllegalArgumentException e =
+        assertThrows(IllegalArgumentException.class, () -> index.add(id, vector));
+    assertEquals(message, e.getMessage());
+    assertEquals(1, index.size());
+    index.freeze();
+    assertEquals(List.of("a"), index.topK(axis(0), 5).stream().map(VectorIndex.Hit::id).toList());
+  }
+
+  /** {@return every index paired with each invalid query and its message} */
+  static Stream<Arguments> invalidQueries() {
+    return withEachIndex(
+        Arguments.of(null, 1, "query must not be null"),
+        Arguments.of(new float[3], 1, "query has length 3 but this index has dimension 8"),
+        Arguments.of(withValue(1, 1f), 0, "k must be positive"),
+        Arguments.of(withValue(1, 1f), -1, "k must be positive"),
+        Arguments.of(withValue(2, Float.NaN), 1,
+            "query has a non-finite value at dimension 2: NaN"),
+        Arguments.of(withValue(2, Float.POSITIVE_INFINITY), 1,
+            "query has a non-finite value at dimension 2: Infinity"),
+        Arguments.of(withValue(2, Float.NEGATIVE_INFINITY), 1,
+            "query has a non-finite value at dimension 2: -Infinity"));
+  }
+
+  @ParameterizedTest
+  @MethodSource("invalidQueries")
+  void testAnInvalidQueryIsRejected(IntFunction<VectorIndex> factory, float[] query, int k,
+                                    String message) {
     final VectorIndex index = factory.apply(DIMENSION);
     index.add("a", axis(0));
     index.freeze();
 
-    assertThrows(IllegalArgumentException.class, () -> index.topK(null, 1));
-    assertThrows(IllegalArgumentException.class, () -> index.topK(new float[3], 1));
-    assertThrows(IllegalArgumentException.class, () -> index.topK(axis(0), 0));
-    assertThrows(IllegalArgumentException.class, () -> index.topK(axis(0), -1));
-
-    final float[] notANumber = axis(0);
-    notANumber[1] = Float.NaN;
-    assertThrows(IllegalArgumentException.class, () -> index.topK(notANumber, 1));
-
-    final float[] infinite = axis(0);
-    infinite[1] = Float.POSITIVE_INFINITY;
-    assertThrows(IllegalArgumentException.class, () -> index.topK(infinite, 1));
+    final IllegalArgumentException e =
+        assertThrows(IllegalArgumentException.class, () -> index.topK(query, k));
+    assertEquals(message, e.getMessage());
   }
 
   @ParameterizedTest
@@ -324,9 +390,15 @@ class VectorIndexContractTest {
     assertTrue(score > 0.9, "self similarity: " + score);
   }
 
+  static Stream<Arguments> dimensionsBelowOne() {
+    return withEachIndex(Arguments.of(0), Arguments.of(-1), Arguments.of(Integer.MIN_VALUE));
+  }
+
   @ParameterizedTest
-  @MethodSource("indexes")
-  void testADimensionBelowOneIsRejected(IntFunction<VectorIndex> factory) {
-    assertThrows(IllegalArgumentException.class, () -> factory.apply(0));
+  @MethodSource("dimensionsBelowOne")
+  void testADimensionBelowOneIsRejected(IntFunction<VectorIndex> factory, int dimension) {
+    final IllegalArgumentException e =
+        assertThrows(IllegalArgumentException.class, () -> factory.apply(dimension));
+    assertEquals("dimension must be positive", e.getMessage());
   }
 }

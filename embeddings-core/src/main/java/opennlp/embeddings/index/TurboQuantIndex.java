@@ -23,6 +23,7 @@ import java.util.List;
 
 import opennlp.embeddings.QuantizedEmbeddingMatrix;
 import opennlp.tools.util.InvalidFormatException;
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.java.Experimental;
 
 /**
@@ -47,7 +48,7 @@ import opennlp.tools.util.java.Experimental;
 @Experimental
 public final class TurboQuantIndex implements VectorIndex {
 
-  private static final String DIRECTORY_NULL = "Directory must not be null";
+  private static final String DIRECTORY = "directory";
   private static final String NOT_FROZEN = "The index is not frozen; freeze() ends the build phase";
 
   /** The quantized vectors of a persisted index, in the TurboQuant file format. */
@@ -81,7 +82,7 @@ public final class TurboQuantIndex implements VectorIndex {
   public TurboQuantIndex(int dimension, int bits, long seed) {
     this.buffer = new VectorBuffer(dimension);
     if (bits < QuantizedEmbeddingMatrix.MIN_BITS || bits > QuantizedEmbeddingMatrix.MAX_BITS) {
-      throw new IllegalArgumentException("Bits must be between "
+      throw new IllegalArgumentException("bits must be between "
           + QuantizedEmbeddingMatrix.MIN_BITS + " and " + QuantizedEmbeddingMatrix.MAX_BITS
           + ", got " + bits);
     }
@@ -222,9 +223,7 @@ public final class TurboQuantIndex implements VectorIndex {
    * @throws IOException Thrown if writing fails.
    */
   public void write(Path directory) throws IOException {
-    if (directory == null) {
-      throw new IllegalArgumentException(DIRECTORY_NULL);
-    }
+    ParamChecks.requireNonNullArg(directory, DIRECTORY);
     if (buffer != null) {
       throw new IllegalStateException(NOT_FROZEN);
     }
@@ -248,9 +247,7 @@ public final class TurboQuantIndex implements VectorIndex {
    * @throws IOException Thrown if reading fails.
    */
   public static TurboQuantIndex read(Path directory) throws IOException {
-    if (directory == null) {
-      throw new IllegalArgumentException(DIRECTORY_NULL);
-    }
+    ParamChecks.requireNonNullArg(directory, DIRECTORY);
     final Path vectorsFile = directory.resolve(VECTORS_FILE);
     final Path idsFile = directory.resolve(IDS_FILE);
     final List<String> ids = IndexFiles.readIds(directory, VECTORS_FILE, IDS_FILE);

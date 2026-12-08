@@ -128,14 +128,33 @@ class FlatFloatIndexTest {
 
     final FlatFloatIndex empty = new FlatFloatIndex(2);
     empty.freeze();
-    assertThrows(IllegalStateException.class, () -> empty.write(dir));
-    assertThrows(IllegalArgumentException.class, () -> empty.write(null));
+    final IllegalStateException emptyError =
+        assertThrows(IllegalStateException.class, () -> empty.write(dir));
+    assertEquals("An empty index cannot be persisted", emptyError.getMessage());
+    final IllegalArgumentException nullError =
+        assertThrows(IllegalArgumentException.class, () -> empty.write(null));
+    assertEquals("directory must not be null", nullError.getMessage());
   }
 
   @Test
   void testReadRejectsAMissingFile(@TempDir Path dir) {
-    assertThrows(IllegalArgumentException.class, () -> FlatFloatIndex.read(dir));
-    assertThrows(IllegalArgumentException.class, () -> FlatFloatIndex.read(null));
+    final IllegalArgumentException missing =
+        assertThrows(IllegalArgumentException.class, () -> FlatFloatIndex.read(dir));
+    assertEquals("Index directory " + dir + " does not contain vectors.f32, ids.txt, and "
+        + "manifest.sha256", missing.getMessage());
+    final IllegalArgumentException nullError =
+        assertThrows(IllegalArgumentException.class, () -> FlatFloatIndex.read(null));
+    assertEquals("directory must not be null", nullError.getMessage());
+  }
+
+  @Test
+  void testReadRejectsAPathThatIsNotADirectory(@TempDir Path dir) throws IOException {
+    final Path file = Files.writeString(dir.resolve("index.txt"), "not an index");
+
+    final IllegalArgumentException e =
+        assertThrows(IllegalArgumentException.class, () -> FlatFloatIndex.read(file));
+    assertEquals("Index directory does not exist or is not a directory: " + file,
+        e.getMessage());
   }
 
   @Test

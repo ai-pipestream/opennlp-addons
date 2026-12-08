@@ -21,7 +21,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-import opennlp.tools.util.StringUtil;
+import opennlp.tools.util.ParamChecks;
 
 /**
  * Collects validated copies of ids and vectors during the single-threaded build phase.
@@ -40,10 +40,7 @@ final class VectorBuffer {
    * @throws IllegalArgumentException Thrown if {@code dimension} is below 1.
    */
   VectorBuffer(int dimension) {
-    if (dimension < 1) {
-      throw new IllegalArgumentException("Dimension must be at least 1, got " + dimension);
-    }
-    this.dimension = dimension;
+    this.dimension = ParamChecks.requirePositive(dimension, "dimension");
   }
 
   /**
@@ -56,27 +53,20 @@ final class VectorBuffer {
    * @throws IllegalArgumentException Thrown if {@code id} or {@code vector} is invalid.
    */
   void add(String id, float[] vector) {
-    if (StringUtil.isUnicodeBlank(id)) {
-      throw new IllegalArgumentException("Id must not be null or blank");
-    }
-    if (id.indexOf('\n') >= 0 || id.indexOf('\r') >= 0) {
-      throw new IllegalArgumentException("Id must not contain a carriage return or line feed");
-    }
-    if (vector == null) {
-      throw new IllegalArgumentException("Vector must not be null");
-    }
+    IndexQueries.checkedId(id);
+    ParamChecks.requireNonNullArg(vector, "vector");
     if (vector.length != dimension) {
-      throw new IllegalArgumentException("Vector has length " + vector.length
+      throw new IllegalArgumentException("vector has length " + vector.length
           + " but this index has dimension " + dimension);
     }
     for (int d = 0; d < dimension; d++) {
       if (!Float.isFinite(vector[d])) {
-        throw new IllegalArgumentException("Vector '" + id + "' has a non-finite value at "
+        throw new IllegalArgumentException("vector '" + id + "' has a non-finite value at "
             + "dimension " + d + ": " + vector[d]);
       }
     }
     if (!seen.add(id)) {
-      throw new IllegalArgumentException("Id '" + id + "' is already indexed");
+      throw new IllegalArgumentException("id '" + id + "' is already indexed");
     }
     ids.add(id);
     rows.add(vector.clone());

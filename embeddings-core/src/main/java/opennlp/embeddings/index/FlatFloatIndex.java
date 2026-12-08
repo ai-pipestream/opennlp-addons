@@ -29,6 +29,7 @@ import java.nio.file.Path;
 import java.util.List;
 
 import opennlp.tools.util.InvalidFormatException;
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.java.Experimental;
 
 /**
@@ -51,7 +52,7 @@ import opennlp.tools.util.java.Experimental;
 @Experimental
 public final class FlatFloatIndex implements VectorIndex {
 
-  private static final String DIRECTORY_NULL = "Directory must not be null";
+  private static final String DIRECTORY = "directory";
   private static final String NOT_FROZEN = "The index is not frozen; freeze() ends the build phase";
 
   /** File name of the row-major float vectors inside a written index directory. */
@@ -143,9 +144,7 @@ public final class FlatFloatIndex implements VectorIndex {
    * @throws IOException Thrown if writing fails.
    */
   public void write(Path directory) throws IOException {
-    if (directory == null) {
-      throw new IllegalArgumentException(DIRECTORY_NULL);
-    }
+    ParamChecks.requireNonNullArg(directory, DIRECTORY);
     if (buffer != null) {
       throw new IllegalStateException(NOT_FROZEN);
     }
@@ -187,9 +186,7 @@ public final class FlatFloatIndex implements VectorIndex {
    * @throws IOException Thrown if reading fails.
    */
   public static FlatFloatIndex read(Path directory) throws IOException {
-    if (directory == null) {
-      throw new IllegalArgumentException(DIRECTORY_NULL);
-    }
+    ParamChecks.requireNonNullArg(directory, DIRECTORY);
     final Path vectorsFile = directory.resolve(VECTORS_FILE);
     final Path idsFile = directory.resolve(IDS_FILE);
     final List<String> ids = IndexFiles.readIds(directory, VECTORS_FILE, IDS_FILE);
