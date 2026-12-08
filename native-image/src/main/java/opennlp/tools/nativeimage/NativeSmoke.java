@@ -19,6 +19,7 @@ package opennlp.tools.nativeimage;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -43,8 +44,12 @@ import opennlp.tools.util.Version;
  * <p>
  * Loads a sentence, tokenizer, POS and name finder model from the directory
  * given as the only argument, runs the four components over a fixed text and
- * checks the results. Exits with status 1 and a {@code FAIL} line on the first
- * wrong result, so that a CI job fails when a code path stops working in the image.
+ * checks the results, then checks the stopword lists and Snowball stemmers that
+ * core reads or looks up by name. Prints an {@code OK} line when every check
+ * passes; otherwise prints a {@code FAIL} line for each failed check and exits
+ * with status {@value #EXIT_FAILED}, so that a CI job fails when a code path
+ * stops working in the image. A wrong argument exits with status
+ * {@value #EXIT_USAGE}.
  * <p>
  * Expected files in the model directory:
  * <ul>
@@ -53,6 +58,7 @@ import opennlp.tools.util.Version;
  *   <li>{@code opennlp-en-ud-ewt-pos-1.3-2.5.4.bin}</li>
  *   <li>{@code en-ner-person.bin}</li>
  * </ul>
+ * The expected tokens and tags are those of these models.
  */
 public final class NativeSmoke {
 
@@ -64,65 +70,96 @@ public final class NativeSmoke {
   static final String TEXT = "Pierre Vinken, 61 years old, will join the board as a nonexecutive director. "
       + "Mr. Vinken is chairman of Elsevier N.V., the Dutch publishing group.";
 
+  /** The exit status when every check passed. */
+  static final int EXIT_OK = 0;
+
+  /** The exit status when a check failed. */
+  static final int EXIT_FAILED = 1;
+
+  /** The exit status when the arguments are wrong. */
+  static final int EXIT_USAGE = 2;
+
+  static final String USAGE = "usage: " + NativeSmoke.class.getSimpleName() + " <model directory>";
+
+  static final String FAIL = "FAIL: ";
+
   private NativeSmoke() {
+  }
+
+  /**
+   * Runs the smoke test and exits with a status other than {@value #EXIT_OK} when it fails.
+   *
+   * @param args The model directory as the only argument.
+   */
+  public static void main(String[] args) {
+    final int status = run(args, System.out, System.err);
+    if (status != EXIT_OK) {
+      System.exit(status);
+    }
   }
 
   /**
    * Runs the smoke test.
    *
    * @param args The model directory as the only argument.
+   * @param out Receives the results and the {@code OK} or {@code FAIL} lines.
+   * @param err Receives the usage line and the stack trace of an unexpected exception.
+   * @return The exit status: {@value #EXIT_OK}, {@value #EXIT_FAILED} or {@value #EXIT_USAGE}.
    */
-  public static void main(String[] args) {
+  static int run(String[] args, PrintStream out, PrintStream err) {
     if (args.length != 1) {
-      System.err.println("usage: " + NativeSmoke.class.getSimpleName() + " <model directory>");
-      System.exit(2);
+      err.println(USAGE);
+      return EXIT_USAGE;
     }
     final Path dir = Path.of(args[0]);
     final List<String> failures = new ArrayList<>();
     try {
-      run(dir, failures);
+      checkModels(dir, failures, out);
+      checkBundledResources(failures, out);
     } catch (Exception e) {
       failures.add("exception: " + e);
-      e.printStackTrace(System.err);
+      e.printStackTrace(err);
     }
     if (failures.isEmpty()) {
-      System.out.println("OK: OpenNLP " + Version.currentVersion() + " smoke test passed"
+      out.println("OK: OpenNLP " + Version.currentVersion() + " smoke test passed"
           + (inImage() ? " in a native image" : " on the JVM"));
-    } else {
-      for (String failure : failures) {
-        System.out.println("FAIL: " + failure);
-      }
-      System.exit(1);
+      return EXIT_OK;
     }
+    for (String failure : failures) {
+      out.println(FAIL + failure);
+    }
+    return EXIT_FAILED;
   }
 
   /**
-   * Loads the models and runs every check, collecting the failed ones.
+   * Loads the models and runs the components, collecting the failed checks.
    *
    * @param dir The directory holding the model files.
    * @param failures Receives one message per failed check.
+   * @param out Receives the results.
    * @throws IOException Thrown if a model file is missing or cannot be read.
    */
-  private static void run(Path dir, List<String> failures) throws IOException {
+  private static void checkModels(Path dir, List<String> failures, PrintStream out)
+      throws IOException {
     final SentenceModel sentenceModel = load(dir, SENTENCE_MODEL, SentenceModel::new);
     final TokenizerModel tokenizerModel = load(dir, TOKENIZER_MODEL, TokenizerModel::new);
     final POSModel posModel = load(dir, POS_MODEL, POSModel::new);
     final TokenNameFinderModel nerModel = load(dir, NER_MODEL, TokenNameFinderModel::new);
 
     final String[] sentences = new SentenceDetectorME(sentenceModel).sentDetect(TEXT);
-    System.out.println("sentences: " + Arrays.toString(sentences));
+    out.println("sentences: " + Arrays.toString(sentences));
     check(failures, sentences.length == 2, "expected 2 sentences, got " + sentences.length);
     check(failures, sentences.length > 0 && sentences[0].startsWith("Pierre Vinken"),
         "first sentence should start with the name");
 
     final String[] tokens = new TokenizerME(tokenizerModel).tokenize(sentences[0]);
-    System.out.println("tokens: " + Arrays.toString(tokens));
+    out.println("tokens: " + Arrays.toString(tokens));
     check(failures, tokens.length == 16, "expected 16 tokens, got " + tokens.length);
     check(failures, Arrays.asList(tokens).contains("61"), "tokens should contain 61");
     check(failures, Arrays.asList(tokens).contains(","), "the comma should be its own token");
 
     final String[] tags = new POSTaggerME(posModel).tag(tokens);
-    System.out.println("tags: " + Arrays.toString(tags));
+    out.println("tags: " + Arrays.toString(tags));
     check(failures, tags.length == tokens.length, "one tag per token");
     check(failures, tags.length > 1 && "PROPN".equals(tags[1]), "Vinken should be tagged PROPN");
     check(failures, Arrays.asList(tags).contains("NUM"), "61 should be tagged NUM");
@@ -131,10 +168,18 @@ public final class NativeSmoke {
     final Span[] names = nameFinder.find(tokens);
     nameFinder.clearAdaptiveData();
     final List<String> found = Arrays.asList(Span.spansToStrings(names, tokens));
-    System.out.println("names: " + found);
+    out.println("names: " + found);
     check(failures, found.contains("Pierre Vinken"), "the person name should be found");
+  }
 
-    // resources read by a name computed at run time need reachability metadata
+  /**
+   * Checks the bundled resources and routines core reads or looks up by a name computed at run
+   * time, which need reachability metadata in an image. Needs no model.
+   *
+   * @param failures Receives one message per failed check.
+   * @param out Receives the results.
+   */
+  static void checkBundledResources(List<String> failures, PrintStream out) {
     check(failures, StopwordLists.forLanguage("en").isStopword("the"),
         "bundled English stopword list should be readable");
     check(failures, StopwordLists.forLanguage("de").isStopword("und"),
@@ -145,7 +190,7 @@ public final class NativeSmoke {
         .toString();
     final String indonesian = new SnowballStemmer(SnowballStemmer.ALGORITHM.INDONESIAN)
         .stem("bermainlah").toString();
-    System.out.println("stems: " + finnish + ", " + indonesian);
+    out.println("stems: " + finnish + ", " + indonesian);
     check(failures, "talo".equals(finnish), "the Finnish stemmer should stem taloissakin to talo");
     check(failures, "main".equals(indonesian), "the Indonesian stemmer should stem bermainlah to main");
   }
