@@ -333,6 +333,45 @@ class GeoEntityLinkerTest {
     }
   }
 
+  /** Two Durangos, one in the Mexican state of that name, and two Georgias. */
+  private static final InMemoryGazetteer REPEATED_NAMES = InMemoryGazetteer.fromEntries(List.of(
+      place("4011743", "Durango", 24.0311, -104.6700, "MX", List.of("Durango"), 457_140),
+      place("5420241", "Durango", 37.2756, -107.8800, "US", List.of("Colorado"), 23_233),
+      place("614540", "Georgia", 42.0000, 43.5000, "GE", List.of(), 3_700_000),
+      place("4197000", "Georgia", 32.7504, -83.5002, "US", List.of(), 10_700_000)));
+
+  /**
+   * Verifies that a repeated name is no text evidence for itself, even where it names a
+   * candidate's region or country: the other mention's words are not the region name of
+   * Durango, Mexico, nor the country name of Georgia, so every context score stays neutral.
+   *
+   * @param text   The text.
+   * @param first  The first mention.
+   * @param second The second mention, the last occurrence of a spelling of the same name.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = ';', value = {
+      "We flew to Durango and then drove around Durango.;Durango;Durango",
+      "Durango? DURANGO!;Durango;DURANGO",
+      "Georgia is warm, and Georgia is far.;Georgia;Georgia",
+      "Ｇｅｏｒｇｉａ or Georgia;Ｇｅｏｒｇｉａ;Georgia"
+  })
+  void testRepeatedNameIsNoTextEvidenceForItself(String text, String first, String second)
+      throws IOException {
+    final int start = text.lastIndexOf(second);
+    final List<Span> mentions =
+        List.of(mentionOf(text, first), new Span(start, start + second.length()));
+    final List<List<LinkedCandidate>> linked =
+        new GeoEntityLinker(REPEATED_NAMES).link(text, mentions);
+    for (final List<LinkedCandidate> mention : linked) {
+      assertEquals(2, mention.size(), mention.toString());
+      for (final LinkedCandidate candidate : mention) {
+        assertEquals(0.5, candidate.countryScore(), candidate.toString());
+        assertEquals(0.5, candidate.provinceScore(), candidate.toString());
+      }
+    }
+  }
+
   /**
    * Verifies that the candidate list is capped, that an unknown name has no candidates
    * and no resolution, and that results stay aligned with the mentions.
