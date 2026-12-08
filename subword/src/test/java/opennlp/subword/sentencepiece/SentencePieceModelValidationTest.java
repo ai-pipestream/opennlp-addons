@@ -272,6 +272,27 @@ class SentencePieceModelValidationTest {
   }
 
   /**
+   * Verifies that a piece of 8000 or more bytes in UTF-8 is refused, as the reference refuses it,
+   * whatever its length in UTF-16 units.
+   *
+   * @param codePoint The code point the piece repeats.
+   * @param count     How often it repeats.
+   * @param bytes     The UTF-8 length of the piece.
+   */
+  @ParameterizedTest
+  @CsvSource({"120, 8000, 8000", "20013, 2667, 8001", "127829, 2000, 8000"})
+  void testRejectsPieceOf8000BytesOrMore(int codePoint, int count, int bytes) {
+    final ModelProtoBuilder model = new ModelProtoBuilder()
+        .piece("<unk>", 0, ModelProtoBuilder.UNKNOWN)
+        .normal(Character.toString(codePoint).repeat(count), -1);
+
+    final InvalidFormatException error = assertThrows(InvalidFormatException.class, model::load);
+
+    assertEquals("The piece with id 1 has " + bytes + " bytes in UTF-8; a piece must have fewer"
+        + " than 8000.", error.getMessage());
+  }
+
+  /**
    * Verifies that the longest pieces the reference loads, 7999 bytes of ASCII and 7998 bytes of
    * three-byte characters, load.
    *
