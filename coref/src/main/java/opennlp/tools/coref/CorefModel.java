@@ -199,7 +199,11 @@ public class CorefModel extends BaseModel {
     return languageCode;
   }
 
-  /** {@inheritDoc} Requires the pair classifier entry. */
+  /**
+   * {@inheritDoc} Requires the pair classifier with exactly the link and apart outcomes,
+   * a ranking flag of {@code true} or {@code false}, and a non-negative token-vector
+   * dimension in the manifest.
+   */
   @Override
   protected void validateArtifactMap() throws InvalidFormatException {
     super.validateArtifactMap();
@@ -211,6 +215,11 @@ public class CorefModel extends BaseModel {
         || pairModel.getIndex(SieveResolver.APART) < 0) {
       throw new InvalidFormatException(
           "Coreference model requires exactly the link and apart outcomes");
+    }
+    final String ranking = getManifestProperty(RANKING_PROPERTY);
+    if (!Boolean.TRUE.toString().equals(ranking) && !Boolean.FALSE.toString().equals(ranking)) {
+      throw new InvalidFormatException(
+          "Coreference model has an invalid ranking flag: " + ranking);
     }
     final String dimension = getManifestProperty(TOKEN_VECTOR_DIMENSION_PROPERTY);
     try {
