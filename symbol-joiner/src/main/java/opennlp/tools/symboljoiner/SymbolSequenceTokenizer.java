@@ -106,14 +106,27 @@ public final class SymbolSequenceTokenizer implements Tokenizer {
     return List.of(sequences);
   }
 
+  /**
+   * {@inheritDoc}
+   *
+   * @throws IllegalArgumentException Thrown if {@code text} is {@code null}, or if the
+   *     delegate returns spans that {@link #join(CharSequence, Span[])} rejects.
+   */
   @Override
-  public String[] tokenize(String s) {
-    return Span.spansToStrings(tokenizePos(s), s);
+  public String[] tokenize(String text) {
+    return Span.spansToStrings(tokenizePos(text), text);
   }
 
+  /**
+   * {@inheritDoc}
+   *
+   * @throws IllegalArgumentException Thrown if {@code text} is {@code null}, or if the
+   *     delegate returns spans that {@link #join(CharSequence, Span[])} rejects.
+   */
   @Override
-  public Span[] tokenizePos(String s) {
-    return join(s, delegate.tokenizePos(s));
+  public Span[] tokenizePos(String text) {
+    ParamChecks.requireNonNullArg(text, "text");
+    return join(text, delegate.tokenizePos(text));
   }
 
   /**

@@ -208,4 +208,14 @@ class SymbolSequenceTokenizerTest {
     Assertions.assertThrows(IllegalArgumentException.class,
         () -> JOINER.join("ab", new Span[] {new Span(0, 3)}));
   }
+
+  @Test
+  void testRejectsNullText() {
+    final SymbolSequenceTokenizer simple = new SymbolSequenceTokenizer(SimpleTokenizer.INSTANCE);
+
+    Assertions.assertEquals("text must not be null", Assertions.assertThrows(
+        IllegalArgumentException.class, () -> simple.tokenizePos(null)).getMessage());
+    Assertions.assertEquals("text must not be null", Assertions.assertThrows(
+        IllegalArgumentException.class, () -> simple.tokenize(null)).getMessage());
+  }
 }
