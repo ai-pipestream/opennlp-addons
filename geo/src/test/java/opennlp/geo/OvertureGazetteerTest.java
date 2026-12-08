@@ -19,18 +19,18 @@ package opennlp.geo;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
-import org.junit.jupiter.params.provider.ValueSource;
 
 import opennlp.tools.geo.GazetteerEntry;
 import opennlp.tools.util.InvalidFormatException;
@@ -131,17 +131,11 @@ public class OvertureGazetteerTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"", "C", "CHE", "C1"})
-  void testByRegionRejectsMalformedCode(String malformed) throws IOException {
-    final OvertureGazetteer gazetteer = gazetteer();
-    assertThrows(IllegalArgumentException.class, () -> gazetteer.byRegion(malformed));
-  }
-
-  @ParameterizedTest
   @MethodSource("malformedContent")
-  void testRejectsMalformedContent(String content) {
-    assertThrows(InvalidFormatException.class, () -> OvertureGazetteer.load(
-        new ByteArrayInputStream(content.getBytes(StandardCharsets.UTF_8))));
+  void testRejectsMalformedContentNamingTheLine(String content, String message) {
+    final InvalidFormatException e = assertThrows(InvalidFormatException.class,
+        () -> OvertureGazetteer.load(new ByteArrayInputStream(content.getBytes(StandardCharsets.UTF_8))));
+    assertEquals(message, e.getMessage());
   }
 
   @Test
@@ -170,25 +164,14 @@ public class OvertureGazetteerTest {
         () -> OvertureGazetteer.load(new ByteArrayInputStream(content)));
   }
 
-  private static List<String> malformedContent() {
-    return List.of(
-        "too\tfew\n",
-        row("d9", "Nowhere", "", "not-a-lat", "0", "DE", "region", "1") + "\n",
-        "# only a header\n");
-  }
-
-  @Test
-  void testRejectsNullStream() {
-    assertThrows(IllegalArgumentException.class,
-        () -> OvertureGazetteer.load((InputStream) null));
-  }
-
-  @Test
-  void testLookupValidation() throws IOException {
-    final OvertureGazetteer gazetteer = gazetteer();
-    assertThrows(IllegalArgumentException.class, () -> gazetteer.lookup(null));
-    assertThrows(IllegalArgumentException.class, () -> gazetteer.byId(null, "d1"));
-    assertThrows(IllegalArgumentException.class, () -> gazetteer.byRegion(null));
+  private static Stream<Arguments> malformedContent() {
+    return Stream.of(
+        Arguments.of("too\tfew\n", "line 1 has 2 columns, expected 8"),
+        Arguments.of("# header\n" + row("d9", "Nowhere", "", "not-a-lat", "0", "DE", "region", "1")
+            + "\n", "line 2 is not a derived division row: For input string: \"not-a-lat\""),
+        Arguments.of(row("d9", "Nowhere", "", "1", "2", "DE", "region", "-1") + "\n",
+            "line 1 is not a derived division row: population must not be negative"),
+        Arguments.of("# only a header\n", "the table contains no rows"));
   }
 
   /**

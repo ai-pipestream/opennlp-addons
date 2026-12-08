@@ -39,26 +39,33 @@ import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.Span;
 
 /**
- * Adds a {@link ContainmentChain} to each expandable geocoded mention, preserving
- * the original span. The configured gazetteer attribute supplies the identifier
- * passed to {@link PlaceHierarchy}; the default is the Who's On First attribute.
+ * Expands each geocoded mention of a document into the places that contain it. The annotator
+ * reads {@link GeocodeAnnotator#LOCATIONS} and adds {@link #CONTAINMENT}: one
+ * {@link ContainmentChain} per expanded mention, on the mention's span, with the enclosing
+ * places from the nearest outward. The chain comes from a {@link PlaceHierarchy}, queried with
+ * the value of one attribute of the resolved {@link GazetteerEntry}, by default
+ * {@link GazetteerEntry#ATTRIBUTE_KEY_WHOSONFIRST}. The value is passed exactly as stored.
  *
- * <p>Location annotations are grouped by start and end offsets. The first annotation
- * determines the chain. Span types do not affect this grouping. A missing join attribute or an
- * empty hierarchy result produces no annotation, even if a later candidate is
- * expandable. An empty locations layer produces an empty containment layer.</p>
+ * <p>Location rows are grouped by start and end offsets, whatever their span types, and only
+ * the first row of a mention, its best candidate, is looked up. A missing join attribute or an
+ * empty hierarchy result gives the mention no chain, even if a later candidate could be
+ * expanded. A document without locations gets an empty containment layer.</p>
  *
- * <p>Location annotations must match the resolution's character offsets.
- * Input validation precedes hierarchy lookups. Provider failures propagate to
- * the application without returning a partial document.</p>
+ * <p>Every location row must cover the offsets of its resolution's mention. The whole input is
+ * validated before the first hierarchy lookup, and an exception of the hierarchy reaches the
+ * caller without a partial document.</p>
  *
- * <p>Concurrent calls are supported when the supplied hierarchy supports them.</p>
+ * <p>The annotator keeps no state between calls; concurrent calls are safe when the hierarchy
+ * is.</p>
  *
  * @since 3.0.0
  */
 public final class HierarchyAnnotator implements DocumentAnnotator {
 
-  /** Containment chains on their resolved mention spans. */
+  /**
+   * The containment layer: one chain per expanded mention, on the mention's span, in the order
+   * of the locations layer.
+   */
   public static final LayerKey<ContainmentChain> CONTAINMENT =
       Layers.key("containment", ContainmentChain.class);
 
@@ -76,11 +83,11 @@ public final class HierarchyAnnotator implements DocumentAnnotator {
   }
 
   /**
-   * Initializes the annotator.
+   * Initializes the annotator joining on another gazetteer attribute.
    *
    * @param hierarchy The place hierarchy. Must not be {@code null}.
-   * @param attributeKey The attribute containing the hierarchy identifier.
-   *                     Must not be {@code null} or blank.
+   * @param attributeKey The key of the gazetteer attribute holding the hierarchy identifier,
+   *                     matched exactly. Must not be {@code null} or blank.
    * @throws IllegalArgumentException Thrown if {@code hierarchy} is {@code null} or
    *         {@code attributeKey} is {@code null} or blank.
    */
@@ -108,7 +115,8 @@ public final class HierarchyAnnotator implements DocumentAnnotator {
       final Span mention = location.value().mention();
       if (location.span().getStart() != mention.getStart()
           || location.span().getEnd() != mention.getEnd()) {
-        throw new IllegalArgumentException("location and resolution offsets must match");
+        throw new IllegalArgumentException("location span " + location.span()
+            + " differs from its resolution's mention span " + mention);
       }
     }
     final List<Annotation<ContainmentChain>> chains = new ArrayList<>();

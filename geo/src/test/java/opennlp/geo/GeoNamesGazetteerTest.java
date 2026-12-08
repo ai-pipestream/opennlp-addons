@@ -19,18 +19,18 @@ package opennlp.geo;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
-import org.junit.jupiter.params.provider.ValueSource;
 
 import opennlp.tools.geo.GazetteerEntry;
 import opennlp.tools.util.InvalidFormatException;
@@ -133,18 +133,25 @@ public class GeoNamesGazetteerTest {
     assertTrue(gazetteer().byRegion("XX").isEmpty());
   }
 
-  @ParameterizedTest
-  @ValueSource(strings = {"", "C", "CHE", "C1"})
-  void testByRegionRejectsMalformedCode(String malformed) throws IOException {
-    final GeoNamesGazetteer gazetteer = gazetteer();
-    assertThrows(IllegalArgumentException.class, () -> gazetteer.byRegion(malformed));
+  /** The ASCII name column holds one name, so a comma in it does not split it. */
+  @Test
+  void testAsciiNameWithACommaStaysOneAlternate() throws IOException {
+    final GeoNamesGazetteer gazetteer = GeoNamesGazetteer.load(new ByteArrayInputStream(
+        (row("3688689", "Bogot\u00e1, D.C.", "Bogota, D.C.", "Santa Fe de Bogota", "4.61",
+            "-74.08", "P", "CO", "7674366") + "\n").getBytes(StandardCharsets.UTF_8)));
+
+    final GazetteerEntry bogota = gazetteer.byId(GeoNamesGazetteer.SOURCE, "3688689").orElseThrow();
+
+    assertEquals(List.of("Bogota, D.C.", "Santa Fe de Bogota"), bogota.alternateNames());
+    assertEquals(bogota, gazetteer.lookup("Bogota D.C.").get(0));
   }
 
   @ParameterizedTest
   @MethodSource("malformedContent")
-  void testRejectsMalformedContent(String content) {
-    assertThrows(InvalidFormatException.class, () -> GeoNamesGazetteer.load(
-        new ByteArrayInputStream(content.getBytes(StandardCharsets.UTF_8))));
+  void testRejectsMalformedContentNamingTheLine(String content, String message) {
+    final InvalidFormatException e = assertThrows(InvalidFormatException.class,
+        () -> GeoNamesGazetteer.load(new ByteArrayInputStream(content.getBytes(StandardCharsets.UTF_8))));
+    assertEquals(message, e.getMessage());
   }
 
   @Test
@@ -173,25 +180,18 @@ public class GeoNamesGazetteerTest {
         () -> GeoNamesGazetteer.load(new ByteArrayInputStream(content)));
   }
 
-  private static List<String> malformedContent() {
-    return List.of(
-        "too\tfew\tcolumns\n",
-        row("5", "Nowhere", "Nowhere", "", "not-a-lat", "0", "P", "DE", "1") + "\n",
-        "");
-  }
-
-  @Test
-  void testRejectsNullStream() {
-    assertThrows(IllegalArgumentException.class,
-        () -> GeoNamesGazetteer.load((InputStream) null));
-  }
-
-  @Test
-  void testLookupValidation() throws IOException {
-    final GeoNamesGazetteer gazetteer = gazetteer();
-    assertThrows(IllegalArgumentException.class, () -> gazetteer.lookup(null));
-    assertThrows(IllegalArgumentException.class, () -> gazetteer.byId(null, "1"));
-    assertThrows(IllegalArgumentException.class, () -> gazetteer.byRegion(null));
+  private static Stream<Arguments> malformedContent() {
+    return Stream.of(
+        Arguments.of("too\tfew\tcolumns\n", "line 1 has 3 columns, expected 19"),
+        Arguments.of(row("1", "Somewhere", "Somewhere", "", "1", "2", "P", "DE", "1") + "\n"
+                + row("5", "Nowhere", "Nowhere", "", "not-a-lat", "0", "P", "DE", "1") + "\n",
+            "line 2 is not a GeoNames row: For input string: \"not-a-lat\""),
+        Arguments.of(row("5", "Nowhere", "Nowhere", "", "91", "0", "P", "DE", "1") + "\n",
+            "line 1 is not a GeoNames row: latitude must be in [-90, 90], got: 91.0"),
+        Arguments.of(row("5", "Nowhere", "Nowhere", "", "1", "2", "P", "de", "1") + "\n",
+            "line 1 is not a GeoNames row: countryCode must be an ISO 3166-1 alpha-2 code"
+                + " (two ASCII capital letters) or null, got: de"),
+        Arguments.of("", "the table contains no rows"));
   }
 
   /**

@@ -31,7 +31,6 @@ import opennlp.tools.document.Document;
 import opennlp.tools.document.Layers;
 import opennlp.tools.geo.DocumentRegionAnnotator;
 import opennlp.tools.geo.Gazetteer;
-import opennlp.tools.geo.GazetteerEntry;
 import opennlp.tools.geo.GeoResolution;
 import opennlp.tools.geo.GeocodeAnnotator;
 import opennlp.tools.geo.RegionVote;
@@ -47,7 +46,6 @@ import opennlp.tools.tokenize.TokenizerAnnotator;
 import opennlp.tools.util.StringList;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Runs the manual's location-pipeline example (docbkx {@code geo.xml}, section
@@ -61,6 +59,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@code $} sign resolves.</p>
  */
 public class LocationPipelineExampleTest {
+
+  /** The tolerance of a value the manual states to three decimal places. */
+  private static final double ROUNDING = 5e-4;
 
   /** The example document: a customer site, a bundled-gazetteer city, an ambiguous amount. */
   private static final String TEXT =
@@ -79,7 +80,7 @@ public class LocationPipelineExampleTest {
    *
    * @return A {@link Dictionary} holding the two example place names. Never {@code null}.
    */
-  private static Dictionary places() {
+  private Dictionary places() {
     final Dictionary places = new Dictionary();
     places.put(new StringList("Acme", "Plant", "3"));
     places.put(new StringList("Guadalajara"));
@@ -94,7 +95,7 @@ public class LocationPipelineExampleTest {
    * @throws IOException Propagated from gazetteer-backed lookups; the in-memory setup of
    *         this example never throws it.
    */
-  private static Document pipeline(Gazetteer gazetteer) throws IOException {
+  private Document pipeline(Gazetteer gazetteer) throws IOException {
     Document document = Document.of(TEXT);
     document = new SentenceDetectorAnnotator(new NewlineSentenceDetector()).annotate(document);
     document = new TokenizerAnnotator(SimpleTokenizer.INSTANCE).annotate(document);
@@ -140,18 +141,16 @@ public class LocationPipelineExampleTest {
     assertEquals("1159151293", guadalajara.entry().recordId());
     assertEquals("MX", guadalajara.entry().countryCode());
     assertEquals(4198000L, guadalajara.entry().population());
-    assertEquals(guadalajaraConfidence(gazetteer), guadalajara.confidence(), 0.0);
+    assertEquals(0.886, guadalajara.confidence(), ROUNDING,
+        "the Mexican city leads a Spanish Guadalajara of 72,850 people");
 
     final List<Annotation<RegionVote>> ballot =
         document.get(DocumentRegionAnnotator.REGIONS);
     assertEquals(2, ballot.size());
-    final double total = 0.9 + guadalajara.confidence();
     assertEquals("US", ballot.get(0).value().countryCode());
-    assertEquals(0.9 / total, ballot.get(0).value().share(), 0.0);
+    assertEquals(0.504, ballot.get(0).value().share(), ROUNDING);
     assertEquals("MX", ballot.get(1).value().countryCode());
-    assertEquals(guadalajara.confidence() / total, ballot.get(1).value().share(), 0.0);
-    assertTrue(ballot.get(0).value().share() < 0.51,
-        "the customer site wins the ballot by a hair, not a landslide");
+    assertEquals(0.496, ballot.get(1).value().share(), ROUNDING);
 
     final List<Annotation<MoneyAmount>> money = document.get(MoneyAnnotator.MONEY);
     assertEquals(1, money.size());
@@ -182,23 +181,5 @@ public class LocationPipelineExampleTest {
 
     final List<Annotation<MoneyAmount>> money = document.get(MoneyAnnotator.MONEY);
     assertEquals("MXN", money.get(0).value().currency());
-  }
-
-  /**
-   * Recomputes the geocoder's documented two-candidate confidence for Guadalajara from the
-   * gazetteer's own candidate list, so the assertion tracks the bundled data rather than
-   * hard-coding a float.
-   *
-   * @param gazetteer The gazetteer the pipeline used. Must not be {@code null}.
-   * @return The expected confidence of the Guadalajara resolution.
-   * @throws IOException Propagated from the lookup; never thrown by the in-memory setup.
-   */
-  private static double guadalajaraConfidence(Gazetteer gazetteer) throws IOException {
-    final List<GazetteerEntry> candidates = gazetteer.lookup("Guadalajara");
-    assertEquals(2, candidates.size(),
-        "the bundled table knows the Mexican city and one more Guadalajara");
-    final long p1 = candidates.get(0).population();
-    final long p2 = candidates.get(1).population();
-    return 0.5 + 0.4 * ((double) (p1 - p2) / (p1 + p2));
   }
 }

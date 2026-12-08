@@ -238,8 +238,9 @@ class NumericBoundaryTest {
   @ValueSource(strings = {"\uD800", "\uDC00", "\uD83D\uDCE6",
       "\uD800\uDC00\uD800\uDC01\uD800\uDC02\uD800\uDC03"})
   void testInvalidCustomUnicodeUnits(String unit) {
-    Assertions.assertThrows(IllegalArgumentException.class,
+    final IllegalArgumentException e = Assertions.assertThrows(IllegalArgumentException.class,
         () -> new CursorQuantityExtractor(Set.of(unit)));
+    Assertions.assertEquals("not a valid unit token: " + unit, e.getMessage());
   }
 
   /**

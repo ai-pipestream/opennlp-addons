@@ -18,10 +18,13 @@
 package opennlp.tools.extraction;
 
 import java.math.BigDecimal;
+import java.text.Normalizer;
 
 import opennlp.tools.commons.Internal;
 import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.StringUtil;
+import opennlp.tools.util.normalizer.CharClass;
+import opennlp.tools.util.normalizer.UnicodeWhitespace;
 
 /**
  * Scans decimal digits with strict grouping, an optional fractional part, an optional
@@ -37,9 +40,11 @@ import opennlp.tools.util.StringUtil;
  * <ul>
  *   <li>In {@link NumberNotation#LATIN_US}, the Indian lakh and crore groups: one or two
  *   leading digits, groups of two, and a final group of three, as in {@code 12,34,567}.</li>
- *   <li>A no-break, thin, or narrow no-break space, an apostrophe, or a right single quote
- *   between groups of three, as in {@code 1'234'567}. Such a number may mark its fraction
- *   with a dot or a comma, since neither groups it.</li>
+ *   <li>A grouping space, an apostrophe, or a right single quote between groups of three,
+ *   as in {@code 1'234'567}. The grouping spaces are the no-break spaces U+00A0, U+2007
+ *   (figure space), and U+202F, and the spaces narrower than a word space: U+2006
+ *   (six-per-em), U+2008 (punctuation), U+2009 (thin), and U+200A (hair). Such a number may
+ *   mark its fraction with a dot or a comma, since neither groups it.</li>
  *   <li>The Arabic thousands separator U+066C between groups of three and the Arabic
  *   decimal separator U+066B before the fraction.</li>
  * </ul>
@@ -47,14 +52,19 @@ import opennlp.tools.util.StringUtil;
  * directly followed by a digit fails entirely instead of truncating, because the text
  * continues a number this scanner cannot parse, for example {@code 1,2345} in the US
  * notation, a repeated decimal separator, or a European {@code 1.234,56} read in
- * {@link NumberNotation#LATIN_US}. One Unicode whitespace character separates a number
- * from a following scale word. A scientific-notation exponent, {@code e} or {@code E} with
- * an optional sign and at most three digits, scales the value by a power of ten, as in
- * {@code 2.5e-3}; no scale marker may follow it, and a separator before the marker or a
- * second exponent rejects the scan. With scaling enabled, an immediate suffix
- * ({@code k}, {@code m}, {@code b}, {@code bn}) or a following word ({@code thousand} to
- * {@code trillion}) multiplies the value, and an immediate letter that is no scale marker
- * invalidates the scan entirely.</p>
+ * {@link NumberNotation#LATIN_US}. A word space, such as the ASCII space, does not group
+ * digits; a word space between a leading group of one to three digits and a group of
+ * three fails the scan too, since the text may be a number typed with spaces between its
+ * groups and the leading group alone would be a partial value.</p>
+ *
+ * <p>One Unicode whitespace character separates a number from a following scale word. A
+ * scientific-notation exponent, {@code e} or {@code E} with an optional sign ({@code +},
+ * {@code -}, or the minus sign U+2212) and at most three digits, scales the value by a
+ * power of ten, as in {@code 2.5e-3}; no scale marker may follow it, and a separator
+ * before the marker or a second exponent rejects the scan. With scaling enabled, an
+ * immediate suffix ({@code k}, {@code m}, {@code b}, {@code bn}) or a following word
+ * ({@code thousand} to {@code trillion}) multiplies the value, and an immediate letter
+ * that is no scale marker invalidates the scan entirely.</p>
  *
  * @since 3.0.0
  */
@@ -69,6 +79,30 @@ public final class NumberScan {
 
   /** The Arabic thousands separator, U+066C. */
   private static final char ARABIC_GROUP_SEPARATOR = '\u066C';
+
+  /** The first code point of the Unicode Halfwidth and Fullwidth Forms block. */
+  private static final char FORMS_BLOCK_START = '\uFF00';
+
+  /** The last code point of the Unicode Halfwidth and Fullwidth Forms block. */
+  private static final char FORMS_BLOCK_END = '\uFFEF';
+
+  /** The six-per-em space, U+2006, one of the spaces narrower than a word space. */
+  private static final char SIX_PER_EM_SPACE = '\u2006';
+
+  /** The punctuation space, U+2008, as wide as a period, used to align digits. */
+  private static final char PUNCTUATION_SPACE = '\u2008';
+
+  /** The thin space, U+2009, which ISO 80000-1 recommends between digit groups. */
+  private static final char THIN_SPACE = '\u2009';
+
+  /** The hair space, U+200A, the narrowest Unicode space. */
+  private static final char HAIR_SPACE = '\u200A';
+
+  /** The Unicode minus sign, U+2212, which some locales write before negative numbers. */
+  private static final char MINUS_SIGN = '\u2212';
+
+  /** The Arabic percent sign, U+066A, which Arabic text writes after its digits. */
+  private static final char ARABIC_PERCENT_SIGN = '\u066A';
 
   /** The most digits an exponent may have, which bounds the size of the value. */
   private static final int MAX_EXPONENT_DIGITS = 3;
@@ -96,6 +130,56 @@ public final class NumberScan {
    * @param end The exclusive offset of the first character after the number.
    */
   public record Result(BigDecimal value, int end) {
+  }
+
+  /**
+   * Folds the characters of the Unicode Halfwidth and Fullwidth Forms block to their
+   * compatibility form (NFKC), so a fullwidth digit, separator, sign, letter, or currency
+   * symbol reads like its ASCII or narrow counterpart: {@code \uFF11\uFF0C\uFF10\uFF10\uFF10}
+   * becomes {@code 1,000} and {@code \uFFE5} the yen sign U+00A5. Every folded character
+   * is one UTF-16 code unit, like the character it replaces, so an offset into the folded
+   * text is the same offset into {@code text}. The fullwidth macron, whose compatibility
+   * form is two characters, is kept.
+   *
+   * @param text The text to fold. Must not be {@code null}.
+   * @return The folded text, or {@code text} itself when it holds no such form. Never
+   *         {@code null}.
+   * @throws IllegalArgumentException Thrown if {@code text} is {@code null}.
+   */
+  public CharSequence foldWidths(CharSequence text) {
+    ParamChecks.requireNonNullArg(text, "text");
+    for (int i = 0; i < text.length(); i++) {
+      if (widthForm(text.charAt(i))) {
+        return CharClass.substitute(text, this::narrowForm);
+      }
+    }
+    return text;
+  }
+
+  /**
+   * Checks for a character of the Halfwidth and Fullwidth Forms block, U+FF00 to U+FFEF.
+   * The block lies in the Basic Multilingual Plane, so no surrogate is in it.
+   *
+   * @param cp The code point or UTF-16 code unit to classify.
+   * @return {@code true} if {@code cp} is in the block.
+   */
+  private boolean widthForm(int cp) {
+    return cp >= FORMS_BLOCK_START && cp <= FORMS_BLOCK_END;
+  }
+
+  /**
+   * Maps one code point of the Halfwidth and Fullwidth Forms block to its compatibility
+   * form.
+   *
+   * @param cp The code point to fold.
+   * @return The one-character compatibility form, or {@code null} to keep {@code cp}.
+   */
+  private String narrowForm(int cp) {
+    if (!widthForm(cp)) {
+      return null;
+    }
+    final String folded = Normalizer.normalize(Character.toString(cp), Normalizer.Form.NFKC);
+    return folded.length() == 1 ? folded : null;
   }
 
   /**
@@ -135,6 +219,10 @@ public final class NumberScan {
           i = appendDigits(text, i + 1, normalized);
         }
         spaceGrouped = true;
+      } else if (wordSpace(separator) && groupOfThree(text, i + 1)) {
+        // Text typed on a keyboard may group with word spaces, and reading only the
+        // leading group would report a partial value.
+        return null;
       }
     }
     final char mark = charAt(text, i);
@@ -196,8 +284,8 @@ public final class NumberScan {
   private Result exponent(CharSequence text, int marker, BigDecimal mantissa,
       boolean applyScale) {
     int i = marker + 1;
-    final boolean negative = charAt(text, i) == '-';
-    if (charAt(text, i) == '+' || negative) {
+    final boolean negative = minusAt(text, i);
+    if (negative || charAt(text, i) == '+') {
       i++;
     }
     final StringBuilder digits = new StringBuilder();
@@ -211,9 +299,11 @@ public final class NumberScan {
   }
 
   /**
-   * Detects a numeric continuation after a separator or exponent marker. This excludes
-   * partial mentions such as the final {@code 000} in {@code 1,00,000} or the signed
-   * exponent in {@code 1e-3}.
+   * Detects a numeric continuation after a separator, a word space, or an exponent marker.
+   * This excludes partial mentions such as the final {@code 000} in {@code 1,00,000} or in
+   * {@code 1 000}, or the signed exponent in {@code 1e-3}. A group of three behind a word
+   * space continues a number only when one to three digits stand before the space, so the
+   * {@code 100} of {@code 2026 100} starts a number of its own.
    *
    * @param text The text. Must not be {@code null}.
    * @param index The candidate start offset.
@@ -225,7 +315,10 @@ public final class NumberScan {
     if (numericSeparator(before) && digitBefore(text, index - 1)) {
       return true;
     }
-    final int exponent = index - (before == '+' || before == '-' ? 2 : 1);
+    if (wordSpace(before) && groupOfThree(text, index) && groupBefore(text, index - 1)) {
+      return true;
+    }
+    final int exponent = index - (before == '+' || minusAt(text, index - 1) ? 2 : 1);
     final char marker = charAt(text, exponent);
     if (marker != 'e' && marker != 'E') {
       return false;
@@ -234,6 +327,24 @@ public final class NumberScan {
     return digitBefore(text, exponent)
         || ((mantissaEnd == notation.groupSeparator() || mantissaEnd == notation.decimalSeparator())
             && digitBefore(text, exponent - 1));
+  }
+
+  /**
+   * Checks whether one to three decimal digits, not preceded by a further digit, end at a
+   * position: a leading group or a group of a number grouped with spaces.
+   *
+   * @param text The text. Must not be {@code null}.
+   * @param index The exclusive end offset of the candidate group.
+   * @return {@code true} if a run of one to three digits ends at {@code index}.
+   */
+  private boolean groupBefore(CharSequence text, int index) {
+    int i = index;
+    int digits = 0;
+    while (digitBefore(text, i) && digits <= 3) {
+      i -= Character.charCount(Character.codePointBefore(text, i));
+      digits++;
+    }
+    return digits >= 1 && digits <= 3;
   }
 
   /**
@@ -280,23 +391,50 @@ public final class NumberScan {
     if (marker != 'e' && marker != 'E') {
       return false;
     }
-    final char sign = charAt(text, start + 1);
-    return Character.isDigit(codePointAt(text, start + (sign == '+' || sign == '-' ? 2 : 1)));
+    final boolean signed = charAt(text, start + 1) == '+' || minusAt(text, start + 1);
+    return Character.isDigit(codePointAt(text, start + (signed ? 2 : 1)));
   }
 
   /**
-   * Identifies a group separator that no notation uses as a decimal mark: a no-break,
-   * thin, or narrow no-break space, an apostrophe, a right single quote, or the Arabic
-   * thousands separator.
+   * Identifies a group separator that no notation uses as a decimal mark: a grouping
+   * space, an apostrophe, a right single quote, or the Arabic thousands separator.
    *
    * @param separator The character between digits.
    * @return Whether the character can only group digits.
    */
   private boolean unambiguousGroupSeparator(char separator) {
     return switch (separator) {
-      case '\u00A0', '\u2009', '\u202F', '\'', '\u2019', ARABIC_GROUP_SEPARATOR -> true;
-      default -> false;
+      case '\'', '\u2019', ARABIC_GROUP_SEPARATOR -> true;
+      default -> groupingSpace(separator);
     };
+  }
+
+  /**
+   * Identifies a space that groups digits: a no-break space as {@link UnicodeWhitespace}
+   * classifies it (U+00A0, the figure space U+2007, and the narrow U+202F), or a space
+   * narrower than a word space, the six-per-em, punctuation, thin, or hair space.
+   *
+   * @param c The character between digits.
+   * @return Whether the character is a grouping space.
+   */
+  private boolean groupingSpace(char c) {
+    return switch (c) {
+      case SIX_PER_EM_SPACE, PUNCTUATION_SPACE, THIN_SPACE, HAIR_SPACE -> true;
+      default -> UnicodeWhitespace.byCodePoint(c)
+          .map(UnicodeWhitespace.WhitespaceCharacter::isNonBreaking).orElse(false);
+    };
+  }
+
+  /**
+   * Identifies a word space: a Unicode space separator (category {@code Zs}) that is no
+   * grouping space, such as the ASCII, en, em, or ideographic space. A tab or a line break
+   * is no word space; it separates table cells and lines.
+   *
+   * @param c The character to classify.
+   * @return Whether the character is a word space.
+   */
+  private boolean wordSpace(char c) {
+    return Character.getType(c) == Character.SPACE_SEPARATOR && !groupingSpace(c);
   }
 
   /**
@@ -440,11 +578,35 @@ public final class NumberScan {
   }
 
   /**
+   * Checks for a minus sign at a position: the ASCII hyphen-minus or the Unicode minus
+   * sign U+2212.
+   *
+   * @param text The text. Must not be {@code null}.
+   * @param index The offset to read.
+   * @return {@code true} if a minus sign is at {@code index}.
+   */
+  public boolean minusAt(CharSequence text, int index) {
+    final char c = charAt(text, index);
+    return c == '-' || c == MINUS_SIGN;
+  }
+
+  /**
+   * Identifies a percent sign: the ASCII {@code %} or the Arabic percent sign U+066A.
+   *
+   * @param cp The code point to classify.
+   * @return {@code true} if {@code cp} is a percent sign.
+   */
+  public boolean percentSign(int cp) {
+    return cp == '%' || cp == ARABIC_PERCENT_SIGN;
+  }
+
+  /**
    * Checks whether a minus sign at the position may open a negative amount: the
    * position is at the text start or the preceding base character could not have ended a
    * numeric mention. A letter, a digit, a currency symbol, or a percent sign before
    * the minus makes it a range or prose hyphen, so {@code 50\u20AC-60\u20AC} (euro
-   * signs) and {@code 5%-10%} read as two positive mentions rather than one positive
+   * signs) and {@code 5%-10%}, with either percent sign, read as two positive mentions
+   * rather than one positive
    * and one negated one. Combining marks use the preceding base character's category.
    *
    * @param text The text. Must not be {@code null}.
@@ -455,7 +617,7 @@ public final class NumberScan {
     final int cp = baseCodePointBefore(text, index);
     return !wordContinuation(cp)
         && Character.getType(cp) != Character.CURRENCY_SYMBOL
-        && cp != '%';
+        && !percentSign(cp);
   }
 
   /**

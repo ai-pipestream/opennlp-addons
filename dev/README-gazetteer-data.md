@@ -27,15 +27,17 @@ The `geo` module reads plain text tables instead of parsing upstream distributio
 | `opennlp.geo.GeoNamesGazetteer` | GeoNames main-table extracts, downloaded by the user | CC-BY 4.0 (see the `readme.txt` alongside the downloads) | No. The user downloads the file; the CC-BY license terms, including attribution, stay with the downloaded files. |
 | `opennlp.geo.OvertureGazetteer` | Overture Maps, divisions theme, flattened by `OvertureGenerator` | ODbL 1.0. Attribution and database share-alike terms apply and follow the derived table, which the user builds. | No. Nothing ODbL-licensed is distributed by the project in any form. |
 
-No gazetteer data beyond the bundled public-domain table is added to the project; every other dataset is downloaded by the user and is not redistributed by the project. The license classifications behind this split are on record in LEGAL-732: CDLA-Permissive-2.0 was judged Category A, ODbL Category X, and public-domain/CC0 data needs only a LICENSE section. Note the theme distinction inside Overture: the Places theme is CDLA-Permissive-2.0, but the divisions theme this module consumes is ODbL, and the two must not be conflated.
+No gazetteer data beyond the bundled public-domain table is added to the project; every other dataset is downloaded by the user and is not redistributed by the project. The split follows the ASF third-party license policy (https://www.apache.org/legal/resolved.html) as applied by the ASF legal team: CDLA-Permissive-2.0 is Category A, ODbL is Category X, and public-domain or CC0 data needs only a LICENSE section. Note the theme distinction inside Overture: the Places theme is CDLA-Permissive-2.0, but the divisions theme this module consumes is ODbL, and the two must not be conflated.
 
 ## Natural Earth regeneration
 
-Download the pinned GeoJSON outside the repository:
+Download the pinned GeoJSON outside the repository and check its SHA-256 digest:
 
 ```sh
 curl -fL https://raw.githubusercontent.com/nvkelso/natural-earth-vector/789c9904087846cc3361302857aa2e76b0ae71ff/geojson/ne_10m_populated_places.geojson \
   -o /tmp/ne_10m_populated_places.geojson
+echo '9b8e3de09048ef00dfc70357dbb9fa324493f214b5e0ae4daf1aa79a8d10116b  /tmp/ne_10m_populated_places.geojson' \
+  | sha256sum -c -
 ```
 
 From the addon repository root, with the required core snapshot available:
@@ -50,15 +52,33 @@ mvn -f geo/pom.xml org.codehaus.mojo:exec-maven-plugin:3.6.3:exec \
 The generator emits the eleven-field, pure-ASCII, LF-terminated table consumed by
 `BundledGazetteer`. Review the output before replacing
 `geo/src/main/resources/opennlp/geo/naturalearth-populated-places.txt`.
-Its source records the mirror commit and extraction date. The checked-in table
-retains its historical derivation header; the Java tool emits an updated header
-with repair counts. The 7,342 data rows reproduce the frozen table exactly.
+Its source records the mirror commit and extraction date. The generator writes
+the whole file, header and repair counts included, so the checked-in table is its
+unedited output.
 
 Upstream names sometimes contain encoding damage. The explicit repair tables
-retain the verified replacements from the original generator. Unknown anomalies,
+in the generator list the verified replacements. Unknown anomalies,
 duplicate IDs, nonintegral identifiers, invalid coordinates, and stale repair
 entries fail generation before it replaces the output. Coordinate rounding uses
 five decimal places with ties to even on the source's binary floating-point value.
+
+Alternate names come from the upstream `NAMEASCII`, `NAMEALT`, `NAMEPAR` and
+`MEGANAME` fields, and the generator drops two kinds of them. The first is
+damage: the display name with one accented letter replaced by a wrong letter
+(`Zarich` for Zürich), its first letter alone (`F` for Fez), or an
+accent-bearing spelling of the place, its display name or a localized name in a
+Latin script such as `NAME_FR`, with accented letters replaced by characters
+that are not letters (`F-s` for Fès) or cut at an accented letter (`Ciudad de M`
+for Ciudad de México). Against a localized name, an accented letter replaced by
+a wrong letter looks like a transliteration (`Majkop` for Maïkop is one), so
+such values, like `Ciudad de Mdxico`, are listed in the generator instead, with
+their verified spelling or, where the source holds none, as values to drop.
+The second is a country: no row of the table is a country, so an alternate that
+is a country's name or code, or has one as a comma separated part, is dropped.
+The names and codes are the admin-0 and sovereign names and codes of the source,
+plus `UK`. This keeps `USA` and `UK`, which upstream records as the operators of
+Antarctic stations, from finding those stations. The table header counts every
+repaired and dropped value.
 
 ## Overture division generation
 

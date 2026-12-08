@@ -40,6 +40,7 @@ import opennlp.tools.money.FxRates;
 import opennlp.tools.money.MoneyAmount;
 import opennlp.tools.money.MoneyAnnotator;
 import opennlp.tools.money.MoneyConversionAnnotator;
+import opennlp.tools.money.MoneyExtractor;
 import opennlp.tools.quantity.CursorQuantityExtractor;
 import opennlp.tools.quantity.Quantity;
 import opennlp.tools.quantity.QuantityAnnotator;
@@ -182,9 +183,109 @@ public class NumericManualExampleTest {
         .extract("1,234 USD").getFirst();
     Assertions.assertEquals(0, new BigDecimal("1234").compareTo(grouped.amount()));
     Assertions.assertEquals(0, new BigDecimal("1.234").compareTo(decimal.amount()));
-    Assertions.assertEquals(0, new BigDecimal("1234").compareTo(
-        new CursorMoneyExtractor().extract("$1\u202F234").getFirst().amount()));
-    Assertions.assertEquals(List.of(), new CursorMoneyExtractor().extract("$1\u202F23"));
+    Assertions.assertEquals(List.of("\u20B91,00,000 -> 100000 INR"), amounts("\u20B91,00,000"));
+    Assertions.assertEquals(List.of("$1\u202F234 -> 1234 USD"), amounts("$1\u202F234"));
+    Assertions.assertEquals(List.of("$1e3 -> 1000 USD"), amounts("$1e3"));
+    Assertions.assertEquals(List.of(), amounts("$1\u202F23"));
+  }
+
+  /** Region prefixes name their own dollar, and a minus before a code negates the amount. */
+  @Test
+  void testCurrencySymbolListing() {
+    Assertions.assertEquals(List.of("HK$50 -> 50 HKD", "US$1.5M -> 1500000 USD", "-USD 5 -> -5 USD"),
+        amounts("HK$50, US$1.5M and -USD 5"));
+  }
+
+  /** A custom extractor keeps the large amounts the default one finds. */
+  @Test
+  void testCustomExtractorListing() {
+    final BigDecimal minimum = new BigDecimal("1000");
+    final MoneyExtractor large = text -> new CursorMoneyExtractor()
+        .extract(text).stream()
+        .filter(amount -> amount.amount().compareTo(minimum) >= 0)
+        .toList();
+    final String text = "Paid a $20 tip on a $4,500 invoice.";
+    final Document document = new MoneyAnnotator(large).annotate(Document.of(text));
+    Assertions.assertEquals(List.of("$4,500 -> 4500 USD"), describe(text,
+        document.get(MoneyAnnotator.MONEY).stream().map(Annotation::value).toList()));
+  }
+
+  /** The quantity annotator reports units and percentages over the raw text. */
+  @Test
+  void testQuantityAnnotatorListing() {
+    final String text = "battery lasts 12 hr at 45% load";
+    final Document document = DocumentAnalyzer.builder()
+        .add(new QuantityAnnotator(new CursorQuantityExtractor()))
+        .build()
+        .analyze(text);
+    Assertions.assertEquals(List.of("12 hr -> 12 hr", "45% -> 45 %"), quantities(text,
+        document.get(QuantityAnnotator.QUANTITIES).stream().map(Annotation::value).toList()));
+  }
+
+  /** Digits, signs, spaces, superscripts and fullwidth forms of other scripts. */
+  @Test
+  void testUnicodeTextListing() {
+    Assertions.assertEquals(List.of("1\u202F234,50 \u20AC -> 1234.5 EUR"),
+        amounts("Prix : 1\u202F234,50 \u20AC"));
+    Assertions.assertEquals(List.of("\u0661\u0662\u0660 $ -> 120 USD"),
+        amounts("\u0627\u0644\u0633\u0639\u0631 \u0661\u0662\u0660 $"));
+    Assertions.assertEquals(List.of("\u2212USD 5 -> -5 USD"), amounts("Rabatt \u2212USD 5"));
+    Assertions.assertEquals(List.of("\u20B4200 -> 200 UAH"),
+        amounts("\u0426\u0456\u043D\u0430 \u20B4200"));
+    Assertions.assertEquals(List.of("\uFFE5\uFF15\uFF10\uFF10 -> 500 JPY"),
+        amounts("\u4FA1\u683C\uFF1A\uFFE5\uFF15\uFF10\uFF10"));
+
+    Assertions.assertEquals(List.of("120 m\u00B2 -> 120 m\u00B2"), quantities("Fl\u00E4che 120 m\u00B2"));
+    Assertions.assertEquals(List.of("\u0665\u0660\u066A -> 50 %"), quantities("\u0665\u0660\u066A"));
+    Assertions.assertEquals(List.of("\uFF13\uFF4B\uFF47 -> 3 kg"), quantities("\uFF13\uFF4B\uFF47"));
+  }
+
+  /**
+   * Describes the amounts the default extractor finds.
+   *
+   * @param text The text to scan.
+   * @return One line per mention, as {@link #describe(String, List)} writes it.
+   */
+  private List<String> amounts(String text) {
+    return describe(text, new CursorMoneyExtractor().extract(text));
+  }
+
+  /**
+   * Describes amounts.
+   *
+   * @param text The scanned text.
+   * @param mentions The amounts found in it.
+   * @return One line per mention: the covered text, the amount without trailing zeros, and
+   *         the currency.
+   */
+  private List<String> describe(String text, List<MoneyAmount> mentions) {
+    return mentions.stream().map(amount -> amount.span().getCoveredText(text)
+        + " -> " + amount.amount().stripTrailingZeros().toPlainString() + " " + amount.currency())
+        .toList();
+  }
+
+  /**
+   * Describes the quantities the default extractor finds.
+   *
+   * @param text The text to scan.
+   * @return One line per mention, as {@link #quantities(String, List)} writes it.
+   */
+  private List<String> quantities(String text) {
+    return quantities(text, new CursorQuantityExtractor().extract(text));
+  }
+
+  /**
+   * Describes quantities.
+   *
+   * @param text The scanned text.
+   * @param mentions The quantities found in it.
+   * @return One line per mention: the covered text, the value without trailing zeros, and
+   *         the unit.
+   */
+  private List<String> quantities(String text, List<Quantity> mentions) {
+    return mentions.stream().map(quantity -> quantity.span().getCoveredText(text)
+        + " -> " + quantity.value().stripTrailingZeros().toPlainString() + " " + quantity.unit())
+        .toList();
   }
 
   /** The pipeline distinguishes a currency scale suffix from a measurement unit. */

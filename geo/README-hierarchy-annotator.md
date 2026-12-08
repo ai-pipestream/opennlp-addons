@@ -15,19 +15,60 @@
    limitations under the License.
 -->
 
-# Geographic hierarchy annotator
+# Hierarchy annotator
 
-`HierarchyAnnotator` expands every geocoded mention into its containment chain:
-the enclosing places from the nearest outward, so a neighbourhood expands to its
-borough, city, region and country. The chain is looked up through a
-`PlaceHierarchy`, such as a `ContainmentSpine` built from a containment table or
-a Who's On First meta CSV, joined on a gazetteer attribute of the resolved entry
-(by default the Who's On First identifier). The result is recorded as a
-`ContainmentChain` under the `HierarchyAnnotator.CONTAINMENT` layer on the
-original mention span.
+`HierarchyAnnotator`, in the `geo` module and the `opennlp.geo` package, expands
+every geocoded mention of a `Document` into the places that contain it, so a
+neighbourhood expands to its borough, city, region and country:
 
-## Module
+- it reads the `GeocodeAnnotator.LOCATIONS` layer and adds
+  `HierarchyAnnotator.CONTAINMENT`, one `ContainmentChain` per expanded mention on
+  the mention's span, with the enclosing places nearest first and without the
+  place itself;
+- the chain comes from a `PlaceHierarchy`, such as a `ContainmentSpine` loaded
+  from a tab-separated containment table or from Who's On First meta CSVs;
+- the hierarchy is queried with one attribute of the resolved gazetteer entry,
+  by default the Who's On First identifier, which the bundled gazetteer carries,
+  or any other key given to the constructor; the value is passed exactly as
+  stored;
+- only the best candidate of a mention is looked up, and a mention whose best
+  candidate has no join attribute or no ancestors gets no chain.
 
-`org.apache.opennlp.addons:geo` provides the hierarchy, geocoding, and gazetteer
-APIs. Core supplies the `Document` container and typed layers. Run the geocoding
-stage before hierarchy annotation so resolved locations are available.
+## Using it
+
+```java
+ContainmentSpine hierarchy = ContainmentSpine.builder()
+    .addWofMeta(Path.of("wof-locality-latest.csv"))
+    .addWofMeta(Path.of("wof-region-latest.csv"))
+    .addWofMeta(Path.of("wof-country-latest.csv"))
+    .build();
+
+// withEntities carries Layers.ENTITIES, for example from a name finder
+Document located = new GeocodeAnnotator(
+    new PopulationPriorGeocoder(BundledGazetteer.getInstance())).annotate(withEntities);
+Document expanded = new HierarchyAnnotator(hierarchy).annotate(located);
+for (Annotation<ContainmentChain> chain : expanded.get(HierarchyAnnotator.CONTAINMENT)) {
+  // chain.span() is the mention, chain.value().ancestors() its enclosing places
+}
+
+// join customer records on a customer hierarchy instead
+HierarchyAnnotator customer = new HierarchyAnnotator(customerHierarchy, "customer:district");
+```
+
+No hierarchy data is bundled; the license of a supplied table stays with its
+files.
+
+## Documentation
+
+The sections "Place hierarchies" and "Hierarchy annotator" of the
+[Gazetteers and Geocoding](../opennlp-addons-docs/src/docbkx/geo.xml) chapter of
+the add-ons manual describe the hierarchy and the annotator; the annotator's
+examples are run by `HierarchyPipelineExampleTest`.
+
+## Building
+
+Build and test the module and the manual from the repository root:
+
+```sh
+mvn -pl geo,opennlp-addons-docs -am verify -Dopennlp.forkCount=1
+```

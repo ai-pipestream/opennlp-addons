@@ -17,7 +17,6 @@
 
 package opennlp.tools.geo;
 
-import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -35,7 +34,6 @@ import opennlp.tools.document.LayerKey;
 import opennlp.tools.document.Layers;
 import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.Span;
-import opennlp.tools.util.StringUtil;
 import opennlp.tools.util.normalizer.EmojiFlags;
 
 /**
@@ -47,17 +45,19 @@ import opennlp.tools.util.normalizer.EmojiFlags;
  * {@link GeocodeAnnotator} votes for its entry's country weighted by the resolution
  * confidence, so a coherence-aware geocoder makes the ballot sharper. A location
  * entity the geocoder left unresolved still votes when its text is an English country
- * name, recognized through JDK locale data, which covers gazetteers that carry no
- * country entries. Name matching folds the spellings real text uses: NFKC
- * normalization, the CLDR apostrophe (U+2019) folded to the ASCII apostrophe, and a
- * diacritic-stripped fallback; aliases such as {@code USA} are out of scope. A
- * mention resolved to a country never consults the name table, which is what makes
- * {@code Georgia} next to {@code Atlanta} count for the United States rather than the
- * Caucasus republic. A country flag emoji anywhere in the text, a regional indicator
- * pair naming an assigned ISO 3166-1 code, votes for its country and needs no entity
- * layer support at all; subdivision tag-sequence flags name no country and cast no
- * vote. Mentions with no kind of evidence do not vote; a document without usable
- * evidence gets an empty layer.</p>
+ * name, for example {@code Australia}, recognized through a name table built from JDK
+ * locale data, which covers gazetteers that carry no country entries. The names match
+ * by the folding rule of the gazetteers in {@code opennlp.geo}, so case, accents,
+ * apostrophe forms, punctuation and invisible format characters do not matter:
+ * {@code COTE D'IVOIRE} names {@code CI}; aliases such as {@code USA} are out of
+ * scope. A mention resolved to a country never consults the name table, which is what
+ * makes {@code Georgia} next to {@code Atlanta} count for the United States rather
+ * than the Caucasus republic. A country flag emoji anywhere in the text, a regional
+ * indicator pair naming an assigned ISO 3166-1 code, votes for its country and needs
+ * no entity layer support at all; subdivision tag-sequence flags name no country and
+ * cast no vote. Mentions with no kind of evidence do not vote; a document without
+ * usable evidence gets an empty layer. A mention votes once however many entity
+ * annotations of a location type cover its span.</p>
  *
  * <p>When the geocoder ranks several candidates for one mention, the locations layer holds
  * them in the geocoder's order, best first, and the mention votes with that best candidate
@@ -93,29 +93,24 @@ public final class DocumentRegionAnnotator implements DocumentAnnotator {
    */
   private static final double FLAG_WEIGHT = COUNTRY_NAME_WEIGHT;
 
-  /** The entity type label treated as a location unless the caller names others. */
-  private static final String DEFAULT_LOCATION_TYPE = "location";
-
   /**
-   * The right single quotation mark (U+2019), which CLDR display names use where real
-   * text often writes the ASCII apostrophe; lookups fold it to the apostrophe.
+   * The rounding tolerance of the margin comparison. Shares are binary doubles, so a lead
+   * that equals the margin in decimal, such as {@code 0.6 - 0.4} against {@code 0.2}, can
+   * compute a few units in the last place short of it.
    */
-  private static final char RIGHT_SINGLE_QUOTATION_MARK = '’';
+  private static final double MARGIN_TOLERANCE = 1e-9;
 
-  private static final Map<String, String> COUNTRY_NAMES = countryNames();
+  private static final CountryNames COUNTRY_NAMES = new CountryNames();
 
   private static final Set<String> ISO_COUNTRIES = Set.of(Locale.getISOCountries());
 
-  private static final int FIRST_REGIONAL_INDICATOR = 0x1F1E6;
-  private static final int LAST_REGIONAL_INDICATOR = 0x1F1FF;
-
-  private final Set<String> locationTypes;
+  private final LocationTypes locationTypes;
 
   /**
-   * Initializes the annotator for entities typed {@value #DEFAULT_LOCATION_TYPE}.
+   * Initializes the annotator for entities typed {@code location}.
    */
   public DocumentRegionAnnotator() {
-    this(Set.of(DEFAULT_LOCATION_TYPE));
+    this(Set.of(LocationTypes.DEFAULT));
   }
 
   /**
@@ -127,12 +122,7 @@ public final class DocumentRegionAnnotator implements DocumentAnnotator {
    *         empty, or contains a blank entry.
    */
   public DocumentRegionAnnotator(Set<String> locationTypes) {
-    ParamChecks.requireNonEmpty(locationTypes, "locationTypes");
-    final Set<String> lowered = new HashSet<>(locationTypes.size());
-    for (final String type : locationTypes) {
-      lowered.add(StringUtil.toLowerCase(ParamChecks.requireNonBlank(type, "locationTypes entry")));
-    }
-    this.locationTypes = Set.copyOf(lowered);
+    this.locationTypes = new LocationTypes(locationTypes);
   }
 
   /**
@@ -162,6 +152,9 @@ public final class DocumentRegionAnnotator implements DocumentAnnotator {
   @Override
   public Document annotate(Document document) {
     DocumentAnnotators.requireLayers(document, Layers.ENTITIES, GeocodeAnnotator.LOCATIONS);
+    if (document.layers().contains(REGIONS)) {
+      throw new IllegalArgumentException("layer is already present: " + REGIONS);
+    }
     final CharSequence text = document.text();
     // The layer holds a mention's candidates in the geocoder's ranking, best first, so
     // the first entry for a span is the one that votes.
@@ -170,20 +163,22 @@ public final class DocumentRegionAnnotator implements DocumentAnnotator {
       resolutionsBySpan.putIfAbsent(GeocodeAnnotator.spanKey(location.span()), location.value());
     }
     final Map<String, Double> weights = new HashMap<>();
+    final Set<Long> voted = new HashSet<>();
     for (final Annotation<String> entity : document.get(Layers.ENTITIES)) {
-      if (!locationTypes.contains(StringUtil.toLowerCase(entity.value()))) {
+      final Span span = entity.span();
+      final long key = GeocodeAnnotator.spanKey(span);
+      if (!locationTypes.contains(entity.value()) || !voted.add(key)) {
         continue;
       }
-      final Span span = entity.span();
-      final GeoResolution resolution = resolutionsBySpan.get(GeocodeAnnotator.spanKey(span));
+      final GeoResolution resolution = resolutionsBySpan.get(key);
       if (resolution != null && resolution.entry().countryCode() != null) {
         weights.merge(resolution.entry().countryCode(), resolution.confidence(), Double::sum);
         continue;
       }
       // A countryless entry casts no vote of its own and cannot silence its mention,
       // so the name table still gets its say.
-      final String mention = text.subSequence(span.getStart(), span.getEnd()).toString();
-      final String countryCode = countryCodeOf(mention);
+      final String countryCode =
+          COUNTRY_NAMES.countryCode(text.subSequence(span.getStart(), span.getEnd()));
       if (countryCode != null) {
         weights.merge(countryCode, COUNTRY_NAME_WEIGHT, Double::sum);
       }
@@ -206,9 +201,9 @@ public final class DocumentRegionAnnotator implements DocumentAnnotator {
     while (i < text.length()) {
       final int first = Character.codePointAt(text, i);
       final int width = Character.charCount(first);
-      if (isRegionalIndicator(first) && i + width < text.length()) {
+      if (EmojiFlags.isRegionalIndicator(first) && i + width < text.length()) {
         final int second = Character.codePointAt(text, i + width);
-        if (isRegionalIndicator(second)) {
+        if (EmojiFlags.isRegionalIndicator(second)) {
           final int end = i + width + Character.charCount(second);
           final String code = EmojiFlags.isoRegion(text.subSequence(i, end)).orElse(null);
           if (code != null && ISO_COUNTRIES.contains(code)) {
@@ -220,18 +215,6 @@ public final class DocumentRegionAnnotator implements DocumentAnnotator {
       }
       i += width;
     }
-  }
-
-  /**
-   * Determines whether a code point is a regional indicator symbol, the building block
-   * of a flag emoji. Kept local because the equivalent check in {@code EmojiFlags} is
-   * private to the decoder there.
-   *
-   * @param codePoint The code point to examine.
-   * @return {@code true} if the code point is a regional indicator symbol.
-   */
-  private boolean isRegionalIndicator(int codePoint) {
-    return codePoint >= FIRST_REGIONAL_INDICATOR && codePoint <= LAST_REGIONAL_INDICATOR;
   }
 
   /**
@@ -270,10 +253,12 @@ public final class DocumentRegionAnnotator implements DocumentAnnotator {
 
   /**
    * Elects a ballot's winner only when the election is decisive: the top row wins when
-   * its share exceeds the runner-up's share by at least {@code minMargin}. A one-row
-   * ballot has a runner-up share of zero. An empty ballot, or a lead below the margin,
-   * yields no winner, so a caller can fall back instead of acting on what is
-   * effectively a coin flip between near-tied countries.
+   * its share exceeds the runner-up's share by at least {@code minMargin}. A lead short
+   * of the margin by less than {@code 1e-9} counts as reaching it, so rows of
+   * {@code 0.6} and {@code 0.4} lead by {@code 0.2} although their binary difference is
+   * a little smaller. A one-row ballot has a runner-up share of zero. An empty ballot,
+   * or a lead below the margin, yields no winner, so a caller can fall back instead of
+   * acting on what is effectively a coin flip between near-tied countries.
    *
    * @param ballot The ballot rows ordered by descending share, as provided under
    *               {@link #REGIONS}. Must not be {@code null}.
@@ -289,14 +274,15 @@ public final class DocumentRegionAnnotator implements DocumentAnnotator {
       double minMargin) {
     ParamChecks.requireNonNullArg(ballot, "ballot");
     if (!(minMargin >= 0.0 && minMargin <= 1.0)) {
-      throw new IllegalArgumentException("minMargin must be in [0, 1], got: " + minMargin);
+      throw new IllegalArgumentException("minMargin must be in [0, 1]");
     }
     if (ballot.isEmpty()) {
       return Optional.empty();
     }
     final RegionVote top = ballot.get(0).value();
     final double runnerUp = ballot.size() > 1 ? ballot.get(1).value().share() : 0.0;
-    return top.share() - runnerUp >= minMargin ? Optional.of(top) : Optional.empty();
+    return top.share() - runnerUp >= minMargin - MARGIN_TOLERANCE
+        ? Optional.of(top) : Optional.empty();
   }
 
   /** {@inheritDoc} */
@@ -309,99 +295,5 @@ public final class DocumentRegionAnnotator implements DocumentAnnotator {
   @Override
   public Set<LayerKey<?>> provides() {
     return Set.of(REGIONS);
-  }
-
-  /**
-   * Looks up the country a mention names, tolerating the spellings real text uses: the
-   * mention is normalized like the table keys, and when the normalized form does not
-   * match, a diacritic-stripped variant is tried, so both {@code Côte d'Ivoire} and
-   * {@code Cote d'Ivoire} match {@code CI} and {@code México} matches {@code MX}.
-   * Aliases such as {@code USA} or {@code UK} are out of scope for this lookup and do
-   * not match.
-   *
-   * @param mention The mention text. Must not be {@code null}.
-   * @return The ISO 3166-1 alpha-2 code of the named country, or {@code null} if the
-   *         mention names no country.
-   */
-  private String countryCodeOf(String mention) {
-    final String normalized = normalize(mention);
-    final String code = COUNTRY_NAMES.get(normalized);
-    return code != null ? code : COUNTRY_NAMES.get(stripDiacritics(normalized));
-  }
-
-  /**
-   * Normalizes a country name for the lookup: NFKC composition, folding the right
-   * single quotation mark to the ASCII apostrophe, folding each run of Unicode
-   * whitespace to one space with none at the ends, and lowercasing.
-   *
-   * @param name The name to normalize. Must not be {@code null}.
-   * @return The normalized name. Never {@code null}.
-   */
-  private static String normalize(String name) {
-    final String composed = Normalizer.normalize(name, Normalizer.Form.NFKC)
-        .replace(RIGHT_SINGLE_QUOTATION_MARK, '\'');
-    final StringBuilder folded = new StringBuilder(composed.length());
-    boolean gap = false;
-    for (int i = 0; i < composed.length(); i++) {
-      final char c = composed.charAt(i);
-      if (StringUtil.isUnicodeWhitespace(c)) {
-        gap = folded.length() > 0;
-      } else {
-        if (gap) {
-          folded.append(' ');
-          gap = false;
-        }
-        folded.append(c);
-      }
-    }
-    return StringUtil.toLowerCase(folded);
-  }
-
-  /**
-   * Strips combining diacritical marks from a normalized name by NFD decomposition and
-   * removal of non-spacing marks, so {@code côte d'ivoire} becomes
-   * {@code cote d'ivoire}.
-   *
-   * @param name The normalized name. Must not be {@code null}.
-   * @return The name without diacritics. Never {@code null}.
-   */
-  private static String stripDiacritics(String name) {
-    final String decomposed = Normalizer.normalize(name, Normalizer.Form.NFD);
-    final StringBuilder stripped = new StringBuilder(decomposed.length());
-    for (int i = 0; i < decomposed.length(); i++) {
-      final char c = decomposed.charAt(i);
-      if (Character.getType(c) != Character.NON_SPACING_MARK) {
-        stripped.append(c);
-      }
-    }
-    return stripped.toString();
-  }
-
-  /**
-   * Builds the country-name lookup from JDK locale data. Codes for which the JDK has no
-   * distinct display name are skipped rather than mapped to themselves. Each name is
-   * indexed under its {@link #normalize(String) normalized} form and additionally under
-   * its {@link #stripDiacritics(String) diacritic-stripped} variant; a stripped variant
-   * never displaces another name's exact normalized form.
-   *
-   * @return Normalized English country display names mapped to their ISO 3166-1 alpha-2
-   *         codes. Never {@code null}.
-   */
-  private static Map<String, String> countryNames() {
-    final Map<String, String> names = new HashMap<>();
-    for (final String code : Locale.getISOCountries()) {
-      final String name = Locale.of("", code).getDisplayCountry(Locale.ENGLISH);
-      if (!name.isEmpty() && !name.equals(code)) {
-        names.put(normalize(name), code);
-      }
-    }
-    final Map<String, String> stripped = new HashMap<>();
-    for (final Map.Entry<String, String> name : names.entrySet()) {
-      stripped.putIfAbsent(stripDiacritics(name.getKey()), name.getValue());
-    }
-    for (final Map.Entry<String, String> name : stripped.entrySet()) {
-      names.putIfAbsent(name.getKey(), name.getValue());
-    }
-    return Map.copyOf(names);
   }
 }

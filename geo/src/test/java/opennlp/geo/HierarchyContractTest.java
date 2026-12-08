@@ -87,7 +87,10 @@ class HierarchyContractTest {
     final Document input = Document.of(TEXT)
         .with(GeocodeAnnotator.LOCATIONS, List.of(location(PARIS, PARIS, PLACE_ID)))
         .with(HierarchyAnnotator.CONTAINMENT, List.of());
-    assertThrows(IllegalArgumentException.class, () -> annotator.annotate(input));
+    final IllegalArgumentException e =
+        assertThrows(IllegalArgumentException.class, () -> annotator.annotate(input));
+    assertEquals("layer is already present: opennlp:containment<ContainmentChain>",
+        e.getMessage());
     assertEquals(0, calls.get());
     assertTrue(input.get(HierarchyAnnotator.CONTAINMENT).isEmpty());
   }
@@ -97,10 +100,11 @@ class HierarchyContractTest {
    *
    * @param start The incorrect resolution start.
    * @param end The incorrect resolution end.
+   * @param printed The incorrect resolution span as the error prints it.
    */
   @ParameterizedTest
-  @CsvSource({"1,5", "0,4", "10,14", "30,35"})
-  void testMismatchedResolutionSpanIsRejected(int start, int end) {
+  @CsvSource({"1,5,[1..5)", "0,4,[0..4)", "10,14,[10..14)", "30,35,[30..35)"})
+  void testMismatchedResolutionSpanIsRejected(int start, int end, String printed) {
     final AtomicInteger calls = new AtomicInteger();
     final HierarchyAnnotator annotator = new HierarchyAnnotator(id -> {
       calls.incrementAndGet();
@@ -108,7 +112,10 @@ class HierarchyContractTest {
     }, KEY);
     final Document input = Document.of(TEXT).with(GeocodeAnnotator.LOCATIONS,
         List.of(location(PARIS, new Span(start, end), PLACE_ID)));
-    assertThrows(IllegalArgumentException.class, () -> annotator.annotate(input));
+    final IllegalArgumentException e =
+        assertThrows(IllegalArgumentException.class, () -> annotator.annotate(input));
+    assertEquals("location span [0..5) differs from its resolution's mention span " + printed,
+        e.getMessage());
     assertEquals(0, calls.get());
     assertFalse(input.layers().contains(HierarchyAnnotator.CONTAINMENT));
   }
@@ -129,7 +136,10 @@ class HierarchyContractTest {
     final Document input = Document.of(TEXT).with(GeocodeAnnotator.LOCATIONS, List.of(
         location(PARIS, PARIS, missingJoin ? null : PLACE_ID),
         location(PARIS, NICE, "place-2")));
-    assertThrows(IllegalArgumentException.class, () -> annotator.annotate(input));
+    final IllegalArgumentException e =
+        assertThrows(IllegalArgumentException.class, () -> annotator.annotate(input));
+    assertEquals("location span [0..5) differs from its resolution's mention span [10..14)",
+        e.getMessage());
     assertEquals(0, calls.get());
   }
 
@@ -143,7 +153,10 @@ class HierarchyContractTest {
     }, KEY);
     final Document input = Document.of(TEXT).with(GeocodeAnnotator.LOCATIONS, List.of(
         location(PARIS, PARIS, PLACE_ID), location(NICE, PARIS, "place-2")));
-    assertThrows(IllegalArgumentException.class, () -> annotator.annotate(input));
+    final IllegalArgumentException e =
+        assertThrows(IllegalArgumentException.class, () -> annotator.annotate(input));
+    assertEquals("location span [10..14) differs from its resolution's mention span [0..5)",
+        e.getMessage());
     assertEquals(0, calls.get());
   }
 
@@ -152,8 +165,9 @@ class HierarchyContractTest {
   void testNullProviderResultIsRejected() {
     final Document input = Document.of(TEXT).with(GeocodeAnnotator.LOCATIONS,
         List.of(location(PARIS, PARIS, PLACE_ID)));
-    assertThrows(IllegalArgumentException.class,
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
         () -> new HierarchyAnnotator(id -> null, KEY).annotate(input));
+    assertEquals("hierarchy must not return null ancestors", e.getMessage());
   }
 
   /** Null ancestors are rejected before publishing the output layer. */
@@ -161,8 +175,10 @@ class HierarchyContractTest {
   void testNullAncestorIsRejected() {
     final Document input = Document.of(TEXT).with(GeocodeAnnotator.LOCATIONS,
         List.of(location(PARIS, PARIS, PLACE_ID)));
-    assertThrows(IllegalArgumentException.class,
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
         () -> new HierarchyAnnotator(id -> Arrays.asList(PARENT, null), KEY).annotate(input));
+    assertEquals("ancestors must not contain a null element, got: "
+        + "[PlaceAncestor[id=parent-1, name=Region, type=region], null]", e.getMessage());
     assertFalse(input.layers().contains(HierarchyAnnotator.CONTAINMENT));
   }
 
@@ -178,8 +194,9 @@ class HierarchyContractTest {
     invalid.add(index, new PlaceAncestor(PLACE_ID, "Place", "locality"));
     final Document input = Document.of(TEXT).with(GeocodeAnnotator.LOCATIONS,
         List.of(location(PARIS, PARIS, PLACE_ID)));
-    assertThrows(IllegalArgumentException.class,
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
         () -> new HierarchyAnnotator(id -> invalid, KEY).annotate(input));
+    assertEquals("ancestors must exclude the queried place: place-1", e.getMessage());
   }
 
   /**
