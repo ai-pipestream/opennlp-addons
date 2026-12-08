@@ -48,6 +48,12 @@
 			between. All are immutable and thread-safe after loading, so one
 			instance can be shared across threads.
 		</para>
+		<para>
+			On top of the gazetteers, a <code>Geocoder</code> resolves the location
+			mentions of a text to place records, and
+			<code>DocumentRegionAnnotator</code> turns the resolved mentions of a
+			document into a ballot of the countries the document is about.
+		</para>
 	</section>
 
 	<section xml:id="tools.geo.records">
@@ -548,52 +554,86 @@ List<GeoResolution> resolutions = geocoder.resolve(text, mentions);
 			</programlisting>
 		</para>
 	</section>
-	<section xml:id="tools.document.region-currency">
-		<title>Region ballot and currency signs</title>
-		<para>Location entity type labels use locale-independent, code-point case mapping
-			through <code>StringUtil</code> for both configuration and matching.
+	<section xml:id="tools.geo.regions">
+		<title>Region ballot</title>
+		<para>
+			<code>DocumentRegionAnnotator</code> derives the countries a document is
+			about from its location entities. It adds
+			<code>DocumentRegionAnnotator.REGIONS</code>, a document-scoped layer of
+			span-less <code>RegionVote</code> rows: each row names a country by its
+			ISO 3166-1 alpha-2 code and carries the country's share of the
+			document's location evidence. The shares sum to one, the rows are
+			ordered by descending share, and equal shares rank by ascending country
+			code, so the order never depends on the text order.
 		</para>
 		<para>
-			<code>DocumentRegionAnnotator</code> turns geocoded location entities into a
-			document-scoped region ballot: countries ranked by confidence-weighted share.
-			<code>RegionAwareMoneyAnnotator</code> then reads that ballot and resolves
-			ambiguous currency signs such as <code>$</code> from the winning country, so a
-			document that speaks from Mexico reads <code>$</code> as the Mexican peso:
+			The annotator requires the <code>Layers.ENTITIES</code> layer and treats
+			entities typed <code>location</code> as locations; a second constructor
+			takes other type labels, matched without regard to case. Every location
+			mention goes through the <code>Geocoder</code> and votes for the country
+			of the resolved entry, weighted by the resolution confidence. A mention
+			whose text is an English country name of the JDK locale data, such as
+			<code>Mexico</code>, also votes for that country, with a weight of 0.95,
+			about one confident resolution, because place gazetteers often hold no
+			country records. Country names match by the rule of
+			<xref linkend="tools.geo.matching"/>, so <code>COTE D'IVOIRE</code> and
+			<code>St Kitts &amp; Nevis</code> name their countries; aliases such as
+			<code>USA</code> and names in other languages do not. When the geocoder
+			places a country-name mention in another country, as it places the US
+			state of Georgia, its resolution wins and the name vote is dropped; when
+			it agrees with the name, the mention votes once.
 		</para>
-		<programlisting language="java">
-				<![CDATA[
-Document withEntities = Document.of(
-    "Guadalajara outsells Boston this quarter, and lunch there costs $8.")
-    .with(Layers.ENTITIES, locationEntities);
-
-Document document = new RegionAwareMoneyAnnotator().annotate(
-    new DocumentRegionAnnotator(geocoder).annotate(withEntities));
-
-List<Annotation<RegionVote>> ballot =
-    document.get(DocumentRegionAnnotator.REGIONS);
-// ballot: MX 0.6, US 0.4; rows are span-less
-
-List<Annotation<MoneyAmount>> money = document.get(MoneyAnnotator.MONEY);
-// "$8" -> 8 MXN because Mexico wins the ballot]]>
-		</programlisting>
 		<para>
-			The ranked rows are plain values: each carries the country code and its
-			confidence share, in rank order.
+			A mention votes once, however many location annotations cover its span.
+			A resolution at confidence zero, an entry without a country code, and a
+			mention that resolves to nothing and names no country cast no vote; a
+			document without any vote gets an empty layer. An
+			<code>IOException</code> of the geocoder surfaces as an
+			<code>UncheckedIOException</code>. The annotator holds no per-call state
+			and is as thread-safe as its geocoder. The example is checked by
+			<code>DocumentRegionUsageExampleTest</code>.
+			<programlisting language="java"><![CDATA[
+Gazetteer gazetteer = InMemoryGazetteer.fromEntries(List.of(
+    new GazetteerEntry("crm", "ga", "Georgia", List.of(), new GeoPoint(32.65, -83.44),
+        "US", List.of(), 10_700_000L, GazetteerEntry.FEATURE_CLASS_ADMIN, Map.of()),
+    new GazetteerEntry("crm", "atl", "Atlanta", List.of(), new GeoPoint(33.75, -84.39),
+        "US", List.of("Georgia"), 499_000L, GazetteerEntry.FEATURE_CLASS_CITY, Map.of())));
+String text = "Georgia's governor met growers in Atlanta before flying to Mexico.";
+Document document = Document.of(text).with(Layers.ENTITIES, List.of(
+    new Annotation<>(new Span(0, 7), "location"),     // Georgia
+    new Annotation<>(new Span(34, 41), "location"),   // Atlanta
+    new Annotation<>(new Span(59, 65), "location"))); // Mexico
+
+Document regions =
+    new DocumentRegionAnnotator(new PopulationPriorGeocoder(gazetteer)).annotate(document);
+List<Annotation<RegionVote>> ballot = regions.get(DocumentRegionAnnotator.REGIONS);
+// US 0.65: Georgia and Atlanta resolve there at 0.9 each, so the
+//          country-name vote of Georgia for GE is dropped
+// MX 0.35: Mexico is no gazetteer entry but names a country, worth 0.95]]>
+			</programlisting>
 		</para>
-		<programlisting language="java">
-				<![CDATA[
-for (Annotation<RegionVote> row : ballot) {
-    String country = row.value().countryCode(); // "MX", then "US"
-    double share = row.value().share();         // 0.6, then 0.4
-}]]>
-		</programlisting>
+	</section>
+
+	<section xml:id="tools.geo.regions.winner">
+		<title>Electing a winner</title>
 		<para>
-			<code>DocumentRegionAnnotator.winner</code> elects the ballot's top row only
-			when its share leads the runner-up's by at least a caller-given margin, and
-			<code>RegionAwareMoneyAnnotator</code> accepts that margin as a constructor
-			argument, keeping the default symbol table on an indecisive ballot.
-			<code>RegionCurrencyResolutionExampleTest</code> asserts the behavior shown
-			here.
+			<code>DocumentRegionAnnotator.winner(ballot, minMargin)</code> elects the
+			top row of a ballot only when its share leads the runner-up's share by at
+			least <code>minMargin</code>, a value in [0, 1]. A one-row ballot leads
+			by its whole share. A lead that misses the margin by less than
+			<code>1e-9</code> reaches it, so rows of 0.6 and 0.4 lead by 0.2 although
+			their binary difference is a little smaller. An empty ballot or a
+			smaller lead elects nobody, so a caller can keep a default instead of
+			acting on a near tie; a margin of 0 elects the top row of every
+			non-empty ballot, ties included. <code>RegionAwareMoneyAnnotator</code>
+			of the numeric module elects the country whose currency an ambiguous
+			sign such as <code>$</code> denotes this way, as described in
+			<xref linkend="tools.numeric.regions"/>. The example continues the one
+			above and is checked by <code>DocumentRegionUsageExampleTest</code>.
+			<programlisting language="java"><![CDATA[
+DocumentRegionAnnotator.winner(ballot, 0.25); // Optional[US]: a lead of 0.31
+DocumentRegionAnnotator.winner(ballot, 0.4);  // Optional.empty: not decisive]]>
+			</programlisting>
 		</para>
 	</section>
 </chapter>

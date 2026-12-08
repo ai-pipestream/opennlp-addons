@@ -31,7 +31,10 @@ A gazetteer maps place names to place records. The module provides:
   replaces base records;
 - `PopulationPriorGeocoder` and `SpatialCoherenceGeocoder`, which resolve location
   mentions in a text to gazetteer entries;
-- `ContainmentSpine`, a place hierarchy over user-supplied tables.
+- `ContainmentSpine`, a place hierarchy over user-supplied tables;
+- `DocumentRegionAnnotator`, which turns the location entities of a document into
+  a ballot of the countries it is about, described in
+  [README-region-vote.md](README-region-vote.md).
 
 Every gazetteer matches names by one Unicode rule: NFKC, full case folding without
 a locale, accent folding, typographic apostrophes and invisible characters

@@ -142,7 +142,8 @@ public class RegionAwareMoneyAnnotatorTest {
    * Verifies that a euro country reads amounts in its own notation, with a comma before
    * the cents, like Germany does. The JDK installs no English locale for these
    * countries, so the English locale it would make up for them writes numbers the
-   * English way and must not decide the notation.
+   * English way and must not decide the notation. France is the manual's example in
+   * {@link RegionCurrencyResolutionExampleTest}.
    *
    * @param countryCode The winning country.
    * @param text The document text in the country's language.
@@ -150,7 +151,6 @@ public class RegionAwareMoneyAnnotatorTest {
    */
   @ParameterizedTest
   @CsvSource(delimiter = '|', value = {
-      "FR | Le caf\u00E9 co\u00FBte 3,50 \u20AC au comptoir. | 3.50",
       "IT | Il biglietto costa 12,50 \u20AC. | 12.50",
       "ES | La reforma cost\u00F3 1.250,50 \u20AC. | 1250.50",
       "PT | O bilhete custa 3,50 \u20AC. | 3.50",

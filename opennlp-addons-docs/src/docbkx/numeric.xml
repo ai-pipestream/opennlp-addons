@@ -539,6 +539,67 @@ List<MoneyAmount> mentions = new CursorMoneyExtractor()
 		</para>
 	</section>
 
+	<section xml:id="tools.numeric.regions">
+		<title>Currency signs from the region ballot</title>
+		<para>
+			<code>RegionAwareMoneyAnnotator</code> adds the <code>MoneyAnnotator.MONEY</code>
+			layer with an extractor chosen per document. It requires the region ballot
+			of <code>DocumentRegionAnnotator</code>, described in
+			<xref linkend="tools.geo.regions"/>, so the <code>numeric</code> module
+			depends on <code>geo</code>. The ballot's winner, elected by
+			<code>DocumentRegionAnnotator.winner</code> with the margin given to the
+			constructor, 0 by default, decides which currency an ambiguous sign denotes:
+			in a document that speaks from Mexico, <code>$8</code> is eight Mexican
+			pesos.
+		</para>
+		<para>
+			The extractor of a winning country is
+			<code>CursorMoneyExtractor.forRegion</code> for one of the locales the JDK
+			installs for the country, so that locale decides both the currency of the
+			sign and the notation numbers are read in: a document from France reads
+			<code>3,50 €</code> as three euros fifty, and a fullwidth or plain yen sign
+			in a document from China is renminbi. Only a locale that writes the
+			country's currency as a single currency sign qualifies. The English locale
+			of the country comes first, because the locales of a country's other
+			languages may write the currency with a prefix, such as <code>CA$</code>;
+			among the others the smallest language tag wins. An empty ballot, a lead
+			below the margin, a winning code outside the ISO 3166-1 list of the JDK, or
+			a country without a qualifying locale, such as Switzerland, whose franc is
+			written <code>CHF</code>, keeps the default extractor: the default symbol
+			table and the <code>LATIN_US</code> notation. The extractor of each country
+			is built once and cached, and one annotator can be shared between threads.
+		</para>
+		<para>
+			The listings below are checked by
+			<code>RegionCurrencyResolutionExampleTest</code>.
+			<programlisting language="java"><![CDATA[
+Document withEntities = Document.of(
+    "Guadalajara outsells Boston this quarter, and lunch there costs $8.")
+    .with(Layers.ENTITIES, locationEntities);
+
+// the geocoder resolves Guadalajara to MX at 0.9 and Boston to US at 0.6
+Document document = new RegionAwareMoneyAnnotator().annotate(
+    new DocumentRegionAnnotator(geocoder).annotate(withEntities));
+
+List<Annotation<RegionVote>> ballot =
+    document.get(DocumentRegionAnnotator.REGIONS);
+for (Annotation<RegionVote> row : ballot) {
+  String country = row.value().countryCode(); // "MX", then "US"
+  double share = row.value().share();         // 0.6, then 0.4
+}
+
+List<Annotation<MoneyAmount>> money = document.get(MoneyAnnotator.MONEY);
+// $8 -> 8 MXN because Mexico wins the ballot
+
+Document french = new RegionAwareMoneyAnnotator().annotate(
+    Document.of("Le café coûte 3,50 € au comptoir.")
+        .with(DocumentRegionAnnotator.REGIONS,
+            List.of(Annotation.of(new RegionVote("FR", 1.0)))));
+// MONEY: 3,50 € -> 3.50 EUR, read with the French decimal comma]]>
+			</programlisting>
+		</para>
+	</section>
+
 	<section xml:id="tools.numeric.currencywords">
 		<title>Spelled-out currencies</title>
 		<para>

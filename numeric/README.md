@@ -32,6 +32,10 @@ published as `org.apache.opennlp.addons:numeric`.
   `MoneyConversionAnnotator` converts the amounts of a document with it.
 - `NumericPacks` assembles ready-made pipelines, optionally for a region, whose
   `Locale` selects the number notation and the currency symbol defaults.
+- `RegionAwareMoneyAnnotator` reads the region ballot of the `geo` module's
+  `DocumentRegionAnnotator` and reads the money of a document in the currency and
+  notation of the country it speaks from, so `$8` next to Guadalajara is 8 MXN.
+  This annotator is why `numeric` depends on `geo`.
 
 Amounts and quantities are read in the decimal digits of every script, with
 Unicode spaces, minus and percent signs, currency signs, superscript unit exponents

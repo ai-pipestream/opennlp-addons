@@ -127,6 +127,26 @@ public class RegionCurrencyResolutionExampleTest {
   }
 
   /**
+   * Mirrors the manual's listing of a document from France: the ballot elects
+   * {@code FR}, so the extractor of a French locale reads the decimal comma of
+   * {@code 3,50 €}.
+   */
+  @Test
+  void testFrenchDocumentReadsTheDecimalComma() {
+    final Document french = new RegionAwareMoneyAnnotator().annotate(
+        Document.of("Le caf\u00E9 co\u00FBte 3,50 \u20AC au comptoir.")
+            .with(DocumentRegionAnnotator.REGIONS,
+                List.of(Annotation.of(new RegionVote("FR", 1.0)))));
+
+    final List<Annotation<MoneyAmount>> money = french.get(MoneyAnnotator.MONEY);
+    assertEquals(1, money.size());
+    assertEquals("EUR", money.get(0).value().currency());
+    assertEquals(new BigDecimal("3.50"), money.get(0).value().amount());
+    assertEquals("3,50 \u20AC",
+        money.get(0).span().getCoveredText(french.text()).toString());
+  }
+
+  /**
    * Mirrors the manual's ballot-reading listing: iterating the ranked rows yields the
    * country codes and shares in rank order, {@code MX} at {@code 0.6} ahead of
    * {@code US} at {@code 0.4}.

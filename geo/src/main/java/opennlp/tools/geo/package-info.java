@@ -21,7 +21,10 @@
  * mentions of a document to records, and {@link opennlp.tools.geo.PlaceHierarchy} reports the
  * places enclosing a place. The records are {@link opennlp.tools.geo.GazetteerEntry} values with
  * {@link opennlp.tools.geo.GeoPoint} locations, optional {@link opennlp.tools.geo.GeoBoundingBox}
- * extents and provenance-tagged {@link opennlp.tools.geo.AttributeValue} extras. The
- * implementations are in {@code opennlp.geo}.
+ * extents and provenance-tagged {@link opennlp.tools.geo.AttributeValue} extras.
+ * {@link opennlp.tools.geo.DocumentRegionAnnotator} turns the location entities of a
+ * document into a ballot of {@link opennlp.tools.geo.RegionVote} rows, the countries the
+ * document is about. The gazetteer and geocoder implementations are in
+ * {@code opennlp.geo}.
  */
 package opennlp.tools.geo;

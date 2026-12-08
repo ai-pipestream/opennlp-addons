@@ -39,7 +39,7 @@ Each add-on is published as its own Maven artifact, so an application can take a
 Currently, the repository has the following modules:
 
 * `opennlp-addons-docs` : The DocBook sources of the add-ons manual.
-* [`geo`](geo/README.md) : Gazetteers and geocoding: place lookup, a bundled populated-places table, and location mention resolution.
+* [`geo`](geo/README.md) : Gazetteers and geocoding: place lookup, a bundled populated-places table, location mention resolution, and document region ballots.
 
 ## Getting Started
 
