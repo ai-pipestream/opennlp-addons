@@ -19,8 +19,11 @@ package opennlp.tools.postag.neural;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.FilterInputStream;
+import java.io.FilterOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -35,8 +38,10 @@ import opennlp.tools.util.ObjectStreamUtils;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Exercises the boundaries of the feedforward tagging tier: degenerate inputs such as
@@ -131,8 +136,8 @@ public class FeedforwardPOSTaggerEdgeCaseTest {
 
   /**
    * Tokens outside the training script must still tag, one tag per token: the
-   * Turkish dotted capital I lowercases to a combining-dot form on its way to the
-   * unknown embedding, and an emoji token reaches inference as a surrogate pair.
+   * Turkish dotted capital I lowercases to a plain i on its way to the unknown
+   * embedding, and an emoji token reaches inference as a surrogate pair.
    * Both are pinned only as not throwing and producing a tag per token; repeating
    * the call pins that inference on the frozen model is stable.
    */
@@ -173,8 +178,9 @@ public class FeedforwardPOSTaggerEdgeCaseTest {
    */
   @Test
   void testTrainRejectsNullSettings() {
-    assertThrows(IllegalArgumentException.class, () -> FeedforwardPOSTrainer.train(
-        ObjectStreamUtils.createObjectStream(corpus()), null));
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> FeedforwardPOSTrainer.train(ObjectStreamUtils.createObjectStream(corpus()), null));
+    assertEquals("settings must not be null", e.getMessage());
   }
 
   /**
@@ -183,9 +189,11 @@ public class FeedforwardPOSTaggerEdgeCaseTest {
    */
   @Test
   void testTrainRejectsEmptySampleStream() {
-    assertThrows(IllegalArgumentException.class, () -> FeedforwardPOSTrainer.train(
-        ObjectStreamUtils.createObjectStream(List.<POSSample>of()),
-        FeedforwardPOSTrainer.Settings.defaults()));
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> FeedforwardPOSTrainer.train(
+            ObjectStreamUtils.createObjectStream(List.<POSSample>of()),
+            FeedforwardPOSTrainer.Settings.defaults()));
+    assertEquals("no trainable examples in the samples", e.getMessage());
   }
 
   /**
@@ -195,9 +203,11 @@ public class FeedforwardPOSTaggerEdgeCaseTest {
   @Test
   void testTrainRejectsOnlyEmptySentences() {
     final POSSample empty = new POSSample(new String[0], new String[0]);
-    assertThrows(IllegalArgumentException.class, () -> FeedforwardPOSTrainer.train(
-        ObjectStreamUtils.createObjectStream(List.of(empty, empty)),
-        FeedforwardPOSTrainer.Settings.defaults()));
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> FeedforwardPOSTrainer.train(
+            ObjectStreamUtils.createObjectStream(List.of(empty, empty)),
+            FeedforwardPOSTrainer.Settings.defaults()));
+    assertEquals("no trainable examples in the samples", e.getMessage());
   }
 
   /**
@@ -205,26 +215,39 @@ public class FeedforwardPOSTaggerEdgeCaseTest {
    * non-positive sizes and counts, a non-positive learning rate, a negative L2
    * penalty, a dropout outside {@code [0, 1)}, and negative frequency cutoffs. One
    * case per row, so a regression names the offending parameter.
+   *
+   * @param embeddingSize The embedding dimensionality.
+   * @param hiddenSize The hidden layer width.
+   * @param epochs The number of passes.
+   * @param batchSize The minibatch size.
+   * @param learningRate The step size.
+   * @param l2 The L2 penalty.
+   * @param dropout The dropout probability.
+   * @param wordCutoff The word frequency cutoff.
+   * @param suffixCutoff The suffix frequency cutoff.
+   * @param message The expected exception message.
    */
   @ParameterizedTest
   @CsvSource({
-      "-1, 32, 10, 32, 0.05,  0.0,  0.0,  1,  1",
-      " 0, 32, 10, 32, 0.05,  0.0,  0.0,  1,  1",
-      "16,  0, 10, 32, 0.05,  0.0,  0.0,  1,  1",
-      "16, 32,  0, 32, 0.05,  0.0,  0.0,  1,  1",
-      "16, 32, 10,  0, 0.05,  0.0,  0.0,  1,  1",
-      "16, 32, 10, 32, 0.0,   0.0,  0.0,  1,  1",
-      "16, 32, 10, 32, 0.05, -0.1,  0.0,  1,  1",
-      "16, 32, 10, 32, 0.05,  0.0, -0.1,  1,  1",
-      "16, 32, 10, 32, 0.05,  0.0,  1.0,  1,  1",
-      "16, 32, 10, 32, 0.05,  0.0,  0.0, -1,  1",
-      "16, 32, 10, 32, 0.05,  0.0,  0.0,  1, -1"})
+      "-1, 32, 10, 32, 0.05,  0.0,  0.0,  1,  1, embeddingSize must be positive",
+      " 0, 32, 10, 32, 0.05,  0.0,  0.0,  1,  1, embeddingSize must be positive",
+      "16,  0, 10, 32, 0.05,  0.0,  0.0,  1,  1, hiddenSize must be positive",
+      "16, 32,  0, 32, 0.05,  0.0,  0.0,  1,  1, epochs must be positive",
+      "16, 32, 10,  0, 0.05,  0.0,  0.0,  1,  1, batchSize must be positive",
+      "16, 32, 10, 32, 0.0,   0.0,  0.0,  1,  1, learningRate must be positive",
+      "16, 32, 10, 32, -0.05, 0.0,  0.0,  1,  1, learningRate must be positive",
+      "16, 32, 10, 32, 0.05, -0.1,  0.0,  1,  1, l2 must not be negative",
+      "16, 32, 10, 32, 0.05,  0.0, -0.1,  1,  1, 'dropout must be in [0, 1)'",
+      "16, 32, 10, 32, 0.05,  0.0,  1.0,  1,  1, 'dropout must be in [0, 1)'",
+      "16, 32, 10, 32, 0.05,  0.0,  0.0, -1,  1, wordCutoff must not be negative",
+      "16, 32, 10, 32, 0.05,  0.0,  0.0,  1, -1, suffixCutoff must not be negative"})
   void testSettingsRejectNonsenseValues(int embeddingSize, int hiddenSize, int epochs,
       int batchSize, double learningRate, double l2, double dropout, int wordCutoff,
-      int suffixCutoff) {
-    assertThrows(IllegalArgumentException.class,
+      int suffixCutoff, String message) {
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
         () -> new FeedforwardPOSTrainer.Settings(embeddingSize, hiddenSize, epochs,
             batchSize, learningRate, l2, dropout, wordCutoff, suffixCutoff, 17L));
+    assertEquals(message, e.getMessage());
   }
 
   /**
@@ -233,10 +256,48 @@ public class FeedforwardPOSTaggerEdgeCaseTest {
    */
   @Test
   void testSerializationRejectsNullArguments() {
-    assertThrows(IllegalArgumentException.class, () -> model.serialize(null));
-    assertThrows(IllegalArgumentException.class,
-        () -> FeedforwardPOSModel.load((InputStream) null));
-    assertThrows(IllegalArgumentException.class,
-        () -> FeedforwardPOSModel.load((Path) null));
+    assertEquals("out must not be null", assertThrows(IllegalArgumentException.class,
+        () -> model.serialize(null)).getMessage());
+    assertEquals("in must not be null", assertThrows(IllegalArgumentException.class,
+        () -> FeedforwardPOSModel.load((InputStream) null)).getMessage());
+    assertEquals("path must not be null", assertThrows(IllegalArgumentException.class,
+        () -> FeedforwardPOSModel.load((Path) null)).getMessage());
+  }
+
+  /**
+   * Saving flushes the caller's stream without closing it, and loading leaves the
+   * caller's stream open, as the stream overloads document.
+   *
+   * @throws IOException Thrown if the in-memory round trip fails.
+   */
+  @Test
+  void testStreamOverloadsLeaveTheStreamOpen() throws IOException {
+    final boolean[] events = new boolean[3];
+    final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    final OutputStream out = new FilterOutputStream(bytes) {
+      @Override
+      public void flush() throws IOException {
+        events[0] = true;
+        super.flush();
+      }
+
+      @Override
+      public void close() {
+        events[1] = true;
+      }
+    };
+    model.serialize(out);
+    assertTrue(events[0], "serialize must flush the stream");
+    assertFalse(events[1], "serialize must not close the stream");
+
+    final InputStream in = new FilterInputStream(new ByteArrayInputStream(bytes.toByteArray())) {
+      @Override
+      public void close() {
+        events[2] = true;
+      }
+    };
+    final FeedforwardPOSModel loaded = FeedforwardPOSModel.load(in);
+    assertFalse(events[2], "load must not close the stream");
+    assertArrayEquals(model.tags(), loaded.tags());
   }
 }

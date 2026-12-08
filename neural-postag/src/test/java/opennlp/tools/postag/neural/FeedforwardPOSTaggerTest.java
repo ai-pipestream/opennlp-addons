@@ -29,6 +29,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import opennlp.tools.chunker.Chunker;
 import opennlp.tools.parser.AbstractBottomUpParser;
@@ -36,6 +37,7 @@ import opennlp.tools.parser.HeadRules;
 import opennlp.tools.parser.Parse;
 import opennlp.tools.postag.POSSample;
 import opennlp.tools.postag.POSTagger;
+import opennlp.tools.util.InvalidFormatException;
 import opennlp.tools.util.ObjectStreamUtils;
 import opennlp.tools.util.Sequence;
 import opennlp.tools.util.Span;
@@ -127,31 +129,64 @@ public class FeedforwardPOSTaggerTest {
         new FeedforwardPOSTagger(reloaded).tag(new String[] {"the", "dog", "barks"}));
   }
 
-  /** Content that is not a model must be rejected with an {@link IOException}. */
+  /** Content that is not a model must be rejected with an {@link InvalidFormatException}. */
   @Test
   void testCorruptModelFailsLoud() {
-    assertThrows(IOException.class, () -> FeedforwardPOSModel.load(
-        new ByteArrayInputStream("not a model".getBytes(StandardCharsets.UTF_8))));
+    final InvalidFormatException e = assertThrows(InvalidFormatException.class,
+        () -> FeedforwardPOSModel.load(
+            new ByteArrayInputStream("not a model".getBytes(StandardCharsets.UTF_8))));
+    assertEquals("not a feedforward tagger model", e.getMessage());
   }
 
   /**
-   * Pins every shape class {@link FeedforwardPOSContext#shape(String)} can return. The
-   * Deseret rows are supplementary-plane letters, which a {@code char} loop would see as
-   * surrogates and classify as {@code *other*}.
+   * Pins every shape class {@link FeedforwardPOSContext#shape(String)} can return. A
+   * word with a letter and a digit is alphanumeric whatever its case; a word whose
+   * letters are all uppercase is all caps; otherwise a word whose first character is
+   * uppercase is capitalized, even when that character is not a letter, and any other
+   * word with a letter is lowercase, even with uppercase letters inside. Title-case
+   * letters and letters without case count as not uppercase, and digits of every
+   * script count. The Deseret and mathematical rows are supplementary-plane
+   * characters, which a {@code char} loop would see as surrogates and classify as
+   * {@code *other*}.
+   *
+   * @param word The word to classify.
+   * @param expected The expected shape.
    */
   @ParameterizedTest
   @CsvSource({
       "Paris, *cap*",
+      "Mr., *cap*",
+      "McDonald's, *cap*",
+      "Hello-World, *cap*",
       "USA, *allcaps*",
+      "U.S., *allcaps*",
+      "ALL-CAPS, *allcaps*",
+      "X, *allcaps*",
       "2020, *digit*",
+      "3.5, *digit*",
+      "'1,000', *digit*",
       "B2B, *alnum*",
+      "3rd, *alnum*",
       "--, *other*",
+      "., *other*",
+      "$, *other*",
       "dog, *lower*",
+      "x, *lower*",
+      "hello-world, *lower*",
+      "iPhone, *lower*",
       "'', *other*",
+      "\u01C5, *lower*",
+      "\u01C4\u01C5, *cap*",
+      "\u4E2D\u6587, *lower*",
+      "\u0663, *digit*",
+      "\u24B6b, *cap*",
       "\uD801\uDC00\uD801\uDC28, *cap*",
       "\uD801\uDC00\uD801\uDC01, *allcaps*",
       "\uD801\uDC28\uD801\uDC29, *lower*",
-      "\uD801\uDC281, *alnum*"})
+      "\uD801\uDC281, *alnum*",
+      "\uD835\uDC00\uD835\uDC01\uD835\uDC02, *allcaps*",
+      "\uD835\uDFCE, *digit*",
+      "\uD83D\uDE00, *other*"})
   void testShapes(String word, String expected) {
     assertEquals(expected, FeedforwardPOSContext.shape(word));
   }
@@ -170,9 +205,51 @@ public class FeedforwardPOSTaggerTest {
       "running, 3, ing",
       "a\uD801\uDC28, 2, a\uD801\uDC28",
       "\uD801\uDC28\uD801\uDC29\uD801\uDC2A, 2, \uD801\uDC29\uD801\uDC2A",
-      "ab\uD801\uDC28, 2, b\uD801\uDC28"})
+      "ab\uD801\uDC28, 2, b\uD801\uDC28",
+      "caf\u00E9, 3, af\u00E9"})
   void testSuffixes(String word, int length, String expected) {
     assertEquals(expected, FeedforwardPOSContext.suffix(word, length));
+  }
+
+  /**
+   * Pins the word normalization of the vocabulary lookup: locale-independent,
+   * code point by code point lowercasing, so the dotted capital I becomes a plain
+   * {@code i} and a capital sigma always becomes the medial form, while symbols
+   * starting with {@code *} stay as written.
+   *
+   * @param word The word symbol.
+   * @param expected The normalized symbol.
+   */
+  @ParameterizedTest
+  @CsvSource({
+      "Dog, dog",
+      "USA, usa",
+      "\u0130stanbul, istanbul",
+      "\u039F\u0394\u039F\u03A3, \u03BF\u03B4\u03BF\u03C3",
+      "\uD801\uDC00\uD801\uDC01, \uD801\uDC28\uD801\uDC29",
+      "*UNK*, *UNK*",
+      "*Foo, *Foo",
+      "'', ''"})
+  void testWordNormalization(String word, String expected) {
+    assertEquals(expected, FeedforwardPOSModel.normalize(word));
+  }
+
+  /**
+   * Pins the feature template of one position: five words around it as written, the
+   * two- and three-character suffixes of the lowercased word, the shapes of the
+   * previous, current and next word, and the two previous tags, with {@code null} for
+   * every slot outside the sentence. Only the word lookup keeps symbols starting with
+   * {@code *} as written; the suffixes lowercase the whole token.
+   */
+  @Test
+  void testFeatureTemplate() {
+    assertArrayEquals(new String[] {null, null, "*ABCD", "Mr.", null, "cd", "bcd",
+        null, "*allcaps*", "*cap*", null, null},
+        new FeedforwardPOSContext(new String[] {"*ABCD", "Mr."}).extract(0, null, null));
+    assertArrayEquals(new String[] {"The", "Dog", "barks", "at", "cats", "ks", "rks",
+        "*cap*", "*lower*", "*lower*", "NN", "DT"},
+        new FeedforwardPOSContext(new String[] {"The", "Dog", "barks", "at", "cats"})
+            .extract(2, "NN", "DT"));
   }
 
   /**
@@ -208,7 +285,7 @@ public class FeedforwardPOSTaggerTest {
         FeedforwardPOSModel.load(new ByteArrayInputStream(out.toByteArray()));
     final String[] sentence = {"the", "dog", "barks"};
     final int[] features = model.featureIds(
-        FeedforwardPOSContext.extract(sentence, 1, "DT", null));
+        new FeedforwardPOSContext(sentence).extract(1, "DT", null));
 
     for (int round = 0; round < 3; round++) {
       final double[] cached = model.score(features);
@@ -249,15 +326,53 @@ public class FeedforwardPOSTaggerTest {
    * Pins the null rejection across all four tagging overloads, which share one
    * decoder: each throws the documented exception rather than a raw
    * {@link NullPointerException}.
+   *
+   * @param overload The tagging overload, as numbered by {@link #tagWith}.
    */
-  @Test
-  void testNullSentenceIsRejectedByEveryOverload() {
-    assertThrows(IllegalArgumentException.class, () -> tagger.tag(null));
-    assertThrows(IllegalArgumentException.class,
-        () -> tagger.tag(null, new Object[0]));
-    assertThrows(IllegalArgumentException.class, () -> tagger.topKSequences(null));
-    assertThrows(IllegalArgumentException.class,
-        () -> tagger.topKSequences(null, new Object[0]));
+  @ParameterizedTest
+  @ValueSource(ints = {0, 1, 2, 3})
+  void testNullSentenceIsRejectedByEveryOverload(int overload) {
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> tagWith(overload, null));
+    assertEquals("sentence must not be null", e.getMessage());
+  }
+
+  /**
+   * A {@code null} token at any position, including the first and the last, is
+   * rejected by every tagging overload with an exception naming the position, rather
+   * than a {@link NullPointerException} from the feature extraction.
+   *
+   * @param position The index of the {@code null} token.
+   * @param overload The tagging overload, as numbered by {@link #tagWith}.
+   */
+  @ParameterizedTest
+  @CsvSource({"0, 0", "1, 0", "2, 0", "0, 1", "2, 1", "0, 2", "1, 2", "2, 2", "1, 3"})
+  void testNullTokenIsRejectedByEveryOverload(int position, int overload) {
+    final String[] sentence = {"the", "dog", "barks"};
+    sentence[position] = null;
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> tagWith(overload, sentence));
+    assertEquals("sentence[" + position + "] must not be null", e.getMessage());
+  }
+
+  /**
+   * Calls one of the four tagging overloads.
+   *
+   * @param overload {@code 0} for {@code tag(String[])}, {@code 1} for
+   *                 {@code tag(String[], Object[])}, {@code 2} for
+   *                 {@code topKSequences(String[])} and {@code 3} for
+   *                 {@code topKSequences(String[], Object[])}.
+   * @param sentence The tokens to tag.
+   * @return The result of the call.
+   */
+  private static Object tagWith(int overload, String[] sentence) {
+    return switch (overload) {
+      case 0 -> tagger.tag(sentence);
+      case 1 -> tagger.tag(sentence, new Object[0]);
+      case 2 -> tagger.topKSequences(sentence);
+      case 3 -> tagger.topKSequences(sentence, new Object[0]);
+      default -> throw new AssertionError(overload);
+    };
   }
 
   /** The {@code additionalContext} overload must decide exactly like the plain one. */
@@ -374,13 +489,15 @@ public class FeedforwardPOSTaggerTest {
   /**
    * The nonsense hyperparameters are covered exhaustively by
    * {@link FeedforwardPOSTaggerEdgeCaseTest#testSettingsRejectNonsenseValues} and the
-   * null sentence by {@link #testNullSentenceIsRejectedByEveryOverload()}, so only the
+   * null sentence by {@link #testNullSentenceIsRejectedByEveryOverload(int)}, so only the
    * two entry points neither of them reaches are asserted here.
    */
   @Test
   void testArgumentValidation() {
-    assertThrows(IllegalArgumentException.class, () -> new FeedforwardPOSTagger(null));
-    assertThrows(IllegalArgumentException.class,
-        () -> FeedforwardPOSTrainer.train(null, FeedforwardPOSTrainer.Settings.defaults()));
+    assertEquals("model must not be null", assertThrows(IllegalArgumentException.class,
+        () -> new FeedforwardPOSTagger(null)).getMessage());
+    assertEquals("samples must not be null", assertThrows(IllegalArgumentException.class,
+        () -> FeedforwardPOSTrainer.train(null, FeedforwardPOSTrainer.Settings.defaults()))
+        .getMessage());
   }
 }

@@ -18,6 +18,7 @@
 package opennlp.tools.postag.neural;
 
 import opennlp.tools.postag.POSTagger;
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.Sequence;
 
 /**
@@ -34,22 +35,22 @@ import opennlp.tools.util.Sequence;
  * @see FeedforwardPOSTrainer
  * @since 3.0.0
  */
-public class FeedforwardPOSTagger implements POSTagger {
+public final class FeedforwardPOSTagger implements POSTagger {
 
   private final FeedforwardPOSModel model;
   private final String[] tags;
 
   /**
-   * Initializes a {@link FeedforwardPOSTagger}.
+   * Initializes a {@link FeedforwardPOSTagger}. The first tagger created for a model
+   * enables the model's scoring cache, which all taggers of the model share; it holds
+   * the hidden-layer contributions of at most 32,768 feature slot and embedding row
+   * pairs.
    *
    * @param model The model to tag with. Must not be {@code null}.
    * @throws IllegalArgumentException Thrown if {@code model} is {@code null}.
    */
   public FeedforwardPOSTagger(FeedforwardPOSModel model) {
-    if (model == null) {
-      throw new IllegalArgumentException("model must not be null");
-    }
-    this.model = model;
+    this.model = ParamChecks.requireNonNullArg(model, "model");
     this.tags = model.tags();
     model.enableScoringCache();
   }
@@ -57,7 +58,8 @@ public class FeedforwardPOSTagger implements POSTagger {
   /**
    * {@inheritDoc}
    *
-   * @throws IllegalArgumentException Thrown if {@code sentence} is {@code null}.
+   * @throws IllegalArgumentException Thrown if {@code sentence} is {@code null} or
+   *         contains a {@code null} token.
    * @throws IllegalStateException Thrown if the model produces a non-finite score.
    */
   @Override
@@ -69,7 +71,8 @@ public class FeedforwardPOSTagger implements POSTagger {
    * {@inheritDoc}
    * The {@code additionalContext} is ignored.
    *
-   * @throws IllegalArgumentException Thrown if {@code sentence} is {@code null}.
+   * @throws IllegalArgumentException Thrown if {@code sentence} is {@code null} or
+   *         contains a {@code null} token.
    * @throws IllegalStateException Thrown if the model produces a non-finite score.
    */
   @Override
@@ -81,7 +84,8 @@ public class FeedforwardPOSTagger implements POSTagger {
    * {@inheritDoc}
    * Returns the greedy sequence with per-token probabilities.
    *
-   * @throws IllegalArgumentException Thrown if {@code sentence} is {@code null}.
+   * @throws IllegalArgumentException Thrown if {@code sentence} is {@code null} or
+   *         contains a {@code null} token.
    * @throws IllegalStateException Thrown if the model produces a non-finite score.
    */
   @Override
@@ -96,7 +100,8 @@ public class FeedforwardPOSTagger implements POSTagger {
    * The result is the single greedy tagging described on
    * {@link #topKSequences(String[])}; the {@code additionalContext} is ignored.
    *
-   * @throws IllegalArgumentException Thrown if {@code sentence} is {@code null}.
+   * @throws IllegalArgumentException Thrown if {@code sentence} is {@code null} or
+   *         contains a {@code null} token.
    * @throws IllegalStateException Thrown if the model produces a non-finite score.
    */
   @Override
@@ -112,17 +117,21 @@ public class FeedforwardPOSTagger implements POSTagger {
    *                  probability in, or {@code null} to skip recording when only the
    *                  tags are wanted.
    * @return One pos tag per token of {@code sentence}. Never {@code null}.
-   * @throws IllegalArgumentException Thrown if {@code sentence} is {@code null}.
+   * @throws IllegalArgumentException Thrown if {@code sentence} is {@code null} or
+   *         contains a {@code null} token.
    * @throws IllegalStateException Thrown if the model produces a non-finite score.
    */
   private String[] decode(String[] sentence, Sequence collected) {
-    if (sentence == null) {
-      throw new IllegalArgumentException("sentence must not be null");
+    ParamChecks.requireNonNullArg(sentence, "sentence");
+    for (int i = 0; i < sentence.length; i++) {
+      if (sentence[i] == null) {
+        throw new IllegalArgumentException("sentence[" + i + "] must not be null");
+      }
     }
+    final FeedforwardPOSContext context = new FeedforwardPOSContext(sentence);
     final String[] assigned = new String[sentence.length];
     for (int i = 0; i < sentence.length; i++) {
-      final double[] scores = model.score(model.featureIds(
-          FeedforwardPOSContext.extract(sentence, i,
+      final double[] scores = model.score(model.featureIds(context.extract(i,
               i > 0 ? assigned[i - 1] : null, i > 1 ? assigned[i - 2] : null)),
           model.pretrainedRows(sentence, i));
       int best = 0;

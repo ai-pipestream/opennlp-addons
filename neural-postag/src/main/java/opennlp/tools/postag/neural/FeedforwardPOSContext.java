@@ -24,7 +24,16 @@ import opennlp.tools.util.StringUtil;
 /**
  * The symbolic feature template of the feedforward tagger: a five word window, two
  * suffixes and three word shapes around the position, and the two previously assigned
- * tags.
+ * tags. An instance holds one sentence, with every token lowercased and classified
+ * once, and extracts the features of each of its positions.
+ *
+ * <p>The words of the window are passed on as written; {@link FeedforwardPOSModel}
+ * lowercases them for its vocabulary. The suffixes are taken from the lowercased word
+ * and count code points. A shape sorts a word into one of six classes by whether it
+ * holds letters and digits and by the case of its letters, also by code point:
+ * {@link Character#isLetter(int)}, {@link Character#isDigit(int)} and
+ * {@link Character#isUpperCase(int)} decide, so letters and digits of every script
+ * count, and a title-case letter or a letter without case counts as not uppercase.</p>
  */
 final class FeedforwardPOSContext {
 
@@ -59,45 +68,77 @@ final class FeedforwardPOSContext {
   /** The length of the longer of the two suffix features. */
   static final int LONG_SUFFIX_LENGTH = 3;
 
-  /** The shape of a word written entirely in lowercase letters. */
+  /**
+   * The shape of a word with a letter and no digit that is neither all caps nor
+   * capitalized, such as {@code dog}, {@code hello-world} or {@code iPhone}.
+   */
   static final String SHAPE_LOWER = "*lower*";
 
-  /** The shape of a word whose first character is an uppercase letter. */
+  /**
+   * The shape of a word with a letter and no digit whose first character is uppercase
+   * and whose letters are not all uppercase, such as {@code Paris} or {@code Mr.}.
+   */
   static final String SHAPE_CAP = "*cap*";
 
-  /** The shape of a word whose letters are all uppercase. */
+  /**
+   * The shape of a word with a letter and no digit whose letters are all uppercase,
+   * such as {@code USA} or {@code U.S.}.
+   */
   static final String SHAPE_ALLCAPS = "*allcaps*";
 
-  /** The shape of a word holding digits but no letter. */
+  /** The shape of a word with a digit and no letter, such as {@code 2020} or {@code 1,000}. */
   static final String SHAPE_DIGIT = "*digit*";
 
-  /** The shape of a word holding both letters and digits. */
+  /** The shape of a word with both a letter and a digit, such as {@code B2B}. */
   static final String SHAPE_ALNUM = "*alnum*";
 
-  /** The shape of a word holding neither a letter nor a digit. */
+  /**
+   * The shape of a word with neither a letter nor a digit, such as {@code --} or the
+   * empty word.
+   */
   static final String SHAPE_OTHER = "*other*";
 
   /** Every shape {@link #shape(String)} can return, in a fixed order. */
   static final List<String> SHAPES = List.of(SHAPE_LOWER, SHAPE_CAP, SHAPE_ALLCAPS,
       SHAPE_DIGIT, SHAPE_ALNUM, SHAPE_OTHER);
 
-  private FeedforwardPOSContext() {
-    // This class only describes the feature template and is never instantiated.
+  /** The sentence tokens, as written. */
+  private final String[] sentence;
+
+  /** The lowercased tokens, which the suffixes are taken from. */
+  private final String[] lowered;
+
+  /** The shape of every token. */
+  private final String[] shapes;
+
+  /**
+   * Prepares the features of one sentence, lowercasing and classifying every token
+   * once.
+   *
+   * @param sentence The sentence tokens. Must not be {@code null} or contain
+   *                 {@code null}. Not copied.
+   */
+  FeedforwardPOSContext(String[] sentence) {
+    this.sentence = sentence;
+    this.lowered = new String[sentence.length];
+    this.shapes = new String[sentence.length];
+    for (int i = 0; i < sentence.length; i++) {
+      lowered[i] = StringUtil.toLowerCase(sentence[i]);
+      shapes[i] = shape(sentence[i]);
+    }
   }
 
   /**
    * Extracts the symbolic features for one position.
    *
-   * @param sentence The sentence tokens.
-   * @param index The position to tag.
+   * @param index The position to tag, in {@code [0, sentence.length)}.
    * @param previousTag The tag assigned at {@code index - 1}, or {@code null} at the
    *                    sentence start.
    * @param beforePreviousTag The tag assigned at {@code index - 2}, or {@code null}.
    * @return One symbol per slot; {@code null} marks positions outside the sentence.
    *         Never {@code null}.
    */
-  static String[] extract(String[] sentence, int index, String previousTag,
-      String beforePreviousTag) {
+  String[] extract(int index, String previousTag, String beforePreviousTag) {
     final String[] symbols = new String[SLOTS];
     int slot = 0;
     for (int offset = -WINDOW_RADIUS; offset <= WINDOW_RADIUS; offset++) {
@@ -105,12 +146,11 @@ final class FeedforwardPOSContext {
       symbols[slot++] =
           position >= 0 && position < sentence.length ? sentence[position] : null;
     }
-    final String word = StringUtil.toLowerCase(sentence[index]);
-    symbols[slot++] = suffix(word, SHORT_SUFFIX_LENGTH);
-    symbols[slot++] = suffix(word, LONG_SUFFIX_LENGTH);
-    symbols[slot++] = index > 0 ? shape(sentence[index - 1]) : null;
-    symbols[slot++] = shape(sentence[index]);
-    symbols[slot++] = index + 1 < sentence.length ? shape(sentence[index + 1]) : null;
+    symbols[slot++] = suffix(lowered[index], SHORT_SUFFIX_LENGTH);
+    symbols[slot++] = suffix(lowered[index], LONG_SUFFIX_LENGTH);
+    symbols[slot++] = index > 0 ? shapes[index - 1] : null;
+    symbols[slot++] = shapes[index];
+    symbols[slot++] = index + 1 < sentence.length ? shapes[index + 1] : null;
     symbols[slot++] = previousTag;
     symbols[slot] = beforePreviousTag;
     return symbols;
@@ -132,9 +172,13 @@ final class FeedforwardPOSContext {
   }
 
   /**
-   * Classifies a word's surface shape.
+   * Classifies a word's surface shape by code point. A word with both a letter and a
+   * digit is {@link #SHAPE_ALNUM}, one with only digits {@link #SHAPE_DIGIT}, and one
+   * with neither {@link #SHAPE_OTHER}. A word with letters is {@link #SHAPE_ALLCAPS} if
+   * every letter is uppercase, otherwise {@link #SHAPE_CAP} if its first character is
+   * uppercase, and otherwise {@link #SHAPE_LOWER}.
    *
-   * @param word The word.
+   * @param word The word. Must not be {@code null}.
    * @return One of {@link #SHAPES}. Never {@code null}.
    */
   static String shape(String word) {

@@ -20,13 +20,18 @@ package opennlp.tools.postag.neural;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.stream.Stream;
 
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -46,6 +51,9 @@ class FeedforwardPOSTrainerValidationTest {
   private static final String OWL = "owl";
   private static final List<POSSample> SAMPLES = List.of(
       new POSSample(new String[] {"Cat", "DOG"}, new String[] {"NN", "VB"}));
+
+  @TempDir
+  Path temporary;
 
   /** {@return non-finite values for each floating-point setting} */
   private static Stream<Arguments> nonFiniteSettings() {
@@ -68,7 +76,8 @@ class FeedforwardPOSTrainerValidationTest {
             field.equals("learningRate") ? value : 0.05,
             field.equals("l2") ? value : 0,
             field.equals("dropout") ? value : 0, 1, 1, 17));
-    assertTrue(error.getMessage().contains(field));
+    assertEquals(field.equals("dropout") ? "dropout must be in [0, 1)"
+        : field + " must be finite", error.getMessage());
   }
 
   /** {@return non-finite vector components in training and additional words} */
@@ -102,8 +111,8 @@ class FeedforwardPOSTrainerValidationTest {
             settings(0.05, 0), vectors, List.of("OWL"));
       }
     });
-    assertTrue(error.getMessage().contains(word), error.getMessage());
-    assertTrue(error.getMessage().contains("index " + index), error.getMessage());
+    assertEquals("wordVectors returned a non-finite value at index " + index + " for: " + word,
+        error.getMessage());
     assertEquals(Float.floatToIntBits(value), Float.floatToIntBits(invalid[index]));
   }
 
@@ -127,7 +136,8 @@ class FeedforwardPOSTrainerValidationTest {
     final IllegalStateException error = assertThrows(IllegalStateException.class,
         () -> FeedforwardPOSTrainer.train(ObjectStreamUtils.createObjectStream(SAMPLES),
             settings(learningRate, l2)));
-    assertTrue(error.getMessage().contains("non-finite"), error.getMessage());
+    assertEquals("training produced non-finite values; check learningRate, l2 and word vectors",
+        error.getMessage());
   }
 
   /**
@@ -181,17 +191,144 @@ class FeedforwardPOSTrainerValidationTest {
   }
 
   /**
+   * {@return words at and just past the longest symbol the model format stores, in
+   * one-, two-, three- and six-byte modified UTF-8 characters}
+   */
+  private static Stream<Arguments> longWords() {
+    return Stream.of(
+        Arguments.of("a".repeat(65535), true, "65535 one-byte characters"),
+        Arguments.of("a".repeat(65536), false, "65536 one-byte characters"),
+        Arguments.of("\u00e9".repeat(32767), true, "32767 two-byte characters"),
+        Arguments.of("\u00e9".repeat(32768), false, "32768 two-byte characters"),
+        Arguments.of("\u0800".repeat(21845), true, "21845 three-byte characters"),
+        Arguments.of("\u0800".repeat(21846), false, "21846 three-byte characters"),
+        Arguments.of("\uD83D\uDC15".repeat(10922), true, "10922 supplementary characters"),
+        Arguments.of("\uD83D\uDC15".repeat(10923), false, "10923 supplementary characters"));
+  }
+
+  /**
+   * A training word too long for the model format is left out of the word and vector
+   * vocabularies, so it tags as an unknown word and the trained model can still be
+   * saved and loaded. A word that fits keeps its own embedding and vector.
+   *
+   * @param word The long training word.
+   * @param stored Whether the word fits the model format.
+   * @param description The word, described for the test name.
+   * @throws IOException If training, saving or loading fails.
+   */
+  @ParameterizedTest(name = "{2}")
+  @MethodSource("longWords")
+  void testLongTrainingWordKeepsTheModelStorable(String word, boolean stored,
+      String description) throws IOException {
+    final List<POSSample> samples = List.of(
+        new POSSample(new String[] {"the", word}, new String[] {"DT", "NN"}),
+        new POSSample(new String[] {"the", DOG}, new String[] {"DT", "NN"}));
+    final FeedforwardPOSModel model = FeedforwardPOSTrainer.train(
+        ObjectStreamUtils.createObjectStream(samples), settings(0.05, 0),
+        token -> new float[] {1f, 0f});
+    final String[] sentence = {"the", word};
+    assertArrayEquals(new FeedforwardPOSTagger(model).tag(sentence),
+        new FeedforwardPOSTagger(assertLoadable(model)).tag(sentence));
+    assertEquals(stored, model.wordIds().containsKey(word));
+    assertEquals(stored,
+        model.pretrainedRows(sentence, 1)[2] != FeedforwardPOSModel.NO_VECTOR);
+  }
+
+  /**
+   * A lexicon word too long for the model format is skipped like a word without a
+   * vector, so the trained model can still be saved and loaded.
+   *
+   * @param word The long lexicon word.
+   * @param stored Whether the word fits the model format.
+   * @param description The word, described for the test name.
+   * @throws IOException If training, saving or loading fails.
+   */
+  @ParameterizedTest(name = "{2}")
+  @MethodSource("longWords")
+  void testLongLexiconWordKeepsTheModelStorable(String word, boolean stored,
+      String description) throws IOException {
+    final FeedforwardPOSModel model = FeedforwardPOSTrainer.train(
+        ObjectStreamUtils.createObjectStream(SAMPLES), settings(0.05, 0),
+        token -> new float[] {1f, 0f}, List.of(word));
+    final String[] sentence = {word};
+    assertArrayEquals(new FeedforwardPOSTagger(model).tag(sentence),
+        new FeedforwardPOSTagger(assertLoadable(model)).tag(sentence));
+    assertEquals(stored,
+        model.pretrainedRows(sentence, 0)[2] != FeedforwardPOSModel.NO_VECTOR);
+  }
+
+  /**
+   * Settings whose model would hold a matrix larger than the model format stores are
+   * rejected before any weight is allocated, so training never produces a model that
+   * cannot be loaded. The run happens in a child JVM with a small heap, where
+   * allocating such a matrix would fail at once.
+   *
+   * @param embeddingSize The embedding dimensionality.
+   * @param hiddenSize The hidden layer width.
+   * @param message The expected exception message.
+   * @throws Exception If the child JVM cannot run.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', value = {
+      "67108864 | 1 | the embedding matrix would hold 1476395008 values, "
+          + "more than the 1073741824 the model format stores",
+      "16777216 | 8 | the hidden weight matrix would hold 1610612736 values, "
+          + "more than the 1073741824 the model format stores"})
+  void testModelTooLargeForTheFormat(int embeddingSize, int hiddenSize, String message)
+      throws Exception {
+    final Path log = temporary.resolve("trainer.log");
+    final Process process = new ProcessBuilder(
+        Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+        "-Xmx64m", "-cp", System.getProperty("surefire.test.class.path",
+            System.getProperty("java.class.path")), TrainProbe.class.getName(),
+        Integer.toString(embeddingSize), Integer.toString(hiddenSize))
+        .redirectErrorStream(true).redirectOutput(log.toFile()).start();
+    try {
+      assertTrue(process.waitFor(20, TimeUnit.SECONDS), "trainer did not finish");
+      assertEquals(0, process.exitValue(), Files.readString(log));
+      assertTrue(Files.readAllLines(log).contains(message), Files.readString(log));
+    } finally {
+      process.destroyForcibly();
+      assertTrue(process.waitFor(5, TimeUnit.SECONDS), "trainer process did not exit");
+    }
+  }
+
+  /** Trains on the shared samples in a child JVM with the given layer sizes. */
+  public static class TrainProbe {
+
+    /**
+     * Exits normally only when training rejects the settings with an
+     * {@link IllegalArgumentException}, whose message it prints.
+     *
+     * @param arguments The embedding size and the hidden size.
+     * @throws IOException If reading the in-memory samples fails.
+     */
+    public static void main(String[] arguments) throws IOException {
+      try {
+        FeedforwardPOSTrainer.train(ObjectStreamUtils.createObjectStream(SAMPLES),
+            new FeedforwardPOSTrainer.Settings(Integer.parseInt(arguments[0]),
+                Integer.parseInt(arguments[1]), 1, 1, 0.05, 0, 0, 1, 1, 17));
+        throw new AssertionError("the settings were accepted");
+      } catch (IllegalArgumentException expected) {
+        System.out.println(expected.getMessage());
+      }
+    }
+  }
+
+  /**
    * Confirms that a trained model satisfies the serialized model contract.
    *
    * @param model The trained model.
+   * @return The model after a serialization round trip.
    * @throws IOException If serialization or loading fails.
    */
-  private void assertLoadable(FeedforwardPOSModel model) throws IOException {
+  private FeedforwardPOSModel assertLoadable(FeedforwardPOSModel model) throws IOException {
     final ByteArrayOutputStream output = new ByteArrayOutputStream();
     model.serialize(output);
     final FeedforwardPOSModel reloaded = FeedforwardPOSModel.load(
         new ByteArrayInputStream(output.toByteArray()));
     assertArrayEquals(model.tags(), reloaded.tags());
+    return reloaded;
   }
 
   /**

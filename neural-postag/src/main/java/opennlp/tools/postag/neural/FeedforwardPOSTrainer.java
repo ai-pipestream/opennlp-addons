@@ -32,6 +32,7 @@ import org.slf4j.LoggerFactory;
 
 import opennlp.tools.postag.POSSample;
 import opennlp.tools.util.ObjectStream;
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.StringUtil;
 
 /**
@@ -40,10 +41,15 @@ import opennlp.tools.util.StringUtil;
  * cross-entropy loss, cube activation, and inverted dropout on the hidden layer.
  *
  * <p>Words and suffixes below their frequency cutoffs share learned unknown embeddings;
- * positions outside the sentence share a learned padding embedding. Training is
- * deterministic for a fixed {@link Settings#seed()} on a given platform and JVM.
- * {@link Math#exp(double)}, {@link Math#sqrt(double)} and {@link Math#log(double)}
- * can produce small numerical differences between platforms.</p>
+ * positions outside the sentence share a learned padding embedding. A word whose
+ * modified UTF-8 encoding takes more than 65535 bytes, the longest symbol the model
+ * format stores, is treated like a word below the cutoff and gets no stored vector.</p>
+ *
+ * <p>Training is deterministic: the same samples in the same order, the same settings
+ * and the same word vectors produce a byte-identical model on every platform and JVM.
+ * The {@link Settings#seed()} drives initialization, shuffling and dropout through
+ * seeded {@link Random} generators, the arithmetic follows strict IEEE 754 semantics,
+ * and every elementary function goes through {@link StrictMath}.</p>
  *
  * <p>Pretrained word vectors are an opt-in through
  * {@link #train(ObjectStream, Settings, Function)}: the vectors of the words seen in
@@ -80,11 +86,42 @@ public final class FeedforwardPOSTrainer {
    *                   not be negative.
    * @param suffixCutoff The minimum frequency for a suffix to get its own embedding.
    *                     Must not be negative.
-   * @param seed The random seed making a run reproducible on a given platform and JVM.
+   * @param seed The random seed for initialization, shuffling and dropout; a fixed seed
+   *             makes a run reproducible on every platform and JVM.
    */
   public record Settings(int embeddingSize, int hiddenSize, int epochs, int batchSize,
       double learningRate, double l2, double dropout, int wordCutoff, int suffixCutoff,
       long seed) {
+
+    /** The default embedding dimensionality of {@link #defaults()}. */
+    public static final int DEFAULT_EMBEDDING_SIZE = 50;
+
+    /** The default hidden layer width of {@link #defaults()}. */
+    public static final int DEFAULT_HIDDEN_SIZE = 200;
+
+    /** The default number of passes over the examples of {@link #defaults()}. */
+    public static final int DEFAULT_EPOCHS = 10;
+
+    /** The default minibatch size of {@link #defaults()}. */
+    public static final int DEFAULT_BATCH_SIZE = 256;
+
+    /** The default AdaGrad step size of {@link #defaults()}. */
+    public static final double DEFAULT_LEARNING_RATE = 0.02;
+
+    /** The default L2 penalty on the dense weights of {@link #defaults()}. */
+    public static final double DEFAULT_L2 = 1e-8;
+
+    /** The default hidden dropout probability of {@link #defaults()}. */
+    public static final double DEFAULT_DROPOUT = 0.5;
+
+    /** The default minimum word frequency for an own embedding of {@link #defaults()}. */
+    public static final int DEFAULT_WORD_CUTOFF = 2;
+
+    /** The default minimum suffix frequency for an own embedding of {@link #defaults()}. */
+    public static final int DEFAULT_SUFFIX_CUTOFF = 2;
+
+    /** The default random seed of {@link #defaults()}. */
+    public static final long DEFAULT_SEED = 17L;
 
     /**
      * Validates the hyperparameters.
@@ -93,52 +130,43 @@ public final class FeedforwardPOSTrainer {
      *         range.
      */
     public Settings {
-      if (embeddingSize <= 0) {
-        throw new IllegalArgumentException("embeddingSize must be positive: " + embeddingSize);
-      }
-      if (hiddenSize <= 0) {
-        throw new IllegalArgumentException("hiddenSize must be positive: " + hiddenSize);
-      }
-      if (epochs <= 0) {
-        throw new IllegalArgumentException("epochs must be positive: " + epochs);
-      }
-      if (batchSize <= 0) {
-        throw new IllegalArgumentException("batchSize must be positive: " + batchSize);
-      }
-      if (!Double.isFinite(learningRate) || learningRate <= 0.0) {
-        throw new IllegalArgumentException("learningRate must be finite and positive: " + learningRate);
-      }
-      if (!Double.isFinite(l2) || l2 < 0.0) {
-        throw new IllegalArgumentException("l2 must be finite and non-negative: " + l2);
-      }
+      ParamChecks.requirePositive(embeddingSize, "embeddingSize");
+      ParamChecks.requirePositive(hiddenSize, "hiddenSize");
+      ParamChecks.requirePositive(epochs, "epochs");
+      ParamChecks.requirePositive(batchSize, "batchSize");
+      ParamChecks.requireFinite(learningRate, "learningRate");
+      ParamChecks.requirePositive(learningRate, "learningRate");
+      ParamChecks.requireFinite(l2, "l2");
+      ParamChecks.requireNonNegative(l2, "l2");
       if (!(dropout >= 0.0 && dropout < 1.0)) {
-        throw new IllegalArgumentException("dropout must be in [0, 1): " + dropout);
+        throw new IllegalArgumentException("dropout must be in [0, 1)");
       }
-      if (wordCutoff < 0) {
-        throw new IllegalArgumentException("wordCutoff must not be negative: " + wordCutoff);
-      }
-      if (suffixCutoff < 0) {
-        throw new IllegalArgumentException("suffixCutoff must not be negative: " + suffixCutoff);
-      }
+      ParamChecks.requireNonNegative(wordCutoff, "wordCutoff");
+      ParamChecks.requireNonNegative(suffixCutoff, "suffixCutoff");
     }
 
     /**
-     * @return The default hyperparameters. Never {@code null}.
+     * {@return the default hyperparameters} Each value is the matching
+     * {@code DEFAULT_} constant of this record.
      */
     public static Settings defaults() {
-      return new Settings(50, 200, 10, 256, 0.02, 1e-8, 0.5, 2, 2, 17L);
+      return new Settings(DEFAULT_EMBEDDING_SIZE, DEFAULT_HIDDEN_SIZE, DEFAULT_EPOCHS,
+          DEFAULT_BATCH_SIZE, DEFAULT_LEARNING_RATE, DEFAULT_L2, DEFAULT_DROPOUT,
+          DEFAULT_WORD_CUTOFF, DEFAULT_SUFFIX_CUTOFF, DEFAULT_SEED);
     }
   }
 
   /**
    * Trains a model from POS samples.
    *
-   * @param samples The training samples. Must not be {@code null}.
+   * @param samples The training samples, read to the end and not closed. Must not be
+   *                {@code null}.
    * @param settings The hyperparameters. Must not be {@code null}.
    * @return A trained {@link FeedforwardPOSModel}. Never {@code null}.
    * @throws IOException Thrown if reading the samples fails.
-   * @throws IllegalArgumentException Thrown if a parameter is {@code null} or the
-   *         samples contain no token.
+   * @throws IllegalArgumentException Thrown if a parameter is {@code null}, the
+   *         samples contain no token, or a weight matrix would hold more values than
+   *         the model format stores.
    * @throws IllegalStateException Thrown if training produces non-finite values.
    */
   public static FeedforwardPOSModel train(ObjectStream<POSSample> samples,
@@ -148,10 +176,12 @@ public final class FeedforwardPOSTrainer {
 
   /**
    * Trains with pretrained vectors for normalized training words. The source is called
-   * once per distinct normalized word; {@code null} means no vector. Training copies
+   * once per distinct normalized word the model format can store; {@code null} means no
+   * vector. Training copies
    * the vectors without updating them and stores them in the model.
    *
-   * @param samples The training samples. Must not be {@code null}.
+   * @param samples The training samples, read to the end and not closed. Must not be
+   *                {@code null}.
    * @param settings The hyperparameters. Must not be {@code null}.
    * @param wordVectors The word vector source consulted at training time. Must not be
    *                    {@code null}; must return vectors of one consistent positive
@@ -159,14 +189,13 @@ public final class FeedforwardPOSTrainer {
    * @return A trained model with pretrained vectors.
    * @throws IOException Thrown if reading the samples fails.
    * @throws IllegalArgumentException Thrown if a parameter is {@code null}, the
-   *         samples contain no token, or {@code wordVectors} violates its contract.
+   *         samples contain no token, {@code wordVectors} violates its contract, or a
+   *         weight matrix would hold more values than the model format stores.
    * @throws IllegalStateException Thrown if training produces non-finite values.
    */
   public static FeedforwardPOSModel train(ObjectStream<POSSample> samples,
       Settings settings, Function<CharSequence, float[]> wordVectors) throws IOException {
-    if (wordVectors == null) {
-      throw new IllegalArgumentException("wordVectors must not be null");
-    }
+    ParamChecks.requireNonNullArg(wordVectors, "wordVectors");
     return trainWith(samples, settings, wordVectors, null);
   }
 
@@ -174,36 +203,36 @@ public final class FeedforwardPOSTrainer {
    * Trains with pretrained vectors and stores vectors for additional words. The
    * lexicon extends vector lookup at inference but does not supply training examples.
    *
-   * @param samples The training samples. Must not be {@code null}.
+   * @param samples The training samples, read to the end and not closed. Must not be
+   *                {@code null}.
    * @param settings The hyperparameters. Must not be {@code null}.
    * @param wordVectors The word vector source consulted at training time. Must not be
    *                    {@code null}; must return vectors of one consistent positive
    *                    length, only finite components, and a vector for at least one training word.
    * @param lexicon Additional words to store vectors for, normalized like the training
-   *                words. Must not be {@code null} or contain {@code null}; words the
-   *                source has no vector for are skipped.
+   *                words. Must not be {@code null} or contain {@code null}; empty words,
+   *                words too long for the model format and words the source has no
+   *                vector for are skipped.
    * @return A trained model with pretrained vectors.
    * @throws IOException Thrown if reading the samples fails.
    * @throws IllegalArgumentException Thrown if a parameter is {@code null}, the
-   *         samples contain no token, or {@code wordVectors} violates its contract.
+   *         samples contain no token, {@code wordVectors} violates its contract, or a
+   *         weight matrix would hold more values than the model format stores.
    * @throws IllegalStateException Thrown if training produces non-finite values.
    */
   public static FeedforwardPOSModel train(ObjectStream<POSSample> samples,
       Settings settings, Function<CharSequence, float[]> wordVectors,
       Iterable<? extends CharSequence> lexicon) throws IOException {
-    if (wordVectors == null) {
-      throw new IllegalArgumentException("wordVectors must not be null");
-    }
-    if (lexicon == null) {
-      throw new IllegalArgumentException("lexicon must not be null");
-    }
+    ParamChecks.requireNonNullArg(wordVectors, "wordVectors");
+    ParamChecks.requireNonNullArg(lexicon, "lexicon");
     return trainWith(samples, settings, wordVectors, lexicon);
   }
 
   /**
    * Trains from samples, with optional vectors and additional words.
    *
-   * @param samples The training samples. Must not be {@code null}.
+   * @param samples The training samples, read to the end and not closed. Must not be
+   *                {@code null}.
    * @param settings The hyperparameters. Must not be {@code null}.
    * @param wordVectors The word vector source, or {@code null} to train without the
    *                    vector block.
@@ -211,16 +240,16 @@ public final class FeedforwardPOSTrainer {
    * @return A trained {@link FeedforwardPOSModel}. Never {@code null}.
    * @throws IOException Thrown if reading the samples fails.
    * @throws IllegalArgumentException Thrown if {@code samples} or {@code settings} is
-   *         {@code null}, the samples contain no token, or {@code wordVectors} violates
-   *         its contract.
+   *         {@code null}, the samples contain no token, {@code wordVectors} violates
+   *         its contract, or a weight matrix would hold more values than the model
+   *         format stores.
    * @throws IllegalStateException Thrown if training produces non-finite values.
    */
   private static FeedforwardPOSModel trainWith(ObjectStream<POSSample> samples,
       Settings settings, Function<CharSequence, float[]> wordVectors,
       Iterable<? extends CharSequence> lexicon) throws IOException {
-    if (samples == null || settings == null) {
-      throw new IllegalArgumentException("samples and settings must not be null");
-    }
+    ParamChecks.requireNonNullArg(samples, "samples");
+    ParamChecks.requireNonNullArg(settings, "settings");
     final List<POSSample> corpus = new ArrayList<>();
     POSSample sample;
     while ((sample = samples.read()) != null) {
@@ -245,8 +274,9 @@ public final class FeedforwardPOSTrainer {
     for (final POSSample s : corpus) {
       final String[] sentence = s.getSentence();
       final String[] gold = s.getTags();
+      final FeedforwardPOSContext context = new FeedforwardPOSContext(sentence);
       for (int i = 0; i < sentence.length; i++) {
-        featureList.add(model.featureIds(FeedforwardPOSContext.extract(sentence, i,
+        featureList.add(model.featureIds(context.extract(i,
             i > 0 ? gold[i - 1] : null, i > 1 ? gold[i - 2] : null)));
         if (pretrainedList != null) {
           pretrainedList.add(model.pretrainedRows(sentence, i));
@@ -270,8 +300,9 @@ public final class FeedforwardPOSTrainer {
    * @return An untrained model with all vocabularies in place. Never {@code null}.
    * @throws IllegalArgumentException Thrown if {@code wordVectors} returns an empty
    *         vector, a non-finite component, vectors of differing lengths,
-   *         or no vector for any training word,
-   *         or if {@code lexicon} contains {@code null}.
+   *         or no vector for any training word, if {@code lexicon} contains
+   *         {@code null}, or if a weight matrix would hold more values than the model
+   *         format stores.
    */
   private static FeedforwardPOSModel initialize(List<POSSample> corpus,
       Settings settings, Function<CharSequence, float[]> wordVectors,
@@ -300,7 +331,8 @@ public final class FeedforwardPOSTrainer {
       wordIds.put(special, row++);
     }
     for (final Map.Entry<String, Integer> entry : wordCounts.entrySet()) {
-      if (entry.getValue() >= settings.wordCutoff() && !wordIds.containsKey(entry.getKey())) {
+      if (entry.getValue() >= settings.wordCutoff() && !wordIds.containsKey(entry.getKey())
+          && FeedforwardPOSModel.isStorable(entry.getKey())) {
         wordIds.put(entry.getKey(), row++);
       }
     }
@@ -337,6 +369,9 @@ public final class FeedforwardPOSTrainer {
     final List<float[]> pretrainedVectors = new ArrayList<>();
     if (wordVectors != null) {
       for (final String word : wordCounts.keySet()) {
+        if (!FeedforwardPOSModel.isStorable(word)) {
+          continue;
+        }
         final float[] vector = wordVectors.apply(word);
         if (vector == null) {
           continue;
@@ -355,7 +390,8 @@ public final class FeedforwardPOSTrainer {
             throw new IllegalArgumentException("lexicon must not contain null");
           }
           final String word = FeedforwardPOSModel.normalize(entry.toString());
-          if (word.isEmpty() || pretrainedIds.containsKey(word)) {
+          if (word.isEmpty() || pretrainedIds.containsKey(word)
+              || !FeedforwardPOSModel.isStorable(word)) {
             continue;
           }
           final float[] vector = wordVectors.apply(word);
@@ -369,14 +405,23 @@ public final class FeedforwardPOSTrainer {
       }
     }
 
+    final long inputColumns = (long) FeedforwardPOSContext.SLOTS * settings.embeddingSize()
+        + (long) FeedforwardPOSContext.PRETRAINED_SLOTS * pretrainedSize;
+    FeedforwardPOSModel.requireStorable("embedding matrix", row, settings.embeddingSize());
+    FeedforwardPOSModel.requireStorable("hidden weight matrix", settings.hiddenSize(),
+        inputColumns);
+    FeedforwardPOSModel.requireStorable("output weight matrix", tags.length,
+        settings.hiddenSize());
+    FeedforwardPOSModel.requireStorable("pretrained vector matrix", pretrainedVectors.size(),
+        pretrainedSize);
+
     final Random random = new Random(settings.seed());
-    final int inputSize = FeedforwardPOSContext.SLOTS * settings.embeddingSize()
-        + FeedforwardPOSContext.PRETRAINED_SLOTS * pretrainedSize;
+    final int inputSize = (int) inputColumns;
     final float[][] embeddings = uniform(random, row, settings.embeddingSize(), 0.01);
     final float[][] hiddenWeights = uniform(random, settings.hiddenSize(), inputSize,
-        Math.sqrt(6.0 / (inputSize + settings.hiddenSize())));
+        StrictMath.sqrt(6.0 / (inputSize + settings.hiddenSize())));
     final float[][] outputWeights = uniform(random, tags.length, settings.hiddenSize(),
-        Math.sqrt(6.0 / (settings.hiddenSize() + tags.length)));
+        StrictMath.sqrt(6.0 / (settings.hiddenSize() + tags.length)));
     return new FeedforwardPOSModel(wordIds, suffixIds, shapeIds, tagIds, tags,
         settings.embeddingSize(), embeddings, hiddenWeights,
         new float[settings.hiddenSize()], outputWeights, new float[tags.length],
@@ -414,8 +459,8 @@ public final class FeedforwardPOSTrainer {
    * Trains the model weights in place with minibatch AdaGrad over a softmax
    * cross-entropy loss, using the cube activation on the hidden layer and inverted
    * dropout during training. Each epoch shuffles the example order with the seeded
-   * random generator, so the whole optimization is reproducible for a fixed seed on a
-   * given platform and JVM.
+   * random generator, so the whole optimization is reproducible for a fixed seed on
+   * every platform and JVM.
    *
    * @param model The initialized model to train in place.
    * @param featureList The embedding row indices of every training example.
@@ -543,13 +588,13 @@ public final class FeedforwardPOSTrainer {
           }
           double normalizer = 0.0;
           for (int o = 0; o < outputSize; o++) {
-            probabilities[o] = Math.exp(probabilities[o] - max);
+            probabilities[o] = StrictMath.exp(probabilities[o] - max);
             normalizer += probabilities[o];
           }
           for (int o = 0; o < outputSize; o++) {
             probabilities[o] /= normalizer;
           }
-          loss -= Math.log(Math.max(probabilities[goldTag], 1e-12));
+          loss -= StrictMath.log(Math.max(probabilities[goldTag], 1e-12));
 
           Arrays.fill(hiddenDelta, 0.0);
           Arrays.fill(inputDelta, 0.0);
@@ -666,7 +711,7 @@ public final class FeedforwardPOSTrainer {
   private static float updateWeight(float weight, double gradient, double accumulator,
       double learningRate) {
     final float updated = (float) (weight - learningRate * gradient
-        / (Math.sqrt(accumulator) + ADAGRAD_EPSILON));
+        / (StrictMath.sqrt(accumulator) + ADAGRAD_EPSILON));
     if (!Double.isFinite(gradient) || !Double.isFinite(accumulator) || !Float.isFinite(updated)) {
       throw new IllegalStateException(
           "training produced non-finite values; check learningRate, l2 and word vectors");

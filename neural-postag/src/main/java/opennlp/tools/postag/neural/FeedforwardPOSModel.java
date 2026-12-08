@@ -21,9 +21,11 @@ import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
+import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.UTFDataFormatException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -36,6 +38,8 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 
+import opennlp.tools.util.InvalidFormatException;
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.StringUtil;
 
 /**
@@ -58,7 +62,7 @@ import opennlp.tools.util.StringUtil;
  * @see FeedforwardPOSTrainer
  * @since 3.0.0
  */
-public class FeedforwardPOSModel {
+public final class FeedforwardPOSModel {
 
   /** The format of models with only learned embeddings. */
   private static final String MAGIC = "ONLP-FFPT-1";
@@ -66,11 +70,20 @@ public class FeedforwardPOSModel {
   /** The format of models with the optional pretrained word-vector block. */
   private static final String MAGIC_PRETRAINED = "ONLP-FFPT-2";
 
+  /** The start every feedforward tagger format marker shares, followed by the version. */
+  private static final String MAGIC_PREFIX = "ONLP-FFPT-";
+
   /** Maximum entry or value count in a binary-format field. */
   private static final int MAX_LENGTH = 1 << 30;
 
   /** Initial allocation limit when reading vector values. */
   private static final int READ_BUFFER_SIZE = 4096;
+
+  /**
+   * The longest symbol the binary format stores, in bytes of the modified UTF-8 that
+   * {@link DataOutputStream#writeUTF(String)} writes.
+   */
+  static final int MAX_SYMBOL_BYTES = 65535;
 
   /** The row marker of a word without a stored pretrained vector; scores as zeros. */
   static final int NO_VECTOR = -1;
@@ -201,9 +214,7 @@ public class FeedforwardPOSModel {
    *         hold {@link FeedforwardPOSContext#PRETRAINED_SLOTS} rows.
    */
   double[] score(int[] features, int[] pretrainedRows) {
-    if (features == null) {
-      throw new IllegalArgumentException("features must not be null");
-    }
+    ParamChecks.requireNonNullArg(features, "features");
     if ((pretrainedSize > 0) != (pretrainedRows != null)) {
       throw new IllegalArgumentException(pretrainedSize > 0
           ? "this model was trained with word vectors and needs their rows to score"
@@ -305,7 +316,7 @@ public class FeedforwardPOSModel {
      * @param slots The number of feature slots.
      * @param rows The number of embedding rows.
      */
-    @SuppressWarnings("unchecked")
+    @SuppressWarnings({"unchecked", "rawtypes"})
     private ContributionCache(int slots, int rows) {
       bySlot = new AtomicReferenceArray[slots];
       for (int f = 0; f < slots; f++) {
@@ -376,16 +387,14 @@ public class FeedforwardPOSModel {
    * Maps the symbolic features of the tagger template onto embedding rows.
    *
    * @param symbols The symbolic features, as produced by
-   *                {@link FeedforwardPOSContext#extract(String[], int, String, String)}.
+   *                {@link FeedforwardPOSContext#extract(int, String, String)}.
    *                Must not be {@code null}.
    * @return The embedding row per feature. Never {@code null}.
    * @throws IllegalArgumentException Thrown if {@code symbols} is {@code null} or does
    *         not hold {@link FeedforwardPOSContext#SLOTS} symbols.
    */
   int[] featureIds(String[] symbols) {
-    if (symbols == null) {
-      throw new IllegalArgumentException("symbols must not be null");
-    }
+    ParamChecks.requireNonNullArg(symbols, "symbols");
     if (symbols.length != FeedforwardPOSContext.SLOTS) {
       throw new IllegalArgumentException("the feature template has "
           + FeedforwardPOSContext.SLOTS + " slots, got: " + symbols.length);
@@ -408,7 +417,8 @@ public class FeedforwardPOSModel {
   }
 
   /**
-   * @return The tag inventory by output index. Never {@code null}.
+   * {@return a copy of the tag inventory, in the order of the output layer} These are
+   * the tags the model can assign.
    */
   public String[] tags() {
     return tags.clone();
@@ -435,9 +445,7 @@ public class FeedforwardPOSModel {
    * @throws IllegalArgumentException Thrown if {@code sentence} is {@code null}.
    */
   int[] pretrainedRows(String[] sentence, int index) {
-    if (sentence == null) {
-      throw new IllegalArgumentException("sentence must not be null");
-    }
+    ParamChecks.requireNonNullArg(sentence, "sentence");
     if (pretrainedSize == 0) {
       return null;
     }
@@ -469,6 +477,53 @@ public class FeedforwardPOSModel {
   }
 
   /**
+   * Tells whether the binary format can store a symbol. Modified UTF-8 takes one byte
+   * for U+0001 to U+007F, two bytes for U+0000 and U+0080 to U+07FF, and three bytes
+   * for every other UTF-16 unit, so a supplementary character takes six bytes as two
+   * surrogates. The count therefore runs over UTF-16 units, not code points.
+   *
+   * @param symbol The symbol. Must not be {@code null}.
+   * @return {@code true} if the encoded symbol takes at most {@link #MAX_SYMBOL_BYTES}
+   *         bytes.
+   */
+  static boolean isStorable(String symbol) {
+    if (symbol.length() > MAX_SYMBOL_BYTES) {
+      return false;
+    }
+    int bytes = 0;
+    for (int i = 0; i < symbol.length(); i++) {
+      final char c = symbol.charAt(i);
+      if (c >= 0x0001 && c <= 0x007F) {
+        bytes += 1;
+      } else if (c <= 0x07FF) {
+        bytes += 2;
+      } else {
+        bytes += 3;
+      }
+    }
+    return bytes <= MAX_SYMBOL_BYTES;
+  }
+
+  /**
+   * Checks that a matrix fits the binary format, which stores at most
+   * {@code 2^30} values per matrix.
+   *
+   * @param field The name of the matrix, used in the error message.
+   * @param rows The row count. Must not be negative.
+   * @param columns The column count. Must not be negative.
+   * @throws IllegalArgumentException Thrown if the matrix would hold more values than
+   *         the format stores.
+   */
+  static void requireStorable(String field, long rows, long columns) {
+    if (rows > 0 && columns > MAX_LENGTH / rows) {
+      final String values = Math.multiplyHigh(rows, columns) == 0
+          ? Long.toUnsignedString(rows * columns) : rows + " x " + columns;
+      throw new IllegalArgumentException("the " + field + " would hold " + values
+          + " values, more than the " + MAX_LENGTH + " the model format stores");
+    }
+  }
+
+  /**
    * Resolves a symbol to its embedding row. An absent position maps to the padding
    * symbol and a symbol outside the vocabulary maps to the unknown symbol, so the
    * lookup always succeeds.
@@ -486,16 +541,16 @@ public class FeedforwardPOSModel {
   }
 
   /**
-   * Writes the model in the versioned binary format.
+   * Writes the model in the versioned binary format: {@code ONLP-FFPT-2} if the model
+   * carries pretrained word vectors, {@code ONLP-FFPT-1} otherwise. The model is written
+   * through a buffer that is flushed before this method returns.
    *
-   * @param out The stream to write to. Must not be {@code null}. Not closed.
+   * @param out The stream to write to. Must not be {@code null}. Flushed, not closed.
    * @throws IOException Thrown if writing fails.
    * @throws IllegalArgumentException Thrown if {@code out} is {@code null}.
    */
   public void serialize(OutputStream out) throws IOException {
-    if (out == null) {
-      throw new IllegalArgumentException("out must not be null");
-    }
+    ParamChecks.requireNonNullArg(out, "out");
     final DataOutputStream data = new DataOutputStream(new BufferedOutputStream(out));
     data.writeUTF(pretrainedSize > 0 ? MAGIC_PRETRAINED : MAGIC);
     writeVocabulary(data, wordIds);
@@ -521,35 +576,68 @@ public class FeedforwardPOSModel {
   }
 
   /**
-   * Loads a model from the versioned binary format.
+   * Loads a model from the versioned binary format. Both format versions,
+   * {@code ONLP-FFPT-1} and {@code ONLP-FFPT-2}, are read.
+   *
+   * <p>The stream is read through a buffer, so reading may consume bytes past the end
+   * of the model. Pass a stream that holds the model up to its end, such as a file or
+   * an archive entry, not one that carries further data the caller reads next.</p>
    *
    * @param in The stream to read from. Must not be {@code null}. Not closed.
    * @return The loaded model. Never {@code null}.
-   * @throws IOException Thrown if reading fails, the format or dimensions are invalid,
-   *         vocabulary entries are invalid, or a weight is non-finite.
+   * @throws InvalidFormatException Thrown if the data is not a feedforward tagger model,
+   *         has an unsupported format version, ends before the model is complete, or
+   *         holds invalid dimensions, vocabulary entries or non-finite weights.
+   * @throws IOException Thrown if reading fails.
    * @throws IllegalArgumentException Thrown if {@code in} is {@code null}.
    */
   public static FeedforwardPOSModel load(InputStream in) throws IOException {
-    if (in == null) {
-      throw new IllegalArgumentException("in must not be null");
-    }
+    ParamChecks.requireNonNullArg(in, "in");
     final DataInputStream data = new DataInputStream(new BufferedInputStream(in));
-    final String magic = data.readUTF();
+    final String magic;
+    try {
+      magic = data.readUTF();
+    } catch (EOFException | UTFDataFormatException e) {
+      throw new InvalidFormatException("not a feedforward tagger model", e);
+    }
     final boolean pretrained = MAGIC_PRETRAINED.equals(magic);
     if (!pretrained && !MAGIC.equals(magic)) {
-      throw new IOException("not a feedforward tagger model: " + magic);
+      if (magic.startsWith(MAGIC_PREFIX)) {
+        throw new InvalidFormatException("unsupported feedforward tagger model format "
+            + magic + "; supported formats are " + MAGIC + " and " + MAGIC_PRETRAINED);
+      }
+      throw new InvalidFormatException("not a feedforward tagger model: " + magic);
     }
-    final Map<String, Integer> wordIds = readVocabulary(data, "word vocabulary size");
-    final Map<String, Integer> suffixIds = readVocabulary(data, "suffix vocabulary size");
-    final Map<String, Integer> shapeIds = readVocabulary(data, "shape vocabulary size");
-    final Map<String, Integer> tagIds = readVocabulary(data, "tag vocabulary size");
+    try {
+      return read(data, pretrained);
+    } catch (EOFException e) {
+      throw new InvalidFormatException("truncated feedforward tagger model", e);
+    }
+  }
+
+  /**
+   * Reads and validates the fields following the format marker.
+   *
+   * @param data The stream positioned after the format marker.
+   * @param pretrained Whether the format declares a pretrained vector block.
+   * @return The loaded model. Never {@code null}.
+   * @throws InvalidFormatException Thrown if a field is invalid.
+   * @throws EOFException Thrown if the stream ends before the model is complete.
+   * @throws IOException Thrown if reading fails.
+   */
+  private static FeedforwardPOSModel read(DataInputStream data, boolean pretrained)
+      throws IOException {
+    final Map<String, Integer> wordIds = readVocabulary(data, "word vocabulary");
+    final Map<String, Integer> suffixIds = readVocabulary(data, "suffix vocabulary");
+    final Map<String, Integer> shapeIds = readVocabulary(data, "shape vocabulary");
+    final Map<String, Integer> tagIds = readVocabulary(data, "tag vocabulary");
     final int tagCount = readLength(data, "tag count");
     final List<String> tagList = new ArrayList<>();
     final Set<String> distinctTags = new HashSet<>();
     for (int i = 0; i < tagCount; i++) {
-      final String tag = data.readUTF();
+      final String tag = readSymbol(data, "output tags");
       if (!distinctTags.add(tag)) {
-        throw new IOException("duplicate output tag: " + tag);
+        throw new InvalidFormatException("duplicate output tag: " + tag);
       }
       tagList.add(tag);
     }
@@ -562,7 +650,7 @@ public class FeedforwardPOSModel {
     final float[] outputBias = readVector(data, "output bias");
     final int pretrainedSize = pretrained ? readLength(data, "pretrained vector size") : 0;
     final Map<String, Integer> pretrainedIds = pretrained
-        ? readVocabulary(data, "pretrained vocabulary size") : Map.of();
+        ? readVocabulary(data, "pretrained vocabulary") : Map.of();
     final float[][] pretrainedVectors = pretrained
         ? readMatrix(data, "pretrained vector matrix") : new float[0][];
     final FeedforwardPOSModel model = new FeedforwardPOSModel(
@@ -577,20 +665,21 @@ public class FeedforwardPOSModel {
    * Checks the relationships between decoded fields before the model can be scored.
    *
    * @param pretrained Whether the format declares a pretrained vector block.
-   * @throws IOException Thrown if the model cannot be indexed with the tagger's feature template.
+   * @throws InvalidFormatException Thrown if the model cannot be indexed with the tagger's
+   *         feature template.
    */
-  private void validate(boolean pretrained) throws IOException {
+  private void validate(boolean pretrained) throws InvalidFormatException {
     if (tags.length == 0) {
-      throw new IOException("tag count must be positive");
+      throw new InvalidFormatException("tag count must be positive");
     }
     if (embeddingSize == 0 || embeddings.length == 0) {
-      throw new IOException("embedding size and row count must be positive");
+      throw new InvalidFormatException("embedding size and row count must be positive");
     }
     if (hiddenBias.length == 0) {
-      throw new IOException("hidden layer size must be positive");
+      throw new InvalidFormatException("hidden layer size must be positive");
     }
     if (pretrained && pretrainedSize == 0) {
-      throw new IOException("pretrained vector size must be positive");
+      throw new InvalidFormatException("pretrained vector size must be positive");
     }
     final long inputSize = (long) FeedforwardPOSContext.SLOTS * embeddingSize
         + (long) FeedforwardPOSContext.PRETRAINED_SLOTS * pretrainedSize;
@@ -598,7 +687,7 @@ public class FeedforwardPOSModel {
     checkMatrix(hiddenWeights, hiddenBias.length, inputSize, "hidden weight matrix");
     checkMatrix(outputWeights, tags.length, hiddenBias.length, "output weight matrix");
     if (outputBias.length != tags.length) {
-      throw new IOException("output bias length must match the tag count");
+      throw new InvalidFormatException("output bias length must match the tag count");
     }
     checkVocabulary(wordIds, embeddings.length, "word vocabulary", true);
     checkVocabulary(suffixIds, embeddings.length, "suffix vocabulary", true);
@@ -616,12 +705,12 @@ public class FeedforwardPOSModel {
    * @param rows The required row count.
    * @param columns The required column count.
    * @param field The matrix name for error messages.
-   * @throws IOException Thrown if the dimensions do not match.
+   * @throws InvalidFormatException Thrown if the dimensions do not match.
    */
   private void checkMatrix(float[][] matrix, int rows, long columns, String field)
-      throws IOException {
+      throws InvalidFormatException {
     if (matrix.length != rows || (matrix.length > 0 && matrix[0].length != columns)) {
-      throw new IOException(field + " must have " + rows + " rows and " + columns + " columns");
+      throw new InvalidFormatException(field + " must have " + rows + " rows and " + columns + " columns");
     }
   }
 
@@ -632,16 +721,17 @@ public class FeedforwardPOSModel {
    * @param rows The number of available embedding rows.
    * @param field The vocabulary name for error messages.
    * @param requireUnknown Whether lookups use an unknown-symbol fallback.
-   * @throws IOException Thrown if a required symbol is absent or a row is outside the matrix.
+   * @throws InvalidFormatException Thrown if a required symbol is absent or a row is outside
+   *         the matrix.
    */
   private void checkVocabulary(Map<String, Integer> ids, int rows, String field,
-      boolean requireUnknown) throws IOException {
+      boolean requireUnknown) throws InvalidFormatException {
     if (requireUnknown && !ids.containsKey(UNKNOWN)) {
-      throw new IOException(field + " must contain " + UNKNOWN);
+      throw new InvalidFormatException(field + " must contain " + UNKNOWN);
     }
     for (final Map.Entry<String, Integer> entry : ids.entrySet()) {
       if (entry.getValue() < 0 || entry.getValue() >= rows) {
-        throw new IOException(field + " has an invalid row for " + entry.getKey()
+        throw new InvalidFormatException(field + " has an invalid row for " + entry.getKey()
             + ": " + entry.getValue());
       }
     }
@@ -652,13 +742,13 @@ public class FeedforwardPOSModel {
    *
    * @param path The file to read. Must not be {@code null}.
    * @return The loaded model. Never {@code null}.
-   * @throws IOException Thrown if reading fails or the model data is invalid.
+   * @throws InvalidFormatException Thrown if the file does not hold a valid model, as
+   *         described on {@link #load(InputStream)}.
+   * @throws IOException Thrown if reading fails.
    * @throws IllegalArgumentException Thrown if {@code path} is {@code null}.
    */
   public static FeedforwardPOSModel load(Path path) throws IOException {
-    if (path == null) {
-      throw new IllegalArgumentException("path must not be null");
-    }
+    ParamChecks.requireNonNullArg(path, "path");
     try (InputStream in = Files.newInputStream(path)) {
       return load(in);
     }
@@ -726,13 +816,14 @@ public class FeedforwardPOSModel {
    * @param data The stream to read from.
    * @param field The name of the field, used in the error message.
    * @return The validated length, in {@code [0, MAX_LENGTH]}.
-   * @throws IOException Thrown if reading fails or the length is negative or larger
-   *         than {@link #MAX_LENGTH}.
+   * @throws InvalidFormatException Thrown if the length is negative or larger than
+   *         {@link #MAX_LENGTH}.
+   * @throws IOException Thrown if reading fails.
    */
   private static int readLength(DataInputStream data, String field) throws IOException {
     final int length = data.readInt();
     if (length < 0 || length > MAX_LENGTH) {
-      throw new IOException("implausible " + field + ": " + length);
+      throw new InvalidFormatException("implausible " + field + ": " + length);
     }
     return length;
   }
@@ -741,21 +832,40 @@ public class FeedforwardPOSModel {
    * Reads a vocabulary written by {@link #writeVocabulary}, preserving entry order.
    *
    * @param data The stream to read from.
-   * @param field The name of the size field, used in the error message.
+   * @param field The name of the vocabulary, used in error messages.
    * @return The restored vocabulary. Never {@code null}.
-   * @throws IOException Thrown if reading fails, the size field is invalid or a symbol is repeated.
+   * @throws InvalidFormatException Thrown if the size field is invalid, a symbol is
+   *         malformed or a symbol is repeated.
+   * @throws IOException Thrown if reading fails.
    */
   private static Map<String, Integer> readVocabulary(DataInputStream data, String field)
       throws IOException {
-    final int size = readLength(data, field);
+    final int size = readLength(data, field + " size");
     final Map<String, Integer> ids = new LinkedHashMap<>();
     for (int i = 0; i < size; i++) {
-      final String key = data.readUTF();
+      final String key = readSymbol(data, field);
       if (ids.putIfAbsent(key, data.readInt()) != null) {
-        throw new IOException("duplicate symbol in " + field + ": " + key);
+        throw new InvalidFormatException("duplicate symbol in " + field + ": " + key);
       }
     }
     return ids;
+  }
+
+  /**
+   * Reads one symbol written with {@link DataOutputStream#writeUTF(String)}.
+   *
+   * @param data The stream to read from.
+   * @param field The name of the field holding the symbol, used in the error message.
+   * @return The symbol. Never {@code null}.
+   * @throws InvalidFormatException Thrown if the bytes are not valid modified UTF-8.
+   * @throws IOException Thrown if reading fails.
+   */
+  private static String readSymbol(DataInputStream data, String field) throws IOException {
+    try {
+      return data.readUTF();
+    } catch (UTFDataFormatException e) {
+      throw new InvalidFormatException("malformed symbol in " + field, e);
+    }
   }
 
   /**
@@ -782,19 +892,20 @@ public class FeedforwardPOSModel {
    * @param data The stream to read from.
    * @param field The name of the matrix, used in the error message.
    * @return The restored matrix. Never {@code null}.
-   * @throws IOException Thrown if reading fails, a dimension is invalid, the element count
+   * @throws InvalidFormatException Thrown if a dimension is invalid, the element count
    *         exceeds the format limit, or a value is non-finite.
+   * @throws IOException Thrown if reading fails.
    */
   private static float[][] readMatrix(DataInputStream data, String field)
       throws IOException {
     final int rows = readLength(data, field + " rows");
     final int columns = readLength(data, field + " columns");
     if ((long) rows * columns > MAX_LENGTH) {
-      throw new IOException(
+      throw new InvalidFormatException(
           "implausible " + field + " element count: " + rows + " x " + columns);
     }
     if ((rows == 0) != (columns == 0)) {
-      throw new IOException(field + " must have both dimensions zero or both positive");
+      throw new InvalidFormatException(field + " must have both dimensions zero or both positive");
     }
     final List<float[]> matrix = new ArrayList<>();
     for (int r = 0; r < rows; r++) {
@@ -824,7 +935,8 @@ public class FeedforwardPOSModel {
    * @param data The stream to read from.
    * @param field The name of the vector, used in the error message.
    * @return The restored vector. Never {@code null}.
-   * @throws IOException Thrown if reading fails, the length is invalid or a value is non-finite.
+   * @throws InvalidFormatException Thrown if the length is invalid or a value is non-finite.
+   * @throws IOException Thrown if reading fails.
    */
   private static float[] readVector(DataInputStream data, String field)
       throws IOException {
@@ -838,7 +950,8 @@ public class FeedforwardPOSModel {
    * @param length The declared value count.
    * @param field The field name for error messages.
    * @return The decoded values.
-   * @throws IOException Thrown if reading fails or a value is non-finite.
+   * @throws InvalidFormatException Thrown if a value is non-finite.
+   * @throws IOException Thrown if reading fails.
    */
   private static float[] readValues(DataInputStream data, int length, String field)
       throws IOException {
@@ -846,7 +959,7 @@ public class FeedforwardPOSModel {
     for (int i = 0; i < length; i++) {
       final float value = data.readFloat();
       if (!Float.isFinite(value)) {
-        throw new IOException("non-finite value in " + field);
+        throw new InvalidFormatException("non-finite value in " + field);
       }
       if (i == vector.length) {
         vector = Arrays.copyOf(vector, Math.min(length, vector.length * 2));
