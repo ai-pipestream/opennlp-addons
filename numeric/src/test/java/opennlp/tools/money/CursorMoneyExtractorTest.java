@@ -408,7 +408,8 @@ public class CursorMoneyExtractorTest {
   /**
    * Verifies that {@code pound} and {@code pounds} in a weight context name no currency:
    * a following container or ounce, {@code of} and a commodity, {@code in weight},
-   * {@code per square inch}, or a weighing or lifting verb before the number.
+   * {@code per square inch}, or a weighing or lifting verb before the number. The count
+   * of ounces is read in the digits of any script, like the count of pounds.
    */
   @ParameterizedTest
   @ValueSource(strings = {
@@ -425,6 +426,8 @@ public class CursorMoneyExtractorTest {
       "gained 5 pounds",
       "lifted 200 pounds",
       "3 pounds 8 ounces",
+      "3 pounds \u0668 ounces",           // Arabic-Indic eight
+      "\u0969 pounds \u096E oz",           // Devanagari three and eight
       "6 pounds in weight"
   })
   void testPoundsOfWeightAreNotSterling(String text) {
