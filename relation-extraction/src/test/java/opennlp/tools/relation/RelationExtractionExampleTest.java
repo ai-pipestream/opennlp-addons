@@ -17,56 +17,21 @@
 
 package opennlp.tools.relation;
 
-import java.util.ArrayList;
 import java.util.List;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
-import opennlp.tools.depparse.DependencyArc;
-import opennlp.tools.depparse.annotation.DependencyAnnotator;
 import opennlp.tools.document.Annotation;
 import opennlp.tools.document.Document;
-import opennlp.tools.document.Layers;
 import opennlp.tools.util.Span;
 
 /** Exercises the acquisition example from the relation extraction manual. */
 public class RelationExtractionExampleTest {
 
-  private static Document analyzedDocument() {
-    final String text = "Acme Corp acquired Bolt in 2024.";
-    final List<Annotation<String>> tokens = List.of(
-        new Annotation<>(new Span(0, 4), "Acme"),
-        new Annotation<>(new Span(5, 9), "Corp"),
-        new Annotation<>(new Span(10, 18), "acquired"),
-        new Annotation<>(new Span(19, 23), "Bolt"),
-        new Annotation<>(new Span(24, 26), "in"),
-        new Annotation<>(new Span(27, 31), "2024"),
-        new Annotation<>(new Span(31, 32), "."));
-    final List<DependencyArc> arcs = List.of(
-        new DependencyArc(1, 0, "compound"),
-        new DependencyArc(2, 1, "nsubj"),
-        new DependencyArc(DependencyArc.ROOT_HEAD, 2, "root"),
-        new DependencyArc(2, 3, "obj"),
-        new DependencyArc(5, 4, "case"),
-        new DependencyArc(2, 5, "obl"),
-        new DependencyArc(2, 6, "punct"));
-    final List<Annotation<DependencyArc>> dependencies = new ArrayList<>();
-    for (final DependencyArc arc : arcs) {
-      dependencies.add(new Annotation<>(tokens.get(arc.dependent()).span(), arc));
-    }
-    return Document.of(text)
-        .with(Layers.TOKENS, tokens)
-        .with(Layers.ENTITIES, List.of(
-            new Annotation<>(new Span(0, 9), "organization"),
-            new Annotation<>(new Span(19, 23), "organization"),
-            new Annotation<>(new Span(27, 31), "date")))
-        .with(DependencyAnnotator.DEPENDENCIES, dependencies);
-  }
-
   @Test
   void testTwoPatternsExtractTwoRelations() {
-    final Document input = analyzedDocument();
+    final Document input = RelationTestDocuments.acquisition();
     final RelationAnnotator annotator = new RelationAnnotator(List.of(
         new RelationPattern("acquisition", "<nsubj >obj", "acquired"),
         new RelationPattern("acquisition_date", "<obj >obl", null)));
@@ -93,7 +58,7 @@ public class RelationExtractionExampleTest {
 
   @Test
   void testAnnotateAddsTheLayerWithoutTouchingTheInput() {
-    final Document input = analyzedDocument();
+    final Document input = RelationTestDocuments.acquisition();
     final RelationAnnotator annotator = new RelationAnnotator(List.of(
         new RelationPattern("acquisition", "<nsubj >obj", "acquired")));
 

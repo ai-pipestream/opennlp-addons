@@ -38,6 +38,9 @@ import opennlp.tools.document.Document;
 import opennlp.tools.document.Layers;
 import opennlp.tools.util.Span;
 
+import static opennlp.tools.relation.RelationTestDocuments.acquisition;
+import static opennlp.tools.relation.RelationTestDocuments.dependencyLayer;
+
 /** Tests relation matching, dependency paths, and invalid input layers. */
 public class RelationAnnotatorTest {
 
@@ -50,15 +53,6 @@ public class RelationAnnotatorTest {
   private static final String DESERET_CAPITAL_LONG_I = "\uD801\uDC00";
 
   private static final String DESERET_SMALL_LONG_I = "\uD801\uDC28";
-
-  private static List<Annotation<DependencyArc>> dependencyLayer(
-      List<Annotation<String>> tokens, List<DependencyArc> arcs) {
-    final List<Annotation<DependencyArc>> dependencies = new ArrayList<>(arcs.size());
-    for (final DependencyArc arc : arcs) {
-      dependencies.add(new Annotation<>(tokens.get(arc.dependent()).span(), arc));
-    }
-    return dependencies;
-  }
 
   private static Document twoEntityDocument(List<DependencyArc> arcs) {
     final List<Annotation<String>> tokens = List.of(
@@ -74,43 +68,12 @@ public class RelationAnnotatorTest {
         .with(DependencyAnnotator.DEPENDENCIES, dependencies);
   }
 
-  private static Document acquisitionDocument() {
-    return acquisitionDocument("nsubj");
-  }
-
-  private static Document acquisitionDocument(String subjectLabel) {
-    final String text = "Acme Corp acquired Bolt in 2024.";
-    final List<Annotation<String>> tokens = List.of(
-        new Annotation<>(new Span(0, 4), "Acme"),
-        new Annotation<>(new Span(5, 9), "Corp"),
-        new Annotation<>(new Span(10, 18), "acquired"),
-        new Annotation<>(new Span(19, 23), "Bolt"),
-        new Annotation<>(new Span(24, 26), "in"),
-        new Annotation<>(new Span(27, 31), "2024"),
-        new Annotation<>(new Span(31, 32), "."));
-    final List<DependencyArc> arcs = List.of(
-        new DependencyArc(1, 0, "compound"),
-        new DependencyArc(2, 1, subjectLabel),
-        new DependencyArc(DependencyArc.ROOT_HEAD, 2, "root"),
-        new DependencyArc(2, 3, "obj"),
-        new DependencyArc(5, 4, "case"),
-        new DependencyArc(2, 5, "obl"),
-        new DependencyArc(2, 6, "punct"));
-    return Document.of(text)
-        .with(Layers.TOKENS, tokens)
-        .with(Layers.ENTITIES, List.of(
-            new Annotation<>(new Span(0, 9), "organization"),
-            new Annotation<>(new Span(19, 23), "organization"),
-            new Annotation<>(new Span(27, 31), "date")))
-        .with(DependencyAnnotator.DEPENDENCIES, dependencyLayer(tokens, arcs));
-  }
-
   @Test
   void testMatchesSubjectVerbObjectPath() {
     final RelationAnnotator annotator = new RelationAnnotator(List.of(
         new RelationPattern("acquisition", "<nsubj >obj", "acquired")));
 
-    final Document document = annotator.annotate(acquisitionDocument());
+    final Document document = annotator.annotate(acquisition());
 
     final List<Annotation<RelationMention>> relations =
         document.get(RelationAnnotator.RELATIONS);
@@ -128,7 +91,7 @@ public class RelationAnnotatorTest {
     final RelationAnnotator annotator = new RelationAnnotator(List.of(
         new RelationPattern("acquisition", "<nsubj >obj", "bought")));
 
-    Assertions.assertTrue(annotator.annotate(acquisitionDocument())
+    Assertions.assertTrue(annotator.annotate(acquisition())
         .get(RelationAnnotator.RELATIONS).isEmpty());
   }
 
@@ -138,7 +101,7 @@ public class RelationAnnotatorTest {
         new RelationPattern("acquisition", "<nsubj >obj", null)));
 
     final List<Annotation<RelationMention>> relations =
-        annotator.annotate(acquisitionDocument()).get(RelationAnnotator.RELATIONS);
+        annotator.annotate(acquisition()).get(RelationAnnotator.RELATIONS);
 
     Assertions.assertEquals(1, relations.size());
     Assertions.assertEquals(0, relations.get(0).value().subject());
@@ -152,7 +115,7 @@ public class RelationAnnotatorTest {
         new RelationPattern("acquired_in", "<obj >obl", null)));
 
     final List<Annotation<RelationMention>> relations =
-        annotator.annotate(acquisitionDocument()).get(RelationAnnotator.RELATIONS);
+        annotator.annotate(acquisition()).get(RelationAnnotator.RELATIONS);
 
     Assertions.assertEquals(2, relations.size());
     Assertions.assertEquals("acquisition", relations.get(0).value().type());
@@ -167,7 +130,7 @@ public class RelationAnnotatorTest {
         new RelationPattern("acquisition", "<nsubj >obj", "acquired")));
 
     final List<Annotation<RelationMention>> relations =
-        annotator.annotate(acquisitionDocument()).get(RelationAnnotator.RELATIONS);
+        annotator.annotate(acquisition()).get(RelationAnnotator.RELATIONS);
 
     Assertions.assertEquals(1, relations.size());
     Assertions.assertEquals(0, relations.get(0).value().subject());
@@ -182,7 +145,7 @@ public class RelationAnnotatorTest {
         new RelationPattern("dated_at", "<obj >obl", null, "organization", "place")));
 
     final List<Annotation<RelationMention>> relations =
-        annotator.annotate(acquisitionDocument()).get(RelationAnnotator.RELATIONS);
+        annotator.annotate(acquisition()).get(RelationAnnotator.RELATIONS);
 
     Assertions.assertEquals(List.of("acquisition", "acquired_in"),
         relations.stream().map(r -> r.value().type()).toList());
@@ -195,7 +158,7 @@ public class RelationAnnotatorTest {
         new RelationPattern("acquired_from", "<obj >obl", null, "person", null)));
 
     final List<Annotation<RelationMention>> relations =
-        annotator.annotate(acquisitionDocument()).get(RelationAnnotator.RELATIONS);
+        annotator.annotate(acquisition()).get(RelationAnnotator.RELATIONS);
 
     Assertions.assertEquals(List.of("acquired_in"),
         relations.stream().map(r -> r.value().type()).toList());
@@ -294,7 +257,7 @@ public class RelationAnnotatorTest {
         new RelationPattern("acquisition", "<obj >nsubj", null)));
 
     final List<Annotation<RelationMention>> relations =
-        annotator.annotate(acquisitionDocument()).get(RelationAnnotator.RELATIONS);
+        annotator.annotate(acquisition()).get(RelationAnnotator.RELATIONS);
 
     Assertions.assertEquals(1, relations.size());
     Assertions.assertEquals(new RelationMention("acquisition", 1, 0),
@@ -307,7 +270,7 @@ public class RelationAnnotatorTest {
         new RelationPattern("t", "<nsubj >obj >nmod", null),
         new RelationPattern("t", "<compound <nsubj >obj", null)));
 
-    Assertions.assertTrue(annotator.annotate(acquisitionDocument())
+    Assertions.assertTrue(annotator.annotate(acquisition())
         .get(RelationAnnotator.RELATIONS).isEmpty());
   }
 
@@ -319,7 +282,7 @@ public class RelationAnnotatorTest {
         new RelationPattern("purchase", "<nsubj >obj", "acquired")));
 
     final List<Annotation<RelationMention>> relations =
-        annotator.annotate(acquisitionDocument()).get(RelationAnnotator.RELATIONS);
+        annotator.annotate(acquisition()).get(RelationAnnotator.RELATIONS);
 
     Assertions.assertEquals(List.of(
         new RelationMention("acquisition", 0, 1),
@@ -330,7 +293,7 @@ public class RelationAnnotatorTest {
 
   @Test
   void testEntitiesSharingAHeadTokenAreNotRelatedToEachOther() {
-    final Document input = acquisitionDocument();
+    final Document input = acquisition();
     final List<Annotation<String>> entities = new ArrayList<>(input.get(Layers.ENTITIES));
     entities.add(new Annotation<>(new Span(5, 9), "organization"));
     final Document nested = Document.of(input.text())
@@ -403,7 +366,7 @@ public class RelationAnnotatorTest {
         new RelationPattern("acquisition", "<nsubj >obj", null),
         new RelationPattern("acquired_in", "<obj >obl", null)));
     Assertions.assertEquals(List.of(new RelationMention("acquired_in", 1, 2)),
-        annotator.annotate(acquisitionDocument(label)).get(RelationAnnotator.RELATIONS)
+        annotator.annotate(acquisition(label)).get(RelationAnnotator.RELATIONS)
             .stream().map(Annotation::value).toList());
   }
 
@@ -502,7 +465,7 @@ public class RelationAnnotatorTest {
     final RelationAnnotator annotator = new RelationAnnotator(List.of(
         new RelationPattern("t", "<nsubj", null)));
 
-    Assertions.assertTrue(annotator.annotate(acquisitionDocument())
+    Assertions.assertTrue(annotator.annotate(acquisition())
         .get(RelationAnnotator.RELATIONS).isEmpty());
   }
 
@@ -565,7 +528,7 @@ public class RelationAnnotatorTest {
         new RelationPattern("acquisition", "<nsubj >obj", "acquired")));
 
     final List<Annotation<RelationMention>> relations =
-        annotator.annotate(acquisitionDocument()).get(RelationAnnotator.RELATIONS);
+        annotator.annotate(acquisition()).get(RelationAnnotator.RELATIONS);
 
     Assertions.assertEquals(2, relations.size());
     Assertions.assertEquals(new RelationMention("acquisition", 0, 1),
@@ -649,7 +612,7 @@ public class RelationAnnotatorTest {
     final RelationAnnotator annotator = new RelationAnnotator(List.of(
         new RelationPattern("acquisition", "<nsubj >obj", "acquired")));
 
-    final Document annotated = annotator.annotate(acquisitionDocument());
+    final Document annotated = annotator.annotate(acquisition());
 
     final IllegalArgumentException e = Assertions.assertThrows(
         IllegalArgumentException.class, () -> annotator.annotate(annotated));
@@ -659,7 +622,7 @@ public class RelationAnnotatorTest {
 
   @Test
   void testAnnotatorCanBeSharedAcrossThreads() {
-    final Document input = acquisitionDocument();
+    final Document input = acquisition();
     final RelationAnnotator annotator = new RelationAnnotator(List.of(
         new RelationPattern("acquisition", "<nsubj >obj", "acquired")));
 
