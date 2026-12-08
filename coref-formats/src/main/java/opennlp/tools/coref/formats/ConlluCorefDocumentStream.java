@@ -61,6 +61,12 @@ import opennlp.tools.util.StringUtil;
  * at the previous word, while a mention that covers only empty nodes, such as a dropped
  * subject, has no text and is left out of the gold layer.</p>
  *
+ * <p>Every mention must close in the sentence it opens in, as the CorefUD format
+ * requires; a mention that spans sentences is written there as the parts of a
+ * discontinuous mention, and each part is read as a mention of its entity. Malformed
+ * rows, unbalanced brackets and a mention left open at a sentence end are rejected with
+ * an {@link InvalidFormatException} that names the line.</p>
+ *
  * @since 3.0.0
  */
 public class ConlluCorefDocumentStream implements ObjectStream<Document> {
@@ -85,6 +91,9 @@ public class ConlluCorefDocumentStream implements ObjectStream<Document> {
   /** The number of lines read since the input was opened. */
   private int lineNumber;
 
+  /** The number of the line being parsed, which error messages name. */
+  private int parsedLine;
+
   /**
    * Initializes the stream.
    *
@@ -106,11 +115,19 @@ public class ConlluCorefDocumentStream implements ObjectStream<Document> {
     reset();
   }
 
-  /** {@inheritDoc} Returns {@code null} once the input holds no further document. */
+  /**
+   * {@inheritDoc} Returns {@code null} once the input holds no further document.
+   *
+   * @throws InvalidFormatException Thrown if a row of the document is malformed or its
+   *         entity brackets do not balance within each sentence; the message starts with
+   *         the number of the line at fault, counted from the start of the input.
+   */
   @Override
   public Document read() throws IOException {
     while (true) {
       final List<String> lines = new ArrayList<>();
+      // A pending line is the last line read; otherwise the document starts at the next.
+      final int firstLine = pendingLine != null ? lineNumber : lineNumber + 1;
       String line = pendingLine != null ? pendingLine : nextLine();
       pendingLine = null;
       while (line != null) {
@@ -123,7 +140,7 @@ public class ConlluCorefDocumentStream implements ObjectStream<Document> {
       }
       for (final String candidate : lines) {
         if (!candidate.isEmpty() && candidate.charAt(0) != '#') {
-          return parse(lines);
+          return parse(lines, firstLine);
         }
       }
       if (pendingLine == null) {
@@ -170,16 +187,17 @@ public class ConlluCorefDocumentStream implements ObjectStream<Document> {
    * Builds one document from its CoNLL-U lines.
    *
    * @param lines The document lines.
+   * @param firstLine The number of the first line in the input.
    * @return The parsed document.
    * @throws InvalidFormatException Thrown if a row or entity annotation is malformed.
    */
-  private Document parse(List<String> lines) throws InvalidFormatException {
+  private Document parse(List<String> lines, int firstLine) throws InvalidFormatException {
     final StringBuilder text = new StringBuilder();
     final List<Annotation<String>> sentences = new ArrayList<>();
     final List<Annotation<String>> tokens = new ArrayList<>();
     final List<Annotation<String>> tags = new ArrayList<>();
     final List<Annotation<String>> speakers = new ArrayList<>();
-    final Map<String, List<Integer>> openStarts = new HashMap<>();
+    final Map<String, List<Integer>> openStarts = new LinkedHashMap<>();
     final Map<String, List<Span>> entities = new LinkedHashMap<>();
     String speaker = null;
     int sentenceStart = -1;
@@ -187,7 +205,9 @@ public class ConlluCorefDocumentStream implements ObjectStream<Document> {
     String multiwordEnd = null;
     boolean multiwordGlue = false;
     boolean glue = false;
-    for (final String line : lines) {
+    for (int l = 0; l < lines.size(); l++) {
+      final String line = lines.get(l);
+      parsedLine = firstLine + l;
       if (line.isEmpty()) {
         if (sentenceStart >= 0) {
           rejectOpenMentions(openStarts, " crosses a sentence boundary");
@@ -207,18 +227,19 @@ public class ConlluCorefDocumentStream implements ObjectStream<Document> {
         if (line.startsWith(SPEAKER)) {
           speaker = StringUtil.trimUnicodeWhitespace(line.substring(SPEAKER.length()));
           if (StringUtil.isUnicodeBlank(speaker)) {
-            throw new InvalidFormatException("speaker label must not be blank");
+            throw malformed("speaker label must not be blank");
           }
         }
         continue;
       }
-      final String[] fields = fields(line);
+      // CoNLL-U separates its ten columns with tab characters.
+      final String[] fields = StringUtil.split(line, '\t', -1);
       if (fields.length != 10) {
-        throw new InvalidFormatException("expected 10 columns: " + line);
+        throw malformed("expected 10 columns: " + line);
       }
       for (int f = 0; f < fields.length; f++) {
         if (StringUtil.isUnicodeBlank(fields[f])) {
-          throw new InvalidFormatException(
+          throw malformed(
               "column " + (f + 1) + " must not be blank: " + line);
         }
       }
@@ -239,7 +260,7 @@ public class ConlluCorefDocumentStream implements ObjectStream<Document> {
         continue;
       }
       if (!fields[0].equals(Integer.toString(expectedWordId))) {
-        throw new InvalidFormatException(
+        throw malformed(
             "expected token id " + expectedWordId + " but found " + fields[0]);
       }
       expectedWordId++;
@@ -314,24 +335,6 @@ public class ConlluCorefDocumentStream implements ObjectStream<Document> {
   }
 
   /**
-   * Splits a CoNLL-U row into columns.
-   *
-   * @param line The CoNLL-U row.
-   * @return All tab-separated columns, including empty columns.
-   */
-  private String[] fields(String line) {
-    final List<String> fields = new ArrayList<>(10);
-    int start = 0;
-    for (int i = 0; i <= line.length(); i++) {
-      if (i == line.length() || line.charAt(i) == '\t') {
-        fields.add(line.substring(start, i));
-        start = i + 1;
-      }
-    }
-    return fields.toArray(new String[0]);
-  }
-
-  /**
    * Returns whether an id denotes a word, while accepting the valid multiword-range and
    * empty-node forms that this reader skips.
    *
@@ -346,7 +349,7 @@ public class ConlluCorefDocumentStream implements ObjectStream<Document> {
     if (compoundId(id, '-') || compoundId(id, '.')) {
       return false;
     }
-    throw new InvalidFormatException("invalid token id: " + id);
+    throw malformed("invalid token id: " + id);
   }
 
   /**
@@ -452,7 +455,7 @@ public class ConlluCorefDocumentStream implements ObjectStream<Document> {
       Map<String, List<Integer>> openStarts, Map<String, List<Span>> entities)
       throws InvalidFormatException {
     if (entity.isEmpty()) {
-      throw new InvalidFormatException(EMPTY_ENTITY_ID);
+      throw malformed(EMPTY_ENTITY_ID);
     }
     int i = 0;
     while (i < entity.length()) {
@@ -478,12 +481,12 @@ public class ConlluCorefDocumentStream implements ObjectStream<Document> {
           j++;
         }
         if (j == entity.length()) {
-          throw new InvalidFormatException("entity close is missing ')': " + entity);
+          throw malformed("entity close is missing ')': " + entity);
         }
         final String id = canonicalId(entity.substring(i, j));
         final List<Integer> starts = openStarts.get(id);
         if (starts == null || starts.isEmpty()) {
-          throw new InvalidFormatException("entity " + id + " is closed but not open");
+          throw malformed("entity " + id + " is closed but not open");
         }
         final int mentionStart = starts.remove(starts.size() - 1);
         if (mentionStart != NEXT_WORD) {
@@ -493,6 +496,16 @@ public class ConlluCorefDocumentStream implements ObjectStream<Document> {
         i = j + 1;
       }
     }
+  }
+
+  /**
+   * Builds the exception for malformed input on the line being parsed.
+   *
+   * @param message What is wrong with the line.
+   * @return The exception, its message prefixed with the line number.
+   */
+  private InvalidFormatException malformed(String message) {
+    return new InvalidFormatException("line " + parsedLine + ": " + message);
   }
 
   /**
@@ -520,7 +533,7 @@ public class ConlluCorefDocumentStream implements ObjectStream<Document> {
       throws InvalidFormatException {
     for (final Map.Entry<String, List<Integer>> open : openStarts.entrySet()) {
       if (!open.getValue().isEmpty()) {
-        throw new InvalidFormatException("entity " + open.getKey() + reason);
+        throw malformed("entity " + open.getKey() + reason);
       }
     }
   }
@@ -543,7 +556,7 @@ public class ConlluCorefDocumentStream implements ObjectStream<Document> {
       }
     }
     if (end == 0) {
-      throw new InvalidFormatException(EMPTY_ENTITY_ID);
+      throw malformed(EMPTY_ENTITY_ID);
     }
     return id.substring(0, end);
   }
