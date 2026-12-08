@@ -48,11 +48,14 @@
 		</para>
 		<para>
 			All five share one name-matching rule: indexed names and queries are
-			folded through NFC, case folding under <code>Locale.ROOT</code>,
-			accent folding, and UAX #29 word tokenization with the tokens joined
-			by one space, so <code>Sao Paulo</code>, <code>SÃO PAULO</code> and a
+			split into UAX #29 word tokens, each token is normalized to NFKC, full
+			case folded without a locale, and accent folded, typographic
+			apostrophes become the ASCII apostrophe, invisible format characters
+			such as a soft hyphen are removed, and the tokens are joined by one
+			space. So <code>Sao Paulo</code>, <code>SÃO PAULO</code> and a
 			mention split across a line break all hit the record named
-			<code>São Paulo</code>. A canonical name that folds to an empty key is
+			<code>São Paulo</code>, and <code>Côte d’Ivoire</code> hits
+			<code>Côte d'Ivoire</code>. A canonical name that folds to an empty key is
 			rejected at load time, because no query could reach it; an alternate
 			name that does is rejected in a hand-written user file and left out of
 			the index for a downloaded GeoNames or Overture table. Suppression

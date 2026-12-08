@@ -45,21 +45,20 @@ import opennlp.tools.util.StringUtil;
  * theme</a> is published under the
  * <a href="https://opendatacommons.org/licenses/odbl/1-0/">Open Database License</a>, whose
  * attribution and database share-alike terms follow the derived table. The upstream data uses
- * partitioned Parquet; the derivation script flattens the division features into this plain table.
- * Its output header records the source. Because divisions include countries and regions, not only
- * settlements, a derived table also resolves mentions like {@code Australia} or {@code Bavaria}
- * that place-only gazetteers miss.</p>
+ * partitioned Parquet; the developer tool flattens the division features into this plain table,
+ * and its output header records the source. Because divisions include countries and regions,
+ * not only settlements, a derived table also resolves mentions like {@code Australia} or
+ * {@code Bavaria} that place-only gazetteers miss.</p>
  *
- * <p>Lookup matches the primary and every alternate name by the one matching rule of this
- * module's gazetteers: names and queries are folded through NFC, case fold, accent fold and
- * UAX&#160;#29 word tokens joined by one space. An alternate name that folds to nothing, for
- * example one made of punctuation only, is left out of the index because the derived table is
- * not the user's to correct. Candidates are ranked by population descending. Subtypes map coarsely:
- * {@code locality} rows become {@link GazetteerEntry#FEATURE_CLASS_CITY}; the
- * sub-locality subtypes ({@code borough}, {@code macrohood}, {@code neighborhood},
- * {@code microhood}) become {@link GazetteerEntry#FEATURE_CLASS_POI}; every other
- * subtype, countries through local administrative areas, becomes
- * {@link GazetteerEntry#FEATURE_CLASS_ADMIN}.</p>
+ * <p>Lookup matches the primary and every alternate name by the
+ * {@linkplain opennlp.geo name matching rule of this package}. An alternate name that folds to
+ * nothing, for example one made of punctuation only, is left out of the index because the
+ * derived table is not the user's to correct. Candidates are ranked by population descending.
+ * Subtypes map coarsely: {@code locality} rows become
+ * {@link GazetteerEntry#FEATURE_CLASS_CITY}; the sub-locality subtypes ({@code borough},
+ * {@code macrohood}, {@code neighborhood}, {@code microhood}) become
+ * {@link GazetteerEntry#FEATURE_CLASS_POI}; every other subtype, countries through local
+ * administrative areas, becomes {@link GazetteerEntry#FEATURE_CLASS_ADMIN}.</p>
  *
  * <p>Instances are immutable after loading and safe to share between threads.</p>
  *

@@ -73,13 +73,12 @@ import opennlp.tools.util.StringUtil;
  * read as UTF-8, ignoring a leading byte order mark. Names containing a tab or {@code |} are not
  * representable in this format.</p>
  *
- * <p>Lookup matches the canonical and alternate names by the one matching rule of this module's
- * gazetteers: names and queries are folded through NFC, case fold, accent fold and
- * UAX&#160;#29 word tokens joined by one space. A canonical or alternate name that folds to
- * nothing, for example one made of punctuation only, fails the load with its line number: the
- * file is hand-written, so the author can correct it. Candidates are ranked like the other
- * loaders of this module, by population descending with the feature-class prior on ties. Instances are
- * immutable after loading and safe to share between threads.</p>
+ * <p>Lookup matches the canonical and alternate names by the
+ * {@linkplain opennlp.geo name matching rule of this package}. A canonical or alternate name
+ * that folds to nothing, for example one made of punctuation only, fails the load with its line
+ * number: the file is hand-written, so the author can correct it. Candidates are ranked like the
+ * other loaders of this package, by population descending with the feature-class prior on ties.
+ * Instances are immutable after loading and safe to share between threads.</p>
  *
  * @since 3.0.0
  */

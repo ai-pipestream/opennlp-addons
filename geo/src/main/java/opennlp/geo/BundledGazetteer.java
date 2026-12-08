@@ -43,11 +43,10 @@ import opennlp.tools.util.StringUtil;
  * resource and line of a malformed row. After loading an instance is immutable and
  * thread-safe.
  *
- * <p>Lookup uses the one matching rule of this module's gazetteers: names and queries are
- * folded through NFC, case fold, accent fold and
- * <a href="https://unicode.org/reports/tr29/">UAX&#160;#29</a> word tokens joined by one
- * space, so queries match across case, accents, whitespace and hyphenation. The bundled table
- * is pure ASCII; native-script names are not matchable against it.</p>
+ * <p>Lookup uses the {@linkplain opennlp.geo name matching rule of this package}, so queries
+ * match across case, accents, whitespace and hyphenation. The bundled table is pure ASCII:
+ * {@code Zürich} finds the row named {@code Zurich}, but a name in a script without an ASCII
+ * folding, such as {@code 東京}, finds nothing.</p>
  *
  * <p>{@link #lookup(CharSequence)} returns candidates ordered by population descending, then a
  * feature-class prior ({@link GazetteerEntry#FEATURE_CLASS_CITY} before

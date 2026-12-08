@@ -41,9 +41,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Pins the one name-matching rule shared by every gazetteer of this module: names and queries
- * are folded through the same chain (NFC, case fold under {@code Locale.ROOT}, accent fold,
- * UAX #29 word tokens joined by one space), so the same mention resolves the same way whichever
- * gazetteer answers, including through an {@link OverlayGazetteer}.
+ * are folded through the same chain (UAX #29 word tokens, each NFKC normalized, full case
+ * folded and accent folded, with apostrophes folded and invisible format characters removed,
+ * joined by one space), so the same mention resolves the same way whichever gazetteer answers,
+ * including through an {@link OverlayGazetteer}.
  */
 public class GazetteerFoldingRuleTest {
 

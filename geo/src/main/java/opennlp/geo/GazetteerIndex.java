@@ -37,6 +37,9 @@ import opennlp.tools.geo.GazetteerEntry;
 import opennlp.tools.util.InvalidFormatException;
 import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.StringUtil;
+import opennlp.tools.util.normalizer.CharSequenceNormalizer;
+import opennlp.tools.util.normalizer.InvisibleCharSequenceNormalizer;
+import opennlp.tools.util.normalizer.QuoteCharSequenceNormalizer;
 import opennlp.tools.util.normalizer.Term;
 import opennlp.tools.util.normalizer.TermAnalyzer;
 
@@ -46,10 +49,11 @@ import opennlp.tools.util.normalizer.TermAnalyzer;
  * country, where the country representative is the first entry in
  * {@link CandidateRanking#BY_PRIOR} order.
  *
- * <p>Names and queries share one folding rule, {@link #foldKey(CharSequence)}: NFC, case fold
- * under {@link Locale#ROOT}, accent fold, then the
- * <a href="https://unicode.org/reports/tr29/">UAX&#160;#29</a> word tokens joined by one
- * space. Every name is folded once, when it is indexed; a lookup folds only the query. A
+ * <p>Names and queries share one folding rule, {@link #foldKey(CharSequence)}: the
+ * <a href="https://unicode.org/reports/tr29/">UAX&#160;#29</a> word tokens of the name, each
+ * normalized to NFKC, full case folded, accent folded, with typographic apostrophes folded to
+ * the ASCII apostrophe and invisible format characters removed, joined by one space. Every
+ * name is folded once, when it is indexed; a lookup folds only the query. A
  * canonical name that folds to an empty key is rejected because no query could ever reach the
  * record; an alternate name that does is rejected or skipped as the loader's
  * {@link UnmatchableAlternates} policy says.</p>
@@ -87,13 +91,23 @@ final class GazetteerIndex {
   }
 
   /**
-   * The folding chain shared by indexed names and queries. {@code caseFold()} lower-cases under
-   * {@link Locale#ROOT}, so the index does not depend on the JVM's default locale: the Turkish
-   * dotted capital I (U+0130) folds to {@code i} like the ASCII capital, while a dotless
-   * {@code ı} (U+0131) stays distinct. Stateless and thread-safe.
+   * The folding chain applied to each word token of indexed names and queries. NFKC folds
+   * compatibility forms such as ligatures and fullwidth or halfwidth letters. Unicode full case
+   * folding has no locale, so the index does not depend on the JVM's default {@link Locale}: it
+   * folds the sharp s to {@code ss}, the Greek final sigma to the medial form, and the Turkish
+   * dotted capital I (U+0130) to {@code i} with a combining dot, which accent folding drops.
+   * Accent folding also maps the dotless {@code ı} (U+0131) to {@code i}. Stateless and
+   * thread-safe.
    */
   private static final TermAnalyzer FOLD =
-      TermAnalyzer.builder().nfc().caseFold().accentFold().build();
+      TermAnalyzer.builder().nfkc().fullCaseFold().accentFold().build();
+
+  /** Folds the typographic and modifier apostrophes inside a word token to the ASCII one. */
+  private static final CharSequenceNormalizer QUOTES = QuoteCharSequenceNormalizer.getInstance();
+
+  /** Removes invisible format characters, such as a soft hyphen, from a word token. */
+  private static final CharSequenceNormalizer INVISIBLES =
+      InvisibleCharSequenceNormalizer.getInstance();
 
   /**
    * The {@link StringUtil#split(CharSequence, char, int)} limit that keeps every empty field,
@@ -243,24 +257,21 @@ final class GazetteerIndex {
   }
 
   /**
-   * Folds one name or query to its match key: UAX&#160;#29 word tokens, each NFC + case fold +
-   * accent fold, joined by single spaces. Line breaks, repeated spaces and any other Unicode
-   * whitespace between the tokens fold away with the segmentation.
+   * Folds one name or query to its match key: the UAX&#160;#29 word tokens, each folded by
+   * {@link #FOLD}, with apostrophes folded and invisible format characters removed, joined by
+   * single spaces. Line breaks, repeated spaces, punctuation and any other Unicode whitespace
+   * between the tokens fold away with the segmentation.
    *
    * @param name The name to fold. Must not be {@code null}.
    * @return The match key, or empty when the name has no word token.
    */
   static String foldKey(CharSequence name) {
-    final List<Term> terms = FOLD.analyze(name);
-    if (terms.isEmpty()) {
-      return "";
-    }
     final StringBuilder key = new StringBuilder(name.length());
-    for (final Term term : terms) {
-      if (key.length() > 0) {
+    for (final Term term : FOLD.analyze(name)) {
+      if (!key.isEmpty()) {
         key.append(' ');
       }
-      key.append(term.normalized());
+      key.append(INVISIBLES.normalize(QUOTES.normalize(term.normalized())));
     }
     return key.toString();
   }

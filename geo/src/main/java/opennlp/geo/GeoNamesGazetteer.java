@@ -47,9 +47,8 @@ import opennlp.tools.util.StringUtil;
  * extracts rather than the full multi-gigabyte dump; memory grows with row and
  * alternate-name count.</p>
  *
- * <p>Lookup matches the canonical name, the ASCII name, and every alternate name by the one
- * matching rule of this module's gazetteers: names and queries are folded through NFC, case
- * fold, accent fold and UAX&#160;#29 word tokens joined by one space, so an accent-free or
+ * <p>Lookup matches the canonical name, the ASCII name, and every alternate name by the
+ * {@linkplain opennlp.geo name matching rule of this package}, so an accent-free or
  * differently spaced query hits. An alternate name that folds to nothing, for example one made
  * of punctuation only, is left out of the index because the downloaded file is not the user's
  * to correct. Candidates are returned ranked by population descending.

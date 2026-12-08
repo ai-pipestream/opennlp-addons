@@ -28,10 +28,9 @@ import opennlp.tools.util.ParamChecks;
 
 /**
  * A {@link Gazetteer} over caller-supplied entries held in memory, indexed and ranked by the
- * one matching rule of this module's gazetteers (names and queries folded through NFC, case
- * fold, accent fold and UAX&#160;#29 word tokens; candidates ordered by the population prior),
- * so place records from any origin, for example a database or a remote service, behave like
- * the {@link BundledGazetteer} without a file format in between.
+ * {@linkplain opennlp.geo name matching rule of this package} and its population prior, so
+ * place records from any origin, for example a database or a remote service, behave like the
+ * {@link BundledGazetteer} without a file format in between.
  *
  * <p>The bundled table is never loaded and the shared
  * {@link BundledGazetteer#getInstance()} instance is not affected, so callers can build
