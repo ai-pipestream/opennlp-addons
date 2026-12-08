@@ -552,11 +552,7 @@ public class BilstmPOSModel {
     if (tokens == null || tokens.length == 0) {
       throw new IllegalArgumentException("tokens must not be null or empty");
     }
-    for (int t = 0; t < tokens.length; t++) {
-      if (tokens[t] == null) {
-        throw new IllegalArgumentException("tokens[" + t + "] must not be null");
-      }
-    }
+    requireTokens(tokens, "tokens");
     final int steps = tokens.length;
     final double[][] xs = new double[steps][];
     for (int t = 0; t < steps; t++) {
@@ -582,6 +578,22 @@ public class BilstmPOSModel {
       }
     }
     return scores;
+  }
+
+  /**
+   * Checks that every element of a token array is present.
+   *
+   * @param tokens The tokens. Must not be {@code null}.
+   * @param name The argument name used in the message, such as {@code sentence}.
+   * @throws IllegalArgumentException Thrown if an element is {@code null}; the message
+   *         names its position, as in {@code sentence[1] must not be null}.
+   */
+  static void requireTokens(String[] tokens, String name) {
+    for (int t = 0; t < tokens.length; t++) {
+      if (tokens[t] == null) {
+        throw new IllegalArgumentException(name + "[" + t + "] must not be null");
+      }
+    }
   }
 
   /**

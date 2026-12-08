@@ -18,6 +18,7 @@
 package opennlp.tools.postag.neural;
 
 import opennlp.tools.postag.POSTagger;
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.Sequence;
 
 /**
@@ -52,10 +53,7 @@ public class BilstmPOSTagger implements POSTagger {
    * @throws IllegalArgumentException Thrown if {@code model} is {@code null}.
    */
   public BilstmPOSTagger(BilstmPOSModel model) {
-    if (model == null) {
-      throw new IllegalArgumentException("model must not be null");
-    }
-    this.model = model;
+    this.model = ParamChecks.requireNonNullArg(model, "model");
     this.tags = model.tags();
     model.enableRepresentationCache();
   }
@@ -120,14 +118,13 @@ public class BilstmPOSTagger implements POSTagger {
    * @param sentence The input tokens.
    * @param collected The output sequence, or null when probabilities are not needed.
    * @return The assigned tags.
-   * @throws IllegalArgumentException Thrown if the tokens array is null or contains
-   *         a null element.
+   * @throws IllegalArgumentException Thrown if {@code sentence} is {@code null} or
+   *         contains a null element; the message names its position.
    * @throws IllegalStateException Thrown if a computed tag score or CRF weight is not finite.
    */
   private String[] decode(String[] sentence, Sequence collected) {
-    if (sentence == null) {
-      throw new IllegalArgumentException("sentence must not be null");
-    }
+    ParamChecks.requireNonNullArg(sentence, "sentence");
+    BilstmPOSModel.requireTokens(sentence, "sentence");
     final String[] assigned = new String[sentence.length];
     if (sentence.length == 0) {
       return assigned;
