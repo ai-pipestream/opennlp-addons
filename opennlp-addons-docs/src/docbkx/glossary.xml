@@ -172,8 +172,9 @@ List<GlossaryMatch> expandedHits = expanded.match("We 'can't ship orders' today.
 			Tokens whose value is blank are skipped, and the characters between matched
 			tokens are not compared. A lemmatizer that marks unknown words with a placeholder,
 			such as <code>O</code>, gives that placeholder as the token's value, so a term
-			containing an unknown word does not match. The third constructor argument folds
-			term and token values to lower case before comparing them; stemmers do not fold
+			containing an unknown word does not match. The third constructor argument compares
+			term and token values regardless of case, code point by code point, as
+			<code>AhoCorasickGlossaryMatcher</code> compares characters; stemmers do not fold
 			case themselves. The <code>GlossaryAnnotator</code> constructor that takes the
 			matcher and a layer key reads that layer and declares it as required.
 		</para>

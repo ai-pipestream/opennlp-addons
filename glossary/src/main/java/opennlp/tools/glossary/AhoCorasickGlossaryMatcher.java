@@ -51,12 +51,16 @@ import opennlp.tools.util.normalizer.OffsetAwareNormalizer;
  * Overlapping hits are resolved leftmost first, then longest, then by registration
  * order.</p>
  *
- * <p>When the matcher ignores case, terms and text are compared through the
- * per-code-point UnicodeData lowercase mapping, the same mapping
- * {@link opennlp.tools.util.StringUtil#toLowerCase(CharSequence)} applies, which keeps
- * source offsets unchanged but does not apply locale or multi-character case folding.
- * Use an {@link OffsetAwareNormalizer} for expansions such as sharp s to {@code ss}.
- * Word boundaries and case comparison operate on Unicode code points.</p>
+ * <p>When the matcher ignores case, terms and text are compared code point by code
+ * point through the lowercase of each code point's uppercase mapping, as
+ * {@link String#equalsIgnoreCase(String)} compares them. Every lowercase form of a capital
+ * letter matches it, so a term ending in Greek final sigma matches the same word in
+ * capitals. Dotless i matches only itself and capital I; capital I with dot above matches
+ * i. Source offsets are unchanged. Locale rules and multi-character folds are not applied;
+ * use an {@link OffsetAwareNormalizer} such as
+ * {@link opennlp.tools.util.normalizer.FullCaseFoldCharSequenceNormalizer} for expansions
+ * such as sharp s to {@code ss}. Word boundaries and case comparison operate on Unicode
+ * code points.</p>
  *
  * <p>The automaton is built at construction. Calls share no mutable matching state.
  * Concurrent use requires a thread-safe normalizer, if configured.</p>
@@ -82,8 +86,8 @@ public final class AhoCorasickGlossaryMatcher implements GlossaryMatcher {
    */
   private final int[] termLengths;
 
-  /** Whether terms and text are compared through per-code-point lowercasing. */
-  private final boolean ignoreCase;
+  /** How terms and text are compared, code point by code point. */
+  private final CaseComparison caseComparison;
 
   /**
    * Optional fold applied to terms at build time and to text at match time. {@code null}
@@ -170,7 +174,7 @@ public final class AhoCorasickGlossaryMatcher implements GlossaryMatcher {
       }
     }
     this.entries = List.copyOf(glossary);
-    this.ignoreCase = ignoreCase;
+    this.caseComparison = CaseComparison.of(ignoreCase);
     this.normalizer = normalizer;
     this.termLengths = new int[entries.size()];
 
@@ -186,7 +190,7 @@ public final class AhoCorasickGlossaryMatcher implements GlossaryMatcher {
       for (int i = 0; i < term.length(); ) {
         final int codePoint = term.codePointAt(i);
         i += Character.charCount(codePoint);
-        final int normalized = normalize(codePoint);
+        final int normalized = caseComparison.fold(codePoint);
         Integer next = transitions.get(state).get(normalized);
         if (next == null) {
           next = transitions.size();
@@ -266,7 +270,7 @@ public final class AhoCorasickGlossaryMatcher implements GlossaryMatcher {
     for (int i = 0; i < scanText.length(); ) {
       final int codePoint = Character.codePointAt(scanText, i);
       i += Character.charCount(codePoint);
-      state = step(state, normalize(codePoint));
+      state = step(state, caseComparison.fold(codePoint));
       for (final int pattern : outputs[state]) {
         final int normalizedStart = i - termLengths[pattern];
         final int normalizedEnd = i;
@@ -343,17 +347,6 @@ public final class AhoCorasickGlossaryMatcher implements GlossaryMatcher {
   private int target(int state, int codePoint) {
     final int index = Arrays.binarySearch(edgeCodePoints[state], codePoint);
     return index >= 0 ? edgeTargets[state][index] : -1;
-  }
-
-  /**
-   * Normalizes one code point for comparison, with the per-code-point UnicodeData
-   * lowercase mapping of {@link Character#toLowerCase(int)}.
-   *
-   * @param codePoint The code point.
-   * @return The lowercased code point when case is ignored, otherwise the code point.
-   */
-  private int normalize(int codePoint) {
-    return ignoreCase ? Character.toLowerCase(codePoint) : codePoint;
   }
 
   /**

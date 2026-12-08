@@ -65,8 +65,8 @@ public final class TokenValueGlossaryMatcher {
   /** The registered entries in registration order. */
   private final List<GlossaryEntry> entries;
 
-  /** Whether term values and token values are compared after case folding. */
-  private final boolean ignoreCase;
+  /** How term values and token values are compared, code point by code point. */
+  private final CaseComparison caseComparison;
 
   /** The automaton over the values of every entry, by registration index. */
   private final TokenPhraseAutomaton automaton;
@@ -80,7 +80,8 @@ public final class TokenValueGlossaryMatcher {
    * @param termValues Turns a registered term into the values its tokens must have, in
    *                   order. Must not be {@code null}. Called once per entry, during
    *                   construction only.
-   * @param ignoreCase Whether values are compared after {@link StringUtil#toLowerCase}.
+   * @param ignoreCase Whether values are compared regardless of case, code point by code
+   *                   point, as {@link AhoCorasickGlossaryMatcher} compares characters.
    * @throws IllegalArgumentException Thrown if {@code glossary} is {@code null}, empty or
    *         contains {@code null}, if {@code termValues} is {@code null}, or if it gives no
    *         value, or a {@code null} or blank value, for a term.
@@ -95,7 +96,7 @@ public final class TokenValueGlossaryMatcher {
     }
     ParamChecks.requireNonNullArg(termValues, "termValues");
     this.entries = List.copyOf(glossary);
-    this.ignoreCase = ignoreCase;
+    this.caseComparison = CaseComparison.of(ignoreCase);
     final List<List<String>> patterns = new ArrayList<>(entries.size());
     for (final GlossaryEntry entry : entries) {
       final List<String> values = termValues.apply(entry.term());
@@ -109,7 +110,7 @@ public final class TokenValueGlossaryMatcher {
           throw new IllegalArgumentException(
               "termValues must not give a blank value for \"" + entry.term() + "\"");
         }
-        pattern.add(fold(value));
+        pattern.add(caseComparison.fold(value));
       }
       patterns.add(pattern);
     }
@@ -145,20 +146,10 @@ public final class TokenValueGlossaryMatcher {
       }
       previousStart = start;
       if (!StringUtil.isUnicodeBlank(token.value())) {
-        values.add(fold(token.value()));
+        values.add(caseComparison.fold(token.value()));
         spans.add(token.span());
       }
     }
     return automaton.match(values, spans, entries);
-  }
-
-  /**
-   * Folds a value for comparison.
-   *
-   * @param value A term or token value.
-   * @return The value, lower-cased when the matcher ignores case.
-   */
-  private String fold(String value) {
-    return ignoreCase ? StringUtil.toLowerCase(value) : value;
   }
 }
