@@ -216,6 +216,27 @@ class DictionaryReaderFieldsTest {
   }
 
   /**
+   * The caller owns the table stream: the reader reads it to its end and leaves it open, so
+   * a table read from one entry of a ZIP archive does not close the archive.
+   *
+   * @throws IOException If loading fails.
+   */
+  @Test
+  void testTextLeavesStreamOpen() throws IOException {
+    final boolean[] closed = {false};
+    final InputStream table = new ByteArrayInputStream(
+        "psa\tpies\tsubst:sg:gen:m2\n".getBytes(StandardCharsets.UTF_8)) {
+      /** {@inheritDoc} */
+      @Override
+      public void close() {
+        closed[0] = true;
+      }
+    };
+    PoliMorfDictionaryReader.read(table);
+    Assertions.assertFalse(closed[0]);
+  }
+
+  /**
    * A malformed line reports the line number, including skipped blank lines.
    *
    * @param row The malformed line.
