@@ -203,7 +203,7 @@ public class BundledDataAuditTest {
    * The upstream distribution cuts some names at their first accented letter, as in {@code S}
    * for São Paulo. Such a cut would make a lone initial in a text resolve to the city, so an
    * alternate name that is the canonical name cut inside a word must be a verified short form.
-   * A cut at a word boundary, as in {@code Mexico} for Mexico City, is not checked.
+   * A cut at a word boundary, as in {@code Santa Rosa} for Santa Rosa de Copan, is not checked.
    */
   @Test
   void testNoAlternateNameIsTheNameCutInsideAWord() {

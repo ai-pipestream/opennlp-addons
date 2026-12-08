@@ -143,8 +143,11 @@ gazetteer.lookup("Cote");            // []: a name matches whole]]>
 			location lookup works with no download or configuration. Its names are
 			ASCII: <code>Zürich</code> finds the row named <code>Zurich</code>
 			through the shared folding, but a name in a script without an ASCII
-			folding, such as Tokyo written in Japanese, finds nothing. How the table is
-			derived and regenerated is described in
+			folding, such as Tokyo written in Japanese, finds nothing. Every row is
+			a populated place, and no alternate name is the name or code of a
+			country, so <code>USA</code> finds no place; a town whose own name is
+			a country's, such as Mali in Guinea, is still found by that name. How
+			the table is derived and regenerated is described in
 			<code>dev/README-gazetteer-data.md</code>. The example is checked by
 			<code>GazetteerUsageExampleTest</code>.
 			<programlisting language="java"><![CDATA[
@@ -155,7 +158,10 @@ GazetteerEntry zurich = gazetteer.lookup("Zürich").get(0);
 // zurich.attributes().get(GazetteerEntry.ATTRIBUTE_KEY_WIKIDATA).value() = "Q72"
 
 String largest = gazetteer.byRegion("jp").orElseThrow().name();
-// largest = "Tokyo": the most populous place of the country]]>
+// largest = "Tokyo": the most populous place of the country
+
+gazetteer.lookup("USA");                       // []: no alternate is a country's
+gazetteer.lookup("Mali").get(0).countryCode(); // "GN": the town Mali in Guinea]]>
 			</programlisting>
 		</para>
 	</section>

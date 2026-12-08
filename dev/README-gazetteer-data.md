@@ -31,11 +31,13 @@ No gazetteer data beyond the bundled public-domain table is added to the project
 
 ## Natural Earth regeneration
 
-Download the pinned GeoJSON outside the repository:
+Download the pinned GeoJSON outside the repository and check its SHA-256 digest:
 
 ```sh
 curl -fL https://raw.githubusercontent.com/nvkelso/natural-earth-vector/789c9904087846cc3361302857aa2e76b0ae71ff/geojson/ne_10m_populated_places.geojson \
   -o /tmp/ne_10m_populated_places.geojson
+echo '9b8e3de09048ef00dfc70357dbb9fa324493f214b5e0ae4daf1aa79a8d10116b  /tmp/ne_10m_populated_places.geojson' \
+  | sha256sum -c -
 ```
 
 From the addon repository root, with the required core snapshot available:
@@ -59,6 +61,24 @@ in the generator list the verified replacements. Unknown anomalies,
 duplicate IDs, nonintegral identifiers, invalid coordinates, and stale repair
 entries fail generation before it replaces the output. Coordinate rounding uses
 five decimal places with ties to even on the source's binary floating-point value.
+
+Alternate names come from the upstream `NAMEASCII`, `NAMEALT`, `NAMEPAR` and
+`MEGANAME` fields, and the generator drops two kinds of them. The first is
+damage: the display name with one accented letter replaced by a wrong letter
+(`Zarich` for Zürich), its first letter alone (`F` for Fez), or an
+accent-bearing spelling of the place, its display name or a localized name in a
+Latin script such as `NAME_FR`, with accented letters replaced by characters
+that are not letters (`F-s` for Fès) or cut at an accented letter (`Ciudad de M`
+for Ciudad de México). Against a localized name, an accented letter replaced by
+a wrong letter looks like a transliteration (`Majkop` for Maïkop is one), so
+such values, like `Ciudad de Mdxico`, are listed in the generator instead, with
+their verified spelling or, where the source holds none, as values to drop.
+The second is a country: no row of the table is a country, so an alternate that
+is a country's name or code, or has one as a comma separated part, is dropped.
+The names and codes are the admin-0 and sovereign names and codes of the source,
+plus `UK`. This keeps `USA` and `UK`, which upstream records as the operators of
+Antarctic stations, from finding those stations. The table header counts every
+repaired and dropped value.
 
 ## Overture division generation
 
