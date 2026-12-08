@@ -153,7 +153,7 @@ public final class NativeSmoke {
     final List<String> failures = smoke.failures();
     if (failures.isEmpty()) {
       out.println("OK: OpenNLP " + Version.currentVersion() + " smoke test passed"
-          + (inImage() ? " in a native image" : " on the JVM"));
+          + (smoke.inImage() ? " in a native image" : " on the JVM"));
       return EXIT_OK;
     }
     for (String failure : failures) {
@@ -231,14 +231,14 @@ public final class NativeSmoke {
    * @return The model.
    * @throws IOException Thrown if the file cannot be read or holds no valid model.
    */
-  private static <T> T load(Path dir, String name, ModelReader<T> reader) throws IOException {
+  private <T> T load(Path dir, String name, ModelReader<T> reader) throws IOException {
     try (InputStream in = Files.newInputStream(dir.resolve(name))) {
       return reader.read(in);
     }
   }
 
   /** {@return whether this code runs in a native image, from the property the image builder sets} */
-  private static boolean inImage() {
+  private boolean inImage() {
     return System.getProperty("org.graalvm.nativeimage.imagecode") != null;
   }
 

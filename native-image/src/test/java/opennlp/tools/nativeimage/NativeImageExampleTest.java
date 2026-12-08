@@ -81,7 +81,7 @@ public class NativeImageExampleTest {
    * @return The model.
    * @throws IOException Thrown if training fails.
    */
-  private static TokenizerModel trainModel() throws IOException {
+  private TokenizerModel trainModel() throws IOException {
     final List<TokenSample> samples = new ArrayList<>();
     for (String sample : SAMPLES) {
       samples.add(TokenSample.parse(sample, TokenSample.DEFAULT_SEPARATOR_CHARS));

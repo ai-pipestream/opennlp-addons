@@ -260,7 +260,7 @@ public class ReflectionMetadataTest {
     }
   }
 
-  private static void assertConstructor(String type, List<String> parameters) {
+  private void assertConstructor(String type, List<String> parameters) {
     assertTrue(shipped.constructors(type).contains(parameters),
         type + " needs its constructor " + parameters + " registered, found "
             + shipped.constructors(type));
@@ -272,7 +272,7 @@ public class ReflectionMetadataTest {
    * @return The class.
    * @throws ClassNotFoundException Thrown if no such class is on the class path.
    */
-  private static Class<?> resolve(String name) throws ClassNotFoundException {
+  private Class<?> resolve(String name) throws ClassNotFoundException {
     if (name.endsWith(ARRAY_SUFFIX)) {
       return resolve(name.substring(0, name.length() - ARRAY_SUFFIX.length())).arrayType();
     }

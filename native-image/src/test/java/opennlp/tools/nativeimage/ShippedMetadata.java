@@ -147,21 +147,21 @@ final class ShippedMetadata {
   }
 
   @SuppressWarnings("unchecked")
-  private static Map<String, Object> map(Object value, String what) {
+  private Map<String, Object> map(Object value, String what) {
     if (value instanceof Map<?, ?> m) {
       return (Map<String, Object>) m;
     }
     throw new IllegalArgumentException(what + " is not an object: " + value);
   }
 
-  private static List<?> list(Object value, String what) {
+  private List<?> list(Object value, String what) {
     if (value instanceof List<?> l) {
       return l;
     }
     throw new IllegalArgumentException(what + " is not an array: " + value);
   }
 
-  private static String string(Object value, String what) {
+  private String string(Object value, String what) {
     if (value instanceof String s) {
       return s;
     }

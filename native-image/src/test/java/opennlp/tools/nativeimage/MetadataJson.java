@@ -196,7 +196,7 @@ final class MetadataJson {
     }
   }
 
-  private static boolean isNumberChar(char c) {
+  private boolean isNumberChar(char c) {
     // JSON numbers, RFC 8259 section 6
     return c >= '0' && c <= '9' || c == '-' || c == '+' || c == '.' || c == 'e' || c == 'E';
   }
