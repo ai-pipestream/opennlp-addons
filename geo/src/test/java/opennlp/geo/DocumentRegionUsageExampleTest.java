@@ -94,6 +94,23 @@ public class DocumentRegionUsageExampleTest {
     assertNull(ballot.get(0).span());
   }
 
+  /**
+   * A flag of Qatar, the regional indicator pair U+1F1F6 U+1F1E6, votes for its country
+   * without any entity or geocoder row.
+   */
+  @Test
+  void testFlagVotes() {
+    final Document flagged = Document.of("Kickoff tonight \uD83C\uDDF6\uD83C\uDDE6")
+        .with(Layers.ENTITIES, List.of())
+        .with(GeocodeAnnotator.LOCATIONS, List.of());
+
+    final List<Annotation<RegionVote>> ballot =
+        new DocumentRegionAnnotator().annotate(flagged).get(DocumentRegionAnnotator.REGIONS);
+    assertEquals(1, ballot.size());
+    assertEquals("QA", ballot.get(0).value().countryCode());
+    assertEquals(1.0, ballot.get(0).value().share(), 0.0);
+  }
+
   /** The United States lead by about 0.31: decisive at 0.25, not at 0.4. */
   @Test
   void testWinner() {

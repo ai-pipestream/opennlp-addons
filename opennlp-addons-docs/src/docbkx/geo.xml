@@ -560,10 +560,46 @@ List<GeoResolution> resolutions = geocoder.resolve(text, mentions);
 		<para>
 			<code>GeocodeAnnotator</code> runs a <code>Geocoder</code> over the
 			location entities of a <code>Document</code>. It requires the
-			<code>Layers.ENTITIES</code> layer and adds
+			<code>Layers.ENTITIES</code> layer and treats entities typed
+			<code>location</code> as locations; a second constructor takes other type
+			labels, matched without regard to case. It adds
 			<code>GeocodeAnnotator.LOCATIONS</code>, one annotation per resolution at
 			its mention's span, carrying the whole <code>GeoResolution</code>: the
-			gazetteer entry, its coordinates and the confidence.
+			gazetteer entry with its country and coordinates, and the confidence.
+		</para>
+		<para>
+			All mentions of a document go to the geocoder in one call, in entity
+			order, so a geocoder such as the one of
+			<xref linkend="tools.geo.coherence"/> can use the other mentions as
+			context. A span that several location entities cover, as when two name
+			finders are combined, is one mention. A mention the geocoder cannot
+			resolve has no row, and a mention the geocoder ranks against several
+			candidates has one row per candidate, best first. A resolution whose span
+			is none of the mentions handed in breaks the <code>Geocoder</code>
+			contract and is rejected, because no consumer could align it with its
+			entity. Both layers may be empty; a document that already carries the
+			locations layer is rejected before the geocoder runs, and an
+			<code>IOException</code> of the geocoder surfaces as an
+			<code>UncheckedIOException</code>. The annotator holds no per-call state
+			and is as thread-safe as its geocoder. The example is checked by
+			<code>GeocodeAnnotatorUsageExampleTest</code>.
+			<programlisting language="java"><![CDATA[
+String text =
+    "The ferry from Helsinki reached Tallinn before noon; the brochure also named Atlantis.";
+Document document = Document.of(text).with(Layers.ENTITIES, List.of(
+    new Annotation<>(new Span(15, 23), "location"),   // Helsinki
+    new Annotation<>(new Span(32, 39), "location"),   // Tallinn
+    new Annotation<>(new Span(77, 85), "location"))); // Atlantis
+
+Geocoder geocoder = new PopulationPriorGeocoder(BundledGazetteer.getInstance());
+Document located = new GeocodeAnnotator(geocoder).annotate(document);
+List<Annotation<GeoResolution>> locations = located.get(GeocodeAnnotator.LOCATIONS);
+// two rows: Atlantis resolves to nothing
+GeoResolution helsinki = locations.get(0).value();
+// helsinki.entry().countryCode() = "FI",
+// helsinki.entry().location() = new GeoPoint(60.1638, 24.93246),
+// helsinki.confidence() = 0.9, the confidence of a single candidate]]>
+			</programlisting>
 		</para>
 		<para>
 			A gazetteer may list single letters as alternate names, such as
@@ -571,11 +607,23 @@ List<GeoResolution> resolutions = geocoder.resolve(text, mentions);
 			one-letter location from a tagger would then resolve to a large city. The
 			mention policy <code>EXCLUDE_SINGLE_ASCII_LETTERS</code> leaves such mentions out
 			of the geocoder call, together with a single compatibility form of an ASCII
-			letter, such as the fullwidth <code>&#xFF23;</code>, which the gazetteers
-			match like the letter; the default, <code>ALL</code>, passes each mention on.
+			letter, such as the fullwidth C (U+FF23), which the gazetteers
+			match like the letter; accented letters such as <code>&#xC5;</code>, a
+			village in Norway, and letters of other scripts still reach the geocoder.
+			The default, <code>ALL</code>, passes each mention on. The example
+			continues with a customer table that lists <code>S</code> for
+			S&#227;o Paulo and is checked by
+			<code>GeocodeAnnotatorUsageExampleTest</code>.
 			<programlisting language="java"><![CDATA[
-GeocodeAnnotator annotator = new GeocodeAnnotator(geocoder, Set.of("location"),
-    GeocodeAnnotator.MentionPolicy.EXCLUDE_SINGLE_ASCII_LETTERS);]]>
+Document document = Document.of("Warehouse S restocked the Sao Paulo branch.")
+    .with(Layers.ENTITIES, List.of(
+        new Annotation<>(new Span(10, 11), "location"),   // S, tagged by mistake
+        new Annotation<>(new Span(26, 35), "location"))); // Sao Paulo
+
+GeocodeAnnotator names = new GeocodeAnnotator(new PopulationPriorGeocoder(gazetteer),
+    Set.of("location"), GeocodeAnnotator.MentionPolicy.EXCLUDE_SINGLE_ASCII_LETTERS);
+names.annotate(document).get(GeocodeAnnotator.LOCATIONS);
+// one row, Sao Paulo; with the default policy, S resolves to the city as well]]>
 			</programlisting>
 		</para>
 	</section>
@@ -641,7 +689,13 @@ Document regions = new DocumentRegionAnnotator().annotate(located);
 List<Annotation<RegionVote>> ballot = regions.get(DocumentRegionAnnotator.REGIONS);
 // US 0.65: Georgia and Atlanta resolve there at 0.9 each, so the
 //          name table is not asked whether Georgia is a country
-// MX 0.35: Mexico is no gazetteer entry but names a country, worth 0.95]]>
+// MX 0.35: Mexico is no gazetteer entry but names a country, worth 0.95
+
+Document flagged = Document.of("Kickoff tonight \uD83C\uDDF6\uD83C\uDDE6") // flag of Qatar
+    .with(Layers.ENTITIES, List.of())
+    .with(GeocodeAnnotator.LOCATIONS, List.of());
+new DocumentRegionAnnotator().annotate(flagged).get(DocumentRegionAnnotator.REGIONS);
+// QA 1.0: the flag votes without any entity]]>
 			</programlisting>
 		</para>
 	</section>

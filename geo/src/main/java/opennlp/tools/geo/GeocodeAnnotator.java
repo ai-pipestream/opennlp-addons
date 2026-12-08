@@ -57,8 +57,8 @@ import opennlp.tools.util.Span;
  * fullwidth {@code \uFF23}, which gazetteers may list as abbreviations, such as
  * {@code S} for S\u00E3o Paulo, and which a tagger tends to emit by mistake.</p>
  *
- * <p>The annotator holds no per-call state; it is safe to share between threads
- * whenever its geocoder honors the {@link Geocoder} thread-safety contract.</p>
+ * <p>The annotator holds no per-call state and is as thread-safe as its geocoder, whose
+ * thread safety the {@link Geocoder} contract leaves to the implementation.</p>
  *
  * @since 3.0.0
  */
