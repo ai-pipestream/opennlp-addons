@@ -28,8 +28,11 @@ import opennlp.tools.util.normalizer.CodePointSet;
  * <p>The internationalized scan adds every non-ASCII letter, digit and combining mark to the
  * local part and to the domain, as an address of
  * <a href="https://www.rfc-editor.org/rfc/rfc6531">RFC 6531</a> with a U-label domain of
- * <a href="https://www.rfc-editor.org/rfc/rfc5890">RFC 5890</a> may use them, and counts the
- * two-character minimum of the domain in code points.</p>
+ * <a href="https://www.rfc-editor.org/rfc/rfc5890">RFC 5890</a> may use them. In the domain
+ * the full stop characters U+3002, U+FF0E and U+FF61, which
+ * <a href="https://www.rfc-editor.org/rfc/rfc3490#section-3.1">RFC 3490</a> defines as label
+ * separators, separate labels like U+002E; after the last label they are left in the text.
+ * The domain must span at least 2 code points.</p>
  */
 final class MailAddressScan {
 
@@ -47,6 +50,9 @@ final class MailAddressScan {
 
   /** The set a domain continues with: {@code [-.0-9A-Za-z]}. */
   private static final CodePointSet MAIL_DOMAIN = MAIL_DOMAIN_START.union(CodePointSet.of('.'));
+
+  /** The full stop characters other than U+002E that separate internationalized domain labels. */
+  private static final CodePointSet IDN_FULL_STOPS = CodePointSet.of('\u3002', '\uFF0E', '\uFF61');
 
   private static final char AT = '@';
   private static final int MIN_DOMAIN_LENGTH = 2;
@@ -135,14 +141,22 @@ final class MailAddressScan {
     }
     int end = domainStart + Character.charCount(first);
     int codePoints = 1;
+    int trailingStops = 0;
     while (end < length) {
       final int codePoint = Character.codePointAt(text, end);
-      if (!(codePoint < 0x80 ? MAIL_DOMAIN.contains(codePoint) : isInternational(codePoint))) {
+      if (IDN_FULL_STOPS.contains(codePoint)) {
+        trailingStops++;
+      } else if (codePoint < 0x80 ? MAIL_DOMAIN.contains(codePoint) : isInternational(codePoint)) {
+        trailingStops = 0;
+      } else {
         break;
       }
       end += Character.charCount(codePoint);
       codePoints++;
     }
+    // Each full stop is one char, and the ones that end the domain go back to the text.
+    end -= trailingStops;
+    codePoints -= trailingStops;
     return codePoints < MIN_DOMAIN_LENGTH ? -1 : end;
   }
 

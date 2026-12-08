@@ -72,6 +72,7 @@ class InternationalizedAddressTest {
       "write to Jos\u00E9@example.com today|'write to Jos\u00E9@example.com today'",
       "\u00E9a@b.co|'\u00E9 '",
       "a\u0301@bc|'a\u0301@bc'",
+      "user@example\u3002com|' \u3002com'",
   })
   void testTheDefaultScanStaysAscii(String text, String expected) {
     Assertions.assertEquals(expected, ASCII.normalize(text).toString());
@@ -84,6 +85,42 @@ class InternationalizedAddressTest {
 
     Assertions.assertEquals(ASCII.normalize(text).toString(),
         INTERNATIONALIZED.normalize(text).toString());
+  }
+
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', value = {
+      "user@example\u3002com|' '",
+      "user@example\uFF0Ecom|' '",
+      "user@example\uFF61com|' '",
+      "\u7528\u6237@\u4F8B\u5B50\u3002\u5E7F\u544A now|'  now'",
+      "a@b\u3002\u3002cd|' '",
+      "a@b\u3002.cd|' '",
+      "user@example\u3002com\uFF61|' \uFF61'",
+      "mail user@example.com\u3002|'mail  \u3002'",
+      "\u7528\u6237@\u4F8B\u5B50\u3002\u3002|' \u3002\u3002'",
+  })
+  void testIdnFullStopsSeparateDomainLabels(String text, String expected) {
+    Assertions.assertEquals(expected, INTERNATIONALIZED.normalize(text).toString());
+  }
+
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', value = {
+      "a@x\u3002|'a@x\u3002'",
+      "a@\u3002com|'a@\u3002com'",
+      "a@\uFF0E\uFF0E|'a@\uFF0E\uFF0E'",
+  })
+  void testAnIdnFullStopNeitherStartsNorEndsADomain(String text, String expected) {
+    Assertions.assertEquals(expected, INTERNATIONALIZED.normalize(text).toString());
+  }
+
+  @Test
+  void testIdnFullStopsMapBackToTheAddress() {
+    final String text = "an user@example\u3002com\u3002";
+
+    Assertions.assertEquals(List.of(new Span(3, 19, BoundedUrlCharSequenceNormalizer.TYPE_EMAIL)),
+        INTERNATIONALIZED.find(text));
+    Assertions.assertEquals(List.of(new Span(3, 15, BoundedUrlCharSequenceNormalizer.TYPE_EMAIL)),
+        ASCII.find(text));
   }
 
   @Test

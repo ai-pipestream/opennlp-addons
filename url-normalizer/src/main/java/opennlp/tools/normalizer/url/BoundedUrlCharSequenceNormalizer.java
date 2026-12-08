@@ -51,7 +51,8 @@ import opennlp.tools.util.normalizer.UrlCharSequenceNormalizer;
  * {@code [-+_.0-9A-Za-z]} whose left neighbor is outside that set, an {@code @}, and a domain
  * run out of {@code [-.0-9A-Za-z]} that does not start with a dot and spans at least two
  * chars. {@link #withInternationalizedAddresses()} adds every non-ASCII letter, digit and
- * combining mark to both runs, so {@code Jos\u00E9@example.com} is replaced as a whole.</p>
+ * combining mark to both runs and takes U+3002, U+FF0E and U+FF61 as dots in the domain, so
+ * {@code Jos\u00E9@example.com} is replaced as a whole.</p>
  *
  * <p>{@link #find(CharSequence)} reports each replaced URL and address as a typed
  * {@link Span}, and {@link #normalizeAligned(CharSequence)} maps each replacement space back
@@ -117,11 +118,16 @@ public final class BoundedUrlCharSequenceNormalizer implements OffsetAwareNormal
    * Returns a normalizer that also matches internationalized email addresses: the local part
    * and the domain may contain any non-ASCII letter, digit or combining mark, as an address of
    * <a href="https://www.rfc-editor.org/rfc/rfc6531">RFC 6531</a> with a U-label domain may,
-   * and the domain must span at least two code points. URLs are matched as before.
+   * and the domain must span at least 2 code points. The full stop characters U+3002, U+FF0E
+   * and U+FF61, which <a href="https://www.rfc-editor.org/rfc/rfc3490#section-3.1">RFC
+   * 3490</a> defines as label separators, separate the labels of the domain like U+002E, so
+   * {@code user@example\u3002com} is one address; after the last label they are left in the
+   * text as punctuation. URLs are matched as before.
    *
    * <p>In text written without spaces between words, such as Chinese or Japanese, both runs
-   * continue through the neighboring letters, so an address takes the adjacent words with
-   * it. The default scan leaves such an address in place.</p>
+   * continue through the neighboring letters, and the domain also through a full stop that
+   * is directly followed by more letters, so an address takes the adjacent words with it.
+   * The default scan leaves such an address in place.</p>
    *
    * @return The shared instance that matches internationalized addresses.
    */
