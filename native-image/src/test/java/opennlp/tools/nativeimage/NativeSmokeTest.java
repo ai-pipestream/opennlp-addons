@@ -32,6 +32,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -73,6 +74,39 @@ public class NativeSmokeTest {
   void testWrongArgumentCountPrintsUsage(String[] args) {
     assertEquals(NativeSmoke.EXIT_USAGE, run(args));
     assertEquals(NativeSmoke.USAGE + System.lineSeparator(), err());
+    assertEquals("", out());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"", " ", "\u2003"})
+  void testBlankDirectoryPrintsUsage(String dir) {
+    assertEquals(NativeSmoke.EXIT_USAGE, run(dir));
+    assertEquals(NativeSmoke.USAGE + System.lineSeparator(), err());
+    assertEquals("", out());
+  }
+
+  @Test
+  void testMissingDirectoryIsAUsageError(@TempDir Path parent) {
+    final Path dir = parent.resolve("absent");
+    assertEquals(NativeSmoke.EXIT_USAGE, run(dir.toString()));
+    assertEquals("no model directory at " + dir.toAbsolutePath() + System.lineSeparator(), err());
+    assertEquals("", out());
+  }
+
+  @Test
+  void testFileInsteadOfDirectoryIsAUsageError(@TempDir Path parent) throws IOException {
+    final Path file = Files.createFile(parent.resolve(NativeSmoke.SENTENCE_MODEL));
+    assertEquals(NativeSmoke.EXIT_USAGE, run(file.toString()));
+    assertEquals("no model directory at " + file.toAbsolutePath() + System.lineSeparator(), err());
+  }
+
+  @Test
+  void testMissingModelFilesAreListedTogether(@TempDir Path dir) throws IOException {
+    Files.createFile(dir.resolve(NativeSmoke.SENTENCE_MODEL));
+    Files.createFile(dir.resolve(NativeSmoke.POS_MODEL));
+    assertEquals(NativeSmoke.EXIT_USAGE, run(dir.toString()));
+    assertEquals("missing model files in " + dir.toAbsolutePath() + ": "
+        + NativeSmoke.TOKENIZER_MODEL + ", " + NativeSmoke.NER_MODEL + System.lineSeparator(), err());
     assertEquals("", out());
   }
 
