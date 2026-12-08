@@ -49,4 +49,13 @@ class CorefEvalModelsTest {
     assertEquals(List.of(), CorefEvalModels.partition(List.of(mention(0, 4, 0),
         mention(5, 9, 1))));
   }
+
+  @Test
+  void testPartitionKeepsASharedSpanWithTheLowestChain() {
+    // The span 0-4 is filed under chain 1 first in the layer and under chain 0 after it. As
+    // in the coref-formats harness, chain 0 keeps it; chain 1 is left a singleton.
+    assertEquals(List.of(Set.of(new Mention(0, 4), new Mention(5, 9))),
+        CorefEvalModels.partition(List.of(mention(0, 4, 1), mention(0, 4, 0), mention(5, 9, 0),
+            mention(10, 13, 1))));
+  }
 }
