@@ -230,8 +230,7 @@ class RandomizedPcaTest {
 
     final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
         () -> new RandomizedPca(data, rows, cols).fitTransform(components, 42));
-    assertTrue(e.getMessage().startsWith("Data has 12 elements, not " + rows + " x " + cols),
-        e.getMessage());
+    assertEquals("Data has 12 elements, not " + rows + " x " + cols, e.getMessage());
   }
 
   /**
@@ -246,8 +245,7 @@ class RandomizedPcaTest {
 
     final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
         () -> new RandomizedPca(data, 3, 4).fitTransform(components, 42));
-    assertTrue(e.getMessage().startsWith("Components must be in [1, 2], got " + components),
-        e.getMessage());
+    assertEquals("Components must be in [1, 2], got " + components, e.getMessage());
   }
 
   /**
@@ -279,7 +277,49 @@ class RandomizedPcaTest {
     final float[] data = lowRankData();
     data[0] = value;
 
-    assertThrows(IllegalArgumentException.class,
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
         () -> new RandomizedPca(data, ROWS, COLS).fitTransform(RANK, 42));
+    assertEquals("Data has a total variance of NaN; there is no subspace to find. Every row is "
+        + "identical, or a value is not finite.", e.getMessage());
+  }
+
+  /**
+   * Points on one line through an offset project onto that line's direction, centered. The sign
+   * is fixed as scikit-learn's full solver fixes it: the component's largest-magnitude
+   * coordinate is positive. Along (0.6, 0.8, 0) that keeps the direction, along (0.6, -0.8, 0) it
+   * flips it, so the same positions come out negated.
+   */
+  @ParameterizedTest
+  @CsvSource({"0.8, 1", "-0.8, -1"})
+  void testFixesTheComponentSignByItsLargestCoordinate(float y, float sign) {
+    final float[] positions = {-2, -1, 0, 1, 2};
+    final float[] data = new float[positions.length * 3];
+    for (int i = 0; i < positions.length; i++) {
+      data[i * 3] = 5 + 0.6f * positions[i];
+      data[i * 3 + 1] = 5 + y * positions[i];
+      data[i * 3 + 2] = 5;
+    }
+
+    final RandomizedPca.Result result =
+        new RandomizedPca(data, positions.length, 3).fitTransform(1, 42);
+
+    for (int i = 0; i < positions.length; i++) {
+      assertEquals(sign * positions[i], result.transformed()[i], 1e-5, "point " + i);
+    }
+    assertEquals(1, result.explainedVarianceRatio(), 1e-9);
+  }
+
+  /**
+   * Four points at (3, 0), (-3, 0), (0, 1) and (0, -1): the first axis holds 18 of the 20 units
+   * of variance, so one component keeps 0.9 of it and reads off the first coordinate.
+   */
+  @Test
+  void testReportsTheShareOfVarianceTheComponentsKeep() {
+    final float[] data = {3, 0, -3, 0, 0, 1, 0, -1};
+
+    final RandomizedPca.Result result = new RandomizedPca(data, 4, 2).fitTransform(1, 42);
+
+    assertEquals(0.9, result.explainedVarianceRatio(), 1e-9);
+    assertArrayEquals(new float[] {3, -3, 0, 0}, result.transformed(), 1e-6f);
   }
 }

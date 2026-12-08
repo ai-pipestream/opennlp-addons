@@ -19,15 +19,24 @@ package opennlp.embeddings;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import opennlp.tools.embeddings.TextEmbedder;
+import opennlp.tools.embeddings.TextEmbedderProvider;
+import opennlp.tools.util.ext.ProviderSpec;
+import opennlp.tools.util.ext.Providers;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Demonstrates loading, embedding, similarity, nearest-neighbor search, and analogy operations.
+ * Runs the code examples of the static embeddings chapter of the manual: loading, embedding,
+ * similarity, nearest-neighbor search, analogies, the explicit overloads, the token limit and
+ * the provider lookup. The model directories are the small tables of
+ * {@link EmbeddingTestFixtures}.
  */
 public class StaticEmbeddingUsageExampleTest {
 
@@ -35,20 +44,24 @@ public class StaticEmbeddingUsageExampleTest {
   void testEmbedSimilarityNeighborsAndAnalogy(@TempDir Path dir) throws IOException {
     EmbeddingTestFixtures.writeAnalogyDirectory(dir);
 
-    final StaticEmbeddingModel model = StaticEmbeddingModel.load(dir);
+    StaticEmbeddingModel model = StaticEmbeddingModel.load(dir);
 
-    final float[] vector = model.embed("king");
-    assertEquals(2, vector.length);
+    float[] vector = model.embed("king");
+    double similarity = model.similarity("king", "queen");
+    List<Neighbor> neighbors = model.mostSimilar("king", 3);
+    List<Neighbor> analogy = model.analogy("man", "king", "woman", 1);
 
-    assertEquals(1.0, model.similarity("king", "king"), 1e-5);
-
-    final List<Neighbor> neighbors = model.mostSimilar("king", 5);
-    assertTrue(!neighbors.isEmpty());
-    assertEquals("king", neighbors.get(0).token());
-
-    final List<Neighbor> analogy = model.analogy("man", "king", "woman", 1);
+    // The table holds king = [3, 3] and queen = [2, 4] and does not normalize.
+    assertArrayEquals(new float[] {3f, 3f}, vector);
+    // cos = 18 / sqrt(18 * 20) = 3 / sqrt(10)
+    assertEquals(0.9486832980505138, similarity, 1e-12);
+    // man and woman score as queen does; equal scores keep the row order.
+    assertEquals(List.of("king", "queen", "man"),
+        neighbors.stream().map(Neighbor::token).toList());
+    // king - man + woman = [3, 3] - [2, 1] + [1, 2] = [2, 4], which is queen.
     assertEquals(1, analogy.size());
     assertEquals("queen", analogy.get(0).token());
+    assertEquals(1.0, analogy.get(0).similarity(), 1e-12);
   }
 
   @Test
@@ -75,6 +88,35 @@ public class StaticEmbeddingUsageExampleTest {
         StaticEmbeddingModel.Normalization.L2);
     assertEquals(EmbeddingTestFixtures.SENTENCEPIECE_DIMENSION, multilingual.dimension());
     assertUnitLength(multilingual.embed("a"));
+  }
+
+  @Test
+  void testWithMaxTokens(@TempDir Path dir) throws IOException {
+    EmbeddingTestFixtures.writeAnalogyDirectory(dir);
+
+    StaticEmbeddingModel model = StaticEmbeddingModel.load(
+        dir.resolve("vocab.txt"), dir.resolve("model.safetensors"),
+        StaticEmbeddingModel.Casing.UNCASED,
+        StaticEmbeddingModel.Normalization.L2);
+    StaticEmbeddingModel limited = model.withMaxTokens(256);
+
+    assertEquals(512, model.maxTokens());
+    assertEquals(256, limited.maxTokens());
+    assertArrayEquals(model.embed("king queen"), limited.embed("king queen"));
+  }
+
+  @Test
+  void testProviderLookup(@TempDir Path dir) throws IOException {
+    EmbeddingTestFixtures.writeAnalogyDirectory(dir);
+    float[] vector;
+
+    ProviderSpec spec = ProviderSpec.of(dir, Map.of());
+    try (TextEmbedder embedder =
+             Providers.of(TextEmbedderProvider.class).select(spec).create(spec)) {
+      vector = embedder.embed("king");
+    }
+
+    assertArrayEquals(new float[] {3f, 3f}, vector);
   }
 
   /**

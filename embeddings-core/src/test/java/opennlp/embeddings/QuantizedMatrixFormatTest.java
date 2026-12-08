@@ -19,61 +19,96 @@ package opennlp.embeddings;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Arrays;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import opennlp.tools.util.InvalidFormatException;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Verifies the loader contract of {@link QuantizedEmbeddingMatrix#read(Path)}: malformed
  * file content produces a checked {@link InvalidFormatException} before an unchecked exception
  * or an allocation failure.
  */
-public class QuantizedMatrixFormatTest {
+class QuantizedMatrixFormatTest {
 
   /** The on-disk magic of a quantized matrix, as written by the writer. */
   private static final int MAGIC = 0x4F4E5132;
 
-  @Test
-  void testEarlierFormatVersionIsRejectedByMagic(@TempDir Path dir) throws IOException {
-    final Path file = dir.resolve("old-version.quantized");
+  /**
+   * Rejects a file of another format version, "ONQ1" or "ONQ3", or of another format altogether.
+   *
+   * @param magic The first four bytes of the file, as a big-endian int.
+   * @param shown The magic as the message shows it.
+   */
+  @ParameterizedTest
+  @CsvSource({"1330532657, 4f4e5131", "1330532659, 4f4e5133", "-889275714, cafebabe"})
+  void testAnotherMagicIsRejectedAsFormatError(int magic, String shown, @TempDir Path dir)
+      throws IOException {
+    final Path file = dir.resolve("other-magic.quantized");
     try (DataOutputStream out = out(file)) {
-      out.writeInt(0x4F4E5131);
+      out.writeInt(magic);
     }
 
-    final InvalidFormatException error = assertThrows(InvalidFormatException.class,
-        () -> QuantizedEmbeddingMatrix.read(file));
-
-    assertTrue(error.getMessage().contains("magic"), error.getMessage());
+    assertFormatError(file + " is not a quantized embedding matrix (magic 0x" + shown
+        + ", expected 0x4f4e5132)", file);
   }
 
-  @Test
-  void testBadMagicIsRejectedAsFormatError(@TempDir Path dir) throws IOException {
-    final Path file = dir.resolve("bad-magic.quantized");
-    try (DataOutputStream out = out(file)) {
-      out.writeInt(0xCAFEBABE);
-    }
-    final InvalidFormatException e = assertThrows(InvalidFormatException.class,
-        () -> QuantizedEmbeddingMatrix.read(file));
-    assertTrue(e.getMessage().contains("magic"), e.getMessage());
-  }
-
-  @Test
-  void testNegativeRowCountIsRejectedAsFormatError(@TempDir Path dir) throws IOException {
-    final Path file = dir.resolve("negative-rows.quantized");
+  @ParameterizedTest
+  @ValueSource(ints = {0, -5, Integer.MIN_VALUE})
+  void testARowCountBelowOneIsRejectedAsFormatError(int rowCount, @TempDir Path dir)
+      throws IOException {
+    final Path file = dir.resolve("no-rows.quantized");
     try (DataOutputStream out = out(file)) {
       out.writeInt(MAGIC);
-      out.writeInt(-5);
+      out.writeInt(rowCount);
     }
-    assertThrows(InvalidFormatException.class, () -> QuantizedEmbeddingMatrix.read(file));
+
+    assertFormatError(file + " declares " + rowCount + " rows; a quantized matrix has at least 1",
+        file);
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {0, -1})
+  void testADimensionBelowOneIsRejectedAsFormatError(int dimension, @TempDir Path dir)
+      throws IOException {
+    final Path file = dir.resolve("no-columns.quantized");
+    try (DataOutputStream out = out(file)) {
+      out.writeInt(MAGIC);
+      out.writeInt(1);
+      out.writeInt(dimension);
+    }
+
+    assertFormatError(file + " declares dimension " + dimension + "; a quantized matrix's "
+        + "dimension is at least 1", file);
+  }
+
+  @Test
+  void testALevelCountThatDisagreesWithTheBitWidthIsRejected(@TempDir Path dir)
+      throws IOException {
+    final Path file = dir.resolve("level-count.quantized");
+    try (DataOutputStream out = out(file)) {
+      out.writeInt(MAGIC);
+      out.writeInt(1);
+      out.writeInt(4);
+      out.writeInt(4);
+      out.writeLong(17L);
+      out.writeInt(8);
+    }
+
+    assertFormatError(file + " declares 8 grid levels for 4 bits; expected 16", file);
   }
 
   @Test
@@ -87,7 +122,8 @@ public class QuantizedMatrixFormatTest {
       out.writeLong(17L);
       out.writeInt(16);
     }
-    assertThrows(InvalidFormatException.class, () -> QuantizedEmbeddingMatrix.read(file));
+    assertFormatError(file + " declares 2147483647 rows and dimension 8 but has only 28 bytes",
+        file);
   }
 
   @Test
@@ -99,7 +135,8 @@ public class QuantizedMatrixFormatTest {
       out.writeInt(8);
       out.writeInt(7);
     }
-    assertThrows(InvalidFormatException.class, () -> QuantizedEmbeddingMatrix.read(file));
+    assertFormatError(file + " declares an unsupported bit width: bits must be between 2 and 4, "
+        + "got 7", file);
   }
 
   @Test
@@ -125,7 +162,11 @@ public class QuantizedMatrixFormatTest {
     final InvalidFormatException e = assertTimeoutPreemptively(Duration.ofSeconds(10),
         () -> assertThrows(InvalidFormatException.class,
             () -> QuantizedEmbeddingMatrix.read(file)));
-    assertTrue(e.getMessage().contains(file.toString()), e.getMessage());
+    // 28 header bytes, 16 levels of 4 bytes, a scale, a norm and 256 code bytes per row, and
+    // the weight flag.
+    assertEquals(file + " declares 1000000 rows and dimension 512 at 4 bits, needing at least "
+        + "272000093 bytes of scales, norms, and packed codes, but has only 1100000 bytes",
+        e.getMessage());
   }
 
   @Test
@@ -136,9 +177,7 @@ public class QuantizedMatrixFormatTest {
     writeFloatNaN(bytes, 28);
     final Path patched = dir.resolve("bad-grid.quantized");
     Files.write(patched, bytes);
-    final InvalidFormatException e = assertThrows(InvalidFormatException.class,
-        () -> QuantizedEmbeddingMatrix.read(patched));
-    assertTrue(e.getMessage().contains("grid"), e.getMessage());
+    assertFormatError(patched + " stores an invalid grid: Level 0 is not finite: NaN", patched);
   }
 
   @Test
@@ -150,9 +189,7 @@ public class QuantizedMatrixFormatTest {
     writeDoubleNaN(bytes, 100);
     final Path patched = dir.resolve("bad-norm.quantized");
     Files.write(patched, bytes);
-    final InvalidFormatException e = assertThrows(InvalidFormatException.class,
-        () -> QuantizedEmbeddingMatrix.read(patched));
-    assertTrue(e.getMessage().contains("norm"), e.getMessage());
+    assertFormatError(patched + " has an invalid decoded norm for row 0: NaN", patched);
   }
 
   @Test
@@ -163,10 +200,38 @@ public class QuantizedMatrixFormatTest {
     final Path patched = dir.resolve("negative-scale.quantized");
     Files.write(patched, bytes);
 
-    final InvalidFormatException error = assertThrows(InvalidFormatException.class,
-        () -> QuantizedEmbeddingMatrix.read(patched));
+    assertFormatError(patched + " has an invalid scale for row 0: -1.0", patched);
+  }
 
-    assertTrue(error.getMessage().contains("scale"), error.getMessage());
+  /**
+   * Rejects a scale that is not a finite number.
+   *
+   * @param scale The stored scale of row 0.
+   * @param dir   The temporary directory.
+   * @throws IOException Thrown if the fixture cannot be written.
+   */
+  @ParameterizedTest
+  @ValueSource(doubles = {Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY})
+  void testNonFiniteScaleIsRejectedAsFormatError(double scale, @TempDir Path dir)
+      throws IOException {
+    final Path file = validFile(dir);
+    final byte[] bytes = Files.readAllBytes(file);
+    writeDouble(bytes, 92, scale);
+    final Path patched = dir.resolve("non-finite-scale.quantized");
+    Files.write(patched, bytes);
+
+    assertFormatError(patched + " has an invalid scale for row 0: " + scale, patched);
+  }
+
+  @Test
+  void testNegativeDecodedNormIsRejectedAsFormatError(@TempDir Path dir) throws IOException {
+    final Path file = validFile(dir);
+    final byte[] bytes = Files.readAllBytes(file);
+    writeDouble(bytes, 100, -1.0);
+    final Path patched = dir.resolve("negative-norm.quantized");
+    Files.write(patched, bytes);
+
+    assertFormatError(patched + " has an invalid decoded norm for row 0: -1.0", patched);
   }
 
   @Test
@@ -178,10 +243,7 @@ public class QuantizedMatrixFormatTest {
     final Path patched = dir.resolve("overflowing-scale.quantized");
     Files.write(patched, bytes);
 
-    final InvalidFormatException error = assertThrows(InvalidFormatException.class,
-        () -> QuantizedEmbeddingMatrix.read(patched));
-
-    assertTrue(error.getMessage().contains("scale"), error.getMessage());
+    assertFormatError(patched + " has an invalid scale for row 0: " + Double.MAX_VALUE, patched);
   }
 
   @Test
@@ -193,10 +255,8 @@ public class QuantizedMatrixFormatTest {
     final Path patched = dir.resolve("overflowing-norm.quantized");
     Files.write(patched, bytes);
 
-    final InvalidFormatException error = assertThrows(InvalidFormatException.class,
-        () -> QuantizedEmbeddingMatrix.read(patched));
-
-    assertTrue(error.getMessage().contains("norm"), error.getMessage());
+    assertFormatError(patched + " has an invalid decoded norm for row 0: " + Double.MAX_VALUE,
+        patched);
   }
 
   @Test
@@ -208,11 +268,8 @@ public class QuantizedMatrixFormatTest {
     final Path patched = dir.resolve("inconsistent-zero-scale.quantized");
     Files.write(patched, bytes);
 
-    final InvalidFormatException error = assertThrows(InvalidFormatException.class,
-        () -> QuantizedEmbeddingMatrix.read(patched));
-
-    assertTrue(error.getMessage().contains("scale"), error.getMessage());
-    assertTrue(error.getMessage().contains("norm"), error.getMessage());
+    assertFormatError(patched + " has zero scale but positive decoded norm for row 0: "
+        + ByteBuffer.wrap(bytes).getDouble(100), patched);
   }
 
   @Test
@@ -227,9 +284,7 @@ public class QuantizedMatrixFormatTest {
     writeFloatNaN(bytes, 109);
     final Path patched = dir.resolve("bad-weight.quantized");
     Files.write(patched, bytes);
-    final InvalidFormatException e = assertThrows(InvalidFormatException.class,
-        () -> QuantizedEmbeddingMatrix.read(patched));
-    assertTrue(e.getMessage().contains("pooling"), e.getMessage());
+    assertFormatError(patched + " has a non-finite pooling weight for row 0: NaN", patched);
   }
 
   @Test
@@ -242,9 +297,8 @@ public class QuantizedMatrixFormatTest {
     bytes[108] = 1;
     final Path patched = dir.resolve("flagged-weights.quantized");
     Files.write(patched, bytes);
-    final InvalidFormatException e = assertThrows(InvalidFormatException.class,
-        () -> QuantizedEmbeddingMatrix.read(patched));
-    assertTrue(e.getMessage().contains("pooling"), e.getMessage());
+    assertFormatError(patched + " declares per-row pooling weights, needing at least 115 bytes "
+        + "in total, but has only 111 bytes", patched);
   }
 
   @Test
@@ -259,10 +313,39 @@ public class QuantizedMatrixFormatTest {
     final Path patched = dir.resolve("bad-weights-flag.quantized");
     Files.write(patched, bytes);
 
-    final InvalidFormatException error = assertThrows(InvalidFormatException.class,
-        () -> QuantizedEmbeddingMatrix.read(patched));
+    assertFormatError(patched + " has invalid pooling-weight flag 2; expected 0 or 1", patched);
+  }
 
-    assertTrue(error.getMessage().contains("flag"), error.getMessage());
+  @Test
+  void testATruncatedHeaderIsRejectedAsFormatError(@TempDir Path dir) throws IOException {
+    final Path file = dir.resolve("short-header.quantized");
+    try (DataOutputStream out = out(file)) {
+      out.writeInt(MAGIC);
+      out.writeShort(0);
+    }
+
+    assertFormatError(file + " is truncated: the file ends before its declared content", file);
+  }
+
+  @Test
+  void testTrailingBytesAreRejectedAsFormatError(@TempDir Path dir) throws IOException {
+    final byte[] bytes = Files.readAllBytes(validFile(dir));
+    final Path patched = dir.resolve("trailing.quantized");
+    Files.write(patched, Arrays.copyOf(bytes, bytes.length + 1));
+
+    assertFormatError(patched + " has trailing bytes after the declared content; it is not a "
+        + "quantized matrix of this version", patched);
+  }
+
+  /**
+   * Asserts that reading a file fails with an {@link InvalidFormatException} and a message.
+   *
+   * @param message The expected message.
+   * @param file    The file to read.
+   */
+  private void assertFormatError(String message, Path file) {
+    assertEquals(message, assertThrows(InvalidFormatException.class,
+        () -> QuantizedEmbeddingMatrix.read(file)).getMessage());
   }
 
   /**

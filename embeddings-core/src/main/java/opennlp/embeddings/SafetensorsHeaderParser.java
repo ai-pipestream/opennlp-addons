@@ -16,6 +16,7 @@
  */
 package opennlp.embeddings;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -27,21 +28,41 @@ import opennlp.tools.util.ParamChecks;
 /**
  * A cursor parser for the JSON header of a safetensors file: a flat object of tensor name to a
  * {@code dtype}/{@code shape}/{@code data_offsets} record, plus an optional {@code __metadata__}
- * string map. Input outside that structure is rejected.
+ * string map, which may also be {@code null}. Input outside that structure is rejected.
  */
 final class SafetensorsHeaderParser {
 
+  /** What error messages call the header text. */
+  private static final String HEADER_NAME = "safetensors header";
+
   private static final String METADATA_KEY = "__metadata__";
+
+  /** The field of a tensor record that names its element type. */
+  private static final String DTYPE_FIELD = "dtype";
+
+  /** The field of a tensor record that lists its dimensions. */
+  private static final String SHAPE_FIELD = "shape";
+
+  /** The field of a tensor record that holds its byte range in the data section. */
+  private static final String DATA_OFFSETS_FIELD = "data_offsets";
+
+  /** The JSON literal the reference reader accepts as an absent {@code __metadata__} section. */
+  private static final String NULL_LITERAL = "null";
 
   private final JsonCursor cursor;
 
-  /** Wraps the header text in a cursor; driven by {@link #parse(String)}. */
-  private SafetensorsHeaderParser(String text) {
-    this.cursor = new JsonCursor(text, "safetensors header");
+  /**
+   * Wraps the header text in a cursor; driven by {@link #parse(String, String)}.
+   *
+   * @param text      The header's JSON text.
+   * @param inputName What the text is, for error messages.
+   */
+  private SafetensorsHeaderParser(String text, String inputName) {
+    this.cursor = new JsonCursor(text, inputName);
   }
 
   /**
-   * Parses a safetensors header.
+   * Parses a safetensors header, naming it "safetensors header" in error messages.
    *
    * @param headerJson The header's JSON text, decoded from the file's header bytes. Must not be
    *                   {@code null}.
@@ -51,9 +72,39 @@ final class SafetensorsHeaderParser {
    * @throws InvalidFormatException Thrown if {@code headerJson} is malformed.
    */
   static Result parse(String headerJson) throws InvalidFormatException {
+    return parse(headerJson, HEADER_NAME);
+  }
+
+  /**
+   * Parses the safetensors header of a file.
+   *
+   * @param headerJson The header's JSON text, decoded from the file's header bytes. Must not be
+   *                   {@code null}.
+   * @param file       The file the header was read from, named in error messages. Must not be
+   *                   {@code null}.
+   * @return The parse result: the declared tensors, in header order, and the
+   *     {@code __metadata__} string map (empty when the header has none).
+   * @throws IllegalArgumentException Thrown if an argument is {@code null}.
+   * @throws InvalidFormatException Thrown if {@code headerJson} is malformed.
+   */
+  static Result parse(String headerJson, Path file) throws InvalidFormatException {
+    ParamChecks.requireNonNullArg(file, "file");
+    return parse(headerJson, HEADER_NAME + " of " + file);
+  }
+
+  /**
+   * Parses a safetensors header under the given name.
+   *
+   * @param headerJson The header's JSON text. Must not be {@code null}.
+   * @param inputName  What the text is, for error messages.
+   * @return The parse result.
+   * @throws IllegalArgumentException Thrown if {@code headerJson} is {@code null}.
+   * @throws InvalidFormatException Thrown if {@code headerJson} is malformed.
+   */
+  private static Result parse(String headerJson, String inputName)
+      throws InvalidFormatException {
     ParamChecks.requireNonNullArg(headerJson, "headerJson");
-    final SafetensorsHeaderParser parser = new SafetensorsHeaderParser(headerJson);
-    return parser.parseTop();
+    return new SafetensorsHeaderParser(headerJson, inputName).parseTop();
   }
 
   /** {@return the parsed header: its tensors in header order and the {@code __metadata__} map} */
@@ -69,7 +120,9 @@ final class SafetensorsHeaderParser {
           throw cursor.malformed("Field '__metadata__' appears more than once");
         }
         metadataSeen = true;
-        metadata = parseStringMap();
+        if (!cursor.consumeLiteral(NULL_LITERAL)) {
+          metadata = parseStringMap();
+        }
       } else {
         tensors.add(parseTensorInfo(key));
       }
@@ -90,61 +143,85 @@ final class SafetensorsHeaderParser {
    * {@return one tensor's metadata, parsed from its header record}
    *
    * @param name The tensor's name, the key it was declared under.
+   * @throws InvalidFormatException Thrown if the record is malformed, repeats or lacks one of
+   *     its fields, or holds an invalid shape or byte range.
    */
   private TensorInfo parseTensorInfo(String name) throws InvalidFormatException {
     String dtype = null;
     int[] shape = null;
-    long dataOffsetBegin = -1;
-    long dataOffsetEnd = -1;
-    boolean dtypeSeen = false;
-    boolean shapeSeen = false;
-    boolean dataOffsetsSeen = false;
-    String field = cursor.firstKey();
-    if (field == null) {
-      throw cursor.malformed("Tensor '" + name + "' has an empty object; missing dtype, shape, "
-          + "and data_offsets");
-    }
-    for (; field != null; field = cursor.nextKey("in tensor '" + name + "'")) {
+    long[] offsets = null;
+    for (String field = cursor.firstKey(); field != null;
+         field = cursor.nextKey("in tensor '" + name + "'")) {
       switch (field) {
-        case "dtype" -> {
-          if (dtypeSeen) {
-            throw cursor.malformed("Tensor '" + name + "' field 'dtype' appears more than once");
-          }
-          dtypeSeen = true;
+        case DTYPE_FIELD -> {
+          requireFirst(dtype, name, field);
           dtype = cursor.parseString();
         }
-        case "shape" -> {
-          if (shapeSeen) {
-            throw cursor.malformed("Tensor '" + name + "' field 'shape' appears more than once");
-          }
-          shapeSeen = true;
-          shape = parseIntArray();
+        case SHAPE_FIELD -> {
+          requireFirst(shape, name, field);
+          shape = parseShape(name);
         }
-        case "data_offsets" -> {
-          if (dataOffsetsSeen) {
-            throw cursor.malformed(
-                "Tensor '" + name + "' field 'data_offsets' appears more than once");
-          }
-          dataOffsetsSeen = true;
-          final long[] offsets = parseLongArray();
-          if (offsets.length != 2) {
-            throw cursor.malformed("Tensor '" + name + "' data_offsets must have exactly 2 "
-                + "elements, got " + offsets.length);
-          }
-          dataOffsetBegin = offsets[0];
-          dataOffsetEnd = offsets[1];
+        case DATA_OFFSETS_FIELD -> {
+          requireFirst(offsets, name, field);
+          offsets = parseDataOffsets(name);
         }
         default -> cursor.skipValue();
       }
     }
-    if (dtype == null || shape == null || dataOffsetBegin < 0 || dataOffsetEnd < 0) {
-      throw cursor.malformed("Tensor '" + name + "' is missing dtype, shape, or data_offsets");
+    final List<String> missing = new ArrayList<>();
+    if (dtype == null) {
+      missing.add(DTYPE_FIELD);
     }
-    if (dataOffsetEnd < dataOffsetBegin) {
-      throw cursor.malformed("Tensor '" + name
-          + "' has data_offsets whose end precedes their beginning");
+    if (shape == null) {
+      missing.add(SHAPE_FIELD);
     }
-    return new TensorInfo(name, dtype, shape, dataOffsetBegin, dataOffsetEnd);
+    if (offsets == null) {
+      missing.add(DATA_OFFSETS_FIELD);
+    }
+    if (!missing.isEmpty()) {
+      throw cursor.malformed("Tensor '" + name + "' is missing " + String.join(", ", missing));
+    }
+    return new TensorInfo(name, dtype, shape, offsets[0], offsets[1]);
+  }
+
+  /**
+   * Rejects a field that a tensor record repeats.
+   *
+   * @param value The value already read for the field, or {@code null} when there is none.
+   * @param name  The tensor's name, for the error message.
+   * @param field The field's name.
+   * @throws InvalidFormatException Thrown if {@code value} is not {@code null}.
+   */
+  private void requireFirst(Object value, String name, String field)
+      throws InvalidFormatException {
+    if (value != null) {
+      throw cursor.malformed("Tensor '" + name + "' field '" + field + "' appears more than once");
+    }
+  }
+
+  /**
+   * {@return a tensor's {@code data_offsets}: a JSON array of a non-negative begin and an end
+   * that is not before it}
+   *
+   * @param name The tensor's name, for the error message.
+   * @throws InvalidFormatException Thrown if the array is malformed, does not hold exactly two
+   *     integers, or holds a negative or reversed pair.
+   */
+  private long[] parseDataOffsets(String name) throws InvalidFormatException {
+    final long[] offsets = parseLongArray();
+    if (offsets.length != 2) {
+      throw cursor.malformed("Tensor '" + name + "' data_offsets must have exactly 2 "
+          + "elements, got " + offsets.length);
+    }
+    if (offsets[0] < 0 || offsets[1] < 0) {
+      throw cursor.malformed("Tensor '" + name + "' data_offsets must not be negative, got ["
+          + offsets[0] + ", " + offsets[1] + "]");
+    }
+    if (offsets[1] < offsets[0]) {
+      throw cursor.malformed("Tensor '" + name + "' data_offsets end before they begin, got ["
+          + offsets[0] + ", " + offsets[1] + "]");
+    }
+    return offsets;
   }
 
   /** {@return a JSON object of string values, used for the {@code __metadata__} map} */
@@ -159,16 +236,19 @@ final class SafetensorsHeaderParser {
   }
 
   /**
-   * {@return a JSON array of non-negative integers as an {@code int[]}}
+   * {@return a tensor's shape: a JSON array of dimensions from 0 to {@link Integer#MAX_VALUE}}
    *
-   * @throws InvalidFormatException Thrown if any element is outside the {@code int} range.
+   * @param name The tensor's name, for the error message.
+   * @throws InvalidFormatException Thrown if the array is malformed or a dimension is outside
+   *     that range.
    */
-  private int[] parseIntArray() throws InvalidFormatException {
+  private int[] parseShape(String name) throws InvalidFormatException {
     final long[] longs = parseLongArray();
     final int[] ints = new int[longs.length];
     for (int i = 0; i < longs.length; i++) {
       if (longs[i] < 0 || longs[i] > Integer.MAX_VALUE) {
-        throw cursor.malformed("Shape dimension out of int range: " + longs[i]);
+        throw cursor.malformed("Tensor '" + name + "' shape dimension " + longs[i]
+            + " is outside 0 to " + Integer.MAX_VALUE);
       }
       ints[i] = (int) longs[i];
     }

@@ -18,6 +18,7 @@ package opennlp.embeddings.index;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.Writer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
@@ -36,7 +37,11 @@ import java.util.Set;
 import opennlp.tools.util.InvalidFormatException;
 import opennlp.tools.util.StringUtil;
 
-/** Reads and writes the ids and checksum manifest shared by vector indexes. */
+/**
+ * Reads and writes the ids and checksum manifest of one vector index directory. The vector data
+ * file belongs to the index implementation; this class writes it through a
+ * {@link VectorWriter} and checks it against the manifest.
+ */
 final class IndexFiles {
 
   /** Name of the integrity manifest in an index directory. */
@@ -45,9 +50,24 @@ final class IndexFiles {
   private static final String MANIFEST_MAGIC = "OPENNLP-VECTOR-INDEX-1";
   private static final String VECTORS_PREFIX = "vectors=";
   private static final String IDS_PREFIX = "ids=";
+  // Every line ends in a line feed on every platform, so an index writes the same bytes anywhere.
+  private static final char LINE_FEED = '\n';
 
-  /** Not instantiable. */
-  private IndexFiles() {
+  private final Path directory;
+  private final String vectorsName;
+  private final String idsName;
+
+  /**
+   * Names the files of one index directory.
+   *
+   * @param directory The index directory.
+   * @param vectorsName The vector data file name.
+   * @param idsName The id file name.
+   */
+  IndexFiles(Path directory, String vectorsName, String idsName) {
+    this.directory = directory;
+    this.vectorsName = vectorsName;
+    this.idsName = idsName;
   }
 
   /** Writes one vector data file. */
@@ -64,17 +84,14 @@ final class IndexFiles {
   }
 
   /**
-   * Writes an index through temporary files, replacing the manifest after both data files.
+   * Writes the index through temporary files, creating the directory when missing and replacing
+   * the manifest after both data files.
    *
-   * @param directory The destination directory.
-   * @param vectorsName The vector data file name.
-   * @param idsName The id file name.
    * @param ids The ids in row order.
    * @param vectorWriter The vector data writer.
    * @throws IOException Thrown if writing or replacing a file fails.
    */
-  static void write(Path directory, String vectorsName, String idsName, List<String> ids,
-                    VectorWriter vectorWriter) throws IOException {
+  void write(List<String> ids, VectorWriter vectorWriter) throws IOException {
     Files.createDirectories(directory);
     Path vectorsTemporary = null;
     Path idsTemporary = null;
@@ -86,12 +103,12 @@ final class IndexFiles {
       manifestTemporary =
           Files.createTempFile(directory, "." + MANIFEST_FILE + "-", ".tmp");
       vectorWriter.write(vectorsTemporary);
-      Files.write(idsTemporary, ids, StandardCharsets.UTF_8);
+      writeLines(idsTemporary, ids, StandardCharsets.UTF_8);
       final List<String> manifest = List.of(
           MANIFEST_MAGIC,
           VECTORS_PREFIX + sha256(vectorsTemporary),
           IDS_PREFIX + sha256(idsTemporary));
-      Files.write(manifestTemporary, manifest, StandardCharsets.US_ASCII);
+      writeLines(manifestTemporary, manifest, StandardCharsets.US_ASCII);
 
       replace(vectorsTemporary, directory.resolve(vectorsName));
       replace(idsTemporary, directory.resolve(idsName));
@@ -105,18 +122,14 @@ final class IndexFiles {
   }
 
   /**
-   * Verifies an index manifest, then reads and validates its ids.
+   * Verifies the manifest, then reads and validates the ids.
    *
-   * @param directory The index directory.
-   * @param vectorsName The vector data file name.
-   * @param idsName The id file name.
    * @return The immutable ids in row order.
    * @throws IllegalArgumentException Thrown if the directory or a required file is missing.
    * @throws InvalidFormatException Thrown if the manifest or ids are invalid.
    * @throws IOException Thrown if reading fails.
    */
-  static List<String> readIds(Path directory, String vectorsName, String idsName)
-      throws IOException {
+  List<String> readIds() throws IOException {
     if (!Files.isDirectory(directory)) {
       throw new IllegalArgumentException(
           "Index directory does not exist or is not a directory: " + directory);
@@ -157,6 +170,23 @@ final class IndexFiles {
   }
 
   /**
+   * Writes text lines, each followed by a line feed.
+   *
+   * @param file The text file.
+   * @param lines The lines, none containing a line break.
+   * @param charset The character encoding.
+   * @throws IOException Thrown if writing fails or a line cannot be encoded.
+   */
+  private void writeLines(Path file, List<String> lines, Charset charset) throws IOException {
+    try (Writer writer = Files.newBufferedWriter(file, charset)) {
+      for (final String line : lines) {
+        writer.write(line);
+        writer.write(LINE_FEED);
+      }
+    }
+  }
+
+  /**
    * Reads text while reporting invalid byte sequences as an invalid index format.
    *
    * @param file The text file.
@@ -165,7 +195,7 @@ final class IndexFiles {
    * @throws InvalidFormatException Thrown if a byte sequence is invalid for {@code charset}.
    * @throws IOException Thrown if reading fails.
    */
-  private static List<String> readLines(Path file, Charset charset) throws IOException {
+  private List<String> readLines(Path file, Charset charset) throws IOException {
     try {
       return Files.readAllLines(file, charset);
     } catch (CharacterCodingException e) {
@@ -180,7 +210,7 @@ final class IndexFiles {
    * @param prefix The required field prefix.
    * @return {@code true} if the line contains a lower-case SHA-256 value.
    */
-  private static boolean isHashLine(String line, String prefix) {
+  private boolean isHashLine(String line, String prefix) {
     if (!line.startsWith(prefix) || line.length() != prefix.length() + 64) {
       return false;
     }
@@ -200,7 +230,7 @@ final class IndexFiles {
    * @return The lower-case hexadecimal checksum.
    * @throws IOException Thrown if reading fails.
    */
-  private static String sha256(Path file) throws IOException {
+  private String sha256(Path file) throws IOException {
     final MessageDigest digest;
     try {
       digest = MessageDigest.getInstance("SHA-256");
@@ -224,7 +254,7 @@ final class IndexFiles {
    * @param target The destination file.
    * @throws IOException Thrown if replacement fails.
    */
-  private static void replace(Path source, Path target) throws IOException {
+  private void replace(Path source, Path target) throws IOException {
     try {
       Files.move(source, target, StandardCopyOption.ATOMIC_MOVE,
           StandardCopyOption.REPLACE_EXISTING);
@@ -240,7 +270,7 @@ final class IndexFiles {
    * @param files The temporary files.
    * @throws IOException Thrown if cleanup alone fails.
    */
-  private static void cleanup(Throwable failure, Path... files) throws IOException {
+  private void cleanup(Throwable failure, Path... files) throws IOException {
     final List<IOException> cleanupFailures = new ArrayList<>();
     for (final Path file : files) {
       if (file == null) {

@@ -27,6 +27,7 @@ import opennlp.tools.util.java.Experimental;
  *
  * @param token      The matrix row's text: a tokenizer piece or a term-table entry.
  * @param similarity Cosine similarity to the query vector, in {@code [-1, 1]}.
+ * @since 3.0.0
  */
 @Experimental
 public record Neighbor(String token, double similarity) {

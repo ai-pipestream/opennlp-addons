@@ -17,14 +17,16 @@
 
 package opennlp.embeddings.cmdline;
 
-import java.io.File;
 import java.io.IOException;
+import java.nio.file.DirectoryStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 
 import opennlp.embeddings.corpus.CapVolumeReader;
 import opennlp.embeddings.corpus.CasePassage;
+import opennlp.tools.cmdline.ArgumentParser;
 import opennlp.tools.cmdline.BasicCmdLineTool;
 import opennlp.tools.cmdline.TerminateToolException;
 import opennlp.tools.util.InvalidFormatException;
@@ -47,7 +49,7 @@ public class NormalizeReporterTool extends BasicCmdLineTool {
   /** {@inheritDoc} */
   @Override
   public String getHelp() {
-    return getBasicHelp(Params.class);
+    return "Usage: " + CLI.CMD + " " + getName() + " " + ArgumentParser.createUsage(Params.class);
   }
 
   /** {@inheritDoc} */
@@ -56,14 +58,22 @@ public class NormalizeReporterTool extends BasicCmdLineTool {
     final Params params = validateAndParseParams(args, Params.class);
     final List<CasePassage> passages = new ArrayList<>();
     try {
-      final File[] zips = params.getRawDir()
-          .listFiles((dir, name) -> CapVolumeReader.isVolumeZip(name));
-      if (zips == null || zips.length == 0) {
+      final List<Path> zips = new ArrayList<>();
+      try (DirectoryStream<Path> listing =
+               Files.newDirectoryStream(params.getRawDir().toPath())) {
+        for (final Path file : listing) {
+          if (CapVolumeReader.isVolumeZip(file.getFileName().toString())
+              && Files.isRegularFile(file)) {
+            zips.add(file);
+          }
+        }
+      }
+      if (zips.isEmpty()) {
         throw new TerminateToolException(1, "No .zip files in " + params.getRawDir());
       }
-      Arrays.sort(zips);
-      for (File zip : zips) {
-        passages.addAll(CapVolumeReader.read(zip.toPath()));
+      zips.sort(null);
+      for (final Path zip : zips) {
+        passages.addAll(CapVolumeReader.read(zip));
       }
       CasePassage.writeJsonl(passages, params.getOut().toPath());
     } catch (IllegalArgumentException | InvalidFormatException e) {

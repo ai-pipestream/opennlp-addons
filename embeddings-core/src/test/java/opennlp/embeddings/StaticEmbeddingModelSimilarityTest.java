@@ -199,6 +199,26 @@ class StaticEmbeddingModelSimilarityTest {
   }
 
   @Test
+  void testAnalogyExcludesTheRowsOfTheCutText(@TempDir Path dir) throws IOException {
+    // The median token is one code point long and max_length is 1, so every text is cut to
+    // its first code point before it is tokenized: "xy" embeds as the row of x.
+    Files.write(dir.resolve("vocab.txt"),
+        List.of("[CLS]", "[SEP]", "[UNK]", "x", "y", "u", "t", "v", "w", "z", "xy"));
+    SafetensorsTestFiles.write(dir.resolve("model.safetensors"),
+        SafetensorsTestFiles.matrix("embeddings", new float[][] {
+            {0f, 0f}, {0f, 0f}, {0f, 0f}, {1f, 0f}, {1f, 0.5f}, {5f, 5f}, {5f, 5f},
+            {0f, 1f}, {0f, 1f}, {0f, 1f}, {1f, 0f}}));
+    Files.writeString(dir.resolve("config.json"), "{\"normalize\":false,\"max_length\":1}");
+    Files.writeString(dir.resolve("tokenizer_config.json"), "{\"do_lower_case\":true}");
+    final StaticEmbeddingModel model = StaticEmbeddingModel.load(dir);
+
+    // t - u + x = [1, 0]. The inputs pooled u, t and x, which are left out; xy was cut away,
+    // so its row, which points the same way, is the answer.
+    assertEquals(List.of("xy"),
+        model.analogy("u", "t", "xy", 1).stream().map(Neighbor::token).toList());
+  }
+
+  @Test
   void testZeroVectorRowScoresZeroNotNaN(@TempDir Path dir) throws IOException {
     // A non-special all-zero row has no direction; it must score exactly 0.0, not the NaN a
     // naive 0/0 cosine would produce.
@@ -217,6 +237,43 @@ class StaticEmbeddingModelSimilarityTest {
     assertEquals("zero", result.get(1).token());
     assertEquals(0.0, result.get(1).similarity());
     assertTrue(result.stream().allMatch(neighbor -> Double.isFinite(neighbor.similarity())));
+  }
+
+  /**
+   * Loads a table whose row "tiny" has the length 5e-14 and points the way "big" does.
+   *
+   * @param dir The directory to write the fixture into.
+   * @return The loaded model, without normalization.
+   * @throws IOException Thrown if writing or loading fails.
+   */
+  private StaticEmbeddingModel loadTinyRow(Path dir) throws IOException {
+    final Path vocabulary = dir.resolve("tiny-vocab.txt");
+    Files.write(vocabulary, List.of("[CLS]", "[SEP]", "[UNK]", "tiny", "big"));
+    final Path tensors = dir.resolve("tiny-model.safetensors");
+    SafetensorsTestFiles.write(tensors, SafetensorsTestFiles.matrix("embeddings", new float[][] {
+        {0f, 0f}, {0f, 0f}, {0f, 0f}, {3e-14f, 4e-14f}, {3f, 4f}
+    }));
+    return StaticEmbeddingModel.load(vocabulary, tensors, Casing.UNCASED, Normalization.NONE);
+  }
+
+  @Test
+  void testSimilarityOfTinyVectorsFollowsTheirDirection(@TempDir Path dir) throws IOException {
+    final StaticEmbeddingModel model = loadTinyRow(dir);
+
+    assertEquals(1.0, model.similarity("tiny", "tiny"), 1e-12);
+    assertEquals(1.0, model.similarity("tiny", "big"), 1e-12);
+  }
+
+  @Test
+  void testMostSimilarScoresATinyQueryAndATinyRow(@TempDir Path dir) throws IOException {
+    final StaticEmbeddingModel model = loadTinyRow(dir);
+
+    for (final String query : List.of("tiny", "big")) {
+      final List<Neighbor> result = model.mostSimilar(query, 2);
+      assertEquals(List.of("tiny", "big"), result.stream().map(Neighbor::token).toList(), query);
+      assertEquals(1.0, result.get(0).similarity(), 1e-12, query);
+      assertEquals(1.0, result.get(1).similarity(), 1e-12, query);
+    }
   }
 
   @Test
@@ -274,26 +331,35 @@ class StaticEmbeddingModelSimilarityTest {
   void testMostSimilarRejectsInvalidArguments(@TempDir Path dir) throws IOException {
     final StaticEmbeddingModel model = load(dir);
 
-    assertThrows(IllegalArgumentException.class, () -> model.mostSimilar(null, 1));
-    assertThrows(IllegalArgumentException.class, () -> model.mostSimilar("king", 0));
-    assertThrows(IllegalArgumentException.class, () -> model.mostSimilar("king", -1));
+    assertEquals("text must not be null", assertThrows(IllegalArgumentException.class,
+        () -> model.mostSimilar(null, 1)).getMessage());
+    assertEquals("topK must be positive", assertThrows(IllegalArgumentException.class,
+        () -> model.mostSimilar("king", 0)).getMessage());
+    assertEquals("topK must be positive", assertThrows(IllegalArgumentException.class,
+        () -> model.mostSimilar("king", -1)).getMessage());
   }
 
   @Test
   void testAnalogyRejectsInvalidArguments(@TempDir Path dir) throws IOException {
     final StaticEmbeddingModel model = load(dir);
 
-    assertThrows(IllegalArgumentException.class, () -> model.analogy(null, "king", "woman", 1));
-    assertThrows(IllegalArgumentException.class, () -> model.analogy("man", null, "woman", 1));
-    assertThrows(IllegalArgumentException.class, () -> model.analogy("man", "king", null, 1));
-    assertThrows(IllegalArgumentException.class, () -> model.analogy("man", "king", "woman", 0));
+    assertEquals("a must not be null", assertThrows(IllegalArgumentException.class,
+        () -> model.analogy(null, "king", "woman", 1)).getMessage());
+    assertEquals("b must not be null", assertThrows(IllegalArgumentException.class,
+        () -> model.analogy("man", null, "woman", 1)).getMessage());
+    assertEquals("c must not be null", assertThrows(IllegalArgumentException.class,
+        () -> model.analogy("man", "king", null, 1)).getMessage());
+    assertEquals("topK must be positive", assertThrows(IllegalArgumentException.class,
+        () -> model.analogy("man", "king", "woman", 0)).getMessage());
   }
 
   @Test
   void testSimilarityRejectsNullArguments(@TempDir Path dir) throws IOException {
     final StaticEmbeddingModel model = load(dir);
 
-    assertThrows(IllegalArgumentException.class, () -> model.similarity(null, "king"));
-    assertThrows(IllegalArgumentException.class, () -> model.similarity("king", null));
+    assertEquals("text1 must not be null", assertThrows(IllegalArgumentException.class,
+        () -> model.similarity(null, "king")).getMessage());
+    assertEquals("text2 must not be null", assertThrows(IllegalArgumentException.class,
+        () -> model.similarity("king", null)).getMessage());
   }
 }

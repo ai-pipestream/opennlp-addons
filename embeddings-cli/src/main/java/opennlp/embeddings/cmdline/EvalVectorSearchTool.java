@@ -19,11 +19,14 @@ package opennlp.embeddings.cmdline;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Locale;
 
+import opennlp.embeddings.QuantizedEmbeddingMatrix;
 import opennlp.embeddings.StaticEmbeddingModel;
 import opennlp.embeddings.corpus.CasePassage;
 import opennlp.embeddings.corpus.DictionaryEntry;
 import opennlp.embeddings.eval.SearchEvaluator;
+import opennlp.tools.cmdline.ArgumentParser;
 import opennlp.tools.cmdline.BasicCmdLineTool;
 import opennlp.tools.cmdline.TerminateToolException;
 import opennlp.tools.util.InvalidFormatException;
@@ -46,16 +49,27 @@ public class EvalVectorSearchTool extends BasicCmdLineTool {
   /** {@inheritDoc} */
   @Override
   public String getHelp() {
-    return getBasicHelp(Params.class);
+    return "Usage: " + CLI.CMD + " " + getName() + " " + ArgumentParser.createUsage(Params.class);
   }
 
   /**
    * {@inheritDoc}
-   * Report paths must be distinct from input paths and must not be dangling symbolic links.
+   * The bit width and depth are checked before any file is read. Report paths must be distinct
+   * from input paths and must not be dangling symbolic links.
    */
   @Override
   public void run(String[] args) {
     final Params params = validateAndParseParams(args, Params.class);
+    final int bits = params.getBits();
+    if (bits < QuantizedEmbeddingMatrix.MIN_BITS || bits > QuantizedEmbeddingMatrix.MAX_BITS) {
+      throw new TerminateToolException(1, "-bits must be between "
+          + QuantizedEmbeddingMatrix.MIN_BITS + " and " + QuantizedEmbeddingMatrix.MAX_BITS
+          + ": " + bits);
+    }
+    final int topK = params.getTopK();
+    if (topK < 1) {
+      throw new TerminateToolException(1, "-topK must be at least 1: " + topK);
+    }
     final SearchEvaluator.Report report;
     final EvaluationReportFiles reports;
     try {
@@ -66,10 +80,8 @@ public class EvalVectorSearchTool extends BasicCmdLineTool {
       final List<CasePassage> passages = CasePassage.readJsonl(passagesFile);
       final List<DictionaryEntry> dictionary = DictionaryEntry.readTsv(dictionaryFile);
       System.out.println("Evaluating " + passages.size() + " passages and "
-          + dictionary.size() + " headwords at " + params.getBits() + " bits, top "
-          + params.getTopK());
-      report = SearchEvaluator.run(model, passages, dictionary, params.getBits(),
-          params.getSeed(), params.getTopK());
+          + dictionary.size() + " headwords at " + bits + " bits, top " + topK);
+      report = SearchEvaluator.run(model, passages, dictionary, bits, params.getSeed(), topK);
       reports.write(report.toMarkdown(), report.toTsv());
     } catch (IllegalArgumentException | InvalidFormatException e) {
       throw new TerminateToolException(1, e.getMessage(), e);
@@ -77,10 +89,10 @@ public class EvalVectorSearchTool extends BasicCmdLineTool {
       throw new TerminateToolException(-1,
           "IO error while evaluating: " + e.getMessage(), e);
     }
-    System.out.println("Fidelity recall@" + report.topK() + " "
-        + report.fidelityRecallAtK() + ", exact QPS "
-        + Math.round(report.flat().queriesPerSecond()) + ", quantized QPS "
-        + Math.round(report.quantized().queriesPerSecond()));
+    System.out.println(String.format(Locale.ROOT,
+        "Fidelity recall@%d %.3f, exact QPS %.0f, quantized QPS %.0f", report.topK(),
+        report.fidelityRecallAtK(), report.flat().queriesPerSecond(),
+        report.quantized().queriesPerSecond()));
     System.out.println("Wrote " + reports);
   }
 }

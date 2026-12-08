@@ -77,7 +77,6 @@ final class TeacherTokenizer {
   private final int originalUnkId;
   private final String unkToken;
   private final String padToken;
-  private final int padTokenId;
   private final int[] bosIds;
   private final int[] eosIds;
   private final Map<String, Integer> idByOriginalToken;
@@ -87,8 +86,8 @@ final class TeacherTokenizer {
   private TeacherTokenizer(String json, String inputName, String modelType,
                            List<String> tokensByOriginalId,
                            Map<String, Integer> idByOriginalToken, int[] keptOriginalIds,
-                           int originalUnkId, String unkToken, String padToken, int padTokenId,
-                           int[] bosIds, int[] eosIds, Boolean lowerCase) {
+                           int originalUnkId, String unkToken, String padToken, int[] bosIds,
+                           int[] eosIds, Boolean lowerCase) {
     this.json = json;
     this.inputName = inputName;
     this.modelType = modelType;
@@ -98,7 +97,6 @@ final class TeacherTokenizer {
     this.originalUnkId = originalUnkId;
     this.unkToken = unkToken;
     this.padToken = padToken;
-    this.padTokenId = padTokenId;
     this.bosIds = bosIds;
     this.eosIds = eosIds;
     this.lowerCase = lowerCase;
@@ -224,8 +222,6 @@ final class TeacherTokenizer {
         ? new int[] {checkedTokenId(postProcessor.sepId(), "sep", tokenizerJsonFile)}
         : resolveNames(postProcessor.eosNames(), postProcessor.specialTokenIds(), idByToken,
             tokenizerJsonFile);
-    final Integer padId = padToken == null ? null : idByToken.get(padToken);
-    final int padTokenId = padId == null ? 0 : padId;
     final Set<String> keepSpecial = new HashSet<>();
     keepSpecial.add(unkToken);
     if (padToken != null) {
@@ -244,15 +240,17 @@ final class TeacherTokenizer {
     }
     return new TeacherTokenizer(json, inputName, modelType, tokensById, idByToken,
         kept.stream().mapToInt(Integer::intValue).toArray(), originalUnkId, unkToken, padToken,
-        padTokenId, bosIds, eosIds, lowerCase);
+        bosIds, eosIds, lowerCase);
   }
 
   /**
    * {@return whether a token starts with a BERT-style unused placeholder, {@code [unused}
-   * followed by at least one ASCII digit and {@code ]}}
+   * followed by at least one decimal digit and {@code ]}}
    *
-   * <p>Model2Vec's cleaning drops these tokens by a prefix match, so a longer token starting
-   * with the placeholder form is dropped the same way.</p>
+   * <p>Model2Vec's cleaning drops these tokens by a prefix match of the Python pattern
+   * {@code \[unused\d+\]}, so a longer token starting with the placeholder form is dropped the
+   * same way, and a digit is any Unicode decimal digit (general category Nd), as Python's
+   * {@code \d} is.</p>
    *
    * @param token The vocabulary token.
    */
@@ -262,8 +260,8 @@ final class TeacherTokenizer {
     }
     int i = UNUSED_TOKEN_PREFIX.length();
     final int digitsStart = i;
-    while (i < token.length() && token.charAt(i) >= '0' && token.charAt(i) <= '9') {
-      i++;
+    while (i < token.length() && Character.isDigit(token.codePointAt(i))) {
+      i += Character.charCount(token.codePointAt(i));
     }
     return i > digitsStart && i < token.length() && token.charAt(i) == ']';
   }
@@ -328,11 +326,6 @@ final class TeacherTokenizer {
   /** {@return the surviving tokens' ids in the teacher's id space, in matrix row order} */
   int[] keptOriginalIds() {
     return keptOriginalIds.clone();
-  }
-
-  /** {@return the teacher's pad token id, used to pad batches; 0 when the teacher names none} */
-  int padTokenId() {
-    return padTokenId;
   }
 
   /** {@return the unknown token's string} */
@@ -1002,14 +995,13 @@ final class TeacherTokenizer {
                   + name + ".ids' appears more than once");
             }
             seenIds = true;
-            cursor.expect('[');
-            cursor.skipWhitespace();
+            if (!cursor.firstElement()) {
+              throw cursor.malformed("Field 'post_processor.special_tokens." + name
+                  + ".ids' is empty");
+            }
             id = cursor.parseLong();
-            cursor.skipWhitespace();
-            while (cursor.consume() == ',') {
-              cursor.skipWhitespace();
+            while (cursor.nextElement("after a special token id")) {
               cursor.skipValue();
-              cursor.skipWhitespace();
             }
           } else {
             cursor.skipValue();

@@ -29,9 +29,8 @@
   </parent>
   <artifactId>embeddings</artifactId>
   <name>Apache OpenNLP :: Ext :: Embeddings</name>
-  <properties>
-    <jmh.version>1.37</jmh.version>
-  </properties>
+  <description>Static embeddings with the default ONNX teacher provider for distillation: one
+    dependency on embeddings-core and embeddings-onnx, without command line tools.</description>
   <dependencies>
     <dependency>
       <groupId>org.apache.opennlp.addons</groupId>

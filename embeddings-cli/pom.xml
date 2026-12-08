@@ -29,6 +29,9 @@
   </parent>
   <artifactId>embeddings-cli</artifactId>
   <name>Apache OpenNLP :: Ext :: Embeddings :: CLI</name>
+  <description>The command line tools for static embeddings (distill, assemble, and quantize
+    models, prepare corpora, and evaluate vector search), and a binary archive with their
+    launchers and runtime libraries.</description>
   <properties>
     <jmh.version>1.37</jmh.version>
     <lucene.version>10.4.0</lucene.version>

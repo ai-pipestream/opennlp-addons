@@ -17,10 +17,8 @@
 
 package opennlp.embeddings.corpus;
 
-import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.IOException;
-import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -39,7 +37,8 @@ import opennlp.tools.util.StringUtil;
  * Terms are case-folded; multi-word terms join their words with single spaces.</p>
  *
  * @param term The folded term, e.g. {@code habeas corpus}. Must not be {@code null} or
- *             blank and must not contain a tab, carriage return, or line feed.
+ *             blank and must not contain a tab, carriage return, line feed, or unpaired
+ *             surrogate.
  * @param count The number of occurrences counted in the corpus. Must not be negative;
  *              a dictionary term absent from the corpus has count zero.
  * @param fromDictionary Whether the term was kept because the dictionary lists it.
@@ -57,20 +56,11 @@ public record TermCount(String term, long count, boolean fromDictionary) {
    * Validates the term.
    *
    * @throws IllegalArgumentException Thrown if {@code term} is {@code null}, blank, or
-   *         contains a tab, carriage return, or line feed, or {@code count} is
-   *         negative.
+   *         contains a tab, carriage return, line feed, or unpaired surrogate, or
+   *         {@code count} is negative.
    */
   public TermCount {
-    if (term == null) {
-      throw new IllegalArgumentException("term must not be null");
-    }
-    if (StringUtil.isUnicodeBlank(term)) {
-      throw new IllegalArgumentException("term must not be blank");
-    }
-    if (term.indexOf('\t') >= 0 || term.indexOf('\n') >= 0 || term.indexOf('\r') >= 0) {
-      throw new IllegalArgumentException(
-          "term must not contain a tab, carriage return, or line feed");
-    }
+    TsvCells.require(term, "term");
     if (count < 0) {
       throw new IllegalArgumentException("count must not be negative: " + count);
     }
@@ -112,11 +102,14 @@ public record TermCount(String term, long count, boolean fromDictionary) {
   /**
    * Reads terms from the TSV interchange form.
    *
+   * <p>The file is UTF-8. A byte order mark at its start is skipped, and so are lines that are
+   * empty or hold only Unicode whitespace.</p>
+   *
    * @param file The file to read. Must not be {@code null}.
    * @return The terms in file order. Never {@code null}.
    * @throws IOException Thrown if reading fails.
    * @throws InvalidFormatException Thrown if a line does not hold term, count, and
-   *         source separated by tabs, with a non-negative count and a known source.
+   *         source separated by tabs, with a count in ASCII digits and a known source.
    * @throws IllegalArgumentException Thrown if {@code file} is {@code null}.
    */
   public static List<TermCount> readTsv(Path file)
@@ -125,50 +118,65 @@ public record TermCount(String term, long count, boolean fromDictionary) {
       throw new IllegalArgumentException(FILE_NULL);
     }
     final List<TermCount> terms = new ArrayList<>();
-    try (BufferedReader in = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
-      String line;
-      int lineNumber = 0;
-      while ((line = in.readLine()) != null) {
-        lineNumber++;
-        if (StringUtil.isUnicodeBlank(line)) {
-          continue;
-        }
-        final int firstTab = line.indexOf('\t');
-        final int secondTab = firstTab < 0 ? -1 : line.indexOf('\t', firstTab + 1);
-        if (firstTab < 0 || secondTab < 0 || line.indexOf('\t', secondTab + 1) >= 0) {
-          throw new InvalidFormatException(
-              "Line " + lineNumber + " of " + file + " must hold three tab-separated cells");
-        }
-        final String term = line.substring(0, firstTab);
-        final String countText = line.substring(firstTab + 1, secondTab);
-        final String source = line.substring(secondTab + 1);
-        final long count;
-        try {
-          count = Long.parseLong(countText);
-        } catch (NumberFormatException e) {
-          throw new InvalidFormatException(
-              "Invalid count '" + countText + "' on line " + lineNumber + " of " + file);
-        }
-        final boolean fromDictionary = switch (source) {
-          case SOURCE_DICTIONARY -> true;
-          case SOURCE_CORPUS -> false;
-          default -> throw new InvalidFormatException(
-              "Unknown source '" + source + "' on line " + lineNumber + " of " + file);
-        };
-        if (count < 0) {
-          throw new InvalidFormatException(
-              "Negative count on line " + lineNumber + " of " + file);
-        }
-        try {
-          terms.add(new TermCount(term, count, fromDictionary));
-        } catch (IllegalArgumentException e) {
-          throw new InvalidFormatException(
-              "Invalid vocabulary term on line " + lineNumber + " of " + file, e);
-        }
+    InterchangeLines.read(file, (line, lineNumber) -> {
+      final int firstTab = line.indexOf('\t');
+      final int secondTab = firstTab < 0 ? -1 : line.indexOf('\t', firstTab + 1);
+      if (firstTab < 0 || secondTab < 0 || line.indexOf('\t', secondTab + 1) >= 0) {
+        throw new InvalidFormatException(
+            "Line " + lineNumber + " of " + file + " must hold three tab-separated cells");
       }
-    } catch (CharacterCodingException e) {
-      throw new InvalidFormatException("Invalid UTF-8 in " + file, e);
-    }
+      final String term = line.substring(0, firstTab);
+      final String countText = line.substring(firstTab + 1, secondTab);
+      final String source = line.substring(secondTab + 1);
+      final long count = parseCount(countText, lineNumber, file);
+      final boolean fromDictionary = switch (source) {
+        case SOURCE_DICTIONARY -> true;
+        case SOURCE_CORPUS -> false;
+        default -> throw new InvalidFormatException(
+            "Unknown source '" + source + "' on line " + lineNumber + " of " + file);
+      };
+      try {
+        terms.add(new TermCount(term, count, fromDictionary));
+      } catch (IllegalArgumentException e) {
+        throw new InvalidFormatException(
+            "Invalid vocabulary term on line " + lineNumber + " of " + file, e);
+      }
+    });
     return terms;
+  }
+
+  /**
+   * Parses one count cell: a whole number in ASCII digits, as {@link #writeTsv} writes it.
+   *
+   * @param text       The cell.
+   * @param lineNumber The line number, for the error message.
+   * @param file       The file, for the error message.
+   * @return The count.
+   * @throws InvalidFormatException Thrown if the cell is not ASCII digits only or the value
+   *     exceeds a {@code long}.
+   */
+  private static long parseCount(String text, int lineNumber, Path file)
+      throws InvalidFormatException {
+    // The interchange format writes counts with Long.toString, which uses ASCII digits.
+    if (text.isEmpty() || StringUtil.endOfAsciiDigits(text, 0) != text.length()) {
+      throw invalidCount(text, lineNumber, file);
+    }
+    try {
+      return Long.parseLong(text);
+    } catch (NumberFormatException e) {
+      throw invalidCount(text, lineNumber, file);
+    }
+  }
+
+  /**
+   * {@return the exception for a malformed count cell}
+   *
+   * @param text       The cell.
+   * @param lineNumber The line number.
+   * @param file       The file.
+   */
+  private static InvalidFormatException invalidCount(String text, int lineNumber, Path file) {
+    return new InvalidFormatException(
+        "Invalid count '" + text + "' on line " + lineNumber + " of " + file);
   }
 }

@@ -16,6 +16,7 @@
  */
 package opennlp.embeddings;
 
+import java.util.Arrays;
 import java.util.Random;
 
 import org.junit.jupiter.api.Test;
@@ -64,13 +65,13 @@ class QuantizedEmbeddingMatrixEdgeCaseTest {
   }
 
   @Test
-  void testConstantRowReconstructsDespiteBeingSpikyAfterRotation() {
-    // A constant vector stresses the transform because its rotation concentrates all
-    // energy in one coordinate, which the grid clamps. The per-row least-squares scale must
-    // absorb that clamp, so the reconstruction still points the same way.
+  void testConstantRowReconstructs() {
+    // Without the random sign flips, the Walsh-Hadamard transform would put all the energy of
+    // a constant row into one coordinate, which the grid clamps. The flips spread it, so the
+    // reconstruction points the way the row does.
     final int dimension = 300;
     final float[] matrix = new float[dimension];
-    java.util.Arrays.fill(matrix, 0.7f);
+    Arrays.fill(matrix, 0.7f);
     final QuantizedEmbeddingMatrix quantized =
         QuantizedEmbeddingMatrix.quantize(matrix, 1, dimension, 4, SEED);
     assertTrue(cosine(matrix, 0, dimension, quantized.decodeRow(0)) > 0.98,

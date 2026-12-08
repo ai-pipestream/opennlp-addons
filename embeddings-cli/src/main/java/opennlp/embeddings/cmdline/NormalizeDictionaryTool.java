@@ -22,8 +22,10 @@ import java.util.List;
 
 import opennlp.embeddings.corpus.BouvierDictionaryParser;
 import opennlp.embeddings.corpus.DictionaryEntry;
+import opennlp.tools.cmdline.ArgumentParser;
 import opennlp.tools.cmdline.BasicCmdLineTool;
 import opennlp.tools.cmdline.TerminateToolException;
+import opennlp.tools.util.InvalidFormatException;
 
 /**
  * Normalizes the raw Bouvier HTML transcription into the dictionary TSV interchange
@@ -43,7 +45,7 @@ public class NormalizeDictionaryTool extends BasicCmdLineTool {
   /** {@inheritDoc} */
   @Override
   public String getHelp() {
-    return getBasicHelp(Params.class);
+    return "Usage: " + CLI.CMD + " " + getName() + " " + ArgumentParser.createUsage(Params.class);
   }
 
   /** {@inheritDoc} */
@@ -54,7 +56,7 @@ public class NormalizeDictionaryTool extends BasicCmdLineTool {
     try {
       entries = BouvierDictionaryParser.parseDirectory(params.getRawDir().toPath());
       DictionaryEntry.writeTsv(entries, params.getOut().toPath());
-    } catch (IllegalArgumentException e) {
+    } catch (IllegalArgumentException | InvalidFormatException e) {
       throw new TerminateToolException(1, e.getMessage(), e);
     } catch (IOException e) {
       throw new TerminateToolException(-1,

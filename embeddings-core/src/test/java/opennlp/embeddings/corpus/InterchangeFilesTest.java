@@ -26,6 +26,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -84,10 +85,13 @@ public class InterchangeFilesTest {
   @Test
   void testDictionaryTsvRejectsMalformedLines(@TempDir Path dir) throws IOException {
     final Path file = dir.resolve("broken.tsv");
-    Files.writeString(file, "NO TAB ON THIS LINE\n");
-    assertThrows(InvalidFormatException.class, () -> DictionaryEntry.readTsv(file));
-    Files.writeString(file, "TWO\tTABS\tHERE\n");
-    assertThrows(InvalidFormatException.class, () -> DictionaryEntry.readTsv(file));
+    final String message = "Line 2 of " + file + " must hold exactly one tab";
+    Files.writeString(file, "A\tfirst entry text.\nNO TAB ON THIS LINE\n");
+    assertEquals(message, assertThrows(InvalidFormatException.class,
+        () -> DictionaryEntry.readTsv(file)).getMessage());
+    Files.writeString(file, "A\tfirst entry text.\nTWO\tTABS\tHERE\n");
+    assertEquals(message, assertThrows(InvalidFormatException.class,
+        () -> DictionaryEntry.readTsv(file)).getMessage());
   }
 
   @Test
@@ -95,15 +99,21 @@ public class InterchangeFilesTest {
       throws IOException {
     final Path file = dir.resolve("blank-dictionary-cell.tsv");
     Files.writeString(file, "\tdefinition\n");
-    assertThrows(InvalidFormatException.class, () -> DictionaryEntry.readTsv(file));
+    final InvalidFormatException e =
+        assertThrows(InvalidFormatException.class, () -> DictionaryEntry.readTsv(file));
+    assertEquals("Invalid dictionary entry on line 1 of " + file, e.getMessage());
+    assertEquals("headword must not be blank", e.getCause().getMessage());
   }
 
   @Test
   void testDictionaryEntryValidation() {
-    assertThrows(IllegalArgumentException.class, () -> new DictionaryEntry(null, "x def"));
-    assertThrows(IllegalArgumentException.class, () -> new DictionaryEntry(" ", "x def"));
-    assertThrows(IllegalArgumentException.class, () -> new DictionaryEntry("X", "a\tb"));
-    assertThrows(IllegalArgumentException.class, () -> new DictionaryEntry("X", "a\nb"));
+    final String delimiter = "definition must not contain a tab, carriage return, or line feed";
+    assertMessage("headword must not be null", () -> new DictionaryEntry(null, "x def"));
+    assertMessage("headword must not be blank", () -> new DictionaryEntry(" ", "x def"));
+    assertMessage("definition must not be null", () -> new DictionaryEntry("X", null));
+    assertMessage(delimiter, () -> new DictionaryEntry("X", "a\tb"));
+    assertMessage(delimiter, () -> new DictionaryEntry("X", "a\nb"));
+    assertMessage(delimiter, () -> new DictionaryEntry("X", "a\rb"));
   }
 
   @Test
@@ -145,8 +155,15 @@ public class InterchangeFilesTest {
     final Path file = dir.resolve("broken.jsonl");
     Files.writeString(file, "not json\n");
     assertThrows(InvalidFormatException.class, () -> CasePassage.readJsonl(file));
-    Files.writeString(file, "{\"id\": \"1\"}\n");
-    assertThrows(InvalidFormatException.class, () -> CasePassage.readJsonl(file));
+    Files.writeString(file, "[]\n");
+    assertEquals("Expected a JSON object in " + file + " line 1", assertThrows(
+        InvalidFormatException.class, () -> CasePassage.readJsonl(file)).getMessage());
+    Files.writeString(file, "\n{\"id\": \"1\"}\n");
+    assertEquals("Missing or non-string field 'case' in " + file + " line 2", assertThrows(
+        InvalidFormatException.class, () -> CasePassage.readJsonl(file)).getMessage());
+    Files.writeString(file, "{\"id\": 1}\n");
+    assertEquals("Missing or non-string field 'id' in " + file + " line 1", assertThrows(
+        InvalidFormatException.class, () -> CasePassage.readJsonl(file)).getMessage());
   }
 
   @Test
@@ -187,11 +204,32 @@ public class InterchangeFilesTest {
   void testVocabularyTsvRejectsMalformedLines(@TempDir Path dir) throws IOException {
     final Path file = dir.resolve("broken.tsv");
     Files.writeString(file, "term\tnot-a-number\tcorpus\n");
-    assertThrows(InvalidFormatException.class, () -> TermCount.readTsv(file));
+    assertEquals("Invalid count 'not-a-number' on line 1 of " + file, assertThrows(
+        InvalidFormatException.class, () -> TermCount.readTsv(file)).getMessage());
     Files.writeString(file, "term\t3\tneither\n");
-    assertThrows(InvalidFormatException.class, () -> TermCount.readTsv(file));
+    assertEquals("Unknown source 'neither' on line 1 of " + file, assertThrows(
+        InvalidFormatException.class, () -> TermCount.readTsv(file)).getMessage());
     Files.writeString(file, "term\t3\n");
-    assertThrows(InvalidFormatException.class, () -> TermCount.readTsv(file));
+    assertEquals("Line 1 of " + file + " must hold three tab-separated cells", assertThrows(
+        InvalidFormatException.class, () -> TermCount.readTsv(file)).getMessage());
+    Files.writeString(file, "term\t3\tcorpus\textra\n");
+    assertEquals("Line 1 of " + file + " must hold three tab-separated cells", assertThrows(
+        InvalidFormatException.class, () -> TermCount.readTsv(file)).getMessage());
+  }
+
+  /**
+   * A count is a whole number in ASCII digits, as the writer produces it: a sign, digits of
+   * another script, surrounding spaces, an exponent or a value beyond a long are malformed.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"+3", "-0", "-1", "\u0663", " 3", "3 ", "1e3", "99999999999999999999"})
+  void testVocabularyCountsAreAsciiDigits(String count, @TempDir Path dir) throws IOException {
+    final Path file = dir.resolve("vocabulary.tsv");
+    Files.writeString(file, "term\t" + count + "\tcorpus\n");
+
+    final InvalidFormatException e =
+        assertThrows(InvalidFormatException.class, () -> TermCount.readTsv(file));
+    assertEquals("Invalid count '" + count + "' on line 1 of " + file, e.getMessage());
   }
 
   @Test
@@ -210,6 +248,38 @@ public class InterchangeFilesTest {
     assertThrows(InvalidFormatException.class, () -> DictionaryEntry.readTsv(file));
     assertThrows(InvalidFormatException.class, () -> CasePassage.readJsonl(file));
     assertThrows(InvalidFormatException.class, () -> TermCount.readTsv(file));
+  }
+
+  /**
+   * A byte order mark that an editor writes at the start of a UTF-8 file is not part of the
+   * first headword, term or JSON object.
+   */
+  @Test
+  void testReadersSkipALeadingByteOrderMark(@TempDir Path dir) throws IOException {
+    final Path dictionary = dir.resolve("dictionary.tsv");
+    Files.writeString(dictionary, "﻿ABATEMENT\ta reduction of a claim.\n");
+    assertEquals(List.of(new DictionaryEntry("ABATEMENT", "a reduction of a claim.")),
+        DictionaryEntry.readTsv(dictionary));
+
+    final Path vocabulary = dir.resolve("vocabulary.tsv");
+    Files.writeString(vocabulary, "﻿abatement\t3\tdictionary\n");
+    assertEquals(List.of(new TermCount("abatement", 3, true)), TermCount.readTsv(vocabulary));
+
+    final Path passages = dir.resolve("passages.jsonl");
+    Files.writeString(passages,
+        "﻿{\"id\": \"1\", \"case\": \"Alder v. Birch\", \"cite\": \"1 Fict. 1\", "
+            + "\"date\": \"1904-01-01\", \"vol\": \"1\", \"text\": \"Opinion text.\"}\n");
+    assertEquals(List.of(new CasePassage("1", "Alder v. Birch", "1 Fict. 1", "1904-01-01", "1",
+        "Opinion text.")), CasePassage.readJsonl(passages));
+  }
+
+  /** A U+FEFF after the first character is text, a zero width no-break space, and is kept. */
+  @Test
+  void testByteOrderMarkInsideAFileIsKept(@TempDir Path dir) throws IOException {
+    final Path dictionary = dir.resolve("dictionary.tsv");
+    Files.writeString(dictionary, "A\tfirst entry text.\n﻿B\tsecond entry text.\n");
+
+    assertEquals("﻿B", DictionaryEntry.readTsv(dictionary).get(1).headword());
   }
 
   /**
@@ -242,23 +312,59 @@ public class InterchangeFilesTest {
     assertEquals(1, CasePassage.readJsonl(passages).size());
   }
 
+  /**
+   * A TSV cell is written as UTF-8, which cannot encode an unpaired surrogate. The records
+   * reject one, so the writers never replace a file and then fail halfway through it.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"\uD800", "x\uDC00", "\uDC00\uD800"})
+  void testTsvCellsRejectUnpairedSurrogates(String cell) {
+    assertMessage("headword must not contain an unpaired surrogate",
+        () -> new DictionaryEntry(cell, "x def"));
+    assertMessage("definition must not contain an unpaired surrogate",
+        () -> new DictionaryEntry("X", cell));
+    assertMessage("term must not contain an unpaired surrogate",
+        () -> new TermCount(cell, 1, true));
+  }
+
+  /** A supplementary character is a valid surrogate pair and round-trips through the TSV. */
+  @Test
+  void testTsvCellsKeepSupplementaryCharacters(@TempDir Path dir) throws IOException {
+    final List<DictionaryEntry> entries =
+        List.of(new DictionaryEntry("\uD801\uDC00", "a Deseret \uD83D\uDE00 definition."));
+    final Path file = dir.resolve("dictionary.tsv");
+    DictionaryEntry.writeTsv(entries, file);
+
+    assertEquals(entries, DictionaryEntry.readTsv(file));
+  }
+
   @Test
   void testTermCountValidation() {
-    assertThrows(IllegalArgumentException.class, () -> new TermCount(null, 1, true));
-    assertThrows(IllegalArgumentException.class, () -> new TermCount(" ", 1, true));
-    assertThrows(IllegalArgumentException.class, () -> new TermCount("x", -1, true));
-    assertThrows(IllegalArgumentException.class, () -> new TermCount("a\tb", 1, true));
+    assertMessage("term must not be null", () -> new TermCount(null, 1, true));
+    assertMessage("term must not be blank", () -> new TermCount(" ", 1, true));
+    assertMessage("count must not be negative: -1", () -> new TermCount("x", -1, true));
+    assertMessage("term must not contain a tab, carriage return, or line feed",
+        () -> new TermCount("a\tb", 1, true));
   }
 
   @Test
   void testCasePassageValidation() {
-    assertThrows(IllegalArgumentException.class,
-        () -> new CasePassage(null, "c", "", "", "1", "text"));
-    assertThrows(IllegalArgumentException.class,
-        () -> new CasePassage(" ", "c", "", "", "1", "text"));
-    assertThrows(IllegalArgumentException.class,
-        () -> new CasePassage("1", "c", "", "", "1", " "));
-    assertThrows(IllegalArgumentException.class,
+    assertMessage("id must not be null", () -> new CasePassage(null, "c", "", "", "1", "text"));
+    assertMessage("id must not be blank", () -> new CasePassage(" ", "c", "", "", "1", "text"));
+    assertMessage("text must not be blank", () -> new CasePassage("1", "c", "", "", "1", " "));
+    assertMessage("caseName must not be null",
         () -> new CasePassage("1", null, "", "", "1", "text"));
+    assertMessage("volume must not be null",
+        () -> new CasePassage("1", "c", "", "", null, "text"));
+  }
+
+  /**
+   * Asserts that an action throws {@link IllegalArgumentException} with a message.
+   *
+   * @param message The expected message.
+   * @param action  The action.
+   */
+  private static void assertMessage(String message, Executable action) {
+    assertEquals(message, assertThrows(IllegalArgumentException.class, action).getMessage());
   }
 }

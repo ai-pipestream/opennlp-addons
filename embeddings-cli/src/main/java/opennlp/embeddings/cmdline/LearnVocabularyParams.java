@@ -57,7 +57,8 @@ interface LearnVocabularyParams {
   Integer getMinFrequency();
 
   /**
-   * {@return the largest vocabulary size, dictionary terms exempt}
+   * {@return the largest vocabulary size; dictionary terms count toward it but are never
+   * dropped}
    */
   @ParameterDescription(valueName = "n",
       description = "the largest vocabulary size; dictionary terms are never truncated")
