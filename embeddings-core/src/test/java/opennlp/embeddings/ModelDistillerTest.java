@@ -321,6 +321,32 @@ class ModelDistillerTest {
   }
 
   /**
+   * A term that the teacher's tokenizer segments into one vocabulary token runs through the
+   * teacher as exactly that token's sequence and would duplicate its row, so it is dropped. A
+   * SentencePiece token carries the word-start marker, as {@code ▁water} does, so the term
+   * {@code water} is such a duplicate although it is not spelled like the token; a phrase of two
+   * pieces is kept.
+   */
+  @Test
+  void testDropsATermThatSegmentsToOneSentencePieceToken(@TempDir Path dir) throws IOException {
+    final Path teacher = dir.resolve("teacher");
+    final List<String> vocabulary = DistillationFixtures.writeUnigramTeacher(teacher);
+    final LookupTeacherEncoder encoder = new LookupTeacherEncoder(
+        DistillationFixtures.gaussianTable(vocabulary.size(), DIMENSION, 17));
+    FakeTeacherEncoderProvider.install(teacher, encoder);
+    final Path output = dir.resolve("output");
+
+    final ModelDistiller.Result result = distiller(2, dir.resolve("scratch"))
+        .distill(teacher, output, List.of("water", "water fast"));
+
+    assertTrue(vocabulary.contains("\u2581water"));
+    assertEquals(1, result.termCount());
+    assertEquals(List.of("water fast"), Files.readAllLines(output.resolve(ModelFileNames.TERMS)));
+    assertTrue(progress.contains("Dropped 1 terms already present as vocabulary tokens"),
+        progress.toString());
+  }
+
+  /**
    * Terms need the teacher's own segmentation, and a Unigram teacher segments through its trained
    * SentencePiece file. Without that file the distillation fails before the teacher encodes
    * anything, not after the whole vocabulary has run through it.
