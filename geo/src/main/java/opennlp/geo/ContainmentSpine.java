@@ -17,7 +17,6 @@
 
 package opennlp.geo;
 
-import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.Reader;
@@ -186,27 +185,19 @@ public final class ContainmentSpine implements PlaceHierarchy {
      */
     public Builder addTable(Path table) throws IOException {
       ParamChecks.requireNonNullArg(table, "table");
-      int lineNumber = 0;
-      for (final String line : readLines(table)) {
-        lineNumber++;
-        if (StringUtil.isUnicodeBlank(line) || line.startsWith("#")) {
-          continue;
-        }
-        final String[] fields =
-            StringUtil.split(line, FIELD_SEPARATOR, GazetteerIndex.KEEP_EMPTY_FIELDS);
-        if (fields.length != COLUMNS) {
-          throw new InvalidFormatException(MALFORMED_LINE + lineNumber
-              + " in " + table);
-        }
-        final String parent = StringUtil.trimUnicodeWhitespace(fields[1]);
-        try {
-          add(StringUtil.trimUnicodeWhitespace(fields[0]), parent.isEmpty() ? null : parent,
-              StringUtil.trimUnicodeWhitespace(fields[2]),
-              StringUtil.trimUnicodeWhitespace(fields[3]));
-        } catch (IllegalArgumentException e) {
-          throw new InvalidFormatException(MALFORMED_LINE + lineNumber
-              + " in " + table + ": " + e.getMessage(), e);
-        }
+      try (InputStream in = Files.newInputStream(table)) {
+        GazetteerIndex.readDataLines(in, true, (line, lineNumber) -> {
+          final TableRow row = new TableRow(line, FIELD_SEPARATOR);
+          if (row.columns() != COLUMNS) {
+            throw new InvalidFormatException(MALFORMED_LINE + lineNumber + " in " + table);
+          }
+          try {
+            add(row.text(0), row.optional(1), row.text(2), row.text(3));
+          } catch (IllegalArgumentException e) {
+            throw new InvalidFormatException(MALFORMED_LINE + lineNumber
+                + " in " + table + ": " + e.getMessage(), e);
+          }
+        });
       }
       return this;
     }
@@ -255,25 +246,6 @@ public final class ContainmentSpine implements PlaceHierarchy {
         throw new IllegalArgumentException("no places were added");
       }
       return new ContainmentSpine(Map.copyOf(places));
-    }
-
-    /**
-     * Reads a file as UTF-8 lines, accepting {@code LF}, {@code CRLF}, or {@code CR} endings.
-     *
-     * @param file The file to read.
-     * @return The lines without their terminators.
-     * @throws IOException Thrown if reading fails.
-     */
-    private List<String> readLines(Path file) throws IOException {
-      final List<String> lines = new ArrayList<>();
-      try (InputStream stream = Files.newInputStream(file);
-           BufferedReader reader = GazetteerIndex.utf8Reader(stream)) {
-        String line;
-        while ((line = reader.readLine()) != null) {
-          lines.add(line);
-        }
-      }
-      return lines;
     }
 
     /**
@@ -476,23 +448,19 @@ public final class ContainmentSpine implements PlaceHierarchy {
       if (parent.isEmpty()) {
         return null;
       }
-      int digit = 0;
+      // Who's On First identifiers are integers written in ASCII decimal digits.
       final boolean negative = parent.charAt(0) == '-';
-      if (negative) {
-        digit++;
-      }
-      if (digit == parent.length()) {
+      final int firstDigit = negative ? 1 : 0;
+      if (firstDigit == parent.length()
+          || StringUtil.endOfAsciiDigits(parent, firstDigit) != parent.length()) {
         throw new IllegalArgumentException(INVALID_PARENT + parent);
       }
-      boolean nonZero = false;
-      for (; digit < parent.length(); digit++) {
-        final char c = parent.charAt(digit);
-        if (c < '0' || c > '9') {
-          throw new IllegalArgumentException(INVALID_PARENT + parent);
+      for (int i = firstDigit; i < parent.length(); i++) {
+        if (parent.charAt(i) != '0') {
+          return negative ? null : parent;
         }
-        nonZero |= c != '0';
       }
-      return negative || !nonZero ? null : parent;
+      return null;
     }
   }
 }

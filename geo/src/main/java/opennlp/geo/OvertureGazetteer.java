@@ -30,10 +30,8 @@ import java.util.Set;
 import opennlp.tools.commons.ThreadSafe;
 import opennlp.tools.geo.Gazetteer;
 import opennlp.tools.geo.GazetteerEntry;
-import opennlp.tools.geo.GeoPoint;
 import opennlp.tools.util.InvalidFormatException;
 import opennlp.tools.util.ParamChecks;
-import opennlp.tools.util.StringUtil;
 
 /**
  * A {@link Gazetteer} over a division table derived from Overture Maps data with the
@@ -78,8 +76,17 @@ public final class OvertureGazetteer implements Gazetteer {
   /** The separator between the elements of the alternate-names field. */
   private static final char LIST_SEPARATOR = ',';
 
-  private static final Set<String> SUB_LOCALITY_SUBTYPES =
-      Set.of("borough", "macrohood", "neighborhood", "microhood");
+  /**
+   * The coarse feature classes of the Overture subtypes that are not administrative areas:
+   * {@code locality} and the sub-locality subtypes. Every other subtype maps to
+   * {@link GazetteerEntry#FEATURE_CLASS_ADMIN}.
+   */
+  private static final Map<String, String> FEATURE_CLASSES = Map.of(
+      "locality", GazetteerEntry.FEATURE_CLASS_CITY,
+      "borough", GazetteerEntry.FEATURE_CLASS_POI,
+      "macrohood", GazetteerEntry.FEATURE_CLASS_POI,
+      "neighborhood", GazetteerEntry.FEATURE_CLASS_POI,
+      "microhood", GazetteerEntry.FEATURE_CLASS_POI);
 
   private final GazetteerIndex index;
 
@@ -126,15 +133,12 @@ public final class OvertureGazetteer implements Gazetteer {
   /** {@inheritDoc} */
   @Override
   public List<GazetteerEntry> lookup(CharSequence name) {
-    ParamChecks.requireNonNullArg(name, "name");
     return index.lookup(name);
   }
 
   /** {@inheritDoc} */
   @Override
   public Optional<GazetteerEntry> byId(String source, String recordId) {
-    ParamChecks.requireNonNullArg(source, "source");
-    ParamChecks.requireNonNullArg(recordId, "recordId");
     return index.byId(source, recordId);
   }
 
@@ -153,42 +157,22 @@ public final class OvertureGazetteer implements Gazetteer {
   /** Parses one derived row into an entry and includes the line number in format errors. */
   private static GazetteerEntry parseRow(String line, int lineNumber)
       throws InvalidFormatException {
-    final String[] fields = StringUtil.split(line, FIELD_SEPARATOR, GazetteerIndex.KEEP_EMPTY_FIELDS);
-    if (fields.length != COLUMNS) {
-      throw new InvalidFormatException("line " + lineNumber + " has " + fields.length
+    final TableRow row = new TableRow(line, FIELD_SEPARATOR);
+    if (row.columns() != COLUMNS) {
+      throw new InvalidFormatException("line " + lineNumber + " has " + row.columns()
           + " columns, expected " + COLUMNS);
     }
     try {
-      final String id = StringUtil.trimUnicodeWhitespace(fields[0]);
-      final String name = StringUtil.trimUnicodeWhitespace(fields[1]);
-      final Set<String> alternates = new LinkedHashSet<>();
-      for (final String alternate : StringUtil.split(fields[2], LIST_SEPARATOR)) {
-        final String trimmed = StringUtil.trimUnicodeWhitespace(alternate);
-        if (!trimmed.isEmpty() && !trimmed.equals(name)) {
-          alternates.add(trimmed);
-        }
-      }
-      final GeoPoint location = new GeoPoint(
-          Double.parseDouble(StringUtil.trimUnicodeWhitespace(fields[3])),
-          Double.parseDouble(StringUtil.trimUnicodeWhitespace(fields[4])));
-      final String country = StringUtil.trimUnicodeWhitespace(fields[5]);
-      final String countryCode = country.isEmpty() ? null : country;
-      final String population = StringUtil.trimUnicodeWhitespace(fields[7]);
-      return new GazetteerEntry(SOURCE, id, name, List.copyOf(alternates), location,
-          countryCode, List.of(), population.isEmpty() ? 0L : Long.parseLong(population),
-          featureClass(StringUtil.trimUnicodeWhitespace(fields[6])), Map.of());
+      final String name = row.text(1);
+      final Set<String> alternates = new LinkedHashSet<>(row.list(2, LIST_SEPARATOR));
+      alternates.remove(name);
+      return new GazetteerEntry(SOURCE, row.text(0), name, List.copyOf(alternates),
+          row.point(3, 4), row.optional(5), List.of(), row.population(7),
+          FEATURE_CLASSES.getOrDefault(row.text(6), GazetteerEntry.FEATURE_CLASS_ADMIN),
+          Map.of());
     } catch (IllegalArgumentException e) {
       throw new InvalidFormatException(
           "line " + lineNumber + " is not a derived division row: " + e.getMessage(), e);
     }
-  }
-
-  /** Maps the Overture division subtype onto the coarse conventional classes. */
-  private static String featureClass(String subtype) {
-    if ("locality".equals(subtype)) {
-      return GazetteerEntry.FEATURE_CLASS_CITY;
-    }
-    return SUB_LOCALITY_SUBTYPES.contains(subtype)
-        ? GazetteerEntry.FEATURE_CLASS_POI : GazetteerEntry.FEATURE_CLASS_ADMIN;
   }
 }

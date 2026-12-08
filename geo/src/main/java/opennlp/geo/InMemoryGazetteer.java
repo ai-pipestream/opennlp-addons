@@ -24,7 +24,6 @@ import java.util.Set;
 import opennlp.tools.commons.ThreadSafe;
 import opennlp.tools.geo.Gazetteer;
 import opennlp.tools.geo.GazetteerEntry;
-import opennlp.tools.util.ParamChecks;
 
 /**
  * A {@link Gazetteer} over caller-supplied entries held in memory, indexed and ranked by the
@@ -66,15 +65,12 @@ public final class InMemoryGazetteer implements Gazetteer {
   /** {@inheritDoc} */
   @Override
   public List<GazetteerEntry> lookup(CharSequence name) {
-    ParamChecks.requireNonNullArg(name, "name");
     return index.lookup(name);
   }
 
   /** {@inheritDoc} */
   @Override
   public Optional<GazetteerEntry> byId(String source, String recordId) {
-    ParamChecks.requireNonNullArg(source, "source");
-    ParamChecks.requireNonNullArg(recordId, "recordId");
     return index.byId(source, recordId);
   }
 

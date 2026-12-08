@@ -30,10 +30,8 @@ import java.util.Set;
 import opennlp.tools.commons.ThreadSafe;
 import opennlp.tools.geo.Gazetteer;
 import opennlp.tools.geo.GazetteerEntry;
-import opennlp.tools.geo.GeoPoint;
 import opennlp.tools.util.InvalidFormatException;
 import opennlp.tools.util.ParamChecks;
-import opennlp.tools.util.StringUtil;
 
 /**
  * A {@link Gazetteer} over a user-supplied file in the
@@ -74,6 +72,14 @@ public final class GeoNamesGazetteer implements Gazetteer {
 
   /** The separator between the elements of the alternate-names field. */
   private static final char LIST_SEPARATOR = ',';
+
+  /**
+   * The coarse feature classes of the one-letter GeoNames feature classes; every other class
+   * maps to {@link GazetteerEntry#FEATURE_CLASS_POI}.
+   */
+  private static final Map<String, String> FEATURE_CLASSES = Map.of(
+      "P", GazetteerEntry.FEATURE_CLASS_CITY,
+      "A", GazetteerEntry.FEATURE_CLASS_ADMIN);
 
   private final GazetteerIndex index;
 
@@ -119,15 +125,12 @@ public final class GeoNamesGazetteer implements Gazetteer {
   /** {@inheritDoc} */
   @Override
   public List<GazetteerEntry> lookup(CharSequence name) {
-    ParamChecks.requireNonNullArg(name, "name");
     return index.lookup(name);
   }
 
   /** {@inheritDoc} */
   @Override
   public Optional<GazetteerEntry> byId(String source, String recordId) {
-    ParamChecks.requireNonNullArg(source, "source");
-    ParamChecks.requireNonNullArg(recordId, "recordId");
     return index.byId(source, recordId);
   }
 
@@ -146,46 +149,26 @@ public final class GeoNamesGazetteer implements Gazetteer {
   /** Parses one main-format row into an entry and includes the line number in format errors. */
   private static GazetteerEntry parseRow(String line, int lineNumber)
       throws InvalidFormatException {
-    final String[] fields = StringUtil.split(line, FIELD_SEPARATOR, GazetteerIndex.KEEP_EMPTY_FIELDS);
-    if (fields.length != COLUMNS) {
-      throw new InvalidFormatException("line " + lineNumber + " has " + fields.length
+    final TableRow row = new TableRow(line, FIELD_SEPARATOR);
+    if (row.columns() != COLUMNS) {
+      throw new InvalidFormatException("line " + lineNumber + " has " + row.columns()
           + " columns, expected " + COLUMNS);
     }
     try {
-      final String id = StringUtil.trimUnicodeWhitespace(fields[0]);
-      final String name = StringUtil.trimUnicodeWhitespace(fields[1]);
+      final String name = row.text(1);
       final Set<String> alternates = new LinkedHashSet<>();
-      final String ascii = StringUtil.trimUnicodeWhitespace(fields[2]);
-      if (!ascii.isEmpty() && !ascii.equals(name)) {
-        alternates.add(ascii);
+      final String asciiName = row.text(2);
+      if (!asciiName.isEmpty()) {
+        alternates.add(asciiName);
       }
-      for (final String alternate : StringUtil.split(fields[3], LIST_SEPARATOR)) {
-        final String trimmed = StringUtil.trimUnicodeWhitespace(alternate);
-        if (!trimmed.isEmpty() && !trimmed.equals(name)) {
-          alternates.add(trimmed);
-        }
-      }
-      final GeoPoint location = new GeoPoint(
-          Double.parseDouble(StringUtil.trimUnicodeWhitespace(fields[4])),
-          Double.parseDouble(StringUtil.trimUnicodeWhitespace(fields[5])));
-      final String country = StringUtil.trimUnicodeWhitespace(fields[8]);
-      final String countryCode = country.isEmpty() ? null : country;
-      final String population = StringUtil.trimUnicodeWhitespace(fields[14]);
-      return new GazetteerEntry(SOURCE, id, name, List.copyOf(alternates), location,
-          countryCode, List.of(), population.isEmpty() ? 0L : Long.parseLong(population),
-          featureClass(StringUtil.trimUnicodeWhitespace(fields[6])), Map.of());
+      alternates.addAll(row.list(3, LIST_SEPARATOR));
+      alternates.remove(name);
+      return new GazetteerEntry(SOURCE, row.text(0), name, List.copyOf(alternates),
+          row.point(4, 5), row.optional(8), List.of(), row.population(14),
+          FEATURE_CLASSES.getOrDefault(row.text(6), GazetteerEntry.FEATURE_CLASS_POI), Map.of());
     } catch (IllegalArgumentException e) {
       throw new InvalidFormatException(
           "line " + lineNumber + " is not a GeoNames row: " + e.getMessage(), e);
     }
-  }
-
-  /** Maps the one-letter GeoNames feature class onto the coarse conventional classes. */
-  private static String featureClass(String geoNamesClass) {
-    return switch (geoNamesClass) {
-      case "P" -> GazetteerEntry.FEATURE_CLASS_CITY;
-      case "A" -> GazetteerEntry.FEATURE_CLASS_ADMIN;
-      default -> GazetteerEntry.FEATURE_CLASS_POI;
-    };
   }
 }
