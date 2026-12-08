@@ -30,6 +30,7 @@ import opennlp.embeddings.corpus.DictionaryEntry;
 import opennlp.embeddings.index.FlatFloatIndex;
 import opennlp.embeddings.index.TurboQuantIndex;
 import opennlp.embeddings.index.VectorIndex;
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.StringUtil;
 import opennlp.tools.util.java.Experimental;
 
@@ -86,10 +87,10 @@ public final class SearchEvaluator {
      */
     public IndexMetrics {
       requireName(name);
-      requireNonNegative(rows, "rows");
-      requireNonNegative(storageBytesPerVector, "storageBytesPerVector");
-      requireNonNegative(buildMillis, "buildMillis");
-      requireNonNegative(queriesPerSecond, "queriesPerSecond");
+      ParamChecks.requireNonNegative(rows, "rows");
+      requireFiniteNonNegative(storageBytesPerVector, "storageBytesPerVector");
+      ParamChecks.requireNonNegative(buildMillis, "buildMillis");
+      requireFiniteNonNegative(queriesPerSecond, "queriesPerSecond");
     }
   }
 
@@ -113,7 +114,7 @@ public final class SearchEvaluator {
      */
     public RetrievalMetrics {
       requireName(name);
-      requireNonNegative(queries, "queries");
+      ParamChecks.requireNonNegative(queries, "queries");
       requireRatio(mrr, "mrr");
       requireRatio(recallAt1, "recallAt1");
       requireRatio(recallAtK, "recallAtK");
@@ -165,18 +166,18 @@ public final class SearchEvaluator {
       requirePositive(passageCount, "passageCount");
       requirePositive(indexedPassageCount, "indexedPassageCount");
       requireRange(indexedPassageCount, passageCount, "indexedPassageCount", "passageCount");
-      requireNonNegative(headwordCount, "headwordCount");
-      requireNonNegative(indexedHeadwordCount, "indexedHeadwordCount");
+      ParamChecks.requireNonNegative(headwordCount, "headwordCount");
+      ParamChecks.requireNonNegative(indexedHeadwordCount, "indexedHeadwordCount");
       requireRange(indexedHeadwordCount, headwordCount, "indexedHeadwordCount", "headwordCount");
       requirePositive(dimension, "dimension");
-      requireNonNegative(vocabularySize, "vocabularySize");
-      requireNonNegative(termCount, "termCount");
+      ParamChecks.requireNonNegative(vocabularySize, "vocabularySize");
+      ParamChecks.requireNonNegative(termCount, "termCount");
       if (bits < QuantizedEmbeddingMatrix.MIN_BITS
           || bits > QuantizedEmbeddingMatrix.MAX_BITS) {
         throw new IllegalArgumentException(BITS_OUT_OF_RANGE + bits);
       }
       requirePositive(topK, "topK");
-      requireNonNegative(embedMillis, "embedMillis");
+      ParamChecks.requireNonNegative(embedMillis, "embedMillis");
       if (flat == null) {
         throw new IllegalArgumentException("flat must not be null");
       }
@@ -680,13 +681,13 @@ public final class SearchEvaluator {
   }
 
   /**
-   * Validates a nonnegative numeric value.
+   * Validates a finite, nonnegative measurement.
    *
    * @param value The value.
    * @param name The argument name.
    * @throws IllegalArgumentException Thrown if {@code value} is negative or non-finite.
    */
-  private static void requireNonNegative(double value, String name) {
+  private static void requireFiniteNonNegative(double value, String name) {
     if (!Double.isFinite(value) || value < 0) {
       throw new IllegalArgumentException(name + " must be finite and nonnegative: " + value);
     }
