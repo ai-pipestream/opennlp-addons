@@ -135,24 +135,27 @@ final class CorefEvalModels {
 
   /**
    * Groups a chains layer into entities of two or more mentions, dropping singletons as the
-   * CoNLL-2012 scorer does. A span filed under two chains stays with the first chain so the
-   * result is a partition.
+   * CoNLL-2012 scorer does. A span filed under two chains stays with the chain of the lower
+   * identifier, as in the coref-formats harness, so the result is a partition.
    *
    * @param chains The gold or predicted chains layer.
-   * @return The partition.
+   * @return The partition, entities in chain identifier order.
    */
   static List<Set<Mention>> partition(List<Annotation<CorefMention>> chains) {
     final Map<Integer, Set<Mention>> byChain = new TreeMap<>();
-    final Set<Mention> seen = new HashSet<>();
     for (final Annotation<CorefMention> mention : chains) {
-      final Mention identity = new Mention(mention.span().getStart(), mention.span().getEnd());
-      if (seen.add(identity)) {
-        byChain.computeIfAbsent(mention.value().chain(), key -> new HashSet<>())
-            .add(identity);
-      }
+      byChain.computeIfAbsent(mention.value().chain(), key -> new HashSet<>())
+          .add(new Mention(mention.span().getStart(), mention.span().getEnd()));
     }
+    final Set<Mention> seen = new HashSet<>();
     final List<Set<Mention>> partition = new ArrayList<>();
-    for (final Set<Mention> entity : byChain.values()) {
+    for (final Set<Mention> chain : byChain.values()) {
+      final Set<Mention> entity = new HashSet<>();
+      for (final Mention mention : chain) {
+        if (seen.add(mention)) {
+          entity.add(mention);
+        }
+      }
       if (entity.size() > 1) {
         partition.add(entity);
       }
