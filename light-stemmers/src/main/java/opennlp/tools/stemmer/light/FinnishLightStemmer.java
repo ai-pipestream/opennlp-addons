@@ -63,10 +63,14 @@ import opennlp.tools.stemmer.StemmerFactory;
  * Monolingual Tracks</i></a> by Jacques Savoy (CLEF 2003 working notes). The suffix literals
  * implement the tables in the paper.
  *
+ * <p>Based on Apache Lucene's implementation.</p>
+ *
  * <p>Instances are stateless, thread-safe, and implement {@link StemmerFactory}. The word may
  * use any case and composed or decomposed accents: it is lower-cased and composed to NFC before
  * the rules apply, so the stem is lower case NFC.</p>
  *
+ * @see <a href="https://github.com/apache/lucene/blob/4965e8d4d960445a0522fae512c60c6d8f11fc29/lucene/analysis/common/src/java/org/apache/lucene/analysis/fi/FinnishLightStemmer.java">
+ *     Apache Lucene FinnishLightStemmer</a>
  * @since 3.0.0
  */
 @ThreadSafe

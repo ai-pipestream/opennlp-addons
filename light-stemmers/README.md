@@ -73,4 +73,5 @@ mvn -pl light-stemmers -am verify -Dopennlp.forkCount=1
 ```
 
 The add-on builds against the OpenNLP core version set in the root pom. The
-stemming rules of the Savoy algorithms are under the BSD license in `LICENSE`.
+code is based on Apache Lucene's analysis-common module, and the stemming
+rules of the Savoy algorithms are under the BSD license in `LICENSE`.

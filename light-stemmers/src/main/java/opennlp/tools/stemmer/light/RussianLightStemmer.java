@@ -63,10 +63,14 @@ import opennlp.tools.stemmer.StemmerFactory;
  * Russian Language</i></a> by Ljiljana Dolamic and Jacques Savoy (JASIST 60(12), 2009). The suffix
  * literals implement the tables in the paper.
  *
+ * <p>Based on Apache Lucene's implementation.</p>
+ *
  * <p>Instances are stateless, thread-safe, and implement {@link StemmerFactory}. The word may
  * use any case and composed or decomposed accents: it is lower-cased and composed to NFC before
  * the rules apply, so the stem is lower case NFC.</p>
  *
+ * @see <a href="https://github.com/apache/lucene/blob/4965e8d4d960445a0522fae512c60c6d8f11fc29/lucene/analysis/common/src/java/org/apache/lucene/analysis/ru/RussianLightStemmer.java">
+ *     Apache Lucene RussianLightStemmer</a>
  * @since 3.0.0
  */
 @ThreadSafe

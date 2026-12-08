@@ -203,7 +203,9 @@
 
 The light and minimal stemmers in opennlp.tools.stemmer.light, except
 EnglishMinimalStemmer and SpanishMinimalStemmer, include code by Jacques Savoy
-under the BSD license below.
+under the BSD license below. Adapted from Apache Lucene at revision
+4965e8d4d960445a0522fae512c60c6d8f11fc29:
+https://github.com/apache/lucene/tree/4965e8d4d960445a0522fae512c60c6d8f11fc29/lucene/analysis/common
 
 Copyright (c) 2005, Jacques Savoy
 All rights reserved.
@@ -233,8 +235,8 @@ POSSIBILITY OF SUCH DAMAGE.
 
 The English minimal stemmer fixture
 light-stemmers/src/test/resources/opennlp/tools/stemmer/light/en-minimal.tsv
-samples the Porter stemmer vocabulary of the Snowball project, published
-under the BSD license below:
+samples the Porter stemmer vocabulary shipped with Apache Lucene, which
+redistributes it from the Snowball project under the BSD license below:
 
 	Copyright (c) 2001, Dr Martin Porter
 	Copyright (c) 2002, Richard Boulton

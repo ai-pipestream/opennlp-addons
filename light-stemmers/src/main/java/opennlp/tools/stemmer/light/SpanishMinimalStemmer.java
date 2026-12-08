@@ -32,10 +32,14 @@ import opennlp.tools.stemmer.StemmerFactory;
  * same in the singular and the plural, such as {@code crisis} and {@code lunes}, and a few
  * irregular plurals, such as {@code clubes}, are listed.
  *
+ * <p>Based on Apache Lucene's {@code SpanishPluralStemmer}.</p>
+ *
  * <p>Instances are stateless, thread-safe, and implement {@link StemmerFactory}. The word may
  * use any case and composed or decomposed accents: it is lower-cased and composed to NFC before
  * the rules apply, so the stem is lower case NFC.</p>
  *
+ * @see <a href="https://github.com/apache/lucene/blob/4965e8d4d960445a0522fae512c60c6d8f11fc29/lucene/analysis/common/src/java/org/apache/lucene/analysis/es/SpanishPluralStemmer.java">
+ *     Apache Lucene SpanishPluralStemmer</a>
  * @since 3.0.0
  */
 @ThreadSafe

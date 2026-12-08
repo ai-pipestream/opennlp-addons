@@ -28,10 +28,14 @@ import opennlp.tools.stemmer.StemmerFactory;
  * <a href="https://doi.org/10.1002/(SICI)1097-4571(199101)42:1%3C7::AID-ASI2%3E3.0.CO;2-P">
  * <i>How Effective Is Suffixing?</i></a> by Donna Harman (JASIS 42(1), 1991).
  *
+ * <p>Based on Apache Lucene's implementation.</p>
+ *
  * <p>Instances are stateless, thread-safe, and implement {@link StemmerFactory}. The word may
  * use any case and composed or decomposed accents: it is lower-cased and composed to NFC before
  * the rules apply, so the stem is lower case NFC.</p>
  *
+ * @see <a href="https://github.com/apache/lucene/blob/4965e8d4d960445a0522fae512c60c6d8f11fc29/lucene/analysis/common/src/java/org/apache/lucene/analysis/en/EnglishMinimalStemmer.java">
+ *     Apache Lucene EnglishMinimalStemmer</a>
  * @since 3.0.0
  */
 @ThreadSafe
