@@ -273,11 +273,15 @@ List<GlossaryMatch> hits = matcher.match("私は東京に住む");
 		<para>
 			The TBX reader selects a language at construction, ignoring case and
 			accepting additional subtags: <code>en</code> selects <code>en-US</code>,
-			but <code>en-GB</code> does not select <code>en-US</code>. A DOCTYPE is
-			accepted and internal entities are expanded. External DTD content is not
-			loaded. External entity declarations, including unused ones, are rejected
-			with <code>InvalidFormatException</code>, as are missing unqualified
-			<code>id</code> attributes, blank selected terms, and malformed XML.
+			but <code>en-GB</code> does not select <code>en-US</code>. The encoding is
+			detected from a byte order mark or the XML declaration, UTF-8 by default. A
+			DOCTYPE is accepted and internal entities are expanded within the JDK's secure
+			processing limits. External DTD content is not loaded. External entity
+			declarations, including unused ones, are rejected with
+			<code>InvalidFormatException</code>, as are missing unqualified
+			<code>id</code> attributes, blank selected terms, malformed XML, and bytes that
+			are invalid in the encoding. The message names the line and column of the
+			problem, and the XML parser writes nothing to standard error.
 		</para>
 		<para>
 			Term extraction follows <code>text/body</code>, then a concept entry,

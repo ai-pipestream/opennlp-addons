@@ -18,27 +18,34 @@
 package opennlp.tools.formats.glossary;
 
 import java.io.ByteArrayInputStream;
-import java.io.CharConversionException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
 import javax.xml.XMLConstants;
-import javax.xml.stream.XMLInputFactory;
-import javax.xml.stream.XMLStreamConstants;
-import javax.xml.stream.XMLStreamException;
-import javax.xml.stream.XMLStreamReader;
-import javax.xml.stream.events.EntityDeclaration;
+import javax.xml.parsers.ParserConfigurationException;
+import javax.xml.parsers.SAXParserFactory;
+
+import org.xml.sax.Attributes;
+import org.xml.sax.InputSource;
+import org.xml.sax.Locator;
+import org.xml.sax.SAXException;
+import org.xml.sax.SAXParseException;
+import org.xml.sax.XMLReader;
+import org.xml.sax.ext.DefaultHandler2;
 
 import opennlp.tools.glossary.GlossaryEntry;
 import opennlp.tools.util.InvalidFormatException;
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.StringUtil;
 import opennlp.tools.util.model.UncloseableInputStream;
 
 /**
  * Reads terms from TBX termbases (ISO 30042, TermBase eXchange). Supported elements
  * are recognized by local name in the ISO 30042 namespace or without a namespace: TBX&#160;2
- * ({@code termEntry}, {@code langSet}, {@code tig} or nested {@code ntig}) and the
+ * ({@code termEntry}, {@code langSet}, {@code tig} or nested {@code ntig}) and
  * TBX&#160;3 ({@code conceptEntry}, {@code langSec}, {@code termSec}).
  *
  * <p>The configured language tag matches an equal {@code xml:lang} or a tag with
@@ -49,14 +56,19 @@ import opennlp.tools.util.model.UncloseableInputStream;
  *
  * <p>Terms are read only through the document's {@code text/body}, concept, language,
  * and term containers. Header, back-matter, and metadata subtrees are ignored, including
- * any term-like elements they contain. Inline text inside a selected term is retained.
- * This reader does not validate the complete TBX schema.</p>
+ * any term-like elements they contain. Inline text inside a selected term is retained,
+ * and Unicode whitespace around it is trimmed. This reader does not validate the
+ * complete TBX schema.</p>
  *
- * <p>A {@code DOCTYPE} is accepted, with internal entity expansion enabled. External
- * DTD content is not loaded. External entity declarations, including unused ones,
- * produce {@link InvalidFormatException}. Entries without an unqualified {@code id} attribute,
- * blank terms in selected languages, and malformed XML also produce that exception.
- * Input I/O failures propagate as {@link IOException}.</p>
+ * <p>The input encoding is detected as XML 1.0 specifies, from a byte order mark or the
+ * encoding declaration, UTF-8 by default. A {@code DOCTYPE} is accepted, with internal
+ * entity expansion enabled within the JDK's secure processing limits. External DTD
+ * content is not loaded. External entity declarations, including unused ones, produce
+ * {@link InvalidFormatException}. Entries without an unqualified {@code id} attribute,
+ * blank terms in selected languages, malformed XML, and bytes that are invalid in the
+ * input encoding also produce that exception, with the line and column of the problem in
+ * its message. Problems are reported only through the exception; the XML parser writes
+ * nothing to standard error. Input I/O failures propagate as {@link IOException}.</p>
  *
  * <p>Configuration is immutable. Concurrent calls with separate streams are supported.</p>
  *
@@ -65,8 +77,9 @@ import opennlp.tools.util.model.UncloseableInputStream;
  */
 public final class TbxGlossaryReader implements GlossaryReader {
 
-  private static final String ENTITY_DECLARATIONS = "javax.xml.stream.entities";
   private static final String TBX_NAMESPACE = "urn:iso:std:iso:30042:ed-2";
+  private static final String DECLARATION_HANDLER =
+      "http://xml.org/sax/properties/declaration-handler";
   private static final char SUBTAG_SEPARATOR = '-';
 
   /** The structural levels used to locate terms without entering metadata subtrees. */
@@ -90,9 +103,7 @@ public final class TbxGlossaryReader implements GlossaryReader {
    *         or blank.
    */
   public TbxGlossaryReader(String languageTag) {
-    if (StringUtil.isUnicodeBlank(languageTag)) {
-      throw new IllegalArgumentException("languageTag must not be null or blank");
-    }
+    ParamChecks.requireNonBlank(languageTag, "languageTag");
     this.language = StringUtil.toLowerCase(languageTag);
     this.languagePrefix = language + SUBTAG_SEPARATOR;
   }
@@ -100,117 +111,71 @@ public final class TbxGlossaryReader implements GlossaryReader {
   /** {@inheritDoc} */
   @Override
   public List<GlossaryEntry> read(InputStream in) throws IOException {
-    if (in == null) {
-      throw new IllegalArgumentException("in must not be null");
-    }
-    final List<GlossaryEntry> entries = new ArrayList<>();
-    final XMLStreamReader xml;
+    ParamChecks.requireNonNullArg(in, "in");
+    final TermCollector collector = new TermCollector();
     try {
-      xml = createSecureFactory().createXMLStreamReader(new UncloseableInputStream(in));
-    } catch (XMLStreamException e) {
-      throw readFailure(e);
+      final XMLReader xml = createSecureParser();
+      xml.setContentHandler(collector);
+      xml.setDTDHandler(collector);
+      xml.setEntityResolver(collector);
+      xml.setErrorHandler(collector);
+      xml.setProperty(DECLARATION_HANDLER, collector);
+      // The parser closes its input when it ends; the caller owns the stream.
+      xml.parse(new InputSource(new UncloseableInputStream(in)));
+    } catch (SAXException e) {
+      throw invalidContent(e);
     }
-    try {
-      readEntries(xml, entries);
-      // Releases parser state only; the parser does not own the supplied stream.
-      xml.close();
-    } catch (XMLStreamException e) {
-      throw readFailure(e);
-    }
-    return entries;
+    return collector.entries;
   }
 
   /**
-   * Preserves input failures and reports XML parsing failures as invalid content.
+   * Reports a parsing failure as invalid content.
    *
-   * @param failure The parser failure.
-   * @return The input exception or an invalid-content exception with the parser cause.
+   * @param failure The failure raised by the parser or by the term collector.
+   * @return The collector's own exception, or one naming the parser's message and location.
    */
-  private IOException readFailure(XMLStreamException failure) {
-    final Throwable cause = failure.getNestedException();
-    if (cause instanceof IOException io && !(io instanceof CharConversionException)) {
-      return io;
+  private InvalidFormatException invalidContent(SAXException failure) {
+    if (failure.getException() instanceof InvalidFormatException invalid) {
+      return invalid;
+    }
+    if (failure instanceof SAXParseException located) {
+      return new InvalidFormatException("malformed TBX content"
+          + location(located.getLineNumber(), located.getColumnNumber())
+          + ": " + located.getMessage(), failure);
     }
     return new InvalidFormatException("malformed TBX content: " + failure.getMessage(), failure);
   }
 
   /**
-   * Collects terms in matching language sections.
+   * Formats a parser location for an error message.
    *
-   * @param xml The open stream reader positioned before the root.
-   * @param entries The sink for entries in file order.
-   * @throws XMLStreamException Thrown if the XML is malformed.
-   * @throws InvalidFormatException Thrown if required entry data is missing or an
-   *         external entity is declared.
+   * @param line The one-based line.
+   * @param column The one-based column.
+   * @return The location phrase.
    */
-  private void readEntries(XMLStreamReader xml, List<GlossaryEntry> entries)
-      throws XMLStreamException, InvalidFormatException {
-    while (xml.hasNext()) {
-      final int event = xml.next();
-      if (event == XMLStreamConstants.DTD) {
-        rejectExternalEntities(xml);
-      } else if (event == XMLStreamConstants.START_ELEMENT) {
-        final String name = xml.getLocalName();
-        if ((!"martif".equals(name) && !"tbx".equals(name)) || !isTbxElement(xml)) {
-          throw new InvalidFormatException(
-              "expected a TBX martif or tbx root element, found: " + xml.getName());
-        }
-        readChildren(xml, Scope.ROOT, null, entries);
-      }
-    }
+  private String location(int line, int column) {
+    return " on line " + line + ", column " + column;
   }
 
   /**
-   * Reads direct children of a supported structural container.
+   * Creates the JDK's built-in namespace-aware parser, with secure processing limits and
+   * without access to external DTDs or schemas.
    *
-   * @param xml The reader on the container's start element.
-   * @param scope The container's structural level.
-   * @param entryId The enclosing entry identifier, or {@code null} outside an entry.
-   * @param entries The terms collected in file order.
-   * @throws XMLStreamException Thrown if the XML is malformed.
-   * @throws InvalidFormatException Thrown if an entry identifier or selected term is blank.
+   * @return The configured parser.
+   * @throws SAXException Thrown if the parser does not support the configuration.
    */
-  private void readChildren(XMLStreamReader xml, Scope scope, String entryId,
-      List<GlossaryEntry> entries) throws XMLStreamException, InvalidFormatException {
-    while (xml.hasNext()) {
-      final int event = xml.next();
-      if (event == XMLStreamConstants.END_ELEMENT) {
-        return;
-      }
-      if (event == XMLStreamConstants.START_ELEMENT) {
-        final Scope child = isTbxElement(xml) ? childScope(scope, xml.getLocalName()) : null;
-        if (child == null || child == Scope.LANGUAGE && !matchesLanguage(
-            xml.getAttributeValue(XMLConstants.XML_NS_URI, "lang"))) {
-          skipElement(xml);
-        } else if (child == Scope.TERM) {
-          final String term = StringUtil.trimUnicodeWhitespace(collectText(xml));
-          if (StringUtil.isUnicodeBlank(term)) {
-            throw new InvalidFormatException("blank term in entry \"" + entryId + "\"");
-          }
-          entries.add(new GlossaryEntry(entryId, term));
-        } else {
-          String childId = entryId;
-          if (child == Scope.ENTRY) {
-            childId = xml.getAttributeValue(XMLConstants.NULL_NS_URI, "id");
-            if (StringUtil.isUnicodeBlank(childId)) {
-              throw new InvalidFormatException("term entry must have a nonblank id attribute");
-            }
-          }
-          readChildren(xml, child, childId, entries);
-        }
-      }
+  private XMLReader createSecureParser() throws SAXException {
+    final SAXParserFactory factory = SAXParserFactory.newDefaultInstance();
+    factory.setNamespaceAware(true);
+    try {
+      factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+      final XMLReader xml = factory.newSAXParser().getXMLReader();
+      xml.setProperty(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+      xml.setProperty(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
+      return xml;
+    } catch (ParserConfigurationException e) {
+      throw new IllegalStateException("the JDK XML parser rejects the secure configuration", e);
     }
-  }
-
-  /**
-   * Distinguishes TBX elements from namespaced extension fields.
-   *
-   * @param xml The reader on a start element.
-   * @return Whether the element uses a supported namespace or no namespace.
-   */
-  private boolean isTbxElement(XMLStreamReader xml) {
-    final String namespace = xml.getNamespaceURI();
-    return namespace == null || namespace.isEmpty() || TBX_NAMESPACE.equals(namespace);
   }
 
   /**
@@ -238,66 +203,13 @@ public final class TbxGlossaryReader implements GlossaryReader {
   }
 
   /**
-   * Skips an unrelated subtree without allocating its text.
+   * Distinguishes TBX elements from namespaced extension fields.
    *
-   * @param xml The reader on the subtree's start element.
-   * @throws XMLStreamException Thrown if the XML is malformed.
+   * @param namespace The element's namespace URI, empty for none.
+   * @return Whether the element uses the TBX namespace or no namespace.
    */
-  private void skipElement(XMLStreamReader xml) throws XMLStreamException {
-    int depth = 1;
-    while (depth > 0) {
-      final int event = xml.next();
-      if (event == XMLStreamConstants.START_ELEMENT) {
-        depth++;
-      } else if (event == XMLStreamConstants.END_ELEMENT) {
-        depth--;
-      }
-    }
-  }
-
-  /**
-   * Rejects external entity declarations before reading term content.
-   *
-   * @param xml The reader positioned on a DTD event.
-   * @throws InvalidFormatException Thrown if an external entity is declared.
-   */
-  private void rejectExternalEntities(XMLStreamReader xml) throws InvalidFormatException {
-    final Object declarations = xml.getProperty(ENTITY_DECLARATIONS);
-    if (declarations instanceof List<?> entities) {
-      for (Object entity : entities) {
-        if (entity instanceof EntityDeclaration declaration
-            && (declaration.getSystemId() != null || declaration.getPublicId() != null)) {
-          throw new InvalidFormatException(
-              "external entity declarations are not supported: " + declaration.getName());
-        }
-      }
-    }
-  }
-
-  /**
-   * Collects the text of the current element including nested inline markup, leaving
-   * the reader on the element's end tag.
-   *
-   * @param xml The reader positioned on a start element.
-   * @return The concatenated character data of the element and its descendants.
-   * @throws XMLStreamException Thrown if the XML is malformed.
-   */
-  private String collectText(XMLStreamReader xml) throws XMLStreamException {
-    final StringBuilder text = new StringBuilder();
-    int depth = 1;
-    while (depth > 0) {
-      final int event = xml.next();
-      if (event == XMLStreamConstants.START_ELEMENT) {
-        depth++;
-      } else if (event == XMLStreamConstants.END_ELEMENT) {
-        depth--;
-      } else if (event == XMLStreamConstants.CHARACTERS
-          || event == XMLStreamConstants.CDATA
-          || event == XMLStreamConstants.ENTITY_REFERENCE) {
-        text.append(xml.getText());
-      }
-    }
-    return text.toString();
+  private boolean isTbxNamespace(String namespace) {
+    return namespace.isEmpty() || TBX_NAMESPACE.equals(namespace);
   }
 
   /**
@@ -315,18 +227,146 @@ public final class TbxGlossaryReader implements GlossaryReader {
   }
 
   /**
-   * Configures internal entity expansion without external resource access.
-   *
-   * @return The hardened factory.
+   * Collects the terms of the selected language from the parser's events, for one read.
+   * Element and text events walk the TBX structure; declaration and resolver events keep
+   * external content out; error events end the read.
    */
-  private XMLInputFactory createSecureFactory() {
-    final XMLInputFactory factory = XMLInputFactory.newFactory();
-    factory.setProperty(XMLConstants.ACCESS_EXTERNAL_DTD, "");
-    factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, Boolean.FALSE);
-    factory.setProperty(XMLInputFactory.SUPPORT_DTD, Boolean.TRUE);
-    factory.setProperty(XMLInputFactory.IS_COALESCING, Boolean.TRUE);
-    factory.setXMLResolver((publicId, systemId, baseUri, namespace) ->
-        new ByteArrayInputStream(new byte[0]));
-    return factory;
+  private final class TermCollector extends DefaultHandler2 {
+
+    /** The entries found so far, in file order. */
+    private final List<GlossaryEntry> entries = new ArrayList<>();
+
+    /** The open structural elements, innermost first. */
+    private final Deque<Scope> scopes = new ArrayDeque<>();
+
+    /** The text of the term being read. */
+    private final StringBuilder term = new StringBuilder();
+
+    /** The parser's position, for error messages. */
+    private Locator locator;
+
+    /** The identifier of the enclosing term entry. */
+    private String entryId;
+
+    /** The open elements inside an ignored subtree, including its root. */
+    private int ignoredDepth;
+
+    /** The open inline elements inside the term being read. */
+    private int inlineDepth;
+
+    /** Where the term being read starts, for error messages. */
+    private String termLocation;
+
+    /** {@inheritDoc} */
+    @Override
+    public void setDocumentLocator(Locator documentLocator) {
+      this.locator = documentLocator;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public void startElement(String uri, String localName, String qName,
+        Attributes attributes) throws SAXException {
+      if (ignoredDepth > 0) {
+        ignoredDepth++;
+      } else if (scopes.peek() == Scope.TERM) {
+        inlineDepth++;
+      } else if (scopes.isEmpty()) {
+        if (!("martif".equals(localName) || "tbx".equals(localName)) || !isTbxNamespace(uri)) {
+          throw invalid("expected a TBX martif or tbx root element, found: "
+              + (uri.isEmpty() ? localName : "{" + uri + "}" + localName));
+        }
+        scopes.push(Scope.ROOT);
+      } else {
+        final Scope child = isTbxNamespace(uri) ? childScope(scopes.peek(), localName) : null;
+        if (child == null || child == Scope.LANGUAGE
+            && !matchesLanguage(attributes.getValue(XMLConstants.XML_NS_URI, "lang"))) {
+          ignoredDepth = 1;
+          return;
+        }
+        if (child == Scope.ENTRY) {
+          entryId = attributes.getValue(XMLConstants.NULL_NS_URI, "id");
+          if (StringUtil.isUnicodeBlank(entryId)) {
+            throw invalid("term entry must have a nonblank id attribute");
+          }
+        } else if (child == Scope.TERM) {
+          term.setLength(0);
+          termLocation = location(locator.getLineNumber(), locator.getColumnNumber());
+        }
+        scopes.push(child);
+      }
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public void endElement(String uri, String localName, String qName) throws SAXException {
+      if (ignoredDepth > 0) {
+        ignoredDepth--;
+      } else if (inlineDepth > 0) {
+        inlineDepth--;
+      } else if (scopes.pop() == Scope.TERM) {
+        final String text = StringUtil.trimUnicodeWhitespace(term);
+        if (StringUtil.isUnicodeBlank(text)) {
+          throw new SAXException(new InvalidFormatException(
+              "blank term in entry \"" + entryId + "\"" + termLocation));
+        }
+        entries.add(new GlossaryEntry(entryId, text));
+      }
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public void characters(char[] ch, int start, int length) {
+      if (ignoredDepth == 0 && scopes.peek() == Scope.TERM) {
+        term.append(ch, start, length);
+      }
+    }
+
+    /** {@inheritDoc} Rejects the declaration, used or not. */
+    @Override
+    public void externalEntityDecl(String name, String publicId, String systemId)
+        throws SAXException {
+      throw invalid("external entity declarations are not supported: " + name);
+    }
+
+    /** {@inheritDoc} Rejects the declaration, used or not. */
+    @Override
+    public void unparsedEntityDecl(String name, String publicId, String systemId,
+        String notationName) throws SAXException {
+      throw invalid("external entity declarations are not supported: " + name);
+    }
+
+    /**
+     * {@inheritDoc} Gives every external resource, in practice the external DTD subset,
+     * empty content, so that nothing is fetched.
+     */
+    @Override
+    public InputSource resolveEntity(String name, String publicId, String baseURI,
+        String systemId) {
+      return new InputSource(new ByteArrayInputStream(new byte[0]));
+    }
+
+    /** {@inheritDoc} Ends the read. */
+    @Override
+    public void error(SAXParseException e) throws SAXParseException {
+      throw e;
+    }
+
+    /** {@inheritDoc} Ends the read. */
+    @Override
+    public void fatalError(SAXParseException e) throws SAXParseException {
+      throw e;
+    }
+
+    /**
+     * Wraps invalid content found at the parser's position for the parser to propagate.
+     *
+     * @param problem The problem, without location.
+     * @return The exception to throw.
+     */
+    private SAXException invalid(String problem) {
+      return new SAXException(new InvalidFormatException(
+          problem + location(locator.getLineNumber(), locator.getColumnNumber())));
+    }
   }
 }

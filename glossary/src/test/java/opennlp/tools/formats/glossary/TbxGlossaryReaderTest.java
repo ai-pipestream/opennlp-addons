@@ -20,12 +20,15 @@ package opennlp.tools.formats.glossary;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import opennlp.tools.glossary.GlossaryEntry;
 import opennlp.tools.util.InvalidFormatException;
@@ -122,6 +125,45 @@ public class TbxGlossaryReaderTest {
     try (InputStream in = getClass().getResourceAsStream("glossary-v2.tbx")) {
       Assertions.assertTrue(reader.read(in).isEmpty());
     }
+  }
+
+  /**
+   * Detects the input encoding from a byte order mark or the encoding declaration.
+   *
+   * @param charset The encoding of the document bytes.
+   * @param declaration The XML declaration, possibly empty.
+   * @throws IOException If reading fails.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', value = {
+      "UTF-8|", "UTF-8|<?xml version='1.0' encoding='UTF-8'?>",
+      "UTF-16|", "UTF-16LE|<?xml version='1.0' encoding='UTF-16LE'?>",
+      "ISO-8859-1|<?xml version='1.0' encoding='ISO-8859-1'?>"
+  })
+  void testDetectsDocumentEncoding(String charset, String declaration) throws IOException {
+    final String doc = (declaration == null ? "" : declaration)
+        + "<martif><text><body><termEntry id=\"c1\"><langSet xml:lang=\"de\">"
+        + "<tig><term>Wiener W\u00FCrstchen</term></tig></langSet></termEntry>"
+        + "</body></text></martif>";
+
+    Assertions.assertEquals(List.of(new GlossaryEntry("c1", "Wiener W\u00FCrstchen")),
+        new TbxGlossaryReader("de").read(
+            new ByteArrayInputStream(doc.getBytes(Charset.forName(charset)))));
+  }
+
+  /**
+   * Keeps supplementary characters and combining marks of a term intact.
+   *
+   * @throws IOException If reading fails.
+   */
+  @Test
+  void testSupplementaryAndCombiningCharactersSurvive() throws IOException {
+    final String term = "\uD835\uDD07ecaf\u00E9 \u4E2D\u6587 cafe\u0301";
+    final String doc = "<martif><text><body><termEntry id=\"c1\"><langSet xml:lang=\"en\">"
+        + "<tig><term>" + term + "</term></tig></langSet></termEntry></body></text></martif>";
+
+    Assertions.assertEquals(List.of(new GlossaryEntry("c1", term)), new TbxGlossaryReader("en")
+        .read(new ByteArrayInputStream(doc.getBytes(StandardCharsets.UTF_8))));
   }
 
   /**

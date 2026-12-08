@@ -34,14 +34,17 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.api.parallel.Resources;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import opennlp.tools.glossary.GlossaryEntry;
 import opennlp.tools.util.InvalidFormatException;
 
+import static opennlp.tools.formats.glossary.GlossaryTestSupport.utf8;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Checks rejection of external entities and malformed encodings in TBX input. */
 public class TbxGlossaryReaderSecurityTest {
@@ -64,6 +67,49 @@ public class TbxGlossaryReaderSecurityTest {
         + "</langSet></termEntry></body></text></martif>";
     assertThrows(InvalidFormatException.class, () -> new TbxGlossaryReader("en")
         .read(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8))));
+  }
+
+  /**
+   * Rejects every kind of external entity declaration, used or not, naming it and the
+   * location of the declaration.
+   *
+   * @param declarations The internal DTD subset.
+   * @param expected The expected message.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', value = {
+      "<!ENTITY ext SYSTEM 'file:///nonexistent'>"
+          + "|external entity declarations are not supported: ext on line 1, column 61",
+      "<!ENTITY ext PUBLIC '-//Example//Terms//EN' 'file:///nonexistent'>"
+          + "|external entity declarations are not supported: ext on line 1, column 85",
+      "<!ENTITY % ext SYSTEM 'file:///nonexistent'>"
+          + "|external entity declarations are not supported: %ext on line 1, column 63",
+      "<!NOTATION gif SYSTEM 'image/gif'><!ENTITY logo SYSTEM 'logo.gif' NDATA gif>"
+          + "|external entity declarations are not supported: logo on line 1, column 95"
+  })
+  void testExternalEntityDeclarationNamedWithLocation(String declarations, String expected) {
+    final String xml = "<!DOCTYPE martif [" + declarations + "]><martif/>";
+    final InvalidFormatException error = assertThrows(InvalidFormatException.class,
+        () -> new TbxGlossaryReader("en").read(utf8(xml)));
+    assertEquals(expected, error.getMessage());
+  }
+
+  /** Stops nested internal entity expansion at the JDK's secure processing limit. */
+  @Test
+  void testEntityExpansionLimit() {
+    final StringBuilder declarations = new StringBuilder("<!ENTITY e0 'lol'>");
+    for (int level = 1; level <= 9; level++) {
+      declarations.append("<!ENTITY e").append(level).append(" '")
+          .append(("&e" + (level - 1) + ";").repeat(10)).append("'>");
+    }
+    final String xml = "<!DOCTYPE martif [" + declarations + "]><martif><text><body>"
+        + "<termEntry id='c1'><langSet xml:lang='en'><tig><term>&e9;</term></tig>"
+        + "</langSet></termEntry></body></text></martif>";
+    final InvalidFormatException error = assertThrows(InvalidFormatException.class,
+        () -> new TbxGlossaryReader("en").read(utf8(xml)));
+    assertTrue(error.getMessage().startsWith("malformed TBX content on line 1, column "),
+        error.getMessage());
+    assertTrue(error.getMessage().contains("entity expansions"), error.getMessage());
   }
 
   /**
