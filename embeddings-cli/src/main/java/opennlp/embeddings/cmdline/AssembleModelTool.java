@@ -76,8 +76,7 @@ public class AssembleModelTool extends BasicCmdLineTool {
       System.out.println("Wrote tokenizer_config.json derived from tokenizer.json");
     }
     System.out.println("Assembled and verified a " + result.family() + " model: "
-        + result.vocabularySize() + " rows"
-        + (result.termCount() > 0 ? " plus " + result.termCount() + " terms" : "")
+        + TableSummary.rows(result.vocabularySize(), result.termCount())
         + ", dimension " + result.dimension());
   }
 }

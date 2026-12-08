@@ -92,8 +92,7 @@ public class DistillModelTool extends BasicCmdLineTool {
           "IO error while distilling: " + e.getMessage(), e);
     }
     System.out.println("Distilled and verified a " + result.family() + " model: "
-        + result.vocabularySize() + " rows"
-        + (result.termCount() > 0 ? " plus " + result.termCount() + " terms" : "")
+        + TableSummary.rows(result.vocabularySize(), result.termCount())
         + ", " + result.teacherDimension() + "d -> "
         + result.dimension() + "d, PCA kept "
         + formatPercentage(result.explainedVarianceRatio()) + "% of the variance");
