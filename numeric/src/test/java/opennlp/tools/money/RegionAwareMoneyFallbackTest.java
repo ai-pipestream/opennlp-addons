@@ -88,7 +88,7 @@ public class RegionAwareMoneyFallbackTest {
    * @param text The document text. Must not be {@code null}.
    * @return A {@link Document} with a tied region ballot. Never {@code null}.
    */
-  private static Document withTieBallot(String text) {
+  private Document withTieBallot(String text) {
     return Document.of(text).with(DocumentRegionAnnotator.REGIONS,
         List.of(Annotation.of(new RegionVote("AU", 0.5)),
             Annotation.of(new RegionVote("CA", 0.5))));

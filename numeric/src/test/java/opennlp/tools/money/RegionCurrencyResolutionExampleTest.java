@@ -60,7 +60,7 @@ public class RegionCurrencyResolutionExampleTest {
    *
    * @return A {@link Geocoder} for the example document. Never {@code null}.
    */
-  private static Geocoder exampleGeocoder() {
+  private Geocoder exampleGeocoder() {
     return (text, mentions) -> {
       final List<GeoResolution> resolutions = new ArrayList<>();
       for (final Span mention : mentions) {
@@ -85,7 +85,7 @@ public class RegionCurrencyResolutionExampleTest {
    * @return An {@link Annotation} typed {@code location} over the mention.
    * @throws IllegalArgumentException Thrown if the mention does not occur in the text.
    */
-  private static Annotation<String> locationEntity(String mention) {
+  private Annotation<String> locationEntity(String mention) {
     final int start = TEXT.indexOf(mention);
     if (start < 0) {
       throw new IllegalArgumentException("mention not in the example text: " + mention);

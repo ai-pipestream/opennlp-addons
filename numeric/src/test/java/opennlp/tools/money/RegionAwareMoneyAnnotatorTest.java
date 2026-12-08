@@ -208,7 +208,7 @@ public class RegionAwareMoneyAnnotatorTest {
    * @param locale The locale to test. Must not be {@code null}.
    * @return {@code true} if the locale's currency symbol is a single currency sign.
    */
-  private static boolean singleCurrencySign(Locale locale) {
+  private boolean singleCurrencySign(Locale locale) {
     return CursorMoneyExtractor.currencySign(Currency.getInstance(locale), locale)
         != CursorMoneyExtractor.NO_CURRENCY_SIGN;
   }

@@ -48,7 +48,7 @@ public class DocumentRegionBallotEdgeCaseTest {
    *
    * @param ballot The ballot rows to check. Must not be {@code null}.
    */
-  private static void assertSharesSumToOne(List<Annotation<RegionVote>> ballot) {
+  private void assertSharesSumToOne(List<Annotation<RegionVote>> ballot) {
     double sum = 0.0;
     for (final Annotation<RegionVote> row : ballot) {
       sum += row.value().share();

@@ -47,7 +47,7 @@ public class DocumentRegionWinnerTest {
    * @param share The row's share, in {@code (0, 1]}.
    * @return A span-less ballot row. Never {@code null}.
    */
-  private static Annotation<RegionVote> row(String countryCode, double share) {
+  private Annotation<RegionVote> row(String countryCode, double share) {
     return Annotation.of(new RegionVote(countryCode, share));
   }
 

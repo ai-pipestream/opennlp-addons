@@ -52,7 +52,7 @@ public class DocumentRegionUsageExampleTest {
    *
    * @return The ballot of the example document. Never {@code null}.
    */
-  private static List<Annotation<RegionVote>> exampleBallot() {
+  private List<Annotation<RegionVote>> exampleBallot() {
     final Gazetteer gazetteer = InMemoryGazetteer.fromEntries(List.of(
         new GazetteerEntry("crm", "ga", "Georgia", List.of(), new GeoPoint(32.65, -83.44),
             "US", List.of(), 10_700_000L, GazetteerEntry.FEATURE_CLASS_ADMIN, Map.of()),
