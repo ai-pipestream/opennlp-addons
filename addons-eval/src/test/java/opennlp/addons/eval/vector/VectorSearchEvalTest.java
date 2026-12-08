@@ -17,11 +17,16 @@
 package opennlp.addons.eval.vector;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import opennlp.addons.eval.EvalReport;
 import opennlp.addons.eval.EvalRuns;
@@ -29,6 +34,8 @@ import opennlp.embeddings.StaticEmbeddingModel;
 import opennlp.embeddings.corpus.CasePassage;
 import opennlp.embeddings.corpus.DictionaryEntry;
 import opennlp.embeddings.eval.SearchEvaluator;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
  * Runs {@link SearchEvaluator} over a static embedding model and a normalized passage corpus,
@@ -48,6 +55,9 @@ import opennlp.embeddings.eval.SearchEvaluator;
 class VectorSearchEvalTest {
 
   static final String DATASET = "vector-search";
+  static final String MODEL_DIRECTORY = "model";
+  static final String PASSAGES_FILE = "passages.jsonl";
+  static final String DICTIONARY_FILE = "dictionary.tsv";
 
   /** The name {@link SearchEvaluator} gives the exact index in its metrics. */
   static final String EXACT_INDEX = "exact";
@@ -61,20 +71,66 @@ class VectorSearchEvalTest {
   static final double MIN_HALF_PASSAGE_QUANTIZED_RECALL = 0.40;
   static final double MIN_DEFINITION_MRR = 0.02;
 
+  /** The words of the fixture model; the list index is the matrix row. */
+  static final List<String> FIXTURE_VOCABULARY =
+      List.of("[CLS]", "[SEP]", "[UNK]", "king", "queen", "man", "woman", "apple");
+
+  /** The rows of the fixture model: the special pieces are zero, the words differ in direction. */
+  static final float[][] FIXTURE_ROWS =
+      {{0f, 0f}, {0f, 0f}, {0f, 0f}, {3f, 3f}, {2f, 4f}, {2f, 1f}, {1f, 2f}, {-3f, -1f}};
+
   @Test
   void testExactAndQuantizedSearch() throws IOException {
     final Path dataset = EvalRuns.assumeDirectory(EvalRuns.DATA.dataset(DATASET));
-    final Path modelDirectory = EvalRuns.assumeDirectory(dataset.resolve("model"));
-    final Path passagesFile = EvalRuns.assumeFile(dataset.resolve("passages.jsonl"));
-    final Path dictionaryFile = EvalRuns.assumeFile(dataset.resolve("dictionary.tsv"));
+    EvalRuns.assumeDirectory(dataset.resolve(MODEL_DIRECTORY));
+    EvalRuns.assumeFile(dataset.resolve(PASSAGES_FILE));
+    EvalRuns.assumeFile(dataset.resolve(DICTIONARY_FILE));
+    EvalRuns.finish(DATASET, evaluate(dataset));
+  }
 
-    final StaticEmbeddingModel model = StaticEmbeddingModel.load(modelDirectory);
-    final List<CasePassage> passages = CasePassage.readJsonl(passagesFile);
-    final List<DictionaryEntry> dictionary = DictionaryEntry.readTsv(dictionaryFile);
+  @Test
+  void testFixtureCorpusWithATinyModel(@TempDir Path root) throws IOException {
+    final Path dataset = EvalRuns.fixtures(root).dataset(DATASET);
+    writeFixtureModel(Files.createDirectory(dataset.resolve(MODEL_DIRECTORY)));
+    final List<EvalReport> reports = evaluate(dataset);
+    final String model = "static 2d vocabulary 8 terms 0";
+    assertEquals(List.of("fidelity.recallAt10", "fidelity.rank1Agreement",
+        "halfPassage.recallAt10", "halfPassage.mrr", "halfPassage.recallAt10", "halfPassage.mrr",
+        "definitionToHeadword.mrr", "definitionToHeadword.mrr", "exact.qps", "turboquant.qps",
+        "passages.indexed"), reports.stream().map(EvalReport::metric).toList());
+    // With three passages and depth 10 both indexes return every passage, so the quantized
+    // top 10 always equals the exact one. Each half passage repeats its passage's words and
+    // each definition names its headword, so the exact index ranks every target first.
+    assertEquals(EvalReport.atLeast("fidelity.recallAt10", DATASET, model + " turboquant4", 1.0,
+        MIN_FIDELITY_RECALL), reports.get(0));
+    assertEquals(EvalReport.atLeast("halfPassage.recallAt10", DATASET, model + " exact", 1.0,
+        MIN_HALF_PASSAGE_RECALL), reports.get(2));
+    assertEquals(EvalReport.atLeast("halfPassage.mrr", DATASET, model + " exact", 1.0,
+        EvalRuns.RECORDED), reports.get(3));
+    assertEquals(EvalReport.atLeast("definitionToHeadword.mrr", DATASET, model + " exact", 1.0,
+        MIN_DEFINITION_MRR), reports.get(6));
+    assertEquals(EvalReport.atLeast("passages.indexed", DATASET, model, 3, 1.0),
+        reports.get(10));
+  }
+
+  /**
+   * Runs the evaluation on one data directory.
+   *
+   * @param dataset The directory with the model directory, the passages and the dictionary.
+   * @return The reports: index fidelity, half-passage recall and MRR and definition MRR for
+   *         each index, the query throughput of each index and the indexed passage count.
+   * @throws IOException Thrown if a file cannot be read.
+   */
+  static List<EvalReport> evaluate(Path dataset) throws IOException {
+    final StaticEmbeddingModel model = StaticEmbeddingModel.load(dataset.resolve(MODEL_DIRECTORY));
+    final List<CasePassage> passages = CasePassage.readJsonl(dataset.resolve(PASSAGES_FILE));
+    final List<DictionaryEntry> dictionary =
+        DictionaryEntry.readTsv(dataset.resolve(DICTIONARY_FILE));
     final SearchEvaluator.Report report =
         SearchEvaluator.run(model, passages, dictionary, BITS, SEED, TOP_K);
 
-    final String modelName = modelDirectory.getFileName() + " " + report.dimension() + "d";
+    final String modelName = "static " + report.dimension() + "d vocabulary "
+        + report.vocabularySize() + " terms " + report.termCount();
     final List<EvalReport> reports = new ArrayList<>();
     reports.add(EvalReport.atLeast("fidelity.recallAt" + TOP_K, DATASET,
         modelName + " turboquant" + BITS, report.fidelityRecallAtK(), MIN_FIDELITY_RECALL));
@@ -98,6 +154,35 @@ class VectorSearchEvalTest {
         report.quantized().queriesPerSecond(), EvalRuns.RECORDED));
     reports.add(EvalReport.atLeast("passages.indexed", DATASET, modelName,
         report.indexedPassageCount(), 1.0));
-    EvalRuns.finish(DATASET, reports);
+    return reports;
+  }
+
+  /**
+   * Writes the fixture model as a WordPiece model directory: {@code vocab.txt}, a
+   * {@code model.safetensors} with one {@code F32} matrix, and the two configuration files.
+   *
+   * @param directory The model directory.
+   * @throws IOException Thrown if a file cannot be written.
+   */
+  static void writeFixtureModel(Path directory) throws IOException {
+    Files.write(directory.resolve("vocab.txt"), FIXTURE_VOCABULARY, StandardCharsets.UTF_8);
+    final int rows = FIXTURE_ROWS.length;
+    final int columns = FIXTURE_ROWS[0].length;
+    final byte[] header = ("{\"embeddings\":{\"dtype\":\"F32\",\"shape\":[" + rows + ","
+        + columns + "],\"data_offsets\":[0," + rows * columns * Float.BYTES + "]}}")
+        .getBytes(StandardCharsets.UTF_8);
+    final ByteBuffer file = ByteBuffer.allocate(Long.BYTES + header.length
+        + rows * columns * Float.BYTES).order(ByteOrder.LITTLE_ENDIAN);
+    file.putLong(header.length).put(header);
+    for (final float[] row : FIXTURE_ROWS) {
+      for (final float value : row) {
+        file.putFloat(value);
+      }
+    }
+    Files.write(directory.resolve("model.safetensors"), file.array());
+    Files.writeString(directory.resolve("config.json"),
+        "{\"model_type\":\"model2vec\",\"normalize\":false}", StandardCharsets.UTF_8);
+    Files.writeString(directory.resolve("tokenizer_config.json"), "{\"do_lower_case\":true}",
+        StandardCharsets.UTF_8);
   }
 }
