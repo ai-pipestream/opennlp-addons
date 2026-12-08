@@ -161,6 +161,33 @@ class DehyphenationLexiconTest {
         normalize(lexicon("ab", "cd"), text.toString()));
   }
 
+  /** A word with digits is looked up whole, not from the first letter after the digits. */
+  @Test
+  void testWordsWithDigitsAreAskedWhole() {
+    final RecordingLexicon known = new RecordingLexicon("3rd", "party");
+
+    Assertions.assertEquals("3rd-party",
+        new DehyphenationCharSequenceNormalizer(known).normalize("3rd-\nparty").toString());
+    Assertions.assertEquals("3rdparty", known.asked.getFirst());
+  }
+
+  /**
+   * A hyphen, non-breaking hyphen or soft hyphen between letters on the same line belongs to
+   * the word, whichever character it is.
+   */
+  @Test
+  void testInlineHyphensOfEveryKindBelongToTheWord() {
+    final DehyphenationCharSequenceNormalizer normalizer = lexicon("mother-in-law");
+
+    Assertions.assertEquals("mother-in-law", normalize(normalizer, "mother-in-\nlaw"));
+    Assertions.assertEquals("mother\u2010in\u2010law",
+        normalize(normalizer, "mother\u2010in\u2010\nlaw"));
+    Assertions.assertEquals("mother\u2011in-law", normalize(normalizer, "mother\u2011in-\nlaw"));
+    Assertions.assertEquals("Lebens\u00ADmittelindustrie",
+        normalize(lexicon("lebensmittelindustrie", "mittel", "industrie"),
+            "Lebens\u00ADmittel-\nindustrie"));
+  }
+
   @Test
   void testRejectsNullLexicon() {
     Assertions.assertThrows(IllegalArgumentException.class,
@@ -184,6 +211,29 @@ class DehyphenationLexiconTest {
   @Test
   void testOtherLexiconsAreNotSerializable() {
     Assertions.assertThrows(NotSerializableException.class, () -> roundTrip(lexicon("well")));
+  }
+
+  /** A word list that records every word it is asked about, in order. */
+  private static final class RecordingLexicon implements Predicate<CharSequence> {
+
+    private final Set<String> words;
+    private final List<String> asked = new ArrayList<>();
+
+    /**
+     * Initializes a recording lexicon.
+     *
+     * @param words The known words.
+     */
+    private RecordingLexicon(String... words) {
+      this.words = Set.of(words);
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public boolean test(CharSequence word) {
+      asked.add(word.toString());
+      return words.contains(word.toString());
+    }
   }
 
   private static DehyphenationCharSequenceNormalizer roundTrip(

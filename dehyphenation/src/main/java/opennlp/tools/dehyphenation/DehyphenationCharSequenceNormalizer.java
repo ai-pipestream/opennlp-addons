@@ -97,6 +97,13 @@ public class DehyphenationCharSequenceNormalizer implements OffsetAwareNormalize
   private static final CodePointSet HYPHENS =
       CodePointSet.of(0x002D, SOFT_HYPHEN, 0x058A, 0x1400, 0x2010, 0x2E17, 0x10EAD);
 
+  /**
+   * The characters that stay inside a word when they stand between two letters or digits
+   * on one line: U+002D, U+00AD, U+2010 HYPHEN and U+2011 NON-BREAKING HYPHEN.
+   */
+  private static final CodePointSet WORD_JOINERS =
+      CodePointSet.of(0x002D, SOFT_HYPHEN, 0x2010, 0x2011);
+
   private static final CodePointSet LINE_BREAKS = UnicodeWhitespace.lineBreakCodePointSet();
 
   /** The longest chain of breaks in one word whose hyphens are searched together. */
@@ -232,12 +239,12 @@ public class DehyphenationCharSequenceNormalizer implements OffsetAwareNormalize
   private int resolveChain(CharSequence text, int hyphen, int end, List<Span> deletions) {
     final List<Break> breaks = new ArrayList<>();
     final List<String> segments = new ArrayList<>();
-    segments.add(text.subSequence(wordStart(text, hyphen), hyphen).toString());
+    segments.add(lookupForm(text, wordStart(text, hyphen), hyphen));
     Break last = new Break(hyphen, end);
     while (true) {
       breaks.add(last);
       final int segmentEnd = wordEnd(text, last.end());
-      segments.add(text.subSequence(last.end(), segmentEnd).toString());
+      segments.add(lookupForm(text, last.end(), segmentEnd));
       final int next = segmentEnd < text.length() ? breakEnd(text, segmentEnd) : -1;
       if (next < 0) {
         break;
@@ -388,20 +395,19 @@ public class DehyphenationCharSequenceNormalizer implements OffsetAwareNormalize
   }
 
   /**
-   * Finds where the word that ends at a hyphen starts, including hyphen-minus characters
-   * between letters on the same line.
+   * Finds where the word that ends at a hyphen starts.
    *
    * @param text The input text.
    * @param end The hyphen offset.
    * @return The word start.
+   * @see #isJoiner(CharSequence, int, int)
    */
   private int wordStart(CharSequence text, int end) {
     int start = end;
     while (start > 0) {
       final int codePoint = Character.codePointBefore(text, start);
       final int previous = start - Character.charCount(codePoint);
-      if (isWordCodePoint(codePoint) || codePoint == '-' && start < end
-          && endsWithLetter(text, previous) && Character.isLetter(Character.codePointAt(text, start))) {
+      if (isWordCodePoint(codePoint) || isJoiner(text, previous, codePoint)) {
         start = previous;
       } else {
         break;
@@ -411,22 +417,19 @@ public class DehyphenationCharSequenceNormalizer implements OffsetAwareNormalize
   }
 
   /**
-   * Finds where the word that starts after a break ends, including hyphen-minus characters
-   * between letters on the same line.
+   * Finds where the word that starts after a break ends.
    *
    * @param text The input text.
    * @param start The offset of the first letter.
    * @return The word end.
+   * @see #isJoiner(CharSequence, int, int)
    */
   private int wordEnd(CharSequence text, int start) {
     int end = start;
     while (end < text.length()) {
       final int codePoint = Character.codePointAt(text, end);
-      if (isWordCodePoint(codePoint)) {
+      if (isWordCodePoint(codePoint) || isJoiner(text, end, codePoint)) {
         end += Character.charCount(codePoint);
-      } else if (codePoint == '-' && endsWithLetter(text, end) && end + 1 < text.length()
-          && Character.isLetter(Character.codePointAt(text, end + 1))) {
-        end++;
       } else {
         break;
       }
@@ -435,19 +438,60 @@ public class DehyphenationCharSequenceNormalizer implements OffsetAwareNormalize
   }
 
   /**
-   * Tests whether the text before an offset ends with a letter, allowing combining marks.
+   * Tests whether a hyphen stays inside a word: it is one of {@link #WORD_JOINERS} and has
+   * a letter or digit, optionally followed by combining marks, before it and a letter or
+   * digit after it.
    *
    * @param text The input text.
-   * @param end The offset.
-   * @return {@code true} if a letter, optionally followed by marks, ends there.
+   * @param at The offset of the code point.
+   * @param codePoint The code point at {@code at}.
+   * @return {@code true} if the code point joins two parts of one word.
    */
-  private boolean endsWithLetter(CharSequence text, int end) {
-    final int letterEnd = skipMarksBackward(text, end);
-    return letterEnd > 0 && Character.isLetter(Character.codePointBefore(text, letterEnd));
+  private boolean isJoiner(CharSequence text, int at, int codePoint) {
+    if (!WORD_JOINERS.contains(codePoint)) {
+      return false;
+    }
+    final int after = at + Character.charCount(codePoint);
+    final int letterEnd = skipMarksBackward(text, at);
+    return after < text.length() && letterEnd > 0
+        && Character.isLetterOrDigit(Character.codePointBefore(text, letterEnd))
+        && Character.isLetterOrDigit(Character.codePointAt(text, after));
   }
 
+  /**
+   * Copies part of a word in the form the lexicon is asked about: every hyphen in
+   * {@link #WORD_JOINERS} becomes {@code U+002D}, except the soft hyphen, which is left out.
+   *
+   * @param text The input text.
+   * @param start The start offset of the part.
+   * @param end The end offset of the part.
+   * @return The part as the lexicon sees it.
+   */
+  private String lookupForm(CharSequence text, int start, int end) {
+    final StringBuilder part = new StringBuilder(end - start);
+    int i = start;
+    while (i < end) {
+      final int codePoint = Character.codePointAt(text, i);
+      if (WORD_JOINERS.contains(codePoint)) {
+        if (codePoint != SOFT_HYPHEN) {
+          part.append('-');
+        }
+      } else {
+        part.appendCodePoint(codePoint);
+      }
+      i += Character.charCount(codePoint);
+    }
+    return part.toString();
+  }
+
+  /**
+   * Checks for a code point that is part of a word.
+   *
+   * @param codePoint The code point to check.
+   * @return Whether the code point is a letter, a decimal digit or a combining mark.
+   */
   private boolean isWordCodePoint(int codePoint) {
-    return Character.isLetter(codePoint) || isMark(codePoint);
+    return Character.isLetterOrDigit(codePoint) || isMark(codePoint);
   }
 
   /**
