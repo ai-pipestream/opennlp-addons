@@ -68,11 +68,24 @@ class StandaloneSymbolCharSequenceNormalizerTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"R&D", "TSR\u00AE", "\u00A9\uFE0F", "100%", "C++", "a@b.com", "",
-      "plain text", "$ 5", "(&)"})
+  @ValueSource(strings = {"R&D", "TSR\u00AE", "100%", "C++", "a@b.com", "",
+      "plain text", "$ 5", "(&)", "TSR\u00AE\uFE0F", "\u00A9\uFE0F\uFE0F", "\u00A9\uFE00 2026",
+      "a &\u0301 b"})
   void testSymbolsInsideWordsAreLeftAlone(String text) {
     Assertions.assertSame(text, SYMBOLS.normalize(text));
     Assertions.assertEquals(text, SYMBOLS.normalizeAligned(text).normalizedString());
+  }
+
+  @Test
+  void testPresentationSelectorBelongsToTheSymbol() {
+    final AlignedText aligned = SYMBOLS.normalizeAligned("Acme \u00AE\uFE0F 2026");
+
+    Assertions.assertEquals("Acme registered 2026", aligned.normalizedString());
+    Assertions.assertEquals(new Span(5, 7), aligned.toOriginalSpan(5, 15));
+    Assertions.assertEquals(new Span(5, 15), aligned.toNormalizedSpan(5, 7));
+    Assertions.assertEquals(new Span(16, 20), aligned.toNormalizedSpan(8, 12));
+    Assertions.assertEquals("copyright 2026", normalize("\u00A9\uFE0E 2026"));
+    Assertions.assertEquals("a trademark", normalize("a \u2122\uFE0F"));
   }
 
   @Test

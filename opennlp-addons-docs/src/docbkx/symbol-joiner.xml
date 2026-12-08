@@ -25,9 +25,12 @@
 			The fixed English replacements are matching conventions, not rules for reading
 			symbols in context. The fullwidth and small forms of <code>&amp;</code>,
 			<code>+</code>, <code>@</code> and <code>%</code>, such as <code>U+FF06</code>
-			and <code>U+FE60</code>, map to the same words. Currency symbols, other symbols
-			such as <code>U+2030</code> and <code>U+2117</code>, and symbols followed by a
-			variation selector or a combining mark are unchanged.
+			and <code>U+FE60</code>, map to the same words. One presentation selector,
+			<code>U+FE0E</code> or <code>U+FE0F</code>, after a symbol is part of it: emoji
+			keyboards write the copyright sign followed by <code>U+FE0F</code>, and it maps
+			to <code>copyright</code> as well. Currency symbols, other symbols such as
+			<code>U+2030</code> and <code>U+2117</code>, and symbols followed by a combining
+			mark or by another variation selector are unchanged.
 		</para>
 		<para>
 			In a <code>TextNormalizer</code> pipeline, add the symbol joiner before
@@ -76,7 +79,7 @@ for (int i = 0; i < spans.length; i++) {
 			<code>StandaloneSymbolCharSequenceNormalizer</code> applies the same map to
 			running text. A symbol is replaced when whitespace or the edge of the text is on
 			both sides of it, so no tokenizer is needed, and <code>R&amp;D</code>,
-			<code>100%</code> and a symbol followed by a variation selector are unchanged. It
+			<code>100%</code> and a symbol followed by a combining mark are unchanged. It
 			is offset-aware, so it composes into an aligned pipeline, and each word maps back
 			to its symbol:
 		</para>

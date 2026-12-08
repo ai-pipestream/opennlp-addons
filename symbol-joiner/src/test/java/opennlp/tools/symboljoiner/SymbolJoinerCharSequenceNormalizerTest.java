@@ -90,15 +90,41 @@ public class SymbolJoinerCharSequenceNormalizerTest {
   }
 
   /**
+   * Maps a symbol followed by a presentation selector like the symbol itself. Emoji
+   * keyboards write the copyright, registered and trademark signs with U+FE0F.
+   *
+   * @param symbol The symbol and its selector.
+   * @param word The English replacement.
+   */
+  @ParameterizedTest
+  @CsvSource({
+      "\u00A9\uFE0F, copyright",   // U+FE0F VARIATION SELECTOR-16, emoji presentation
+      "\u00AE\uFE0F, registered",
+      "\u2122\uFE0F, trademark",
+      "\u00A9\uFE0E, copyright",   // U+FE0E VARIATION SELECTOR-15, text presentation
+      "\u2122\uFE0E, trademark",
+      "&\uFE0F, and",
+      "\uFF06\uFE0F, and"})
+  void testPresentationSelectorBelongsToTheSymbol(String symbol, String word) {
+    assertEquals(word, NORMALIZER.normalize(symbol).toString());
+    assertEquals(word, NORMALIZER.normalize(new StringBuilder(symbol)).toString());
+    final ConversionCountingText input = new ConversionCountingText(symbol);
+    assertEquals(word, NORMALIZER.normalize(input).toString());
+    assertEquals(0, input.conversions);
+  }
+
+  /**
    * Does not expand embedded symbols, padded input, variants, or unsupported forms.
    *
    * @param token The input to preserve.
    */
   @ParameterizedTest
   @ValueSource(strings = {"R&D", "AT&T", "TSR®", "&&", "& ", " &", "(R)", "(TM)", "(C)",
-      "©\uFE0F", "®\uFE0F", "€", "$", "£", "&\u0301", "™ ", "\u00A0&",
+      "\u20AC", "$", "\u00A3", "&\u0301", "\u2122 ", "\u00A0&",
       "\u200B&", "&\u200D", "\u2211", "\u2030", "\u2117", "\u2120", "\u2103", "\u214B",
-      "\uD83D\uDE74", "\u00BA", "\u02DA"})
+      "\uD83D\uDE74", "\u00BA", "\u02DA",
+      "\u00A9\uFE0F\uFE0F", "\uFE0F\u00A9", "\uFE0F", "\u00A9\uFE00", "&\u20E3",
+      "\u00A9\uFE0F ", "\u00A9\u200D\uFE0F", "\u00AE\uDB40\uDD00"})
   void testEmbeddedSymbolsAreLeftAlone(String token) {
     assertSame(token, NORMALIZER.normalize(token));
     final CharBuffer buffer = CharBuffer.wrap(token);
