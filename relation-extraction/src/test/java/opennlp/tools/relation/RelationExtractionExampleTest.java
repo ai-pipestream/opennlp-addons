@@ -17,6 +17,7 @@
 
 package opennlp.tools.relation;
 
+import java.io.IOException;
 import java.util.List;
 
 import org.junit.jupiter.api.Assertions;
@@ -24,9 +25,11 @@ import org.junit.jupiter.api.Test;
 
 import opennlp.tools.document.Annotation;
 import opennlp.tools.document.Document;
+import opennlp.tools.util.ObjectStreamUtils;
 import opennlp.tools.util.Span;
+import opennlp.tools.util.eval.FMeasure;
 
-/** Exercises the acquisition example from the relation extraction manual. */
+/** Runs the examples of the relation extraction chapter of the add-ons manual. */
 public class RelationExtractionExampleTest {
 
   @Test
@@ -68,5 +71,25 @@ public class RelationExtractionExampleTest {
     Assertions.assertFalse(input.layers().contains(RelationAnnotator.RELATIONS));
     Assertions.assertTrue(input.get(RelationAnnotator.RELATIONS).isEmpty());
     Assertions.assertEquals(1, annotated.get(RelationAnnotator.RELATIONS).size());
+  }
+
+  @Test
+  void testEvaluatingPatternsAgainstGoldRelations() throws IOException {
+    final Document reference = RelationTestDocuments.acquisition()
+        .with(RelationAnnotator.RELATIONS, List.of(
+            new Annotation<>(new Span(0, 23), new RelationMention("acquisition", 0, 1)),
+            new Annotation<>(new Span(19, 31),
+                new RelationMention("acquisition_date", 1, 2))));
+    final RelationAnnotator annotator = new RelationAnnotator(List.of(
+        new RelationPattern("acquisition", "<nsubj >obj", "acquired"),
+        new RelationPattern("acquisition_date", "<nsubj >obl", null)));
+    final RelationEvaluator evaluator = new RelationEvaluator(annotator);
+
+    evaluator.evaluate(ObjectStreamUtils.createObjectStream(reference));
+
+    final FMeasure scores = evaluator.getFMeasure();
+    Assertions.assertEquals(0.5, scores.getPrecisionScore());
+    Assertions.assertEquals(0.5, scores.getRecallScore());
+    Assertions.assertEquals(0.5, scores.getFMeasure());
   }
 }

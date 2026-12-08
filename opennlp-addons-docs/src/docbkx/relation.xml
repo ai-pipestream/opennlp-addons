@@ -103,6 +103,59 @@ List<Annotation<RelationMention>> relations =
 		</para>
 	</section>
 
+	<section xml:id="tools.relation.evaluation">
+		<title>Evaluating patterns</title>
+		<para>
+			<code>RelationEvaluator</code> measures a <code>RelationAnnotator</code>
+			against documents that carry gold relations. A reference document holds the
+			token, entity, and dependency layers the annotator reads plus the gold
+			relations in <code>RelationAnnotator.RELATIONS</code>. The evaluator annotates
+			a copy without the gold layer, so the predicted relations index the same entity
+			layer, and compares the two sides as <code>RelationMention</code> values: a
+			prediction is correct when a gold relation has the same type, subject, and
+			object. Spans are not compared, and each distinct relation counts once on either
+			side, so a relation that two patterns produce is one prediction. The scores
+			accumulate over all evaluated documents in the core <code>FMeasure</code>.
+		</para>
+		<para>
+			In the example below, <code>analyzed</code> is the acquisition document of
+			<xref linkend="tools.relation.patterns"/>. The gold layer binds the date to the
+			acquired company, while the second pattern binds it to the buyer. One of the two predictions is
+			correct and one of the two gold relations is found. The test
+			<code>testEvaluatingPatternsAgainstGoldRelations</code> in
+			<code>RelationExtractionExampleTest</code> runs this example.
+			<programlisting language="java">
+<![CDATA[Document reference = analyzed.with(
+    RelationAnnotator.RELATIONS, List.of(
+        new Annotation<>(new Span(0, 23),
+            new RelationMention("acquisition", 0, 1)),
+        new Annotation<>(new Span(19, 31),
+            new RelationMention("acquisition_date", 1, 2))));
+RelationAnnotator annotator = new RelationAnnotator(List.of(
+    new RelationPattern("acquisition", "<nsubj >obj",
+        "acquired"),
+    new RelationPattern("acquisition_date", "<nsubj >obl",
+        null)));
+RelationEvaluator evaluator =
+    new RelationEvaluator(annotator);
+
+evaluator.evaluate(
+    ObjectStreamUtils.createObjectStream(reference));
+FMeasure scores = evaluator.getFMeasure();
+// precision 0.5, recall 0.5, F-measure 0.5]]>
+			</programlisting>
+		</para>
+		<para>
+			The evaluator rejects a reference without the gold layer and a gold relation
+			whose subject or object lies outside the entity layer. Monitors passed to the
+			constructor see a document as correctly classified when its distinct predicted
+			relations equal its distinct gold relations; for any other document they receive
+			the annotated copy, which carries the predicted relations. Before any relation
+			has been counted, <code>FMeasure</code> reports a precision and recall of 0 and
+			an F-measure of -1. <code>RelationEvaluatorTest</code> covers these cases.
+		</para>
+	</section>
+
 	<section xml:id="tools.relation.dependency.model">
 		<title>Extracting relations from a dependency model</title>
 		<para>
