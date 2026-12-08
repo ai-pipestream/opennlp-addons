@@ -30,18 +30,26 @@ import opennlp.tools.document.DocumentAnnotator;
 import opennlp.tools.document.DocumentAnnotators;
 import opennlp.tools.document.LayerKey;
 import opennlp.tools.document.Layers;
+import opennlp.tools.util.ParamChecks;
 
 /**
- * Adds dependency arcs to a document through a {@link DependencyParser}. The annotator
- * reads {@link Layers#SENTENCES}, {@link Layers#TOKENS}, and {@link Layers#POS_TAGS} and
- * provides {@link #DEPENDENCIES}.
+ * Adapts a {@link DependencyParser} to the document pipeline: reads
+ * {@link Layers#SENTENCES}, {@link Layers#TOKENS}, and {@link Layers#POS_TAGS} and
+ * provides {@link #DEPENDENCIES}, one {@link DependencyArc} per token.
  *
- * <p>Parsing runs once per sentence. Sentence-local head and dependent indices are
- * offset to positions in the document token layer. Each output annotation uses the
- * dependent token's original-text span.</p>
+ * <p>Each sentence is parsed separately with its tokens and tags, the way the parser
+ * contract expects its input. The parser's sentence-local head and dependent indices
+ * are shifted to positions in the document token layer, so every arc resolves through
+ * {@link Layers#TOKENS} without knowing its sentence. Each arc annotation sits on its
+ * dependent token's span in original text coordinates. Arcs never cross a sentence
+ * boundary, and every sentence that holds tokens has exactly one arc whose head is
+ * {@link DependencyArc#ROOT_HEAD}, so the layer is a forest with one tree per
+ * sentence.</p>
  *
  * <p>The adapter holds no per-call state; it is as thread-safe as the parser it
- * wraps.</p>
+ * wraps. The core parsers {@code DependencyParserME} and
+ * {@code FeedforwardDependencyParser} are thread-safe, so one adapter over either can
+ * annotate documents on many threads at once.</p>
  *
  * @since 3.0.0
  */
@@ -49,7 +57,9 @@ public final class DependencyAnnotator implements DocumentAnnotator {
 
   /**
    * Dependency arcs; one annotation per token, aligned with {@link Layers#TOKENS} by
-   * position, anchored on the dependent token's span.
+   * position, anchored on the dependent token's span. An arc's {@code head} and
+   * {@code dependent} are positions in {@link Layers#TOKENS}; the head of a sentence
+   * root is {@link DependencyArc#ROOT_HEAD}.
    */
   public static final LayerKey<DependencyArc> DEPENDENCIES =
       Layers.key("dependencies", DependencyArc.class);
@@ -63,18 +73,17 @@ public final class DependencyAnnotator implements DocumentAnnotator {
    * @throws IllegalArgumentException Thrown if {@code parser} is {@code null}.
    */
   public DependencyAnnotator(DependencyParser parser) {
-    if (parser == null) {
-      throw new IllegalArgumentException("parser must not be null");
-    }
+    ParamChecks.requireNonNullArg(parser, "parser");
     this.parser = parser;
   }
 
   /**
    * Parses the document sentence by sentence and adds the {@link #DEPENDENCIES} layer.
    *
-   * <p>Arcs are emitted in token order and reuse their dependent tokens' spans. The
-   * required layers may be empty. An empty document receives an empty dependency
-   * layer, and sentences without tokens are skipped.</p>
+   * <p>The required layers must be present, but they may be empty: a document without
+   * sentences or tokens yields a present-but-empty dependency layer. A sentence without
+   * tokens is skipped. Arcs are emitted in token layer order. An exception thrown by the
+   * parser reaches the caller unchanged.</p>
    *
    * @param document The document to annotate. Must not be {@code null} and must carry
    *                 the {@link Layers#SENTENCES} and {@link Layers#TOKENS} layers, in
@@ -82,11 +91,12 @@ public final class DependencyAnnotator implements DocumentAnnotator {
    *                 tag per token, with every token lying inside a sentence.
    * @return A new {@link Document} with the {@link #DEPENDENCIES} layer added. Never
    *         {@code null}.
-   * @throws IllegalArgumentException Thrown if {@code document} is {@code null}, the
-   *         sentence layer, the token layer, or the tag layer is absent, the tag layer
-   *         does not have exactly one tag per token, a token lies outside every
-   *         sentence under the text-order walk, or the parser returns {@code null} or
-   *         a graph whose size differs from its sentence's token count.
+   * @throws IllegalArgumentException Thrown if {@code document} is {@code null}, a
+   *         required layer is absent, the token and tag layers differ in size, a token
+   *         lies outside every sentence under the text-order walk (which is also how a
+   *         sentence layer out of text order is reported), the document already carries
+   *         {@link #DEPENDENCIES}, or the parser returns {@code null} or a tree whose
+   *         size differs from its sentence's token count.
    */
   @Override
   public Document annotate(Document document) {
@@ -99,29 +109,31 @@ public final class DependencyAnnotator implements DocumentAnnotator {
     final List<Annotation<DependencyArc>> arcs = new ArrayList<>(tokens.size());
     DocumentAnnotators.forEachSentence(sentences, tokens, (first, words) -> {
       final String[] posTags = DocumentAnnotators.values(tags, first, words.length);
-      final DependencyTree graph = parser.parse(words, posTags);
-      if (graph == null) {
-        throw new IllegalArgumentException("parser returned no dependency graph");
+      final DependencyTree tree = parser.parse(words, posTags);
+      if (tree == null) {
+        throw new IllegalArgumentException("parser returned no dependency tree");
       }
-      if (graph.size() != words.length) {
-        throw new IllegalArgumentException("parser returned a graph over " + graph.size()
-            + " tokens for a sentence of " + words.length);
+      if (tree.size() != words.length) {
+        throw new IllegalArgumentException("parser returned a tree over " + tree.size()
+            + " tokens for a sentence of " + words.length + " tokens");
       }
-      for (final DependencyArc arc : graph.arcs()) {
-        final int head = arc.head() == DependencyArc.ROOT_HEAD
-            ? DependencyArc.ROOT_HEAD : arc.head() + first;
-        arcs.add(new Annotation<>(tokens.get(first + arc.dependent()).span(),
-            new DependencyArc(head, arc.dependent() + first, arc.relation())));
+      for (int i = 0; i < words.length; i++) {
+        final int head = tree.headOf(i);
+        arcs.add(new Annotation<>(tokens.get(first + i).span(), new DependencyArc(
+            head == DependencyArc.ROOT_HEAD ? DependencyArc.ROOT_HEAD : first + head,
+            first + i, tree.relationOf(i))));
       }
     });
     return document.with(DEPENDENCIES, arcs);
   }
 
+  /** {@inheritDoc} */
   @Override
   public Set<LayerKey<?>> requires() {
     return Set.of(Layers.SENTENCES, Layers.TOKENS, Layers.POS_TAGS);
   }
 
+  /** {@inheritDoc} */
   @Override
   public Set<LayerKey<?>> provides() {
     return Set.of(DEPENDENCIES);

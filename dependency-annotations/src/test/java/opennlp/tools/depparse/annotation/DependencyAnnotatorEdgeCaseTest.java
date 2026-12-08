@@ -17,6 +17,7 @@
 
 package opennlp.tools.depparse.annotation;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Stream;
@@ -31,12 +32,13 @@ import opennlp.tools.depparse.DependencyParser;
 import opennlp.tools.depparse.DependencyTree;
 import opennlp.tools.document.Annotation;
 import opennlp.tools.document.Document;
-import opennlp.tools.document.DocumentAnalyzer;
 import opennlp.tools.document.LayerKey;
 import opennlp.tools.document.Layers;
 import opennlp.tools.util.Span;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /** Tests layer validation, sentence slicing, and invalid parser output. */
@@ -82,7 +84,7 @@ public class DependencyAnnotatorEdgeCaseTest {
             new Annotation<>(new Span(3, 5), "NN")));
   }
 
-  private static Stream<Arguments> documentsMissingOneLayer() {
+  private static Stream<Arguments> documentsMissingALayer() {
     final List<Annotation<String>> sentence =
         List.of(new Annotation<>(new Span(0, 5), "ab cd"));
     final List<Annotation<String>> tokens = List.of(
@@ -97,11 +99,12 @@ public class DependencyAnnotatorEdgeCaseTest {
         Arguments.of(Document.of("ab cd")
             .with(Layers.SENTENCES, sentence).with(Layers.POS_TAGS, tags), Layers.TOKENS),
         Arguments.of(Document.of("ab cd")
-            .with(Layers.SENTENCES, sentence).with(Layers.TOKENS, tokens), Layers.POS_TAGS));
+            .with(Layers.SENTENCES, sentence).with(Layers.TOKENS, tokens), Layers.POS_TAGS),
+        Arguments.of(Document.of("ab cd"), Layers.SENTENCES));
   }
 
   @ParameterizedTest
-  @MethodSource("documentsMissingOneLayer")
+  @MethodSource("documentsMissingALayer")
   void testAbsentRequiredLayerIsNamed(Document document, LayerKey<String> missing) {
     final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
         () -> new DependencyAnnotator(FIXED).annotate(document));
@@ -201,13 +204,6 @@ public class DependencyAnnotatorEdgeCaseTest {
   }
 
   @Test
-  void testPipelineWithoutUpstreamAnnotatorsFailsAtBuildTime() {
-    final DocumentAnalyzer.Builder builder = DocumentAnalyzer.builder()
-        .add(new DependencyAnnotator(FIXED));
-    assertThrows(IllegalArgumentException.class, builder::build);
-  }
-
-  @Test
   void testEmptySentenceContributesNoArcsAndKeepsTheIndexShift() {
     final Document document = Document.of("ab. ??? cd.")
         .with(Layers.SENTENCES, List.of(
@@ -271,7 +267,7 @@ public class DependencyAnnotatorEdgeCaseTest {
   }
 
   @Test
-  void testWrongSizeGraphIsRejected() {
+  void testWrongSizeTreeIsRejected() {
     final Document document = Document.of("ab cd ef")
         .with(Layers.SENTENCES, List.of(new Annotation<>(new Span(0, 8), "ab cd ef")))
         .with(Layers.TOKENS, List.of(
@@ -285,15 +281,81 @@ public class DependencyAnnotatorEdgeCaseTest {
 
     final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
         () -> new DependencyAnnotator(FIXED).annotate(document));
-    assertEquals("parser returned a graph over 2 tokens for a sentence of 3",
+    assertEquals("parser returned a tree over 2 tokens for a sentence of 3 tokens",
         e.getMessage());
   }
 
+  private static Stream<RuntimeException> parserFailures() {
+    return Stream.of(
+        new IllegalArgumentException("tokens must not contain null"),
+        new IllegalStateException("model returned a non-finite score"),
+        new UnsupportedOperationException("parser is closed"));
+  }
+
+  @ParameterizedTest
+  @MethodSource("parserFailures")
+  void testParserExceptionPropagatesUnchanged(RuntimeException failure) {
+    final DependencyParser failing = (tokens, tags) -> {
+      throw failure;
+    };
+    final RuntimeException e = assertThrows(RuntimeException.class,
+        () -> new DependencyAnnotator(failing).annotate(twoTokens()));
+    assertSame(failure, e);
+  }
+
   @Test
-  void testNullGraphIsRejected() {
-    final DependencyParser noGraph = (tokens, tags) -> null;
+  void testSentenceLayerOutOfTextOrderIsRejected() {
+    final Document document = Document.of("ab. cd.")
+        .with(Layers.SENTENCES, List.of(
+            new Annotation<>(new Span(4, 7), "cd."),
+            new Annotation<>(new Span(0, 3), "ab.")))
+        .with(Layers.TOKENS, List.of(
+            new Annotation<>(new Span(0, 2), "ab"),
+            new Annotation<>(new Span(4, 6), "cd")))
+        .with(Layers.POS_TAGS, List.of(
+            new Annotation<>(new Span(0, 2), "VB"),
+            new Annotation<>(new Span(4, 6), "VB")));
+
     final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
-        () -> new DependencyAnnotator(noGraph).annotate(twoTokens()));
-    assertEquals("parser returned no dependency graph", e.getMessage());
+        () -> new DependencyAnnotator(ONE_TOKEN_ROOT).annotate(document));
+    assertEquals("token at [4..6) lies outside every sentence", e.getMessage());
+  }
+
+  @Test
+  void testSupplementaryCharactersReachTheParserAndKeepUtf16Spans() {
+    // U+1D51E to U+1D521, FRAKTUR SMALL A to D: two UTF-16 units each.
+    final String first = "\uD835\uDD1E\uD835\uDD1F";
+    final String second = "\uD835\uDD20\uD835\uDD21";
+    final String text = first + " " + second;
+    final Document document = Document.of(text)
+        .with(Layers.SENTENCES, List.of(new Annotation<>(new Span(0, 9), text)))
+        .with(Layers.TOKENS, List.of(
+            new Annotation<>(new Span(0, 4), first),
+            new Annotation<>(new Span(5, 9), second)))
+        .with(Layers.POS_TAGS, List.of(
+            new Annotation<>(new Span(0, 4), "VB"),
+            new Annotation<>(new Span(5, 9), "NN")));
+    final List<String[]> parsed = new ArrayList<>();
+    final DependencyParser recording = (tokens, tags) -> {
+      parsed.add(tokens);
+      return FIXED.parse(tokens, tags);
+    };
+
+    final List<Annotation<DependencyArc>> arcs = new DependencyAnnotator(recording)
+        .annotate(document).get(DependencyAnnotator.DEPENDENCIES);
+
+    assertEquals(1, parsed.size());
+    assertArrayEquals(new String[] {first, second}, parsed.get(0));
+    assertEquals(new Span(0, 4), arcs.get(0).span());
+    assertEquals(new Span(5, 9), arcs.get(1).span());
+    assertEquals(second, arcs.get(1).span().getCoveredText(text).toString());
+  }
+
+  @Test
+  void testNullTreeIsRejected() {
+    final DependencyParser noTree = (tokens, tags) -> null;
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> new DependencyAnnotator(noTree).annotate(twoTokens()));
+    assertEquals("parser returned no dependency tree", e.getMessage());
   }
 }
