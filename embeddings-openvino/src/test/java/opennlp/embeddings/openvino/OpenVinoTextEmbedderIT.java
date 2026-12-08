@@ -82,7 +82,7 @@ class OpenVinoTextEmbedderIT {
     modelDir = Path.of(property);
     Assumptions.assumeTrue(Files.isRegularFile(modelDir.resolve(ONNX_MODEL)),
         "no " + ONNX_MODEL + " in " + modelDir);
-    Assumptions.assumeTrue(new OpenVinoTextEmbedderProvider().isAvailable(),
+    Assumptions.assumeTrue(NativeLibraryLocator.system().locate(null).isPresent(),
         "the OpenVINO C library is not found");
   }
 

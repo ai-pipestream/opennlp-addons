@@ -17,6 +17,7 @@
 package opennlp.embeddings.openvino;
 
 import java.io.IOException;
+import java.lang.foreign.ValueLayout;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -63,12 +64,13 @@ import opennlp.tools.util.java.Experimental;
  * no {@code onnx} provider is available. An IR {@code *.xml} file is supported by this provider
  * alone.</p>
  *
- * <p>{@link #isAvailable()} reports whether the OpenVINO C library file is found in the default
- * locations, without loading it; {@link #create(ProviderSpec)} loads it. The library is searched
- * in the directory of the {@value #LIBRARY_DIR_OPTION} option if it is set, and otherwise in the
- * directory named by the environment variable {@code OPENVINO_LIB_DIR}, in
- * {@code runtime/lib/<arch>} below the directory named by the environment variable
- * {@code INTEL_OPENVINO_DIR}, and in the directories of {@code java.library.path}.</p>
+ * <p>{@link #supports(ProviderSpec)} accepts a spec without the {@value #LIBRARY_DIR_OPTION}
+ * option only if the OpenVINO C library file is found in the default locations, without loading
+ * it; {@link #create(ProviderSpec)} loads it. The library is searched in the directory of the
+ * {@value #LIBRARY_DIR_OPTION} option if it is set, and otherwise in the directory named by the
+ * environment variable {@code OPENVINO_LIB_DIR}, in {@code runtime/lib/<arch>} below the
+ * directory named by the environment variable {@code INTEL_OPENVINO_DIR}, and in the directories
+ * of {@code java.library.path}.</p>
  *
  * <p>Warning: Experimental new feature; the API might change in a later release.</p>
  *
@@ -184,19 +186,39 @@ public final class OpenVinoTextEmbedderProvider implements TextEmbedderProvider 
   /**
    * {@inheritDoc}
    *
-   * <p>Checks that the OpenVINO C library file exists in one of the default locations, without
-   * loading it. A {@value #LIBRARY_DIR_OPTION} option is not seen here, since it belongs to a
-   * spec.</p>
+   * <p>Checks that the JVM has 64-bit addresses, which the OpenVINO bindings assume. Whether
+   * OpenVINO is installed is checked by {@link #supports(ProviderSpec)}, since the
+   * {@value #LIBRARY_DIR_OPTION} option of a spec can name where it is.</p>
    */
   @Override
   public boolean isAvailable() {
-    return locator.locate(null).isPresent();
+    return ValueLayout.ADDRESS.byteSize() == Long.BYTES;
   }
 
-  /** {@inheritDoc} */
+  /**
+   * {@inheritDoc}
+   *
+   * <p>A spec is supported if its location is a local {@code *.onnx} or {@code *.xml} file, it
+   * has no options other than those of this provider, and OpenVINO can be found for it without
+   * loading it: a spec with the {@value #LIBRARY_DIR_OPTION} option always, so that
+   * {@link #create(ProviderSpec)} reports a library missing from that directory, and a spec
+   * without it if the OpenVINO C library file exists in one of the default locations.</p>
+   */
   @Override
   public boolean supports(final ProviderSpec spec) {
     ParamChecks.requireNonNullArg(spec, "spec");
+    return isWellFormed(spec)
+        && (spec.option(LIBRARY_DIR_OPTION, null) != null || locator.locate(null).isPresent());
+  }
+
+  /**
+   * Checks the location and the option names of a spec.
+   *
+   * @param spec The spec to check.
+   * @return {@code true} if the location is a local {@code *.onnx} or {@code *.xml} file and
+   *     every option is one of this provider.
+   */
+  private static boolean isWellFormed(final ProviderSpec spec) {
     return spec.path().isPresent()
         && (spec.locationEndsWith(ONNX_SUFFIX) || spec.locationEndsWith(IR_SUFFIX))
         && spec.hasOnlyOptions(VOCABULARY_OPTION, LOWER_CASE_OPTION, POOLING_OPTION,
@@ -208,10 +230,13 @@ public final class OpenVinoTextEmbedderProvider implements TextEmbedderProvider 
    * {@inheritDoc}
    *
    * <p>Loads the OpenVINO C library, reads the vocabulary and compiles the model for the
-   * device. The returned embedder owns native resources and must be closed.</p>
+   * device. The returned embedder owns native resources and must be closed. A spec whose
+   * location and options {@link #supports(ProviderSpec)} accepts is created even if the library
+   * is not found, so that the {@link IOException} names the searched locations.</p>
    *
-   * @throws IllegalArgumentException Thrown if {@code spec} is {@code null} or not supported, if
-   *     the model is not a regular file, if an option value is invalid, or if padding is
+   * @throws IllegalArgumentException Thrown if {@code spec} is {@code null}, if its location is
+   *     not a local {@code *.onnx} or {@code *.xml} file or it has an option of another provider,
+   *     if the model is not a regular file, if an option value is invalid, or if padding is
    *     requested and the vocabulary has no padding token.
    * @throws IOException Thrown if the OpenVINO C library cannot be found or loaded, if the
    *     vocabulary cannot be read, or if OpenVINO cannot read or compile the model. The message
@@ -219,7 +244,7 @@ public final class OpenVinoTextEmbedderProvider implements TextEmbedderProvider 
    */
   @Override
   public TextEmbedder create(final ProviderSpec spec) throws IOException {
-    if (spec == null || !supports(spec)) {
+    if (spec == null || !isWellFormed(spec)) {
       throw new IllegalArgumentException("spec is not supported: " + spec);
     }
     final Path model = spec.path().orElseThrow();

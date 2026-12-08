@@ -25,6 +25,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -49,7 +50,17 @@ class OpenVinoTextEmbedderProviderTest {
   private static final String VOCABULARY = "[PAD]\n[UNK]\n[CLS]\n[SEP]\nhello\n";
   private static final Path MODEL = Path.of("/models/minilm/model.onnx");
 
-  private final OpenVinoTextEmbedderProvider provider = new OpenVinoTextEmbedderProvider();
+  /** A provider that finds a placeholder of the OpenVINO C library in a default location. */
+  private OpenVinoTextEmbedderProvider provider;
+
+  @BeforeEach
+  void installPlaceholderLibrary(@TempDir final Path dir) throws IOException {
+    final Path library = Files.writeString(
+        dir.resolve(System.mapLibraryName(NativeLibraryLocator.C_LIBRARY)), "placeholder");
+    provider = new OpenVinoTextEmbedderProvider(new NativeLibraryLocator(
+        Map.of(NativeLibraryLocator.LIBRARY_DIR_VARIABLE, dir.toString())::get, null, "amd64",
+        library.getFileName().toString()));
+  }
 
   private static ProviderSpec spec(final Path model, final String... options) {
     final Map<String, String> map = new HashMap<>();
@@ -196,18 +207,13 @@ class OpenVinoTextEmbedderProviderTest {
   }
 
   @Test
-  void isAvailableIsFalseWithoutTheLibrary(@TempDir final Path dir) {
-    assertFalse(unavailable(dir).isAvailable());
-  }
-
-  @Test
   void aSpecThatNamesTheLibraryDirIsSupportedWithoutADefaultInstallation(
       @TempDir final Path dir) {
-    final OpenVinoTextEmbedderProvider provider = unavailable(dir);
-    assertTrue(provider.isAvailable());
-    assertTrue(provider.supports(spec(Path.of("/m/model.xml"), "vocabulary", "vocab.txt",
+    final OpenVinoTextEmbedderProvider notInstalled = unavailable(dir);
+    assertTrue(notInstalled.isAvailable());
+    assertTrue(notInstalled.supports(spec(Path.of("/m/model.xml"), "vocabulary", "vocab.txt",
         "libraryDir", "/opt/openvino/runtime/lib/intel64")));
-    assertFalse(provider.supports(spec(Path.of("/m/model.xml"), "vocabulary", "vocab.txt")));
+    assertFalse(notInstalled.supports(spec(Path.of("/m/model.xml"), "vocabulary", "vocab.txt")));
   }
 
   @Test
