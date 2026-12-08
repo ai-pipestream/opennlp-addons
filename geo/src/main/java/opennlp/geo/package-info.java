@@ -16,7 +16,10 @@
  */
 
 /**
- * Gazetteer and geocoder implementations of the {@link opennlp.tools.geo} contracts.
+ * Gazetteer, geocoder and place hierarchy implementations of the {@link opennlp.tools.geo}
+ * contracts. {@link opennlp.geo.ContainmentSpine} is the place hierarchy over user-supplied
+ * tables, and {@link opennlp.geo.HierarchyAnnotator} expands the geocoded mentions of a document
+ * into the places that contain them.
  *
  * <p>The gazetteers of this package, {@link opennlp.geo.BundledGazetteer},
  * {@link opennlp.geo.InMemoryGazetteer}, {@link opennlp.geo.UserGazetteer},

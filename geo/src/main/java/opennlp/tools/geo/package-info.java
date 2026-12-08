@@ -24,7 +24,9 @@
  * extents and provenance-tagged {@link opennlp.tools.geo.AttributeValue} extras.
  * {@link opennlp.tools.geo.DocumentRegionAnnotator} turns the location entities of a
  * document into a ballot of {@link opennlp.tools.geo.RegionVote} rows, the countries the
- * document is about. The gazetteer and geocoder implementations are in
- * {@code opennlp.geo}.
+ * document is about. A {@link opennlp.tools.geo.ContainmentChain} lists the
+ * {@link opennlp.tools.geo.PlaceAncestor} places enclosing a resolved mention. The gazetteer,
+ * geocoder and hierarchy implementations, and the annotator adding containment chains to a
+ * document, are in {@code opennlp.geo}.
  */
 package opennlp.tools.geo;
