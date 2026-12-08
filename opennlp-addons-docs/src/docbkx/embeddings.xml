@@ -470,9 +470,11 @@ List<Neighbor> related = model.mostSimilar("coffee espresso", 3);]]></programlis
 				<code>date</code>, <code>vol</code> and <code>text</code>. The vocabulary TSV holds
 				one <code>term&lt;TAB&gt;count&lt;TAB&gt;source</code> line per <code>TermCount</code>,
 				with a count in ASCII digits and the source <code>dictionary</code> or
-				<code>corpus</code>. The readers skip a byte order mark at the start of a file and
-				lines that hold only Unicode whitespace, and report a malformed line or invalid UTF-8
-				as an <code>InvalidFormatException</code> naming the file and line.
+				<code>corpus</code>. A TSV cell must not be blank and must not hold a tab, a line
+				break or an unpaired surrogate. The readers skip a byte order mark at the start of a
+				file and lines that hold only Unicode whitespace, and report a malformed line as an
+				<code>InvalidFormatException</code> naming the file and line, and invalid UTF-8 as
+				one naming the file.
 			</para>
 			<programlisting language="java"><![CDATA[List<DictionaryEntry> dictionary = BouvierDictionaryParser.parseDirectory(Path.of("raw/bouvier"));
 DictionaryEntry.writeTsv(dictionary, Path.of("dictionary.tsv"));
