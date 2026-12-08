@@ -37,21 +37,17 @@ IF NOT "%JAVA_HEAP%" == "" (
 	SET HEAP="-Xmx%JAVA_HEAP%"
 )
 
-REM #  Should work with Windows XP and greater.  If not, specify the path to where it is installed.
-IF "%OPENNLP_HOME%" == "" (
-	SET OPENNLP_HOME=%~sp0..
-) ELSE (
-	REM # Keep OPENNLP_HOME to short-name without spaces
-	FOR %%A IN ("%OPENNLP_HOME%") DO SET OPENNLP_HOME=%%~sfA
-)
+REM # The installation is the parent of this script's directory, as a short name with its drive.
+REM # OPENNLP_HOME is not read: it names the core OpenNLP distribution, whose libraries differ.
+SET EMBEDDINGS_HOME=%~dsp0..
 setLocal EnableDelayedExpansion
 set CLASSPATH="
 
-FOR %%A IN ("%OPENNLP_HOME%\lib\*.jar") DO (
+FOR %%A IN ("%EMBEDDINGS_HOME%\lib\*.jar") DO (
 	set CLASSPATH=!CLASSPATH!;%%A
 )
 set CLASSPATH=!CLASSPATH!"
 
-%JAVA_CMD% %HEAP% "-Dlog4j.configurationFile=%OPENNLP_HOME%\conf\log4j2.xml" -cp %CLASSPATH% opennlp.embeddings.cmdline.CLI %*
+%JAVA_CMD% %HEAP% "-Dlog4j.configurationFile=%EMBEDDINGS_HOME%\conf\log4j2.xml" -cp %CLASSPATH% opennlp.embeddings.cmdline.CLI %*
 
 ENDLOCAL
