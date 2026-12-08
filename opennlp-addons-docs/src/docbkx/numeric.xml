@@ -541,7 +541,9 @@ List<Quantity> mentions = new CursorQuantityExtractor(Set.of("kg"))
 			the default <code>CursorMoneyExtractor</code> currency-symbol table. This
 			avoids interpreting the scale suffix in <code>$3m</code> or <code>A$3m</code> as
 			meters, while
-			preserving separate measurements and their original offsets.
+			preserving separate measurements and their original offsets. A number attached
+			to any other Unicode currency sign, such as a regional symbol or the bitcoin sign
+			that has no ISO 4217 code, is no quantity either.
 			<programlisting language="java"><![CDATA[
 String text = "Paid $3m for 3m of pipe and 5kg of fittings; USD 2m remained.";
 Document document = NumericPacks.fullPipeline().analyze(text);

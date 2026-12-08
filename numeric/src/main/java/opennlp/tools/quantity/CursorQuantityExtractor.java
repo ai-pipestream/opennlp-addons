@@ -59,7 +59,10 @@ import opennlp.tools.util.Span;
  * <p>Currency amounts recognized by {@link CursorMoneyExtractor} with the default symbol
  * table and the selected number notation take precedence over quantities, including
  * custom units. Thus {@code $3m} is not reported as 3 meters. Currency amounts are scanned
- * first; a forward quantity scan then excludes overlapping spans.</p>
+ * first; a forward quantity scan then excludes overlapping spans. A number attached to
+ * any other Unicode currency sign (category {@code Sc}), directly or after one whitespace
+ * character before it or directly behind its unit, is no quantity either, so a regional
+ * symbol or a sign without an ISO 4217 code never turns a scale suffix into meters.</p>
  *
  * <p>The extractor holds no per-call state and is safe to share between threads.</p>
  *
@@ -230,7 +233,8 @@ public final class CursorQuantityExtractor implements QuantityExtractor {
     if (!Character.isDigit(scan.codePointAt(text, i))
         || scan.continuesNumber(text, i)
         || !(negative ? scan.signBoundaryBefore(text, start)
-            : scan.boundaryBefore(text, start))) {
+            : scan.boundaryBefore(text, start))
+        || currencySignBefore(text, i)) {
       return null;
     }
     final NumberScan.Result number = scan.parse(text, i, false);
@@ -239,10 +243,34 @@ public final class CursorQuantityExtractor implements QuantityExtractor {
     }
     final BigDecimal value = negative ? number.value().negate() : number.value();
     final Unit unit = parseUnit(text, number.end());
-    if (unit == null) {
+    if (unit == null || currencySign(scan.codePointAt(text, unit.end()))) {
       return null;
     }
     return new Quantity(new Span(start, unit.end()), value, unit.token());
+  }
+
+  /**
+   * Checks for a currency sign directly before a number or one whitespace character
+   * before it, the places a symbol-first amount writes its sign, as in {@code \u20BF3m}
+   * or {@code \u20BF 3m} (bitcoin sign).
+   *
+   * @param text The text being scanned.
+   * @param digitIndex The offset of the first digit of the number.
+   * @return {@code true} if a currency sign precedes the number.
+   */
+  private boolean currencySignBefore(CharSequence text, int digitIndex) {
+    final int signEnd = digitIndex > 0 && scan.whitespaceAt(text, digitIndex - 1)
+        ? digitIndex - 1 : digitIndex;
+    return currencySign(scan.baseCodePointBefore(text, signEnd));
+  }
+
+  /**
+   * @param cp The code point to classify, or {@link NumberScan#NO_CODE_POINT}.
+   * @return {@code true} if {@code cp} is in the Unicode currency symbol category
+   *         {@code Sc}.
+   */
+  private boolean currencySign(int cp) {
+    return Character.getType(cp) == Character.CURRENCY_SYMBOL;
   }
 
   /**

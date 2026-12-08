@@ -224,13 +224,17 @@ class NumericTokenIntegrityTest {
     Assertions.assertEquals(expected, new CursorMoneyExtractor().extract(prefix + "$5").size());
   }
 
-  /** Currency-like text without a recognized amount does not suppress a measurement. */
+  /**
+   * A currency code without a recognized amount does not suppress a measurement, but a
+   * currency sign attached to the number does: {@code $5kg} is a price per kilogram and
+   * {@code FOO$3m} an amount in a currency the table does not know, neither a quantity.
+   */
   @Test
   void testUnrecognizedCurrencyContext() {
     final String text = "$5kg; USD 8kg; 12kg USD; FOO$3m";
     Assertions.assertTrue(new CursorMoneyExtractor().extract(text).isEmpty());
     final List<Quantity> quantities = new CursorQuantityExtractor().extract(text);
-    Assertions.assertEquals(List.of("5kg", "8kg", "12kg", "3m"), quantities.stream()
+    Assertions.assertEquals(List.of("8kg", "12kg"), quantities.stream()
         .map(quantity -> quantity.span().getCoveredText(text).toString()).toList());
   }
 
