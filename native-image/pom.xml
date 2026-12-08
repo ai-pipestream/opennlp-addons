@@ -30,11 +30,11 @@
 	<artifactId>native-image</artifactId>
 	<name>Apache OpenNLP native-image</name>
 	<description>
-		GraalVM native image support for OpenNLP: reachability metadata for the resources the core
-		jars read by a computed name, and a smoke application that loads models from files and runs
-		sentence detection, tokenization, POS tagging and name finding. The "native" profile builds
-		and runs the image and needs a GraalVM JDK 25 or later; without it the module builds as a
-		plain jar.
+		GraalVM native image support for OpenNLP: reachability metadata for the classes the core
+		jars create by name and the resources they read by a computed name, and a smoke
+		application that loads models from files and runs sentence detection, tokenization, POS
+		tagging and name finding. The "native" profile builds and runs the image and needs a
+		GraalVM JDK 25 or later; without it the module builds as a plain jar.
 	</description>
 	<packaging>jar</packaging>
 

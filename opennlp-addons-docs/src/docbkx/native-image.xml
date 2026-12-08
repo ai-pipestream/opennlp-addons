@@ -23,27 +23,114 @@
 			<link xlink:href="https://www.graalvm.org/latest/reference-manual/native-image/">GraalVM native image</link>.
 			Add <code>org.apache.opennlp.addons:native-image</code> as a dependency; the image
 			builder picks up the reachability metadata in its jar. No other configuration is
-			needed.
+			needed for the built-in components.
 		</para>
 		<para>
-			Core creates tool factories, artifact serializers, feature generator factories,
-			sequence codecs, string interners, trainers, model readers and writers by the class
-			name a model manifest, a feature descriptor or the training parameters give, and the
-			model resolver creates model classes by type. The metadata registers the constructors
-			these lookups use, the Snowball routines the Finnish and Indonesian stemmers find
-			through method handles, and the bundled resources core reads by a computed name, such
-			as the stopword list of a language. It covers <code>opennlp-api</code>,
-			<code>opennlp-runtime</code> and the <code>opennlp-ml-*</code> modules.
+			The metadata covers the jars <code>opennlp-api</code>, <code>opennlp-runtime</code>,
+			<code>opennlp-ml-commons</code>, <code>opennlp-ml-maxent</code>,
+			<code>opennlp-ml-perceptron</code> and <code>opennlp-ml-bayes</code>. Like the other
+			add-ons, the module builds against the core version set by
+			<code>opennlp.version</code> in the root pom, and the metadata is regenerated when
+			core changes.
 		</para>
+	</section>
+	<section xml:id="tools.native-image.metadata">
+		<title>What the metadata registers</title>
+		<para>
+			A native image only reaches the classes, members and resources the image builder can
+			see at build time. Core creates some classes by a name it reads at run time and reads
+			some resources by a computed name, so the metadata registers these:
+		</para>
+		<itemizedlist>
+			<listitem>
+				<para>
+					The no-argument constructor of every class <code>ExtensionLoader</code> can
+					create by name: tool factories and artifact serializers a model manifest names,
+					sequence codecs, document categorizer feature generators and the sentiment
+					tokenizer a model names, feature generator factories a feature descriptor
+					names, trainers and data indexers the training parameters name, entity linkers,
+					and the string interner the <code>opennlp.interner.class</code> system property
+					names.
+				</para>
+			</listitem>
+			<listitem>
+				<para>
+					The static <code>INSTANCE</code> field of such a class whose no-argument
+					constructor is private, which <code>ExtensionLoader</code> reads instead, as for
+					<code>WhitespaceTokenizer</code> and <code>SimpleTokenizer</code>.
+				</para>
+			</listitem>
+			<listitem>
+				<para>
+					The constructors looked up by their parameter types: the model readers
+					(<code>DataReader</code>) and writers (<code>AbstractModel</code>,
+					<code>DataOutputStream</code>) the algorithm of a model names, the model classes
+					(<code>InputStream</code>, and <code>Path</code> where a model class has one,
+					for the model resolver and <code>DownloadUtil</code>), and the compute tasks of
+					the parallel quasi-Newton trainer.
+				</para>
+			</listitem>
+			<listitem>
+				<para>
+					The methods of the Finnish and Indonesian Snowball stemmers, which find their own
+					routines through method handles. The other stemmers need no metadata.
+				</para>
+			</listitem>
+			<listitem>
+				<para>
+					The resources core reads by a computed name: the default feature descriptors of
+					the name finder and POS tagger, the stopword lists, the UAX 29 and normalizer
+					tables and the version file.
+				</para>
+			</listitem>
+		</itemizedlist>
+		<para>
+			Service providers listed under <code>META-INF/services</code>, such as the stemmer
+			document annotator provider, need no entry: the image builder registers the
+			providers it finds on the class path for <code>ServiceLoader</code> by itself.
+		</para>
+		<para>
+			An application registers its own classes in the same form, in a
+			<code>META-INF/native-image/&lt;groupId&gt;/&lt;artifactId&gt;/reachability-metadata.json</code>
+			file of its own. These are two of the entries the add-on ships, a tool factory and a
+			singleton tokenizer:
+		</para>
+		<programlisting language="json"><![CDATA[{
+  "reflection": [
+    {
+      "type": "opennlp.tools.tokenize.TokenizerFactory",
+      "methods": [{"name": "<init>", "parameterTypes": []}]
+    },
+    {
+      "type": "opennlp.tools.tokenize.WhitespaceTokenizer",
+      "methods": [{"name": "<init>", "parameterTypes": []}],
+      "fields": [{"name": "INSTANCE"}]
+    }
+  ]
+}]]>
+		</programlisting>
+		<para>
+			<code>NativeImageExampleTest</code> reads this example and checks that the shipped
+			metadata registers the same members for both types.
+		</para>
+	</section>
+	<section xml:id="tools.native-image.generator">
+		<title>Keeping the metadata current</title>
 		<para>
 			The metadata is generated from the core jars by
-			<code>ReachabilityMetadataGenerator</code>, and <code>ReachabilityMetadataTest</code>
-			fails when the shipped file no longer matches the core version the add-on builds
-			against, or when the runtime jar bundles a resource no glob covers. Like the other
-			add-ons, the module builds against the core version set by
-			<code>opennlp.version</code> in the root pom, and the metadata is regenerated
-			when core changes.
+			<code>ReachabilityMetadataGenerator</code> in the tests of the module, and is never
+			edited by hand. <code>ReachabilityMetadataTest</code> fails when the shipped file is
+			not the one the generator writes for the core version the add-on builds against,
+			when a jar bundles a resource under <code>opennlp/</code> that no glob covers, or
+			when a glob matches no resource. <code>ReflectionMetadataTest</code> checks the
+			entries against the names core uses, such as the classes of every algorithm type and
+			the generator factories of the default feature descriptors, and checks that every
+			registered constructor and field exists. After a core upgrade, regenerate the file
+			from the repository root:
 		</para>
+		<screen><![CDATA[mvn -pl native-image test-compile
+java -cp "$(mvn -q -pl native-image dependency:build-classpath -Dmdep.outputFile=/dev/stdout):native-image/target/test-classes" \
+    opennlp.tools.nativeimage.ReachabilityMetadataGenerator native-image/src/main/resources]]></screen>
 	</section>
 	<section xml:id="tools.native-image.usage">
 		<title>Building an image</title>
@@ -53,18 +140,41 @@
 			or with <code>native-image</code> directly, on a GraalVM JDK 25 or later. Load models
 			from files or streams:
 		</para>
-		<programlisting language="java"><![CDATA[try (InputStream in = Files.newInputStream(Path.of("opennlp-en-ud-ewt-tokens-1.3-2.5.4.bin"))) {
-  TokenizerModel model = new TokenizerModel(in);
-  Tokenizer tokenizer = new TokenizerME(model);
-  ...
-}]]>
+		<programlisting language="java"><![CDATA[Path modelFile = Path.of("models", "opennlp-en-ud-ewt-tokens-1.3-2.5.4.bin");
+TokenizerModel model;
+try (InputStream in = Files.newInputStream(modelFile)) {
+  model = new TokenizerModel(in);
+}
+Tokenizer tokenizer = new TokenizerME(model);
+String[] tokens = tokenizer.tokenize("Pierre Vinken, 61 years old, will join the board.");]]>
 		</programlisting>
 		<para>
+			<code>NativeImageExampleTest</code> runs this example on the JVM, with a model file
+			it trains and writes first.
+		</para>
+		<para>
 			<code>NativeSmoke</code> in this add-on is a minimal native application. It loads the
-			sentence detector, tokenizer, POS tagger and person name finder models from a
-			directory and checks each result. The <code>native</code> profile builds and runs it:
+			sentence detector, tokenizer, POS tagger and person name finder models from the
+			directory given as its only argument, checks the result of each, and checks the
+			bundled stopword lists and the Finnish and Indonesian stemmers. It prints
+			<code>OK</code> when every check passes and otherwise a <code>FAIL</code> line per
+			failed check with exit status 1. A missing or blank argument, a directory that does
+			not exist or a missing model file exits with status 2 before any check runs, and the
+			message lists every missing file. The expected tokens and tags are those of the models
+			<code>opennlp-en-ud-ewt-sentence-1.3-2.5.4.bin</code>,
+			<code>opennlp-en-ud-ewt-tokens-1.3-2.5.4.bin</code>,
+			<code>opennlp-en-ud-ewt-pos-1.3-2.5.4.bin</code> and <code>en-ner-person.bin</code>,
+			so other model versions need new expectations. <code>NativeSmokeTest</code> runs the
+			argument checks and the checks that need no model on the JVM. The
+			<code>native</code> profile builds the image and runs it:
 		</para>
 		<screen><![CDATA[mvn -Pnative -pl native-image -am verify -Dopennlp.native.models=/path/to/models]]></screen>
+		<para>
+			The models directory defaults to <code>~/.opennlp</code>. The same program runs on
+			the JVM, <code>java -cp ... opennlp.tools.nativeimage.NativeSmoke /path/to/models</code>,
+			and then ends with <code>OK ... on the JVM</code>; a run there first tells a model
+			problem from an image problem.
+		</para>
 	</section>
 	<section xml:id="tools.native-image.limitations">
 		<title>Limitations</title>
@@ -84,15 +194,34 @@
 			</listitem>
 			<listitem>
 				<para>
-					<code>opennlp-dl</code>, the ONNX Runtime and <code>opennlp-cli</code> are out of
-					scope.
+					<code>opennlp-dl</code> and the ONNX Runtime, <code>opennlp-ml-libsvm</code>,
+					<code>opennlp-formats</code>, <code>opennlp-cli</code> and the
+					<code>opennlp-extensions</code> modules are out of scope.
 				</para>
 			</listitem>
 			<listitem>
 				<para>
-					A custom factory, serializer, feature generator or trainer that a model names
-					needs its no-argument constructor in the application's own reflection
-					metadata, the same way this add-on registers the built-in ones.
+					A custom factory, serializer, feature generator, codec or trainer that a model
+					or the training parameters name needs its no-argument constructor in the
+					application's own reflection metadata, and a singleton with a private
+					constructor its <code>INSTANCE</code> field, the same way this add-on registers
+					the built-in ones. A class outside the <code>opennlp.</code> packages also has to
+					be allowed with <code>ExtensionLoader.registerAllowedPackage</code>, as on the
+					JVM.
+				</para>
+			</listitem>
+			<listitem>
+				<para>
+					Resources of the application that core reads by name need resource entries in
+					the application's own metadata: a dictionary a feature descriptor loads from the
+					class path, and <code>META-INF/opennlp/providers.properties</code>, which
+					configures the provider lookup.
+				</para>
+			</listitem>
+			<listitem>
+				<para>
+					<code>DownloadUtil</code> reads models over HTTPS, which an image supports only
+					when it is built with <code>--enable-url-protocols=https</code>.
 				</para>
 			</listitem>
 		</itemizedlist>

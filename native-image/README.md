@@ -21,15 +21,25 @@ limitations under the License.
 Optional OpenNLP components, published as `org.apache.opennlp.addons:native-image`.
 
 Add this jar next to the OpenNLP modules an application uses, and the GraalVM image builder
-picks up its reachability metadata: the constructors core creates by class name (tool
-factories, serializers, feature generator factories, sequence codecs, trainers, model readers
-and writers, model classes), the Snowball routines found through method handles, and the
-resources core reads by a computed name (stopword lists, UAX 29 and normalizer tables,
-default feature descriptors, the version file). Like the other add-ons, the module builds against
-the core version set by `opennlp.version` in the root pom, and the metadata is regenerated
-when core changes.
+picks up its reachability metadata for `opennlp-api`, `opennlp-runtime`, `opennlp-ml-commons`,
+`opennlp-ml-maxent`, `opennlp-ml-perceptron` and `opennlp-ml-bayes`:
 
-`NativeSmoke` is a minimal native OpenNLP application and the smoke test for the image.
+- the constructors core creates by class name (tool factories, serializers, feature generator
+  factories, sequence codecs, document categorizer feature generators, trainers, data indexers,
+  string interners, model readers and writers, model classes), and the `INSTANCE` field of the
+  singleton tokenizers a model can name;
+- the routines the Finnish and Indonesian Snowball stemmers find through method handles;
+- the resources core reads by a computed name (stopword lists, UAX 29 and normalizer tables,
+  default feature descriptors, the version file).
+
+Like the other add-ons, the module builds against the core version set by `opennlp.version` in
+the root pom. `ReachabilityMetadataGenerator` (in the tests) writes the metadata from the core
+jars; it is never edited by hand. The manual chapter "GraalVM native image" lists what is
+registered and what an application has to register itself.
+
+`NativeSmoke` is a minimal native OpenNLP application and the smoke test for the image. It
+takes the model directory as its only argument, exits with status 1 when a check fails and
+with status 2 when the directory or a model file is missing.
 
 Build and run the module tests from the repository root:
 

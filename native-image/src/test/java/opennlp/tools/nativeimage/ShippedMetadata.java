@@ -27,7 +27,8 @@ import java.util.Set;
 import java.util.TreeMap;
 
 /**
- * The reachability metadata this add-on ships, read from the class path and parsed as JSON.
+ * The reachability metadata this add-on ships, read from the class path and parsed as JSON,
+ * or other metadata in the same format.
  */
 final class ShippedMetadata {
 
@@ -51,7 +52,7 @@ final class ShippedMetadata {
         throw new IllegalArgumentException("type " + name + " has two reflection entries");
       }
     }
-    for (Object entry : list(root.get("resources"), "resources")) {
+    for (Object entry : list(root.getOrDefault("resources", List.of()), "resources")) {
       globs.add(string(map(entry, "a resource entry").get("glob"), "glob"));
     }
   }
@@ -71,6 +72,18 @@ final class ShippedMetadata {
       }
       return new ShippedMetadata(new String(in.readAllBytes(), StandardCharsets.UTF_8));
     }
+  }
+
+  /**
+   * Reads metadata in the format of the shipped file, such as an example; the resources may be
+   * left out.
+   *
+   * @param json The metadata.
+   * @return The metadata.
+   * @throws IllegalArgumentException Thrown if {@code json} is not well formed or not metadata.
+   */
+  static ShippedMetadata parse(String json) {
+    return new ShippedMetadata(json);
   }
 
   /** {@return the file as it is shipped} */

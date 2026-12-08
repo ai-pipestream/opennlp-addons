@@ -57,10 +57,22 @@ import opennlp.tools.util.model.BaseModel;
 
 /**
  * Builds the reachability metadata this add-on ships, from the OpenNLP jars on the class path.
+ * <p>
  * Core creates classes by the name a model, a feature descriptor or the training parameters
- * give, so every class it can create that way needs its constructor registered for reflection.
- * Run {@link #main(String[])} to rewrite the file after a core upgrade; the test fails until
- * the shipped file matches.
+ * give, so the generator inspects every concrete class under {@code opennlp/} in those jars and
+ * registers for reflection:
+ * <ul>
+ *   <li>the no-argument constructor of a class ExtensionLoader can create, and its static
+ *       {@value #INSTANCE_FIELD} field when that constructor is not accessible;</li>
+ *   <li>the constructors looked up by their parameter types, of model readers, model writers
+ *       and model classes;</li>
+ *   <li>the constructors of the compute tasks of the parallel quasi-Newton trainer;</li>
+ *   <li>all declared methods of a Snowball stemmer that finds its routines through method
+ *       handles.</li>
+ * </ul>
+ * The resources core reads by a computed name are listed in {@link #RESOURCE_GLOBS}.
+ * Run {@link #main(String[])} to rewrite the file after a core upgrade; ReachabilityMetadataTest
+ * fails until the shipped file matches.
  */
 public final class ReachabilityMetadataGenerator {
 
@@ -93,9 +105,13 @@ public final class ReachabilityMetadataGenerator {
    * The static field ExtensionLoader reads when the no-argument constructor of a class it
    * creates is not accessible, as for a singleton.
    */
-  static final String INSTANCE_FIELD = "INSTANCE";
+  private static final String INSTANCE_FIELD = "INSTANCE";
 
-  /** Constructors model loading and the model resolver look up by their parameter types. */
+  /**
+   * Constructors looked up by their parameter types: GenericModelReader and GenericModelWriter
+   * create the reader and writer the algorithm of a model names, and the model resolver and
+   * DownloadUtil create model classes from a stream or a file.
+   */
   private static final Map<Class<?>, List<Class<?>[]>> TYPED_CONSTRUCTORS = Map.of(
       AbstractModelReader.class, List.<Class<?>[]>of(new Class<?>[] {DataReader.class}),
       AbstractModelWriter.class, List.<Class<?>[]>of(
@@ -110,6 +126,7 @@ public final class ReachabilityMetadataGenerator {
 
   private static final String CLASS_SUFFIX = ".class";
   private static final String SNOWBALL_PROGRAM = "opennlp.tools.stemmer.snowball.SnowballProgram";
+  /** ParallelNegLogLikelihood creates subclasses of this type through their constructor. */
   private static final String COMPUTE_TASK =
       "opennlp.tools.ml.maxent.quasinewton.ParallelNegLogLikelihood$ComputeTask";
 
@@ -205,6 +222,10 @@ public final class ReachabilityMetadataGenerator {
         f -> Modifier.isStatic(f.getModifiers()) && f.getType() == MethodHandles.Lookup.class);
   }
 
+  /**
+   * @param clazz The class to inspect.
+   * @return Whether {@code clazz} is a Snowball stemmer.
+   */
   private static boolean extendsSnowballProgram(Class<?> clazz) {
     for (Class<?> c = clazz.getSuperclass(); c != null; c = c.getSuperclass()) {
       if (SNOWBALL_PROGRAM.equals(c.getName())) {
