@@ -38,8 +38,9 @@ import opennlp.tools.util.StringUtil;
  * <p>Quoting follows <a href="https://www.rfc-editor.org/rfc/rfc4180#section-2">
  * RFC 4180</a>: quoted fields may contain delimiters, doubled quotes, and line breaks.
  * An unquoted field cannot contain quotes, and only a delimiter, record end, or input
- * end may follow a closing quote. Records may end with LF, CRLF, or CR. Blank lines
- * are skipped, and a leading UTF-8 byte order mark is removed.</p>
+ * end may follow a closing quote. Records may end with LF, CRLF, or CR. Blank lines,
+ * which hold nothing but Unicode whitespace, are skipped, and a leading UTF-8 byte order
+ * mark is removed.</p>
  *
  * <p>Invalid UTF-8, malformed quoting, missing columns, and blank identifiers or terms
  * produce {@link InvalidFormatException}. Record errors include a line number.
@@ -164,9 +165,10 @@ public final class CsvGlossaryReader implements GlossaryReader {
         quoteClosed = false;
         recordHasContent = true;
       } else if (c == LINE_FEED || c == CARRIAGE_RETURN) {
-        if (recordHasContent || !field.isEmpty()) {
+        if (recordHasContent || !StringUtil.isUnicodeBlank(field)) {
           headerPending = endRecord(fields, field, entries, recordLine, headerPending);
         }
+        field.setLength(0);
         recordHasContent = false;
         quoteClosed = false;
         recordLine = line;
@@ -179,7 +181,7 @@ public final class CsvGlossaryReader implements GlossaryReader {
       throw new InvalidFormatException(
           "unclosed quoted field in record starting on line " + recordLine);
     }
-    if (recordHasContent || !field.isEmpty()) {
+    if (recordHasContent || !StringUtil.isUnicodeBlank(field)) {
       endRecord(fields, field, entries, recordLine, headerPending);
     }
     return entries;

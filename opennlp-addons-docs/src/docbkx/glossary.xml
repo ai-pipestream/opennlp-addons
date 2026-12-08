@@ -330,7 +330,7 @@ List<GlossaryMatch> hits = matcher.match("A frankfurter, please.");
 			CSV input must be valid UTF-8; a leading byte order mark is removed.
 			Malformed encoded characters produce <code>InvalidFormatException</code>
 			instead of replacement characters. LF, CRLF, and CR record separators
-			are supported. Blank lines are skipped. Errors in quoting, missing columns,
+			are supported. Blank lines, which hold nothing but Unicode whitespace, are skipped. Errors in quoting, missing columns,
 			and blank identifiers or terms include physical line numbers, accounting
 			for line breaks inside quoted fields.
 		</para>
