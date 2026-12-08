@@ -66,8 +66,12 @@ import opennlp.tools.sentdetect.SentenceModel;
 import opennlp.tools.sentiment.EmojiSentimentFactory;
 import opennlp.tools.sentiment.SentimentFactory;
 import opennlp.tools.sentiment.SentimentModel;
+import opennlp.tools.stemmer.snowball.englishStemmer;
 import opennlp.tools.stemmer.snowball.finnishStemmer;
+import opennlp.tools.stemmer.snowball.germanStemmer;
+import opennlp.tools.stemmer.snowball.greekStemmer;
 import opennlp.tools.stemmer.snowball.indonesianStemmer;
+import opennlp.tools.stemmer.snowball.porterStemmer;
 import opennlp.tools.tokenize.BPETokenizerFactory;
 import opennlp.tools.tokenize.SimpleTokenizer;
 import opennlp.tools.tokenize.Tokenizer;
@@ -209,6 +213,15 @@ public class ReflectionMetadataTest {
   void testStemmerRoutinesAreRegistered(Class<?> stemmer) {
     assertTrue(shipped.allDeclaredMethods(stemmer.getName()),
         stemmer.getName() + " finds its routines through method handles");
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @ValueSource(classes = {englishStemmer.class, porterStemmer.class, germanStemmer.class,
+      greekStemmer.class})
+  void testStemmerWithoutRoutineLookupsIsNotRegistered(Class<?> stemmer) {
+    // SnowballStemmer creates its programs directly, so only a routine lookup needs metadata
+    assertFalse(shipped.types().contains(stemmer.getName()),
+        stemmer.getName() + " finds no routine through a method handle");
   }
 
   static Stream<Arguments> singletonTokenizers() {
