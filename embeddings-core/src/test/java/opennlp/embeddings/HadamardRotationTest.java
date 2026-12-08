@@ -20,6 +20,8 @@ import java.util.Arrays;
 import java.util.Random;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -39,8 +41,19 @@ class HadamardRotationTest {
     assertEquals(256, HadamardRotation.paddedDimension(256));
     assertEquals(512, HadamardRotation.paddedDimension(300));
     assertEquals(1024, HadamardRotation.paddedDimension(1024));
-    assertThrows(IllegalArgumentException.class, () -> HadamardRotation.paddedDimension(0));
-    assertThrows(IllegalArgumentException.class, () -> HadamardRotation.paddedDimension(-5));
+    assertEquals(1 << 30, HadamardRotation.paddedDimension((1 << 29) + 1));
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+      "0, 'dimension must be at least 1, got 0'",
+      "-5, 'dimension must be at least 1, got -5'",
+      "1073741825, 'dimension must be at most 1073741824 so the padded length stays an int power "
+          + "of two, got 1073741825'"
+  })
+  void testPaddedDimensionRejectsADimensionOutOfRange(int dimension, String message) {
+    assertEquals(message, assertThrows(IllegalArgumentException.class,
+        () -> HadamardRotation.paddedDimension(dimension)).getMessage());
   }
 
   @Test
@@ -104,10 +117,16 @@ class HadamardRotationTest {
   void testRejectsWrongLengthAndNull() {
     final HadamardRotation rotation = new HadamardRotation(300, 1L);
     assertEquals(512, rotation.paddedDimension());
-    assertThrows(IllegalArgumentException.class, () -> rotation.rotate(null));
-    assertThrows(IllegalArgumentException.class, () -> rotation.rotate(new double[300]));
-    assertThrows(IllegalArgumentException.class, () -> rotation.inverse(new double[511]));
-    assertThrows(IllegalArgumentException.class, () -> new HadamardRotation(0, 1L));
+    assertEquals("vector must not be null", assertThrows(IllegalArgumentException.class,
+        () -> rotation.rotate(null)).getMessage());
+    assertEquals("vector has length 300 but this rotation transforms length 512",
+        assertThrows(IllegalArgumentException.class,
+            () -> rotation.rotate(new double[300])).getMessage());
+    assertEquals("vector has length 511 but this rotation transforms length 512",
+        assertThrows(IllegalArgumentException.class,
+            () -> rotation.inverse(new double[511])).getMessage());
+    assertEquals("dimension must be at least 1, got 0", assertThrows(
+        IllegalArgumentException.class, () -> new HadamardRotation(0, 1L)).getMessage());
   }
 
   @Test

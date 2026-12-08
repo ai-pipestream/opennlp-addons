@@ -21,11 +21,16 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Random;
+import java.util.stream.Stream;
 
+import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import opennlp.tools.util.InvalidFormatException;
 
@@ -234,56 +239,80 @@ class QuantizedEmbeddingMatrixTest {
     return Files.size(file);
   }
 
-  @Test
-  void testWithPoolingWeightsValidates() {
-    final QuantizedEmbeddingMatrix quantized =
+  /**
+   * {@return every invalid call of the public API, with the message it must fail with} The
+   * matrix the calls use has 4 rows of dimension 8, which is also its padded dimension.
+   */
+  static Stream<Arguments> invalidCalls() {
+    final QuantizedEmbeddingMatrix matrix =
         QuantizedEmbeddingMatrix.quantize(new float[4 * 8], 4, 8, 2, SEED);
-    assertThrows(IllegalArgumentException.class,
-        () -> quantized.withPoolingWeights(new float[3]));
-    assertThrows(IllegalArgumentException.class,
-        () -> quantized.withPoolingWeights(new float[] {1f, 2f, Float.NaN, 4f}));
+    final float[] twoByFour = new float[2 * 4];
+    final float[] nonFinite = new float[2 * 4];
+    nonFinite[5] = Float.NaN;
+    return Stream.of(
+        invalid("quantize without a matrix", "rowMajor must not be null",
+            () -> QuantizedEmbeddingMatrix.quantize(null, 2, 4, 2, SEED)),
+        invalid("quantize no rows", "rowCount must be positive",
+            () -> QuantizedEmbeddingMatrix.quantize(twoByFour, 0, 4, 2, SEED)),
+        invalid("quantize no columns", "dimension must be positive",
+            () -> QuantizedEmbeddingMatrix.quantize(twoByFour, 2, 0, 2, SEED)),
+        invalid("quantize a short matrix", "rowMajor has 8 floats but 2 rows of dimension 5 "
+            + "need 10", () -> QuantizedEmbeddingMatrix.quantize(twoByFour, 2, 5, 2, SEED)),
+        invalid("quantize at 1 bit", "bits must be between 2 and 4, got 1",
+            () -> QuantizedEmbeddingMatrix.quantize(twoByFour, 2, 4, 1, SEED)),
+        invalid("quantize at 5 bits", "bits must be between 2 and 4, got 5",
+            () -> QuantizedEmbeddingMatrix.quantize(twoByFour, 2, 4, 5, SEED)),
+        invalid("quantize a non-finite value", "Row 1 has a non-finite value at dimension 1: "
+            + "NaN; a quantized matrix cannot represent it",
+            () -> QuantizedEmbeddingMatrix.quantize(nonFinite, 2, 4, 2, SEED)),
+        invalid("weights of the wrong length", "weights has 3 values but this matrix has 4 "
+            + "rows", () -> matrix.withPoolingWeights(new float[3])),
+        invalid("a non-finite weight", "Weight for row 2 is not finite: NaN",
+            () -> matrix.withPoolingWeights(new float[] {1f, 2f, Float.NaN, 4f})),
+        invalid("rotate without a vector", "vector must not be null",
+            () -> matrix.rotate(null)),
+        invalid("rotate a short vector", "vector has length 7 but this matrix has dimension 8",
+            () -> matrix.rotate(new float[7])),
+        invalid("toOriginal without a vector", "rotated must not be null",
+            () -> matrix.toOriginal(null)),
+        invalid("toOriginal of a short vector", "rotated has length 7 but this matrix's padded "
+            + "dimension is 8", () -> matrix.toOriginal(new double[7])),
+        invalid("addRowRotated of a negative row", "row must be between 0 and 3, got -1",
+            () -> matrix.addRowRotated(-1, 1f, new double[8])),
+        invalid("addRowRotated without a sum", "sum must not be null",
+            () -> matrix.addRowRotated(0, 1f, null)),
+        invalid("addRowRotated onto a short sum", "sum has length 7 but this matrix's padded "
+            + "dimension is 8", () -> matrix.addRowRotated(0, 1f, new double[7])),
+        invalid("dotRotated of a row past the end", "row must be between 0 and 3, got 4",
+            () -> matrix.dotRotated(4, new double[8])),
+        invalid("dotRotated without a query", "rotatedQuery must not be null",
+            () -> matrix.dotRotated(0, null)),
+        invalid("dotRotated of a short query", "rotatedQuery has length 7 but this matrix's "
+            + "padded dimension is 8", () -> matrix.dotRotated(0, new double[7])),
+        invalid("rowNorm of a negative row", "row must be between 0 and 3, got -1",
+            () -> matrix.rowNorm(-1)),
+        invalid("decodeRow of a row past the end", "row must be between 0 and 3, got 4",
+            () -> matrix.decodeRow(4)),
+        invalid("write without a file", "file must not be null", () -> matrix.write(null)),
+        invalid("read without a file", "file must not be null",
+            () -> QuantizedEmbeddingMatrix.read(null)));
   }
 
-  @Test
-  void testQuantizeValidatesItsArguments() {
-    final float[] matrix = new float[2 * 4];
-    assertThrows(IllegalArgumentException.class,
-        () -> QuantizedEmbeddingMatrix.quantize(null, 2, 4, 2, SEED));
-    assertThrows(IllegalArgumentException.class,
-        () -> QuantizedEmbeddingMatrix.quantize(matrix, 0, 4, 2, SEED));
-    assertThrows(IllegalArgumentException.class,
-        () -> QuantizedEmbeddingMatrix.quantize(matrix, 2, 0, 2, SEED));
-    assertThrows(IllegalArgumentException.class,
-        () -> QuantizedEmbeddingMatrix.quantize(matrix, 2, 5, 2, SEED));
-    assertThrows(IllegalArgumentException.class,
-        () -> QuantizedEmbeddingMatrix.quantize(matrix, 2, 4, 1, SEED));
-    assertThrows(IllegalArgumentException.class,
-        () -> QuantizedEmbeddingMatrix.quantize(matrix, 2, 4, 5, SEED));
+  /**
+   * {@return the arguments of one invalid call}
+   *
+   * @param call    The call's description, the test's display name.
+   * @param message The message the call must fail with.
+   * @param action  The call.
+   */
+  private static Arguments invalid(String call, String message, Executable action) {
+    return Arguments.of(Named.of(call, action), message);
   }
 
-  @Test
-  void testQuantizeRejectsNonFiniteValuesNamingTheirPosition() {
-    final float[] matrix = new float[2 * 4];
-    matrix[5] = Float.NaN;
-    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
-        () -> QuantizedEmbeddingMatrix.quantize(matrix, 2, 4, 2, SEED));
-    assertTrue(e.getMessage().contains("Row 1"), e.getMessage());
-    assertTrue(e.getMessage().contains("dimension 1"), e.getMessage());
-  }
-
-  @Test
-  void testRotatedSpaceAccessorsValidate() {
-    final QuantizedEmbeddingMatrix quantized =
-        QuantizedEmbeddingMatrix.quantize(new float[4 * 8], 4, 8, 2, SEED);
-    assertThrows(IllegalArgumentException.class, () -> quantized.decodeRow(-1));
-    assertThrows(IllegalArgumentException.class, () -> quantized.decodeRow(4));
-    assertThrows(IllegalArgumentException.class, () -> quantized.rotate(null));
-    assertThrows(IllegalArgumentException.class, () -> quantized.rotate(new float[7]));
-    assertThrows(IllegalArgumentException.class, () -> quantized.toOriginal(new double[7]));
-    assertThrows(IllegalArgumentException.class,
-        () -> quantized.addRowRotated(0, 1f, new double[7]));
-    assertThrows(IllegalArgumentException.class,
-        () -> quantized.dotRotated(0, new double[7]));
+  @ParameterizedTest
+  @MethodSource("invalidCalls")
+  void testRejectsAnInvalidArgumentWithItsMessage(Executable call, String message) {
+    assertEquals(message, assertThrows(IllegalArgumentException.class, call).getMessage());
   }
 
   @Test

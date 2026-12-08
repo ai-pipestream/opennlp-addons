@@ -40,6 +40,22 @@ class ModelQuantizerTest {
 
   private static final long SEED = 7L;
 
+  @Test
+  void testRejectsAMissingModelDirectoryArgument() {
+    assertEquals("modelDirectory must not be null", assertThrows(
+        IllegalArgumentException.class, () -> ModelQuantizer.quantize(null, 4, SEED))
+        .getMessage());
+  }
+
+  @Test
+  void testRejectsAModelDirectoryThatIsNotADirectory(@TempDir Path dir) throws IOException {
+    final Path file = Files.writeString(dir.resolve("file.txt"), "not a directory");
+
+    assertEquals("Model directory does not exist or is not a directory: " + file,
+        assertThrows(IllegalArgumentException.class,
+            () -> ModelQuantizer.quantize(file, 4, SEED)).getMessage());
+  }
+
   @ParameterizedTest
   @ValueSource(floats = {Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY})
   void testRejectsANonFiniteMatrixValueAsAFormatError(float value, @TempDir Path dir)

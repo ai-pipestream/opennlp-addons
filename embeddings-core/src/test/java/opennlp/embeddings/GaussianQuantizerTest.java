@@ -17,9 +17,12 @@
 package opennlp.embeddings;
 
 import java.util.Random;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -156,23 +159,35 @@ class GaussianQuantizerTest {
     }
   }
 
-  @Test
-  void testFromLevelsRejectsMalformedGrids() {
-    assertThrows(IllegalArgumentException.class, () -> GaussianQuantizer.fromLevels(null));
-    assertThrows(IllegalArgumentException.class,
-        () -> GaussianQuantizer.fromLevels(new float[] {1f, 2f, 3f}));
-    assertThrows(IllegalArgumentException.class,
-        () -> GaussianQuantizer.fromLevels(new float[] {-1f, -1f, 1f, 2f}));
-    assertThrows(IllegalArgumentException.class,
-        () -> GaussianQuantizer.fromLevels(new float[] {-1f, Float.NaN, 1f, 2f}));
-    assertThrows(IllegalArgumentException.class,
-        () -> GaussianQuantizer.fromLevels(new float[] {1f, 2f}));
+  /** {@return malformed grids, each with the message it must be refused with} */
+  static Stream<Arguments> malformedGrids() {
+    return Stream.of(
+        Arguments.of(null, "levels must not be null"),
+        Arguments.of(new float[] {1f, 2f, 3f},
+            "levels must have a power-of-two length between 4 and 16, got 3"),
+        Arguments.of(new float[] {1f, 2f},
+            "levels must have a power-of-two length between 4 and 16, got 2"),
+        Arguments.of(new float[32],
+            "levels must have a power-of-two length between 4 and 16, got 32"),
+        Arguments.of(new float[] {-1f, -1f, 1f, 2f}, "levels must be strictly ascending, but "
+            + "level 1 (-1.0) is not above level 0 (-1.0)"),
+        Arguments.of(new float[] {-1f, Float.NaN, 1f, 2f}, "Level 1 is not finite: NaN"),
+        Arguments.of(new float[] {-1f, 0f, 1f, Float.POSITIVE_INFINITY},
+            "Level 3 is not finite: Infinity"));
   }
 
-  @Test
-  void testUnsupportedBitWidthsAreRejected() {
-    assertThrows(IllegalArgumentException.class, () -> GaussianQuantizer.forBits(1));
-    assertThrows(IllegalArgumentException.class, () -> GaussianQuantizer.forBits(5));
-    assertThrows(IllegalArgumentException.class, () -> GaussianQuantizer.forBits(0));
+  @ParameterizedTest
+  @MethodSource("malformedGrids")
+  void testFromLevelsRejectsMalformedGrids(float[] levels, String message) {
+    assertEquals(message, assertThrows(IllegalArgumentException.class,
+        () -> GaussianQuantizer.fromLevels(levels)).getMessage());
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {Integer.MIN_VALUE, 0, 1, 5})
+  void testUnsupportedBitWidthsAreRejected(int bits) {
+    assertEquals("bits must be between 2 and 4, got " + bits,
+        assertThrows(IllegalArgumentException.class,
+            () -> GaussianQuantizer.forBits(bits)).getMessage());
   }
 }

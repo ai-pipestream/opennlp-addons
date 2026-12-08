@@ -364,22 +364,17 @@ class StaticEmbeddingModelQuantizedTest {
     assertTrue(e.getMessage().contains(ModelFileNames.SAFETENSORS), e.getMessage());
   }
 
-  @Test
-  void testQuantizerRejectsBadBitWidths(@TempDir Path directory) throws IOException {
-    writeModelDirectory(directory, false);
-    assertThrows(IllegalArgumentException.class, () -> ModelQuantizer.quantize(directory, 1, SEED));
-    assertThrows(IllegalArgumentException.class, () -> ModelQuantizer.quantize(directory, 5, SEED));
-  }
-
-  @Test
-  void testQuantizerRejectsBadBitWidthBeforeReadingTheMatrix(@TempDir Path directory)
+  @ParameterizedTest
+  @ValueSource(ints = {1, 5})
+  void testQuantizerRejectsBadBitWidthBeforeReadingTheMatrix(int bits,
+                                                              @TempDir Path directory)
       throws IOException {
     Files.write(directory.resolve(ModelFileNames.SAFETENSORS), new byte[] {1, 2, 3, 4});
 
     final IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
-        () -> ModelQuantizer.quantize(directory, 1, SEED));
+        () -> ModelQuantizer.quantize(directory, bits, SEED));
 
-    assertTrue(error.getMessage().contains("Bits"), error.getMessage());
+    assertEquals("bits must be between 2 and 4, got " + bits, error.getMessage());
   }
 
   @Test
