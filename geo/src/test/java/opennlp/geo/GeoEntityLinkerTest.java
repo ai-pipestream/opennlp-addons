@@ -23,6 +23,8 @@ import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import opennlp.tools.document.Annotation;
 import opennlp.tools.document.Document;
@@ -194,6 +196,36 @@ class GeoEntityLinkerTest {
         new GeoEntityLinker(fuchu).link(text, List.of(mentionOf(text, "府中市"))).get(0);
     assertEquals("1863904", linked.get(0).entry().recordId());
     assertTrue(linked.get(0).provinceScore() > 0.95, linked.get(0).toString());
+  }
+
+  /** Two Valencias and two Londons, the larger of each in the other country. */
+  private static final InMemoryGazetteer NAMESAKES = InMemoryGazetteer.fromEntries(List.of(
+      place("2509954", "Valencia", 39.4699, -0.3763, "ES", List.of("Comunidad Valenciana"),
+          808_000),
+      place("3625549", "Valencia", 10.1620, -68.0077, "VE", List.of("Carabobo"), 1_770_000),
+      place("2643743", "London", 51.5074, -0.1278, "GB", List.of("England"), 8_567_000),
+      place("6058560", "London", 42.9834, -81.2330, "CA", List.of("Ontario"), 346_765)));
+
+  /**
+   * Verifies that a country name joined to the next letters by an English possessive or a
+   * hyphen still names its country, and moves the mention there.
+   *
+   * @param text     The text.
+   * @param mention  The location mention.
+   * @param expected The record id the mention resolves to.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = ';', value = {
+      "Valencia is Spain's third-largest city.;Valencia;2509954",
+      "Valencia is Spain’s third-largest city.;Valencia;2509954",
+      "A Canada-based team toured London last week.;London;6058560"
+  })
+  void testCountryNameBeforeAPossessiveOrHyphenCounts(String text, String mention,
+      String expected) throws IOException {
+    final LinkedCandidate best = new GeoEntityLinker(NAMESAKES)
+        .link(text, List.of(mentionOf(text, mention))).get(0).get(0);
+    assertEquals(expected, best.entry().recordId());
+    assertTrue(best.countryScore() > 0.95, best.toString());
   }
 
   /**
