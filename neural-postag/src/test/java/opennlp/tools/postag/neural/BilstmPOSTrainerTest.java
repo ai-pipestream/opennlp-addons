@@ -18,10 +18,14 @@
 package opennlp.tools.postag.neural;
 
 import java.io.IOException;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.RecordComponent;
 import java.util.List;
 import java.util.function.Function;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import opennlp.tools.postag.POSSample;
 import opennlp.tools.util.CollectionObjectStream;
@@ -86,13 +90,104 @@ class BilstmPOSTrainerTest {
         () -> BilstmPOSTrainer.train(stream(CORPUS), TINY, w -> new float[2], withNull));
   }
 
+  /**
+   * Every nonsensical hyperparameter is rejected by the settings record itself, with a
+   * message naming the setting. One case per row, each replacing a single setting of
+   * {@link #TINY}, so a regression names the offending parameter.
+   *
+   * @param setting The name of the setting to replace.
+   * @param value The invalid value.
+   * @param message The expected exception message.
+   */
+  @ParameterizedTest(name = "{0} = {1}")
+  @CsvSource(delimiter = '|', value = {
+      "wordEmbeddingSize    | 0         | wordEmbeddingSize must be positive",
+      "wordEmbeddingSize    | -1        | wordEmbeddingSize must be positive",
+      "charEmbeddingSize    | 0         | charEmbeddingSize must be positive",
+      "charHiddenSize       | 0         | charHiddenSize must be positive",
+      "charHiddenSize       | 536870912 | charHiddenSize must not exceed 536870911",
+      "hiddenSize           | 0         | hiddenSize must be positive",
+      "hiddenSize           | 536870912 | hiddenSize must not exceed 536870911",
+      "wordEmbeddingSize    | 2147483640 | word representation size must not exceed 2147483647",
+      "epochs               | 0         | epochs must be positive",
+      "batchSize            | 0         | batchSize must be positive",
+      "learningRate         | 0         | learningRate must be positive",
+      "learningRate         | -0.001    | learningRate must be positive",
+      "learningRate         | NaN       | learningRate must be finite",
+      "learningRate         | Infinity  | learningRate must be finite",
+      "clipNorm             | 0         | clipNorm must be positive",
+      "clipNorm             | NaN       | clipNorm must be finite",
+      "dropout              | -0.1      | 'dropout must be in [0, 1)'",
+      "dropout              | 1         | 'dropout must be in [0, 1)'",
+      "dropout              | NaN       | 'dropout must be in [0, 1)'",
+      "wordCutoff           | 0         | wordCutoff must be positive",
+      "maxWordLength        | 0         | maxWordLength must be positive",
+      "threads              | 0         | threads must be positive",
+      "wordDropout          | 1         | 'wordDropout must be in [0, 1)'",
+      "wordDropout          | NaN       | 'wordDropout must be in [0, 1)'",
+      "learningRateHalfLife | -1        | learningRateHalfLife must not be negative",
+      "encoderLayers        | 0         | encoderLayers must be 1 or 2",
+      "encoderLayers        | 3         | encoderLayers must be 1 or 2",
+      "pretrainedDropout    | -0.1      | 'pretrainedDropout must be in [0, 1)'",
+      "pretrainedDropout    | 1         | 'pretrainedDropout must be in [0, 1)'",
+      "encoderDropout       | -0.1      | 'encoderDropout must be in [0, 1)'",
+      "encoderDropout       | 1         | 'encoderDropout must be in [0, 1)'",
+      "auxLossWeight        | -0.1      | auxLossWeight must not be negative",
+      "auxLossWeight        | NaN       | auxLossWeight must be finite",
+      "auxLossWeight        | Infinity  | auxLossWeight must be finite",
+      "pretrainedTuning     | -0.1      | pretrainedTuning must not be negative",
+      "pretrainedTuning     | -Infinity | pretrainedTuning must be finite"})
+  void testSettingsRejectNonsenseValues(String setting, String value, String message) {
+    final IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+        () -> settingsWith(setting, value));
+    assertEquals(message, error.getMessage());
+  }
+
+  /**
+   * Builds settings equal to {@link #TINY} except for one component.
+   *
+   * @param setting The name of the record component to replace.
+   * @param value The new value, parsed according to the component type.
+   * @return The settings.
+   * @throws IllegalArgumentException If the record constructor rejects the value.
+   * @throws ReflectiveOperationException If the record cannot be built reflectively.
+   */
+  private static BilstmPOSTrainer.Settings settingsWith(String setting, String value)
+      throws ReflectiveOperationException {
+    final RecordComponent[] components = BilstmPOSTrainer.Settings.class.getRecordComponents();
+    final Class<?>[] types = new Class<?>[components.length];
+    final Object[] values = new Object[components.length];
+    boolean replaced = false;
+    for (int i = 0; i < components.length; i++) {
+      types[i] = components[i].getType();
+      if (components[i].getName().equals(setting)) {
+        values[i] = types[i] == int.class ? (Object) Integer.parseInt(value)
+            : (Object) Double.parseDouble(value);
+        replaced = true;
+      } else {
+        values[i] = components[i].getAccessor().invoke(TINY);
+      }
+    }
+    assertTrue(replaced, "no setting named " + setting);
+    try {
+      return BilstmPOSTrainer.Settings.class.getDeclaredConstructor(types).newInstance(values);
+    } catch (InvocationTargetException e) {
+      if (e.getCause() instanceof IllegalArgumentException cause) {
+        throw cause;
+      }
+      throw e;
+    }
+  }
+
   @Test
   void testRejectsAdapterCombinedWithTuning() {
     // the adapter and the fine-tuning path are two different owners of the
     // pretrained block's gradients; combining them is unsupported
-    assertThrows(IllegalArgumentException.class,
+    final IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
         () -> new BilstmPOSTrainer.Settings(8, 4, 4, 8, 40, 2, 5e-3d, 5.0d, 0.1d, 1, 12,
             7L, 1, 0.0d, 0, false, 1, 0.0d, 0.0d, 1.0d, 0.5d, true));
+    assertEquals("pretrainedAdapter and pretrainedTuning must not be combined",
+        error.getMessage());
   }
 
   @Test

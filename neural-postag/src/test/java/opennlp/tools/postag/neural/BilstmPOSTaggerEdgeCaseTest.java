@@ -23,8 +23,6 @@ import java.util.List;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
 
 import opennlp.tools.postag.POSSample;
 import opennlp.tools.util.ObjectStreamUtils;
@@ -229,39 +227,7 @@ public class BilstmPOSTaggerEdgeCaseTest {
   }
 
   /**
-   * Every out-of-range optional-tier hyperparameter must be rejected by the settings
-   * record itself, on both sides of each bound: the two dropout probabilities outside
-   * {@code [0, 1)}, a negative auxiliary loss weight, a negative fine-tuning rate,
-   * and an encoder depth outside {@code 1..2}. One case per row, so a regression
-   * names the offending parameter.
-   *
-   * @param pretrainedDropout The pretrained-block dropout to try.
-   * @param encoderDropout The encoder dropout to try.
-   * @param auxLossWeight The auxiliary loss weight to try.
-   * @param pretrainedTuning The pretrained fine-tuning rate to try.
-   * @param encoderLayers The encoder depth to try.
-   */
-  @ParameterizedTest
-  @CsvSource({
-      "-0.1,  0.0,  1.0,  0.0, 1",
-      " 1.0,  0.0,  1.0,  0.0, 1",
-      " 0.0, -0.1,  1.0,  0.0, 1",
-      " 0.0,  1.0,  1.0,  0.0, 1",
-      " 0.0,  0.0, -0.1,  0.0, 1",
-      " 0.0,  0.0,  1.0, -0.1, 1",
-      " 0.0,  0.0,  1.0,  0.0, 0",
-      " 0.0,  0.0,  1.0,  0.0, 3"})
-  void testSettingsRejectOutOfRangeOptionalTiers(double pretrainedDropout,
-      double encoderDropout, double auxLossWeight, double pretrainedTuning,
-      int encoderLayers) {
-    assertThrows(IllegalArgumentException.class,
-        () -> new BilstmPOSTrainer.Settings(16, 8, 8, 16, 60, 8, 0.05d, 5.0d, 0.0d,
-            1, 16, 17L, 1, 0.0d, 0, false, encoderLayers, pretrainedDropout,
-            encoderDropout, auxLossWeight, pretrainedTuning, false));
-  }
-
-  /**
-   * The extreme in-range values of the same bounds must construct: dropout
+   * The extreme in-range values of the optional settings must construct: dropout
    * probabilities just below one, a zero auxiliary loss weight, and the two-layer
    * encoder. This pins the closed side of each interval.
    */
