@@ -19,12 +19,13 @@ package opennlp.addons.eval.coref;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import opennlp.addons.eval.EvalReport;
 import opennlp.addons.eval.EvalRuns;
@@ -38,6 +39,8 @@ import opennlp.tools.document.DocumentAnnotator;
 import opennlp.tools.document.Layers;
 import opennlp.tools.formats.conllu.ConlluTagset;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
@@ -71,17 +74,65 @@ class OntoGumEvalTest {
   void testRuleBasedConllAverage() throws IOException {
     final Path directory = EvalRuns.assumeDirectory(
         EvalRuns.DATA.dataset(DIRECTORY).resolve(SUBDIRECTORY));
-    final List<Path> files = new ArrayList<>();
-    try (Stream<Path> listing = Files.list(directory)) {
-      listing.filter(f -> f.getFileName().toString().endsWith(CONLLU_SUFFIX)).sorted()
-          .forEach(files::add);
-    }
-    assumeTrue(!files.isEmpty(), EvalRuns.SKIPPED + "no " + CONLLU_SUFFIX + " files in " + directory);
+    final List<Path> files = conlluFiles(directory);
+    assumeTrue(!files.isEmpty(),
+        EvalRuns.SKIPPED + "no " + CONLLU_SUFFIX + " files in " + directory);
     EvalRuns.assumeModels(CorefEvalModels.NER_MODELS);
     EvalRuns.assumeModels(CorefEvalModels.CHUNKER_MODEL);
+    EvalRuns.finish(DATASET, score(files,
+        List.of(CorefEvalModels.entityAnnotator(), CorefEvalModels.chunkerAnnotator()),
+        "rules + en-ner + en-chunker"));
+  }
 
-    final DocumentAnnotator entities = CorefEvalModels.entityAnnotator();
-    final DocumentAnnotator chunker = CorefEvalModels.chunkerAnnotator();
+  @Test
+  void testFixtureDocumentsWithStandInEntities(@TempDir Path root) throws IOException {
+    final List<Path> files = conlluFiles(
+        EvalRuns.fixtures(root).dataset(DIRECTORY).resolve(SUBDIRECTORY));
+    final DocumentAnnotator entities = CorefStandIns.entityAnnotator(Map.of(
+        "person", List.of(new String[] {"Mary", "Brown"}, new String[] {"John", "Smith"}),
+        "location", List.<String[]>of(new String[] {"Paris"})));
+    final List<EvalReport> reports = score(files, List.of(entities), "rules + stand-ins");
+    // The key of the two documents has four entities of two mentions; Paris in the first
+    // document is a singleton and does not count. Without a chunker no mention covers
+    // "The city", so the response finds three of the four entities, every one correct:
+    // recall 3/4 and precision 1 for every metric, F1 6/7.
+    final double f1 = 6.0 / 7;
+    assertEquals(List.of("conll", "muc.f1", "bcubed.f1", "ceafe.f1", "mentions.f1",
+        "documents", "documents.per.second"), reports.stream().map(EvalReport::metric).toList());
+    for (int i = 0; i < 5; i++) {
+      assertEquals(f1, reports.get(i).value(), 1e-12, reports.get(i).metric());
+    }
+    assertEquals(2.0, reports.get(5).value());
+  }
+
+  /**
+   * Lists the CoNLL-U files of a directory.
+   *
+   * @param directory The directory.
+   * @return The {@code .conllu} files in name order.
+   * @throws IOException Thrown if the directory cannot be listed.
+   */
+  static List<Path> conlluFiles(Path directory) throws IOException {
+    try (Stream<Path> listing = Files.list(directory)) {
+      return listing.filter(f -> f.getFileName().toString().endsWith(CONLLU_SUFFIX)).sorted()
+          .toList();
+    }
+  }
+
+  /**
+   * Resolves every document of the files and scores the chains against the gold chains.
+   * Sentences, tokens, tags and speakers come from the file; the predicted layers are added
+   * by the given annotators before {@link CorefAnnotator} runs.
+   *
+   * @param files The CoNLL-U files.
+   * @param predicted The annotators adding the predicted input layers, in order.
+   * @param model The model name for the reports.
+   * @return The reports: the CoNLL average, the F1 of MUC, B-cubed, CEAF-e and mention
+   *         detection, the document count and the resolution speed.
+   * @throws IOException Thrown if a file cannot be read.
+   */
+  static List<EvalReport> score(List<Path> files, List<DocumentAnnotator> predicted,
+      String model) throws IOException {
     final CorefAnnotator annotator = new CorefAnnotator();
     final CorefScorer scorer = new CorefScorer();
     int documents = 0;
@@ -100,7 +151,9 @@ class OntoGumEvalTest {
           if (gold.layers().contains(CorefAnnotator.SPEAKERS)) {
             input = input.with(CorefAnnotator.SPEAKERS, gold.get(CorefAnnotator.SPEAKERS));
           }
-          input = chunker.annotate(entities.annotate(input));
+          for (final DocumentAnnotator layer : predicted) {
+            input = layer.annotate(input);
+          }
           final long started = System.nanoTime();
           final Document output = annotator.annotate(input);
           corefNanos += System.nanoTime() - started;
@@ -109,16 +162,17 @@ class OntoGumEvalTest {
         }
       }
     }
+    assertTrue(documents > 0, "no documents in " + files);
     final CorefScores scores = scorer.scores();
-    final String model = "rules + en-ner + en-chunker";
-    EvalRuns.finish(DATASET, List.of(
+    return List.of(
         EvalReport.atLeast("conll", DATASET, model, scores.conll(), MIN_CONLL),
         EvalReport.atLeast("muc.f1", DATASET, model, scores.muc().f1(), EvalRuns.RECORDED),
         EvalReport.atLeast("bcubed.f1", DATASET, model, scores.bCubed().f1(), EvalRuns.RECORDED),
         EvalReport.atLeast("ceafe.f1", DATASET, model, scores.ceafE().f1(), EvalRuns.RECORDED),
-        EvalReport.atLeast("mentions.f1", DATASET, model, scores.mentions().f1(), EvalRuns.RECORDED),
+        EvalReport.atLeast("mentions.f1", DATASET, model, scores.mentions().f1(),
+            EvalRuns.RECORDED),
         EvalReport.atLeast("documents", DATASET, model, documents, 1.0),
         EvalReport.atLeast("documents.per.second", DATASET, model,
-            documents / Math.max(corefNanos / 1e9, 1e-9), EvalRuns.RECORDED)));
+            documents / Math.max(corefNanos / 1e9, 1e-9), EvalRuns.RECORDED));
   }
 }

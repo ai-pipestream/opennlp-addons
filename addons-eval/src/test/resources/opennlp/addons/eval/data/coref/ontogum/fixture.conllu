@@ -1,0 +1,52 @@
+# Licensed to the Apache Software Foundation (ASF) under one or more
+# contributor license agreements.  See the NOTICE file distributed with
+# this work for additional information regarding copyright ownership.
+# The ASF licenses this file to You under the Apache License, Version 2.0
+# (the "License"); you may not use this file except in compliance with
+# the License.  You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# newdoc id = fixture-1
+# sent_id = fixture-1-1
+# text = Mary Brown met John Smith in Paris.
+1	Mary	Mary	PROPN	NNP	_	3	nsubj	_	Entity=(e1-person
+2	Brown	Brown	PROPN	NNP	_	1	flat	_	Entity=e1)
+3	met	meet	VERB	VBD	_	0	root	_	_
+4	John	John	PROPN	NNP	_	3	obj	_	Entity=(e2-person
+5	Smith	Smith	PROPN	NNP	_	4	flat	_	Entity=e2)
+6	in	in	ADP	IN	_	7	case	_	_
+7	Paris	Paris	PROPN	NNP	_	3	obl	_	Entity=(e3-place)|SpaceAfter=No
+8	.	.	PUNCT	.	_	3	punct	_	_
+
+# sent_id = fixture-1-2
+# text = She smiled at him.
+1	She	she	PRON	PRP	_	2	nsubj	_	Entity=(e1)
+2	smiled	smile	VERB	VBD	_	0	root	_	_
+3	at	at	ADP	IN	_	4	case	_	_
+4	him	he	PRON	PRP	_	2	obl	_	Entity=(e2)|SpaceAfter=No
+5	.	.	PUNCT	.	_	2	punct	_	_
+
+# newdoc id = fixture-2
+# sent_id = fixture-2-1
+# text = John Smith visited Paris.
+1	John	John	PROPN	NNP	_	3	nsubj	_	Entity=(e1-person
+2	Smith	Smith	PROPN	NNP	_	1	flat	_	Entity=e1)
+3	visited	visit	VERB	VBD	_	0	root	_	_
+4	Paris	Paris	PROPN	NNP	_	3	obj	_	Entity=(e2-place)|SpaceAfter=No
+5	.	.	PUNCT	.	_	3	punct	_	_
+
+# sent_id = fixture-2-2
+# text = The city pleased him.
+1	The	the	DET	DT	_	2	det	_	Entity=(e2
+2	city	city	NOUN	NN	_	3	nsubj	_	Entity=e2)
+3	pleased	please	VERB	VBD	_	0	root	_	_
+4	him	he	PRON	PRP	_	3	obj	_	Entity=(e1)|SpaceAfter=No
+5	.	.	PUNCT	.	_	3	punct	_	_
+
