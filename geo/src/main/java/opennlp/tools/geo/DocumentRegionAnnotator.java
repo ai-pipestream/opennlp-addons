@@ -34,7 +34,6 @@ import opennlp.tools.document.LayerKey;
 import opennlp.tools.document.Layers;
 import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.Span;
-import opennlp.tools.util.StringUtil;
 import opennlp.tools.util.normalizer.EmojiFlags;
 
 /**
@@ -101,23 +100,17 @@ public final class DocumentRegionAnnotator implements DocumentAnnotator {
    */
   private static final double MARGIN_TOLERANCE = 1e-9;
 
-  /** The entity type label treated as a location unless the caller names others. */
-  private static final String DEFAULT_LOCATION_TYPE = "location";
-
   private static final CountryNames COUNTRY_NAMES = new CountryNames();
 
   private static final Set<String> ISO_COUNTRIES = Set.of(Locale.getISOCountries());
 
-  private static final int FIRST_REGIONAL_INDICATOR = 0x1F1E6;
-  private static final int LAST_REGIONAL_INDICATOR = 0x1F1FF;
-
-  private final Set<String> locationTypes;
+  private final LocationTypes locationTypes;
 
   /**
-   * Initializes the annotator for entities typed {@value #DEFAULT_LOCATION_TYPE}.
+   * Initializes the annotator for entities typed {@code location}.
    */
   public DocumentRegionAnnotator() {
-    this(Set.of(DEFAULT_LOCATION_TYPE));
+    this(Set.of(LocationTypes.DEFAULT));
   }
 
   /**
@@ -129,12 +122,7 @@ public final class DocumentRegionAnnotator implements DocumentAnnotator {
    *         empty, or contains a blank entry.
    */
   public DocumentRegionAnnotator(Set<String> locationTypes) {
-    ParamChecks.requireNonEmpty(locationTypes, "locationTypes");
-    final Set<String> lowered = new HashSet<>(locationTypes.size());
-    for (final String type : locationTypes) {
-      lowered.add(StringUtil.toLowerCase(ParamChecks.requireNonBlank(type, "locationTypes entry")));
-    }
-    this.locationTypes = Set.copyOf(lowered);
+    this.locationTypes = new LocationTypes(locationTypes);
   }
 
   /**
@@ -178,11 +166,11 @@ public final class DocumentRegionAnnotator implements DocumentAnnotator {
     final Set<Long> voted = new HashSet<>();
     for (final Annotation<String> entity : document.get(Layers.ENTITIES)) {
       final Span span = entity.span();
-      if (!locationTypes.contains(StringUtil.toLowerCase(entity.value()))
-          || !voted.add(GeocodeAnnotator.spanKey(span))) {
+      final long key = GeocodeAnnotator.spanKey(span);
+      if (!locationTypes.contains(entity.value()) || !voted.add(key)) {
         continue;
       }
-      final GeoResolution resolution = resolutionsBySpan.get(GeocodeAnnotator.spanKey(span));
+      final GeoResolution resolution = resolutionsBySpan.get(key);
       if (resolution != null && resolution.entry().countryCode() != null) {
         weights.merge(resolution.entry().countryCode(), resolution.confidence(), Double::sum);
         continue;
@@ -213,9 +201,9 @@ public final class DocumentRegionAnnotator implements DocumentAnnotator {
     while (i < text.length()) {
       final int first = Character.codePointAt(text, i);
       final int width = Character.charCount(first);
-      if (isRegionalIndicator(first) && i + width < text.length()) {
+      if (EmojiFlags.isRegionalIndicator(first) && i + width < text.length()) {
         final int second = Character.codePointAt(text, i + width);
-        if (isRegionalIndicator(second)) {
+        if (EmojiFlags.isRegionalIndicator(second)) {
           final int end = i + width + Character.charCount(second);
           final String code = EmojiFlags.isoRegion(text.subSequence(i, end)).orElse(null);
           if (code != null && ISO_COUNTRIES.contains(code)) {
@@ -227,18 +215,6 @@ public final class DocumentRegionAnnotator implements DocumentAnnotator {
       }
       i += width;
     }
-  }
-
-  /**
-   * Determines whether a code point is a regional indicator symbol, the building block
-   * of a flag emoji. Kept local because the equivalent check in {@code EmojiFlags} is
-   * private to the decoder there.
-   *
-   * @param codePoint The code point to examine.
-   * @return {@code true} if the code point is a regional indicator symbol.
-   */
-  private boolean isRegionalIndicator(int codePoint) {
-    return codePoint >= FIRST_REGIONAL_INDICATOR && codePoint <= LAST_REGIONAL_INDICATOR;
   }
 
   /**

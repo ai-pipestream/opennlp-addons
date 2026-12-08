@@ -33,7 +33,6 @@ import opennlp.tools.document.LayerKey;
 import opennlp.tools.document.Layers;
 import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.Span;
-import opennlp.tools.util.StringUtil;
 
 /**
  * Geocodes the location entities of a document: reads {@link Layers#ENTITIES} and
@@ -87,7 +86,7 @@ public final class GeocodeAnnotator implements DocumentAnnotator {
   }
 
   private final Geocoder geocoder;
-  private final Set<String> locationTypes;
+  private final LocationTypes locationTypes;
   private final MentionPolicy mentionPolicy;
 
   /**
@@ -97,7 +96,7 @@ public final class GeocodeAnnotator implements DocumentAnnotator {
    * @throws IllegalArgumentException Thrown if {@code geocoder} is {@code null}.
    */
   public GeocodeAnnotator(Geocoder geocoder) {
-    this(geocoder, Set.of("location"));
+    this(geocoder, Set.of(LocationTypes.DEFAULT));
   }
 
   /**
@@ -128,12 +127,7 @@ public final class GeocodeAnnotator implements DocumentAnnotator {
       MentionPolicy mentionPolicy) {
     this.geocoder = ParamChecks.requireNonNullArg(geocoder, "geocoder");
     this.mentionPolicy = ParamChecks.requireNonNullArg(mentionPolicy, "mentionPolicy");
-    ParamChecks.requireNonEmpty(locationTypes, "locationTypes");
-    final Set<String> lowered = new HashSet<>(locationTypes.size());
-    for (final String type : locationTypes) {
-      lowered.add(StringUtil.toLowerCase(ParamChecks.requireNonBlank(type, "locationTypes entry")));
-    }
-    this.locationTypes = Set.copyOf(lowered);
+    this.locationTypes = new LocationTypes(locationTypes);
   }
 
   /**
@@ -173,7 +167,7 @@ public final class GeocodeAnnotator implements DocumentAnnotator {
     final Set<Long> given = new HashSet<>();
     final List<Span> mentions = new ArrayList<>();
     for (final Annotation<String> entity : document.get(Layers.ENTITIES)) {
-      if (locationTypes.contains(StringUtil.toLowerCase(entity.value()))
+      if (locationTypes.contains(entity.value())
           && admitted(document.text(), entity.span())
           && given.add(spanKey(entity.span()))) {
         mentions.add(entity.span());
