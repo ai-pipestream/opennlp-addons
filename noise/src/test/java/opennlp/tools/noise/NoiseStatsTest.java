@@ -21,6 +21,8 @@ import java.util.List;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** Tests document statistics: counts, ratios, Unicode lines and validation. */
 class NoiseStatsTest {
@@ -70,6 +72,34 @@ class NoiseStatsTest {
     Assertions.assertEquals(2.0 / 3, stats.terminalPunctuationFraction(), DELTA);
     Assertions.assertEquals(4, stats.words());
     Assertions.assertEquals(18.0 / 4, stats.meanWordLength(), DELTA);
+  }
+
+  /**
+   * Lines that end a sentence in other scripts, or close a quotation with any quotation
+   * mark, are terminal.
+   *
+   * @param line The line.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"「はい、そうです。」", "『本当？』", "„Ja, gern.“", "‚Ja.‘", "»Ja, gern.«",
+      "‹Oui.›", "Բարեւ ձեզ։", "ሰላም ነው።", "မင်္ဂလာပါ။", "សួស្តី។", "जय जय॥", "བཀྲ་ཤིས་བདེ་ལེགས།",
+      "Τι κάνεις\u037E", "はい｡", "ආයුබෝවන්෴", "What‼", "Really⁇", "Was it⁈", "Truly⁉"})
+  void testTerminalPunctuationOfOtherScripts(String line) {
+    Assertions.assertEquals(1.0, NoiseStats.of(line).terminalPunctuationFraction(), DELTA,
+        line);
+  }
+
+  /**
+   * Lines that end in a bracket that is not a quotation mark, or in other punctuation, are
+   * not terminal.
+   *
+   * @param line The line.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"(See above.)", "Items:", "【見出し】", "Hello,", "see [1]", "a-"})
+  void testOtherClosingPunctuationIsNotTerminal(String line) {
+    Assertions.assertEquals(0.0, NoiseStats.of(line).terminalPunctuationFraction(), DELTA,
+        line);
   }
 
   @Test

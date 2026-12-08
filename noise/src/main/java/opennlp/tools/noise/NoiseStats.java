@@ -122,12 +122,16 @@ public record NoiseStats(int chars, int words, int wordChars, int lines, int sym
   }
 
   /**
-   * The share of lines that end in terminal punctuation: C4's {@code .}, {@code !},
-   * {@code ?} and {@code "}, the apostrophe, and their common non-ASCII forms, namely
-   * the right single and double quotation marks, the right guillemet, the horizontal
-   * ellipsis, the ideographic full stop, the fullwidth exclamation mark, question mark
-   * and full stop, the Arabic question mark and full stop, and the Devanagari danda.
-   * C4 keeps only such lines.
+   * The share of lines that end in terminal punctuation. C4 keeps only lines that end in
+   * {@code .}, {@code !}, {@code ?} or {@code "}. Here the apostrophe and all quotation
+   * marks of general category Pi or Pf count too, since languages differ in which of them
+   * closes a quotation, and so do the CJK corner brackets that close quotations, the
+   * horizontal ellipsis, the double exclamation and question marks, and the sentence-final
+   * marks of other scripts: the ideographic, halfwidth and fullwidth full stops, the
+   * fullwidth exclamation and question marks, the Greek question mark, the Armenian full
+   * stop, the Arabic question mark and full stop, the Devanagari danda and double danda,
+   * the Sinhala kunddaliya, the Tibetan shad, the Myanmar section, the Ethiopic full stop
+   * and the Khmer khan.
    *
    * @return {@code terminalLines / lines}.
    */
@@ -280,9 +284,27 @@ public record NoiseStats(int chars, int words, int wordChars, int lines, int sym
      * @return {@code true} for terminal punctuation.
      */
     private boolean isTerminal(int codePoint) {
+      final int type = Character.getType(codePoint);
+      if (type == Character.INITIAL_QUOTE_PUNCTUATION
+          || type == Character.FINAL_QUOTE_PUNCTUATION) {
+        return true;
+      }
       return switch (codePoint) {
-        case '.', '!', '?', '"', '\'', '\u2019', '\u201D', '\u00BB', '\u2026', '\u3002',
-             '\uFF01', '\uFF1F', '\uFF0E', '\u061F', '\u06D4', '\u0964' -> true;
+        // C4's marks and the apostrophe.
+        case '.', '!', '?', '"', '\'',
+             // Ellipsis; double exclamation, double question, question exclamation and
+             // exclamation question marks.
+             '\u2026', '\u203C', '\u2047', '\u2048', '\u2049',
+             // Ideographic, fullwidth and halfwidth stops and marks, and the CJK corner
+             // brackets that close quotations, also in vertical and halfwidth forms.
+             '\u3002', '\uFF01', '\uFF1F', '\uFF0E', '\uFF61', '\u300D', '\u300F',
+             '\uFE42', '\uFE44', '\uFF63',
+             // Greek question mark, Armenian full stop, Arabic question mark and full stop.
+             '\u037E', '\u0589', '\u061F', '\u06D4',
+             // Devanagari danda and double danda, Sinhala kunddaliya, Tibetan shad.
+             '\u0964', '\u0965', '\u0DF4', '\u0F0D',
+             // Myanmar section, Ethiopic full stop, Khmer khan.
+             '\u104B', '\u1362', '\u17D4' -> true;
         default -> false;
       };
     }
