@@ -551,7 +551,7 @@ public class OntoGumCorefEvalTest {
   /** Reads every document of the comma separated CoNLL-U files. */
   private static List<GoldDocument> readFiles(String files) throws IOException {
     final List<GoldDocument> golds = new ArrayList<>();
-    for (final String file : CorefEvalSupport.splitOn(files, ',')) {
+    for (final String file : StringUtil.split(files, ',', -1)) {
       if (!file.isBlank()) {
         golds.addAll(readAll(Path.of(file.trim())));
       }

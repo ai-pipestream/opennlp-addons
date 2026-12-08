@@ -17,6 +17,7 @@
 
 package opennlp.tools.coref;
 
+import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
@@ -63,19 +64,19 @@ final class Clusters {
     final int size = mentions.size();
     parent = new int[size];
     type = new String[size];
-    numbers = new java.util.ArrayList<>(size);
-    genders = new java.util.ArrayList<>(size);
-    animacies = new java.util.ArrayList<>(size);
-    persons = new java.util.ArrayList<>(size);
-    words = new java.util.ArrayList<>(size);
-    heads = new java.util.ArrayList<>(size);
-    normalizedForms = new java.util.ArrayList<>(size);
-    members = new java.util.ArrayList<>(size);
+    numbers = new ArrayList<>(size);
+    genders = new ArrayList<>(size);
+    animacies = new ArrayList<>(size);
+    persons = new ArrayList<>(size);
+    words = new ArrayList<>(size);
+    heads = new ArrayList<>(size);
+    normalizedForms = new ArrayList<>(size);
+    members = new ArrayList<>(size);
     this.size = new int[size];
     for (int i = 0; i < size; i++) {
       final Mention mention = mentions.get(i);
       parent[i] = i;
-      final List<Integer> own = new java.util.ArrayList<>(1);
+      final List<Integer> own = new ArrayList<>(1);
       own.add(i);
       members.add(own);
       this.size[i] = 1;

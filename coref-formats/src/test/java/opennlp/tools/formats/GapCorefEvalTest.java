@@ -130,7 +130,7 @@ public class GapCorefEvalTest {
     int examples = 0;
     final StringBuilder dump = new StringBuilder();
     for (final String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
-      final String[] fields = CorefEvalSupport.splitOn(line, '\t');
+      final String[] fields = StringUtil.split(line, '\t', -1);
       if (fields.length < 10 || "ID".equals(fields[0])) {
         continue;
       }
