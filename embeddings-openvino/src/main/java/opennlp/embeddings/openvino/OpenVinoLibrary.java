@@ -29,8 +29,10 @@ import java.lang.invoke.MethodHandle;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import opennlp.tools.util.StringUtil;
 
@@ -41,9 +43,14 @@ import opennlp.tools.util.StringUtil;
  * type codes are those of OpenVINO 2025.1 and later; binding a library checks them.
  *
  * <p>Every call that returns an {@code ov_status_e} is checked: a nonzero status becomes an
- * {@link IllegalStateException} that names the function, the status and the message of
- * {@code ov_get_last_err_msg}. The handles returned by the library are owned by the caller,
- * which frees them with the matching {@code free} method of this class.</p>
+ * {@link IllegalStateException} that names the function and the status. For the statuses that
+ * OpenVINO returns for a C++ exception, {@code GENERAL_ERROR}, {@code NOT_IMPLEMENTED},
+ * {@code REQUEST_BUSY}, {@code INFER_CANCELLED} and {@code UNKNOW_EXCEPTION}, the message of
+ * {@code ov_get_last_err_msg} is added. OpenVINO keeps that message once per process and sets it
+ * only for those statuses, so it is not read for the others, where it would be left over from an
+ * earlier failure; a failure on another thread at the same time can still replace it. The handles
+ * returned by the library are owned by the caller, which frees them with the matching
+ * {@code free} method of this class.</p>
  *
  * <p>A library file is loaded once per process and stays loaded until the process ends,
  * because unloading OpenVINO while its worker threads run is not safe. Instances are immutable
@@ -85,6 +92,12 @@ final class OpenVinoLibrary {
       "REQUEST_BUSY", "RESULT_NOT_READY", "NOT_ALLOCATED", "INFER_NOT_STARTED",
       "NETWORK_NOT_READ", "INFER_CANCELLED", "INVALID_C_PARAM", "UNKNOWN_C_ERROR",
       "NOT_IMPLEMENT_C_METHOD", "UNKNOW_EXCEPTION"};
+  /**
+   * The statuses that OpenVINO returns for a C++ exception, after storing its message for
+   * {@code ov_get_last_err_msg}.
+   */
+  private static final Set<Integer> EXCEPTION_STATUSES = statuses("GENERAL_ERROR",
+      "NOT_IMPLEMENTED", "REQUEST_BUSY", "INFER_CANCELLED", "UNKNOW_EXCEPTION");
   private static final int COMPILE_FIXED_ARGUMENTS = 5;
   private static final int NOT_VARIADIC = -1;
   private static final long NUL_TERMINATED = Long.MAX_VALUE;
@@ -219,6 +232,21 @@ final class OpenVinoLibrary {
    * @param byteSize The size of one element in bytes.
    */
   private record ElementType(String name, int code, int byteSize) {
+  }
+
+  /**
+   * Looks statuses up by name.
+   *
+   * @param names Names of {@link #STATUS_NAMES}.
+   * @return The {@code ov_status_e} values, the negated indices of the names.
+   */
+  private static Set<Integer> statuses(final String... names) {
+    final List<String> all = List.of(STATUS_NAMES);
+    final Set<Integer> statuses = new HashSet<>();
+    for (final String name : names) {
+      statuses.add(-all.indexOf(name));
+    }
+    return Set.copyOf(statuses);
   }
 
   /**
@@ -740,13 +768,14 @@ final class OpenVinoLibrary {
    *
    * @param function The key of the function in {@link #FUNCTIONS}.
    * @param arguments The arguments, of the exact types of its descriptor.
-   * @throws IllegalStateException Thrown if the status is not {@code OK}.
+   * @throws IllegalStateException Thrown if the status is not {@code OK}, with the message of
+   *     {@code ov_get_last_err_msg} if the status is one of {@link #EXCEPTION_STATUSES}.
    */
   private void check(final String function, final Object... arguments) {
     final int status = (int) invoke(function, arguments);
     if (status != OK) {
       throw new IllegalStateException(failure(FUNCTIONS.get(function).symbol(), status,
-          lastError()));
+          EXCEPTION_STATUSES.contains(status) ? lastError() : ""));
     }
   }
 
@@ -766,8 +795,9 @@ final class OpenVinoLibrary {
   }
 
   /**
-   * {@return the message of {@code ov_get_last_err_msg} of the calling thread without
-   * surrounding white space, empty if there is none}
+   * {@return the last error message of OpenVINO, {@code ov_get_last_err_msg}, without surrounding
+   * white space, empty if there is none} The message is that of the process, not of the calling
+   * thread.
    */
   private String lastError() {
     return StringUtil.trimUnicodeWhitespace(takeString((MemorySegment) invoke(LAST_ERROR)));
