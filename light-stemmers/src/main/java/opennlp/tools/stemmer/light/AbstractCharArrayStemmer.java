@@ -17,21 +17,25 @@
 package opennlp.tools.stemmer.light;
 
 import opennlp.tools.stemmer.Stemmer;
+import opennlp.tools.util.ParamChecks;
 
 /**
  * Base class of the light and minimal stemmers. It implements the public
  * {@link Stemmer#stem(CharSequence)} contract once: the word is validated, copied into a
  * {@code char[]} buffer, stemmed in place by the concrete algorithm via {@link #stem(char[], int)},
- * and returned as a {@link String} of the resulting length.
+ * and returned as a {@link String} of the resulting length. The buffer helpers the algorithms
+ * share work on the filled prefix of that buffer.
  */
 abstract class AbstractCharArrayStemmer implements Stemmer {
 
-  /** {@inheritDoc} */
+  /**
+   * {@inheritDoc}
+   *
+   * @throws IllegalArgumentException Thrown if {@code word} is {@code null}.
+   */
   @Override
   public CharSequence stem(CharSequence word) {
-    if (word == null) {
-      throw new IllegalArgumentException("word must not be null");
-    }
+    ParamChecks.requireNonNullArg(word, "word");
     final int length = word.length();
     final char[] buffer = new char[length];
     for (int i = 0; i < length; i++) {
@@ -49,4 +53,63 @@ abstract class AbstractCharArrayStemmer implements Stemmer {
    * @return The length of the stem within {@code s}.
    */
   abstract int stem(char[] s, int len);
+
+  /**
+   * Checks whether the buffer prefix ends with a suffix.
+   *
+   * @param s      The buffer.
+   * @param len    The filled length of the buffer.
+   * @param suffix The suffix to test.
+   * @return {@code true} if the first {@code len} characters of {@code s} end with
+   *         {@code suffix}.
+   */
+  boolean endsWith(char[] s, int len, String suffix) {
+    final int suffixLen = suffix.length();
+    if (suffixLen > len) {
+      return false;
+    }
+    for (int i = suffixLen - 1; i >= 0; i--) {
+      if (s[len - (suffixLen - i)] != suffix.charAt(i)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Deletes one character of the buffer prefix in place.
+   *
+   * @param s   The buffer.
+   * @param pos The position of the character to delete; must be less than {@code len}.
+   * @param len The filled length of the buffer.
+   * @return The filled length after the deletion.
+   */
+  int delete(char[] s, int pos, int len) {
+    if (pos < len - 1) {
+      System.arraycopy(s, pos + 1, s, pos, len - pos - 1);
+    }
+    return len - 1;
+  }
+
+  /**
+   * Checks whether a character is one of the unaccented vowel letters {@code a}, {@code e},
+   * {@code i}, {@code o}, {@code u} or {@code y}, the vowels of the Finnish and Hungarian light
+   * stemming rules.
+   *
+   * @param ch The character to test.
+   * @return {@code true} if {@code ch} is one of the six vowel letters.
+   */
+  boolean isVowel(char ch) {
+    switch (ch) {
+      case 'a':
+      case 'e':
+      case 'i':
+      case 'o':
+      case 'u':
+      case 'y':
+        return true;
+      default:
+        return false;
+    }
+  }
 }

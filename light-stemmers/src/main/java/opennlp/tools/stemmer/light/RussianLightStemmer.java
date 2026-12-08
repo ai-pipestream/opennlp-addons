@@ -55,8 +55,6 @@ import opennlp.tools.commons.ThreadSafe;
 import opennlp.tools.stemmer.Stemmer;
 import opennlp.tools.stemmer.StemmerFactory;
 
-import static opennlp.tools.stemmer.light.StemmerUtil.endsWith;
-
 /**
  * Light Stemmer for Russian.
  *
@@ -65,12 +63,10 @@ import static opennlp.tools.stemmer.light.StemmerUtil.endsWith;
  * Russian Language</i></a> by Ljiljana Dolamic and Jacques Savoy (JASIST 60(12), 2009). The suffix
  * literals implement the tables in the paper.
  *
- * <p>Based on Apache Lucene's implementation. Instances are stateless, thread-safe, and implement
+ * <p>Instances are stateless, thread-safe, and implement
  * {@link StemmerFactory}. Input must use lowercase NFC; the stemmer does not apply case folding or
  * Unicode normalization.</p>
  *
- * @see <a href="https://github.com/apache/lucene/blob/4965e8d4d960445a0522fae512c60c6d8f11fc29/lucene/analysis/common/src/java/org/apache/lucene/analysis/ru/RussianLightStemmer.java">
- *     Apache Lucene RussianLightStemmer</a>
  * @since 3.0.0
  */
 @ThreadSafe

@@ -150,7 +150,7 @@ class LightStemmerAnnotatorProviderTest {
    * @param algorithm The algorithm option value.
    * @return A spec with only the algorithm option.
    */
-  private static ProviderSpec algorithm(String algorithm) {
+  private ProviderSpec algorithm(String algorithm) {
     return ProviderSpec.of(Map.of(LightStemmerAnnotatorProvider.ALGORITHM_OPTION, algorithm));
   }
 
@@ -159,7 +159,7 @@ class LightStemmerAnnotatorProviderTest {
    * @param word One token.
    * @return The stems the annotator gives the token.
    */
-  private static List<String> stems(DocumentAnnotator annotator, String word) {
+  private List<String> stems(DocumentAnnotator annotator, String word) {
     final Document document = Document.of(word).with(Layers.TOKENS,
         List.of(new Annotation<>(new Span(0, word.length()), word)));
     return annotator.annotate(document).get(StemmerAnnotator.STEMS).stream()

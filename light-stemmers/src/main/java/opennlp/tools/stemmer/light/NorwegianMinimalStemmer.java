@@ -51,58 +51,50 @@
 
 package opennlp.tools.stemmer.light;
 
-import java.util.Set;
-
 import opennlp.tools.commons.ThreadSafe;
 import opennlp.tools.stemmer.Stemmer;
 import opennlp.tools.stemmer.StemmerFactory;
-
-import static opennlp.tools.stemmer.light.StemmerUtil.endsWith;
 
 /**
  * Minimal Stemmer for Norwegian Bokm\u00E5l ({@code nb}) and Nynorsk ({@code nn}).
  *
  * <p>Stems known plural forms for Norwegian nouns only, together with the genitive {@code -s}.
  *
- * <p>Based on Apache Lucene's implementation. Instances are immutable, thread-safe, and implement
+ * <p>Instances are immutable, thread-safe, and implement
  * {@link StemmerFactory}. Input must use lowercase NFC; the stemmer does not apply case folding or
  * Unicode normalization.</p>
  *
- * @see <a href="https://github.com/apache/lucene/blob/4965e8d4d960445a0522fae512c60c6d8f11fc29/lucene/analysis/common/src/java/org/apache/lucene/analysis/no/NorwegianMinimalStemmer.java">
- *     Apache Lucene NorwegianMinimalStemmer</a>
  * @since 3.0.0
  */
 @ThreadSafe
-public final class NorwegianMinimalStemmer extends AbstractCharArrayStemmer
+public final class NorwegianMinimalStemmer extends AbstractNorwegianStemmer
     implements StemmerFactory {
 
-  private final boolean useBokmaal;
-  private final boolean useNynorsk;
-
   /**
-   * Instantiates the stemmer for one or both written standards.
+   * Initializes the stemmer for one or more written standards.
    *
-   * @param first The first standard whose endings are removed; must not be null.
-   * @param more  Further standards; must not be or contain null.
-   * @throws IllegalArgumentException Thrown if {@code first} or {@code more} is null,
-   *         or {@code more} contains null.
+   * @param first The first standard whose endings are removed. Must not be {@code null}.
+   * @param more  Further standards. Must not be or contain {@code null}.
+   * @throws IllegalArgumentException Thrown if {@code first} or {@code more} is
+   *         {@code null}, or {@code more} contains {@code null}.
    */
   public NorwegianMinimalStemmer(NorwegianVariety first, NorwegianVariety... more) {
-    final Set<NorwegianVariety> varieties = NorwegianVariety.toSet(first, more);
-    useBokmaal = varieties.contains(NorwegianVariety.BOKMAAL);
-    useNynorsk = varieties.contains(NorwegianVariety.NYNORSK);
+    super(first, more);
   }
 
-  /** Initializes a stemmer from validated variety flags. */
-  private NorwegianMinimalStemmer(boolean useBokmaal, boolean useNynorsk) {
-    this.useBokmaal = useBokmaal;
-    this.useNynorsk = useNynorsk;
+  /**
+   * Initializes a stemmer for the written standards of another one.
+   *
+   * @param template The stemmer whose standards are copied.
+   */
+  private NorwegianMinimalStemmer(NorwegianMinimalStemmer template) {
+    super(template);
   }
 
   /** {@inheritDoc} */
   @Override
   public Stemmer newStemmer() {
-    return new NorwegianMinimalStemmer(useBokmaal, useNynorsk);
+    return new NorwegianMinimalStemmer(this);
   }
 
   /** {@inheritDoc} */
@@ -114,7 +106,7 @@ public final class NorwegianMinimalStemmer extends AbstractCharArrayStemmer
     if (len > 5
         && (endsWith(s, len, "ene")
             || // masc/fem/neutr pl definite (hus-ene)
-            (endsWith(s, len, "ane") && useNynorsk // masc pl definite (gut-ane)
+            (endsWith(s, len, "ane") && usesNynorsk() // masc pl definite (gut-ane)
             ))) return len - 3;
 
     if (len > 4
@@ -124,7 +116,7 @@ public final class NorwegianMinimalStemmer extends AbstractCharArrayStemmer
             || // masc/fem definite
             endsWith(s, len, "et")
             || // neutr definite
-            (endsWith(s, len, "ar") && useNynorsk // masc pl indefinite
+            (endsWith(s, len, "ar") && usesNynorsk() // masc pl indefinite
             ))) return len - 2;
 
     if (len > 3)

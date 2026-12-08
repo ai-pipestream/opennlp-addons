@@ -37,8 +37,8 @@ import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Checks each stemmer with bundled word and expected-stem pairs sampled from the algorithms'
- * original test data. See the fixture README for sources and regeneration instructions.
+ * Checks each stemmer against bundled word and expected-stem pairs. The fixture README names
+ * the sources of the pairs.
  */
 class LightStemmerParityTest {
 

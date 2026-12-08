@@ -51,59 +51,52 @@
 
 package opennlp.tools.stemmer.light;
 
-import java.util.Set;
-
 import opennlp.tools.commons.ThreadSafe;
 import opennlp.tools.stemmer.Stemmer;
 import opennlp.tools.stemmer.StemmerFactory;
 
-import static opennlp.tools.stemmer.light.StemmerUtil.endsWith;
-
 /**
  * Light Stemmer for Norwegian.
  *
- * <p>Parts of this stemmer derive from {@link SwedishLightStemmer}. The Lucene source does not
- * identify a published Norwegian reference corpus.
+ * <p>The rules adapt those of the {@link SwedishLightStemmer} to the endings of Bokm&aring;l and
+ * Nynorsk by hand. Unlike the light stemmers of the other languages, they have no published
+ * evaluation.
  *
- * <p>Based on Apache Lucene's implementation. Instances are immutable, thread-safe, and implement
+ * <p>Instances are immutable, thread-safe, and implement
  * {@link StemmerFactory}. Input must use lowercase NFC; the stemmer does not apply case folding or
  * Unicode normalization.</p>
  *
- * @see <a href="https://github.com/apache/lucene/blob/4965e8d4d960445a0522fae512c60c6d8f11fc29/lucene/analysis/common/src/java/org/apache/lucene/analysis/no/NorwegianLightStemmer.java">
- *     Apache Lucene NorwegianLightStemmer</a>
  * @since 3.0.0
  */
 @ThreadSafe
-public final class NorwegianLightStemmer extends AbstractCharArrayStemmer
+public final class NorwegianLightStemmer extends AbstractNorwegianStemmer
     implements StemmerFactory {
 
-  private final boolean useBokmaal;
-  private final boolean useNynorsk;
-
   /**
-   * Instantiates the stemmer for one or both written standards.
+   * Initializes the stemmer for one or more written standards.
    *
-   * @param first The first standard whose endings are removed; must not be null.
-   * @param more  Further standards; must not be or contain null.
-   * @throws IllegalArgumentException Thrown if {@code first} or {@code more} is null,
-   *         or {@code more} contains null.
+   * @param first The first standard whose endings are removed. Must not be {@code null}.
+   * @param more  Further standards. Must not be or contain {@code null}.
+   * @throws IllegalArgumentException Thrown if {@code first} or {@code more} is
+   *         {@code null}, or {@code more} contains {@code null}.
    */
   public NorwegianLightStemmer(NorwegianVariety first, NorwegianVariety... more) {
-    final Set<NorwegianVariety> varieties = NorwegianVariety.toSet(first, more);
-    useBokmaal = varieties.contains(NorwegianVariety.BOKMAAL);
-    useNynorsk = varieties.contains(NorwegianVariety.NYNORSK);
+    super(first, more);
   }
 
-  /** Initializes a stemmer from validated variety flags. */
-  private NorwegianLightStemmer(boolean useBokmaal, boolean useNynorsk) {
-    this.useBokmaal = useBokmaal;
-    this.useNynorsk = useNynorsk;
+  /**
+   * Initializes a stemmer for the written standards of another one.
+   *
+   * @param template The stemmer whose standards are copied.
+   */
+  private NorwegianLightStemmer(NorwegianLightStemmer template) {
+    super(template);
   }
 
   /** {@inheritDoc} */
   @Override
   public Stemmer newStemmer() {
-    return new NorwegianLightStemmer(useBokmaal, useNynorsk);
+    return new NorwegianLightStemmer(this);
   }
 
   /** {@inheritDoc} */
@@ -114,17 +107,17 @@ public final class NorwegianLightStemmer extends AbstractCharArrayStemmer
 
     // Remove common endings, single-pass
     if (len > 7
-        && ((endsWith(s, len, "heter") && useBokmaal)
+        && ((endsWith(s, len, "heter") && usesBokmaal())
             || // general ending (hemmelig-heter -> hemmelig)
-            (endsWith(s, len, "heten") && useBokmaal)
+            (endsWith(s, len, "heten") && usesBokmaal())
             || // general ending (hemmelig-heten -> hemmelig)
             (endsWith(s, len, "heita")
-                && useNynorsk))) // general ending (hemmeleg-heita -> hemmeleg)
+                && usesNynorsk()))) // general ending (hemmeleg-heita -> hemmeleg)
       return len - 5;
 
     // Remove Nynorsk common endings, single-pass
     if (len > 8
-        && useNynorsk
+        && usesNynorsk()
         && (endsWith(s, len, "heiter")
             || // general ending (hemmeleg-heiter -> hemmeleg)
             endsWith(s, len, "leiken")
@@ -135,11 +128,11 @@ public final class NorwegianLightStemmer extends AbstractCharArrayStemmer
     if (len > 5
         && (endsWith(s, len, "dom")
             || // general ending (kristen-dom -> kristen)
-            (endsWith(s, len, "het") && useBokmaal))) // general ending (hemmelig-het -> hemmelig)
+            (endsWith(s, len, "het") && usesBokmaal()))) // general ending (hemmelig-het -> hemmelig)
       return len - 3;
 
     if (len > 6
-        && useNynorsk
+        && usesNynorsk()
         && (endsWith(s, len, "heit")
             || // general ending (hemmeleg-heit -> hemmeleg)
             endsWith(s, len, "semd")
@@ -154,33 +147,33 @@ public final class NorwegianLightStemmer extends AbstractCharArrayStemmer
       return len - 5;
 
     if (len > 6
-        && ((endsWith(s, len, "ende") && useBokmaal)
+        && ((endsWith(s, len, "ende") && usesBokmaal())
             || // (sov-ende -> sov)
-            (endsWith(s, len, "ande") && useNynorsk)
+            (endsWith(s, len, "ande") && usesNynorsk())
             || // (sov-ande -> sov)
             endsWith(s, len, "else")
             || // general ending (f\u00F8l-else -> f\u00F8l)
-            (endsWith(s, len, "este") && useBokmaal)
+            (endsWith(s, len, "este") && usesBokmaal())
             || // adj (fin-este -> fin)
-            (endsWith(s, len, "aste") && useNynorsk)
+            (endsWith(s, len, "aste") && usesNynorsk())
             || // adj (fin-aste -> fin)
-            (endsWith(s, len, "eren") && useBokmaal)
+            (endsWith(s, len, "eren") && usesBokmaal())
             || // masc
-            (endsWith(s, len, "aren") && useNynorsk))) // masc
+            (endsWith(s, len, "aren") && usesNynorsk()))) // masc
       return len - 4;
 
     if (len > 5
-        && ((endsWith(s, len, "ere") && useBokmaal)
+        && ((endsWith(s, len, "ere") && usesBokmaal())
             || // adj (fin-ere -> fin)
-            (endsWith(s, len, "are") && useNynorsk)
+            (endsWith(s, len, "are") && usesNynorsk())
             || // adj (fin-are -> fin)
-            (endsWith(s, len, "est") && useBokmaal)
+            (endsWith(s, len, "est") && usesBokmaal())
             || // adj (fin-est -> fin)
-            (endsWith(s, len, "ast") && useNynorsk)
+            (endsWith(s, len, "ast") && usesNynorsk())
             || // adj (fin-ast -> fin)
             endsWith(s, len, "ene")
             || // masc/fem/neutr pl definite (hus-ene)
-            (endsWith(s, len, "ane") && useNynorsk))) // masc pl definite (gut-ane)
+            (endsWith(s, len, "ane") && usesNynorsk()))) // masc pl definite (gut-ane)
       return len - 3;
 
     if (len > 4
@@ -190,9 +183,9 @@ public final class NorwegianLightStemmer extends AbstractCharArrayStemmer
             || // masc/fem definite
             endsWith(s, len, "et")
             || // neutr definite
-            (endsWith(s, len, "ar") && useNynorsk)
+            (endsWith(s, len, "ar") && usesNynorsk())
             || // masc pl indefinite
-            (endsWith(s, len, "st") && useBokmaal)
+            (endsWith(s, len, "st") && usesBokmaal())
             || // adj (billig-st -> billig)
             endsWith(s, len, "te"))) return len - 2;
 

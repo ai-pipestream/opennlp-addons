@@ -24,14 +24,17 @@ import opennlp.tools.stemmer.Stemmer;
 import opennlp.tools.stemmer.StemmerFactory;
 
 /**
- * Minimal Spanish stemmer that normalizes plural nouns.
+ * Minimal Stemmer for Spanish that reduces plural nouns and adjectives to the singular.
  *
- * <p>Based on Apache Lucene's {@code SpanishPluralStemmer}. Instances are stateless, thread-safe,
- * and implement {@link StemmerFactory}. Input must use lowercase NFC; the stemmer does not apply
- * case folding or Unicode normalization.</p>
+ * <p>This stemmer implements the plural formation rules in
+ * <a href="https://www.wikilengua.org/index.php/Plural_(formaci%C3%B3n)"><i>Plural
+ * (formaci&oacute;n)</i></a> (Wikilengua del espa&ntilde;ol), read backwards. Words that are the
+ * same in the singular and the plural, such as {@code crisis} and {@code lunes}, and a few
+ * irregular plurals, such as {@code clubes}, are listed.
  *
- * @see <a href="https://github.com/apache/lucene/blob/4965e8d4d960445a0522fae512c60c6d8f11fc29/lucene/analysis/common/src/java/org/apache/lucene/analysis/es/SpanishPluralStemmer.java">
- *     Apache Lucene SpanishPluralStemmer</a>
+ * <p>Instances are stateless, thread-safe, and implement {@link StemmerFactory}. Input must use
+ * lowercase NFC; the stemmer does not apply case folding or Unicode normalization.</p>
+ *
  * @since 3.0.0
  */
 @ThreadSafe
@@ -187,7 +190,7 @@ public final class SpanishMinimalStemmer extends AbstractCharArrayStemmer
     if (SPECIAL_CASES.contains(normalized)) {
       return len - 2;
     }
-    if (!isVowel(s[len - 2])) {
+    if (!isSpanishVowel(s[len - 2])) {
       return len - 1;
     }
     if (s[len - 4] == 'q'
@@ -195,10 +198,10 @@ public final class SpanishMinimalStemmer extends AbstractCharArrayStemmer
             && (s[len - 2] == 'i' || s[len - 2] == 'e'))) {
       return len - 1;
     }
-    if (isVowel(s[len - 4]) && s[len - 3] == 'r' && s[len - 2] == 'e') {
+    if (isSpanishVowel(s[len - 4]) && s[len - 3] == 'r' && s[len - 2] == 'e') {
       return len - 2;
     }
-    if (isVowel(s[len - 4])
+    if (isSpanishVowel(s[len - 4])
         && (s[len - 3] == 'd' || s[len - 3] == 'l'
             || s[len - 3] == 'n' || s[len - 3] == 'x')
         && s[len - 2] == 'e') {
@@ -215,7 +218,7 @@ public final class SpanishMinimalStemmer extends AbstractCharArrayStemmer
     if (s[len - 3] == 's' && s[len - 2] == 'e') {
       return len - 2;
     }
-    if (isVowel(s[len - 3]) && s[len - 2] == 'i') {
+    if (isSpanishVowel(s[len - 3]) && s[len - 2] == 'i') {
       s[len - 2] = 'y';
       return len - 1;
     }
@@ -227,14 +230,14 @@ public final class SpanishMinimalStemmer extends AbstractCharArrayStemmer
       s[len - 3] = 'z';
       return len - 2;
     }
-    if (isVowel(s[len - 2])) {
+    if (isSpanishVowel(s[len - 2])) {
       return len - 1;
     }
     return len;
   }
 
   /** Returns whether {@code c} is an unaccented Spanish vowel. */
-  private boolean isVowel(char c) {
+  private boolean isSpanishVowel(char c) {
     return c == 'a' || c == 'e' || c == 'i' || c == 'o' || c == 'u';
   }
 

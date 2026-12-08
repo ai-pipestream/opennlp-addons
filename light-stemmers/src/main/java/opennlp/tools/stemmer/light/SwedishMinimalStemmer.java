@@ -54,8 +54,6 @@ import opennlp.tools.commons.ThreadSafe;
 import opennlp.tools.stemmer.Stemmer;
 import opennlp.tools.stemmer.StemmerFactory;
 
-import static opennlp.tools.stemmer.light.StemmerUtil.endsWith;
-
 /**
  * Minimal Stemmer for Swedish.
  *
@@ -64,12 +62,10 @@ import static opennlp.tools.stemmer.light.StemmerUtil.endsWith;
  * plus the genitive -s and a trailing -a, -e or -n. The -an and -ans endings are not stripped,
  * since that would require a large dictionary of exceptions.
  *
- * <p>Based on Apache Lucene's implementation. Instances are stateless, thread-safe, and implement
+ * <p>Instances are stateless, thread-safe, and implement
  * {@link StemmerFactory}. Input must use lowercase NFC; the stemmer does not apply case folding or
  * Unicode normalization.</p>
  *
- * @see <a href="https://github.com/apache/lucene/blob/4965e8d4d960445a0522fae512c60c6d8f11fc29/lucene/analysis/common/src/java/org/apache/lucene/analysis/sv/SwedishMinimalStemmer.java">
- *     Apache Lucene SwedishMinimalStemmer</a>
  * @since 3.0.0
  */
 @ThreadSafe

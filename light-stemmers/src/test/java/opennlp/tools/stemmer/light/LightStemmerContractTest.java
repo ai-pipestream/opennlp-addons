@@ -56,7 +56,8 @@ class LightStemmerContractTest {
   @ParameterizedTest
   @MethodSource("stemmers")
   void testNullIsRejected(Stemmer stemmer) {
-    assertThrows(IllegalArgumentException.class, () -> stemmer.stem(null));
+    assertEquals("word must not be null",
+        assertThrows(IllegalArgumentException.class, () -> stemmer.stem(null)).getMessage());
   }
 
   @ParameterizedTest
@@ -132,10 +133,16 @@ class LightStemmerContractTest {
 
   @Test
   void testNorwegianVarietyValidation() {
-    assertThrows(IllegalArgumentException.class, () -> new NorwegianLightStemmer(null));
-    assertThrows(IllegalArgumentException.class,
-        () -> new NorwegianLightStemmer(NorwegianVariety.BOKMAAL, (NorwegianVariety[]) null));
-    assertThrows(IllegalArgumentException.class,
-        () -> new NorwegianMinimalStemmer(NorwegianVariety.BOKMAAL, (NorwegianVariety) null));
+    assertEquals("first must not be null", assertThrows(IllegalArgumentException.class,
+        () -> new NorwegianLightStemmer(null)).getMessage());
+    assertEquals("more must not be null", assertThrows(IllegalArgumentException.class,
+        () -> new NorwegianLightStemmer(NorwegianVariety.BOKMAAL, (NorwegianVariety[]) null))
+        .getMessage());
+    assertEquals("more[0] must not be null", assertThrows(IllegalArgumentException.class,
+        () -> new NorwegianMinimalStemmer(NorwegianVariety.BOKMAAL, (NorwegianVariety) null))
+        .getMessage());
+    assertEquals("more[1] must not be null", assertThrows(IllegalArgumentException.class,
+        () -> new NorwegianMinimalStemmer(NorwegianVariety.BOKMAAL, NorwegianVariety.NYNORSK,
+            null)).getMessage());
   }
 }
