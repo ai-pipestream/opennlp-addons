@@ -55,8 +55,8 @@ public final class VocabularyLearner {
    *
    * @param minFrequency The smallest corpus frequency that keeps a non-dictionary word.
    *                     Must be at least one.
-   * @param maxTerms The largest result size, dictionary terms exempt. Must be at least
-   *                 one.
+   * @param maxTerms The largest result size. Dictionary terms count toward it but are never
+   *                 dropped. Must be at least one.
    * @throws IllegalArgumentException Thrown if a parameter is below one.
    */
   public VocabularyLearner(int minFrequency, int maxTerms) {
