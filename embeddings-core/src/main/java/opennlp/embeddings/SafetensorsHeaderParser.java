@@ -94,8 +94,8 @@ final class SafetensorsHeaderParser {
   private TensorInfo parseTensorInfo(String name) throws InvalidFormatException {
     String dtype = null;
     int[] shape = null;
-    long dataOffsetBegin = -1;
-    long dataOffsetEnd = -1;
+    long dataOffsetBegin = 0;
+    long dataOffsetEnd = 0;
     boolean dtypeSeen = false;
     boolean shapeSeen = false;
     boolean dataOffsetsSeen = false;
@@ -118,7 +118,7 @@ final class SafetensorsHeaderParser {
             throw cursor.malformed("Tensor '" + name + "' field 'shape' appears more than once");
           }
           shapeSeen = true;
-          shape = parseIntArray();
+          shape = parseShape(name);
         }
         case "data_offsets" -> {
           if (dataOffsetsSeen) {
@@ -131,13 +131,17 @@ final class SafetensorsHeaderParser {
             throw cursor.malformed("Tensor '" + name + "' data_offsets must have exactly 2 "
                 + "elements, got " + offsets.length);
           }
+          if (offsets[0] < 0 || offsets[1] < 0) {
+            throw cursor.malformed("Tensor '" + name + "' data_offsets must not be negative, got ["
+                + offsets[0] + ", " + offsets[1] + "]");
+          }
           dataOffsetBegin = offsets[0];
           dataOffsetEnd = offsets[1];
         }
         default -> cursor.skipValue();
       }
     }
-    if (dtype == null || shape == null || dataOffsetBegin < 0 || dataOffsetEnd < 0) {
+    if (dtype == null || shape == null || !dataOffsetsSeen) {
       throw cursor.malformed("Tensor '" + name + "' is missing dtype, shape, or data_offsets");
     }
     if (dataOffsetEnd < dataOffsetBegin) {
@@ -159,16 +163,19 @@ final class SafetensorsHeaderParser {
   }
 
   /**
-   * {@return a JSON array of non-negative integers as an {@code int[]}}
+   * {@return a tensor's shape: a JSON array of dimensions from 0 to {@link Integer#MAX_VALUE}}
    *
-   * @throws InvalidFormatException Thrown if any element is outside the {@code int} range.
+   * @param name The tensor's name, for the error message.
+   * @throws InvalidFormatException Thrown if the array is malformed or a dimension is outside
+   *     that range.
    */
-  private int[] parseIntArray() throws InvalidFormatException {
+  private int[] parseShape(String name) throws InvalidFormatException {
     final long[] longs = parseLongArray();
     final int[] ints = new int[longs.length];
     for (int i = 0; i < longs.length; i++) {
       if (longs[i] < 0 || longs[i] > Integer.MAX_VALUE) {
-        throw cursor.malformed("Shape dimension out of int range: " + longs[i]);
+        throw cursor.malformed("Tensor '" + name + "' shape dimension " + longs[i]
+            + " is outside 0 to " + Integer.MAX_VALUE);
       }
       ints[i] = (int) longs[i];
     }
