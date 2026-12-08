@@ -101,6 +101,25 @@ public class BouvierDictionaryParserTest {
         entries.get(0).definition());
   }
 
+  /**
+   * Headwords and definitions are checked by code point: a capital letter outside the Basic
+   * Multilingual Plane, here Deseret, is a headword letter, and a definition of 19 such letters
+   * is 19 characters long, below the 20 the parser requires, though it takes 38 UTF-16 units.
+   */
+  @Test
+  void testHeadwordsAndDefinitionLengthsCountCodePoints() {
+    final String deseret = new String(Character.toChars(0x10400))
+        + new String(Character.toChars(0x10401));
+    final String shortDefinition = new String(Character.toChars(0x10428)).repeat(19);
+
+    final List<DictionaryEntry> entries = BouvierDictionaryParser.parse(
+        "<p><b>" + deseret + "</b>, a fictional definition long enough to pass the filter.</p>"
+            + "<p><b>TERSE</b>, " + shortDefinition + "</p>");
+
+    assertEquals(List.of(new DictionaryEntry(deseret,
+        "a fictional definition long enough to pass the filter.")), entries);
+  }
+
   @Test
   void testInvalidNumericCharacterReferenceRemainsLiteral() {
     final List<DictionaryEntry> entries = BouvierDictionaryParser.parse(
