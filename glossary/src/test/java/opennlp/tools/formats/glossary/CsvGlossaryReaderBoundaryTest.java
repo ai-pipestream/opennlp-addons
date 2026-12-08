@@ -104,19 +104,51 @@ public class CsvGlossaryReaderBoundaryTest {
   }
 
   /**
-   * Rejects invalid UTF-8 instead of inserting a replacement character into a term.
+   * Rejects invalid UTF-8 instead of inserting a replacement character into a term, naming
+   * the line that holds it.
    *
    * @param invalid The malformed encoded term.
    */
   @ParameterizedTest
   @MethodSource("invalidUtf8")
   void testInvalidUtf8(byte[] invalid) {
-    final byte[] prefix = "Q1,".getBytes(StandardCharsets.UTF_8);
-    final byte[] content = new byte[prefix.length + invalid.length];
-    System.arraycopy(prefix, 0, content, 0, prefix.length);
-    System.arraycopy(invalid, 0, content, prefix.length, invalid.length);
-    assertThrows(InvalidFormatException.class,
-        () -> new CsvGlossaryReader().read(new ByteArrayInputStream(content)));
+    final InvalidFormatException error = assertThrows(InvalidFormatException.class,
+        () -> new CsvGlossaryReader().read(withInvalidBytes("Q0,valid\nQ1,", invalid)));
+    assertEquals("glossary content is not valid UTF-8 on line 2", error.getMessage());
+  }
+
+  /**
+   * Names the line of invalid UTF-8 that follows more text than a read buffer holds.
+   *
+   * @param validLines The number of valid records before the invalid one.
+   */
+  @ParameterizedTest
+  @ValueSource(ints = {1000, 5000})
+  void testInvalidUtf8AfterLongValidPrefix(int validLines) {
+    final StringBuilder prefix = new StringBuilder();
+    for (int line = 1; line <= validLines; line++) {
+      prefix.append('Q').append(line).append(",term \u00E9\u4E2D ").append(line).append('\n');
+    }
+    final InvalidFormatException error = assertThrows(InvalidFormatException.class,
+        () -> new CsvGlossaryReader().read(withInvalidBytes(prefix + "Q0,", new byte[] {
+            (byte) 0xC3, 0x28})));
+    assertEquals("glossary content is not valid UTF-8 on line " + (validLines + 1),
+        error.getMessage());
+  }
+
+  /**
+   * Encodes valid text followed by raw bytes.
+   *
+   * @param prefix The valid text, encoded as UTF-8.
+   * @param invalid The bytes to append.
+   * @return The input stream.
+   */
+  private ByteArrayInputStream withInvalidBytes(String prefix, byte[] invalid) {
+    final byte[] encoded = prefix.getBytes(StandardCharsets.UTF_8);
+    final byte[] content = new byte[encoded.length + invalid.length];
+    System.arraycopy(encoded, 0, content, 0, encoded.length);
+    System.arraycopy(invalid, 0, content, encoded.length, invalid.length);
+    return new ByteArrayInputStream(content);
   }
 
   /**
