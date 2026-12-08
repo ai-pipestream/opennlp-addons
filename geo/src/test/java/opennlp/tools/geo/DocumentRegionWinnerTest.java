@@ -23,6 +23,7 @@ import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import opennlp.tools.document.Annotation;
@@ -94,6 +95,24 @@ public class DocumentRegionWinnerTest {
     assertTrue(winner.isPresent());
     assertEquals("MX", winner.get().countryCode());
     assertEquals(0.75, winner.get().share(), 0.0);
+  }
+
+  /**
+   * Verifies that a lead equal to the margin in decimal wins although the shares are
+   * binary doubles: {@code 0.6 - 0.4} computes to {@code 0.19999999999999996}, which
+   * must still count as a lead of {@code 0.2}.
+   *
+   * @param top The top row's share.
+   * @param runnerUp The runner-up row's share.
+   * @param minMargin The margin, equal to {@code top - runnerUp} in decimal.
+   */
+  @ParameterizedTest
+  @CsvSource({"0.6, 0.4, 0.2", "0.7, 0.3, 0.4", "0.9, 0.1, 0.8"})
+  void testDecimalLeadEqualToTheMarginWins(double top, double runnerUp, double minMargin) {
+    final Optional<RegionVote> winner = DocumentRegionAnnotator.winner(
+        List.of(row("MX", top), row("US", runnerUp)), minMargin);
+    assertTrue(winner.isPresent());
+    assertEquals("MX", winner.get().countryCode());
   }
 
   /**
