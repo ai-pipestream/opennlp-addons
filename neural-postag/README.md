@@ -54,7 +54,7 @@ BiLSTM, a word BiLSTM sentence encoder and an optional CRF output layer.
 `BilstmPOSTrainer` trains a `BilstmPOSModel` in the versioned `ONLP-BLPT` format and
 `BilstmPOSTagger` tags with it. The opt-in CoNLL-U evaluation runs with
 `-Dopennlp.postag.ud.dir` pointing to a directory with `train.conllu` and
-`test.conllu`; `dev/fetch-fasttext-vectors.sh` prepares optional word vectors.
+`test.conllu`; `dev/fetch-fasttext-vectors.sh` in this module prepares optional word vectors.
 
 ## Build
 
