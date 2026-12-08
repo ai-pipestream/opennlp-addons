@@ -23,15 +23,22 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 import javax.xml.namespace.QName;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import opennlp.tools.util.InvalidFormatException;
+import opennlp.tools.wordnet.LexicalKnowledgeBase;
 import opennlp.tools.wordnet.WordNetPOS;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -101,14 +108,16 @@ class WnLmfResourceTest {
 
   @Test
   void testReadResourceRejectsInvalidPathAndStreamArguments() {
-    assertThrows(IllegalArgumentException.class,
-        () -> WnLmfReader.readResource((Path) null));
-    assertThrows(IllegalArgumentException.class,
-        () -> WnLmfReader.readResource(tempDir.resolve("missing.xml")));
-    assertThrows(IllegalArgumentException.class,
-        () -> WnLmfReader.readResource((InputStream) null, "null.xml"));
-    assertThrows(IllegalArgumentException.class,
-        () -> WnLmfReader.readResource(bytes("<LexicalResource/>"), null));
+    assertEquals("file must not be null", assertThrows(IllegalArgumentException.class,
+        () -> WnLmfReader.readResource((Path) null)).getMessage());
+    final Path missing = tempDir.resolve("missing.xml");
+    assertEquals("file does not exist or is not a regular file: " + missing,
+        assertThrows(IllegalArgumentException.class,
+            () -> WnLmfReader.readResource(missing)).getMessage());
+    assertEquals("in must not be null", assertThrows(IllegalArgumentException.class,
+        () -> WnLmfReader.readResource((InputStream) null, "null.xml")).getMessage());
+    assertEquals("resourceName must not be null", assertThrows(IllegalArgumentException.class,
+        () -> WnLmfReader.readResource(bytes("<LexicalResource/>"), null)).getMessage());
   }
 
   @Test
@@ -261,43 +270,63 @@ class WnLmfResourceTest {
     lexicons.clear();
     assertEquals(1, resource.lexicons().size());
     assertThrows(UnsupportedOperationException.class, () -> resource.lexicons().clear());
-    assertThrows(IllegalArgumentException.class, () -> resource.lexicon(null));
   }
 
-  @Test
-  void testResourceAndLexiconContractsRejectInvalidComponents() {
+  /**
+   * Rejects each invalid resource, lexicon or dependency component with a message naming it.
+   *
+   * @param call    The rejected call.
+   * @param message The exception message.
+   */
+  @ParameterizedTest(name = "{1}")
+  @MethodSource("invalidComponents")
+  void testResourceAndLexiconContractsRejectInvalidComponents(Executable call, String message) {
+    assertEquals(message, assertThrows(IllegalArgumentException.class, call).getMessage());
+  }
+
+  /**
+   * Supplies one invalid component per call.
+   *
+   * @return The calls and their messages.
+   */
+  static Stream<Arguments> invalidComponents() {
     final WnLmfLexicon source = multilingualFixture().lexicon("omw-it").orElseThrow();
-    assertThrows(IllegalArgumentException.class, () -> new WnLmfResource(List.of()));
-    assertThrows(IllegalArgumentException.class, () -> new WnLmfResource(
-        java.util.Collections.singletonList(null)));
-    assertThrows(IllegalArgumentException.class, () -> new WnLmfResource(List.of(source, source)));
-    assertThrows(IllegalArgumentException.class,
-        () -> new WnLmfLexicon(null, "label", "it", "1", Map.of(), List.of(),
-            source.knowledgeBase()));
-    assertThrows(IllegalArgumentException.class,
-        () -> new WnLmfLexicon("id", "", "it", "1", Map.of(), List.of(),
-            source.knowledgeBase()));
-    assertThrows(IllegalArgumentException.class,
-        () -> new WnLmfLexicon("id", "label", "", "1", Map.of(), List.of(),
-            source.knowledgeBase()));
-    assertThrows(IllegalArgumentException.class,
-        () -> new WnLmfLexicon("id", "label", "it", "", Map.of(), List.of(),
-            source.knowledgeBase()));
-    assertThrows(IllegalArgumentException.class,
-        () -> new WnLmfLexicon("id", "label", "it", "1", null, List.of(),
-            source.knowledgeBase()));
-    assertThrows(IllegalArgumentException.class,
-        () -> new WnLmfLexicon("id", "label", "it", "1", Map.of(), null,
-            source.knowledgeBase()));
-    assertThrows(IllegalArgumentException.class,
-        () -> new WnLmfLexicon("id", "label", "it", "1", Map.of(),
-            java.util.Collections.singletonList(null), source.knowledgeBase()));
-    assertThrows(IllegalArgumentException.class,
-        () -> new WnLmfLexicon("id", "label", "it", "1", Map.of(), List.of(), null));
-    assertThrows(IllegalArgumentException.class, () -> new WnLmfDependency(null, "1"));
-    assertThrows(IllegalArgumentException.class, () -> new WnLmfDependency("", "1"));
-    assertThrows(IllegalArgumentException.class, () -> new WnLmfDependency("base", null));
-    assertThrows(IllegalArgumentException.class, () -> new WnLmfDependency("base", ""));
+    final LexicalKnowledgeBase base = source.knowledgeBase();
+    final Map<QName, String> nullValue = new HashMap<>();
+    nullValue.put(new QName("license"), null);
+    return Stream.of(
+        invalid(() -> new WnLmfResource(null), "lexicons must not be null or empty"),
+        invalid(() -> new WnLmfResource(List.of()), "lexicons must not be null or empty"),
+        invalid(() -> new WnLmfResource(Collections.singletonList(null)),
+            "lexicons must not contain null"),
+        invalid(() -> new WnLmfResource(List.of(source, source)), "Duplicate lexicon id omw-it"),
+        invalid(() -> new WnLmfLexicon(null, "label", "it", "1", Map.of(), List.of(), base),
+            "id must not be null or empty"),
+        invalid(() -> new WnLmfLexicon("id", "", "it", "1", Map.of(), List.of(), base),
+            "label must not be null or empty"),
+        invalid(() -> new WnLmfLexicon("id", "label", "", "1", Map.of(), List.of(), base),
+            "language must not be null or empty"),
+        invalid(() -> new WnLmfLexicon("id", "label", "it", "", Map.of(), List.of(), base),
+            "version must not be null or empty"),
+        invalid(() -> new WnLmfLexicon("id", "label", "it", "1", null, List.of(), base),
+            "metadata must not be null"),
+        invalid(() -> new WnLmfLexicon("id", "label", "it", "1", nullValue, List.of(), base),
+            "metadata must not contain null keys or values"),
+        invalid(() -> new WnLmfLexicon("id", "label", "it", "1", Map.of(), null, base),
+            "dependencies must not be null"),
+        invalid(() -> new WnLmfLexicon("id", "label", "it", "1", Map.of(),
+            Collections.singletonList(null), base), "dependencies must not contain null"),
+        invalid(() -> new WnLmfLexicon("id", "label", "it", "1", Map.of(), List.of(), null),
+            "knowledgeBase must not be null"),
+        invalid(() -> new WnLmfDependency(null, "1"), "ref must not be null or empty"),
+        invalid(() -> new WnLmfDependency("", "1"), "ref must not be null or empty"),
+        invalid(() -> new WnLmfDependency("base", null), "version must not be null or empty"),
+        invalid(() -> new WnLmfDependency("base", ""), "version must not be null or empty"),
+        invalid(() -> new WnLmfResource(List.of(source)).lexicon(null), "id must not be null"));
+  }
+
+  private static Arguments invalid(Executable call, String message) {
+    return Arguments.of(call, message);
   }
 
   private static WnLmfResource multilingualFixture() {

@@ -16,11 +16,16 @@
  */
 package opennlp.wordnet;
 
+import java.text.Normalizer;
 import java.util.List;
 
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.StringUtil;
 
-/** Shared lemma folding and space-separated field parsing for the WordNet readers. */
+/**
+ * The lemma folding and space-separated field splitting shared by the WordNet readers, the
+ * lookup index and the Morphy exception lists.
+ */
 final class LemmaFolding {
 
   /** Not instantiable. */
@@ -28,36 +33,36 @@ final class LemmaFolding {
   }
 
   /**
-   * Converts a written form to the lookup form: lowercase with the locale-independent
-   * one-to-one mapping of {@link StringUtil#toLowerCase(CharSequence)}, with the underscore
-   * some formats store in multiword lemmas treated as a space. Leading and trailing whitespace
-   * is removed and every inner run of underscores or Unicode whitespace
-   * ({@link StringUtil#isUnicodeWhitespace(char)}) becomes one space, so a query typed with a
-   * no-break space or tab finds the same lemma as one typed with a plain space.
+   * Converts a written form to the lookup form.
+   *
+   * <ol>
+   *   <li>The form is put in Unicode Normalization Form C, so canonically equivalent spellings
+   *   (a precomposed or a combining accent, Hangul syllables or conjoining jamo) fold alike.</li>
+   *   <li>Every run of underscores or Unicode {@code White_Space} code points
+   *   ({@link StringUtil#splitOnUnicodeWhitespace(CharSequence)}) becomes one space, and leading
+   *   and trailing runs are removed, so the underscore some formats store in multiword lemmas,
+   *   a no-break space or a tab all match a plain space.</li>
+   *   <li>Each code point is lowercased with the locale-independent one-to-one mapping of
+   *   {@link StringUtil#toLowerCase(CharSequence)}, which covers every cased script including
+   *   the supplementary planes, and the result is put in Form C again, because a lowercase
+   *   letter can compose with a following mark that its capital does not.</li>
+   * </ol>
+   *
+   * <p>The mapping is a lowercase mapping, not full case folding: {@code ß} and the final
+   * sigma {@code ς} are kept, so an all-capital Greek query ending in {@code Σ} does not match a
+   * lemma ending in {@code ς}.</p>
    *
    * @param writtenForm The form as written in a source file or query. Must not be {@code null}.
-   * @return The folded form.
+   * @return The folded form, empty when {@code writtenForm} holds only underscores and
+   *     whitespace.
    * @throws IllegalArgumentException Thrown if {@code writtenForm} is {@code null}.
    */
   static String fold(String writtenForm) {
-    if (writtenForm == null) {
-      throw new IllegalArgumentException("writtenForm must not be null");
-    }
-    final StringBuilder normalized = new StringBuilder(writtenForm.length());
-    boolean pendingSpace = false;
-    for (int i = 0; i < writtenForm.length(); i++) {
-      final char c = writtenForm.charAt(i);
-      if (c == '_' || StringUtil.isUnicodeWhitespace(c)) {
-        pendingSpace = !normalized.isEmpty();
-      } else {
-        if (pendingSpace) {
-          normalized.append(' ');
-          pendingSpace = false;
-        }
-        normalized.append(c);
-      }
-    }
-    return StringUtil.toLowerCase(normalized);
+    ParamChecks.requireNonNullArg(writtenForm, "writtenForm");
+    final String composed = Normalizer.normalize(writtenForm, Normalizer.Form.NFC);
+    final String spaced = String.join(" ",
+        StringUtil.splitOnUnicodeWhitespace(composed.replace('_', ' ')));
+    return Normalizer.normalize(StringUtil.toLowerCase(spaced), Normalizer.Form.NFC);
   }
 
   /**
@@ -71,9 +76,7 @@ final class LemmaFolding {
    * @throws IllegalArgumentException Thrown if {@code value} is {@code null}.
    */
   static List<String> splitOnSpaces(String value) {
-    if (value == null) {
-      throw new IllegalArgumentException("value must not be null");
-    }
+    ParamChecks.requireNonNullArg(value, "value");
     return List.of(StringUtil.splitNonEmpty(value, ' '));
   }
 }

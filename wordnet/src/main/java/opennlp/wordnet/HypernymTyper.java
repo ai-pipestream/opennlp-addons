@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.StringUtil;
 import opennlp.tools.wordnet.LexicalKnowledgeBase;
 import opennlp.tools.wordnet.Synset;
@@ -37,8 +38,14 @@ import opennlp.tools.wordnet.WordNetRelation;
  * The nearest anchor wins, so a specific registered concept takes precedence over a general one.
  *
  * <p>Anchors are resolved against the knowledge base at construction and follow its
- * sense inventory. Words with no
- * sense reaching an anchor get no type.</p>
+ * sense inventory: every noun sense of an anchor lemma is anchored. Anchor lemmas and typed
+ * lemmas are matched by the knowledge base's {@link LexicalKnowledgeBase#lookup lookup}, so
+ * with the readers' lexicons a lemma in capitals, with decomposed accents or in any script
+ * finds the same synsets as its lexicon spelling, and two anchor lemmas that fold alike name
+ * the same anchor. The walk goes up the hypernym and instance hypernym relations breadth first.
+ * Of two anchors at the same distance the one reached first wins, and of two senses at the same
+ * distance the earlier sense in the lexicon's order. Words with no sense reaching an anchor get
+ * no type.</p>
  *
  * <p>Concurrent use depends on the supplied knowledge base implementation.</p>
  *
@@ -49,6 +56,8 @@ public final class HypernymTyper {
   /** The relations that lead from a synset to its generalizations. */
   private static final List<WordNetRelation> UPWARD_RELATIONS =
       List.of(WordNetRelation.HYPERNYM, WordNetRelation.INSTANCE_HYPERNYM);
+
+  private static final String ANCHORS = "anchors";
 
   private final LexicalKnowledgeBase knowledgeBase;
   private final Map<String, String> labelBySynsetId;
@@ -67,13 +76,9 @@ public final class HypernymTyper {
    *         synset.
    */
   public HypernymTyper(LexicalKnowledgeBase knowledgeBase, Map<String, String> anchors) {
-    if (knowledgeBase == null) {
-      throw new IllegalArgumentException("knowledgeBase must not be null");
-    }
-    if (anchors == null || anchors.isEmpty()) {
-      throw new IllegalArgumentException("anchors must not be null or empty");
-    }
-    this.knowledgeBase = knowledgeBase;
+    this.knowledgeBase = ParamChecks.requireNonNullArg(knowledgeBase, "knowledgeBase");
+    ParamChecks.requireNonNullArg(anchors, ANCHORS);
+    ParamChecks.requireNonEmpty(anchors.keySet(), ANCHORS);
     final Map<String, String> labels = new LinkedHashMap<>();
     for (final Map.Entry<String, String> anchor : anchors.entrySet()) {
       if (StringUtil.isUnicodeBlank(anchor.getKey())
@@ -105,20 +110,15 @@ public final class HypernymTyper {
    * @throws IllegalArgumentException Thrown if {@code lemma} is {@code null} or blank.
    */
   public Optional<String> type(String lemma) {
-    if (StringUtil.isUnicodeBlank(lemma)) {
-      throw new IllegalArgumentException("lemma must not be null or blank");
-    }
-    String bestLabel = null;
-    int bestDistance = Integer.MAX_VALUE;
+    ParamChecks.requireNonBlank(lemma, "lemma");
+    AnchorHit nearest = null;
     for (final Synset sense : knowledgeBase.lookup(lemma, WordNetPOS.NOUN)) {
-      final int[] distance = new int[1];
-      final String label = nearestAnchor(sense.id(), distance);
-      if (label != null && distance[0] < bestDistance) {
-        bestDistance = distance[0];
-        bestLabel = label;
+      final AnchorHit hit = nearestAnchor(sense.id());
+      if (hit != null && (nearest == null || hit.distance() < nearest.distance())) {
+        nearest = hit;
       }
     }
-    return Optional.ofNullable(bestLabel);
+    return nearest == null ? Optional.empty() : Optional.of(nearest.label());
   }
 
   /**
@@ -130,22 +130,20 @@ public final class HypernymTyper {
    * @throws IllegalArgumentException Thrown if {@code synsetId} is {@code null}.
    */
   public Optional<String> typeSynset(String synsetId) {
-    if (synsetId == null) {
-      throw new IllegalArgumentException("synsetId must not be null");
-    }
-    return Optional.ofNullable(nearestAnchor(synsetId, new int[1]));
+    ParamChecks.requireNonNullArg(synsetId, "synsetId");
+    final AnchorHit hit = nearestAnchor(synsetId);
+    return hit == null ? Optional.empty() : Optional.of(hit.label());
   }
 
   /**
    * Walks up the hypernym graph breadth first to the closest anchored synset. Visiting each
    * synset once bounds the walk even on cyclic data.
    *
-   * @param synsetId    The synset to start from. Must not be {@code null}.
-   * @param distanceOut A single-element array that receives the edge count to the anchor found;
-   *                    left untouched when no ancestor is anchored.
-   * @return The label of the nearest anchored synset, or {@code null} when none is reachable.
+   * @param synsetId The synset to start from. Must not be {@code null}.
+   * @return The nearest anchored synset's label and distance, or {@code null} when none is
+   *     reachable.
    */
-  private String nearestAnchor(String synsetId, int[] distanceOut) {
+  private AnchorHit nearestAnchor(String synsetId) {
     final Deque<String> queue = new ArrayDeque<>();
     final Map<String, Integer> depths = new HashMap<>();
     queue.add(synsetId);
@@ -154,8 +152,7 @@ public final class HypernymTyper {
       final String current = queue.remove();
       final String label = labelBySynsetId.get(current);
       if (label != null) {
-        distanceOut[0] = depths.get(current);
-        return label;
+        return new AnchorHit(label, depths.get(current));
       }
       final int parentDepth = depths.get(current) + 1;
       for (final WordNetRelation relation : UPWARD_RELATIONS) {
@@ -167,5 +164,14 @@ public final class HypernymTyper {
       }
     }
     return null;
+  }
+
+  /**
+   * The anchor a walk reached.
+   *
+   * @param label    The anchor's label.
+   * @param distance The number of upward edges from the start synset to the anchor.
+   */
+  private record AnchorHit(String label, int distance) {
   }
 }

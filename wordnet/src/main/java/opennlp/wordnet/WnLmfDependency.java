@@ -19,6 +19,7 @@ package opennlp.wordnet;
 import java.util.Optional;
 
 import opennlp.tools.commons.ThreadSafe;
+import opennlp.tools.util.ParamChecks;
 
 /**
  * One WN-LMF lexicon reference: a {@code Requires} declaration or the {@code Extends} base of a
@@ -40,15 +41,9 @@ public record WnLmfDependency(String ref, String version, Optional<String> url) 
    * @throws IllegalArgumentException Thrown if a component violates its documented constraint.
    */
   public WnLmfDependency {
-    if (ref == null || ref.isEmpty()) {
-      throw new IllegalArgumentException("ref must not be null or empty");
-    }
-    if (version == null || version.isEmpty()) {
-      throw new IllegalArgumentException("version must not be null or empty");
-    }
-    if (url == null) {
-      throw new IllegalArgumentException("url must not be null; use Optional.empty()");
-    }
+    ParamChecks.requireNonEmpty(ref, "ref");
+    ParamChecks.requireNonEmpty(version, "version");
+    ParamChecks.requireNonNullArg(url, "url");
     if (url.isPresent() && url.get().isEmpty()) {
       throw new IllegalArgumentException("url must not contain an empty value");
     }

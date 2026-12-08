@@ -20,8 +20,13 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -58,11 +63,6 @@ public class SynsetTest {
   }
 
   @Test
-  void testRelatedRejectsNull() {
-    assertThrows(IllegalArgumentException.class, () -> dog().related(null));
-  }
-
-  @Test
   void testEmptyGlossAndNoRelationsAreValid() {
     final Synset synset = new Synset("test-9-r", WordNetPOS.ADVERB, List.of("well"), "", Map.of());
     assertEquals("", synset.gloss());
@@ -95,56 +95,66 @@ public class SynsetTest {
   }
 
   @Test
-  void testRejectsNullOrEmptyId() {
-    assertThrows(IllegalArgumentException.class,
-        () -> new Synset(null, WordNetPOS.NOUN, List.of("dog"), "", Map.of()));
-    assertThrows(IllegalArgumentException.class,
-        () -> new Synset("", WordNetPOS.NOUN, List.of("dog"), "", Map.of()));
-  }
-
-  @Test
-  void testRejectsNullPos() {
-    assertThrows(IllegalArgumentException.class,
-        () -> new Synset("test-1-n", null, List.of("dog"), "", Map.of()));
-  }
-
-  @Test
-  void testAllowsUnlexicalizedSynsetButRejectsInvalidLemmaLists() {
-    assertThrows(IllegalArgumentException.class,
-        () -> new Synset("test-1-n", WordNetPOS.NOUN, null, "", Map.of()));
+  void testAllowsUnlexicalizedSynset() {
     assertTrue(new Synset("test-1-n", WordNetPOS.NOUN, List.of(), "", Map.of())
         .lemmas().isEmpty());
-    final List<String> withNull = new ArrayList<>();
-    withNull.add(null);
-    assertThrows(IllegalArgumentException.class,
-        () -> new Synset("test-1-n", WordNetPOS.NOUN, withNull, "", Map.of()));
-    assertThrows(IllegalArgumentException.class,
-        () -> new Synset("test-1-n", WordNetPOS.NOUN, List.of(""), "", Map.of()));
   }
 
-  @Test
-  void testRejectsNullGloss() {
-    assertThrows(IllegalArgumentException.class,
-        () -> new Synset("test-1-n", WordNetPOS.NOUN, List.of("dog"), null, Map.of()));
+  /**
+   * Rejects each invalid component with a message naming it.
+   *
+   * @param call    The rejected call.
+   * @param message The exception message.
+   */
+  @ParameterizedTest(name = "{1}")
+  @MethodSource("invalidComponents")
+  void testRejectsInvalidComponent(Executable call, String message) {
+    assertEquals(message, assertThrows(IllegalArgumentException.class, call).getMessage());
   }
 
-  @Test
-  void testRejectsInvalidRelations() {
-    assertThrows(IllegalArgumentException.class,
-        () -> new Synset("test-1-n", WordNetPOS.NOUN, List.of("dog"), "", null));
+  /**
+   * Supplies one invalid component per call.
+   *
+   * @return The calls and their messages.
+   */
+  static Stream<Arguments> invalidComponents() {
+    final List<String> nullLemma = new ArrayList<>();
+    nullLemma.add(null);
     final Map<WordNetRelation, List<String>> nullKey = new HashMap<>();
     nullKey.put(null, List.of("test-2-n"));
-    assertThrows(IllegalArgumentException.class,
-        () -> new Synset("test-1-n", WordNetPOS.NOUN, List.of("dog"), "", nullKey));
     final Map<WordNetRelation, List<String>> nullTargets = new HashMap<>();
     nullTargets.put(WordNetRelation.HYPERNYM, null);
-    assertThrows(IllegalArgumentException.class,
-        () -> new Synset("test-1-n", WordNetPOS.NOUN, List.of("dog"), "", nullTargets));
-    assertThrows(IllegalArgumentException.class,
-        () -> new Synset("test-1-n", WordNetPOS.NOUN, List.of("dog"), "",
-            Map.of(WordNetRelation.HYPERNYM, List.of())));
-    assertThrows(IllegalArgumentException.class,
-        () -> new Synset("test-1-n", WordNetPOS.NOUN, List.of("dog"), "",
-            Map.of(WordNetRelation.HYPERNYM, List.of(""))));
+    return Stream.of(
+        invalid(() -> new Synset(null, WordNetPOS.NOUN, List.of("dog"), "", Map.of()),
+            "id must not be null or empty"),
+        invalid(() -> new Synset("", WordNetPOS.NOUN, List.of("dog"), "", Map.of()),
+            "id must not be null or empty"),
+        invalid(() -> new Synset("test-1-n", null, List.of("dog"), "", Map.of()),
+            "pos must not be null"),
+        invalid(() -> new Synset("test-1-n", WordNetPOS.NOUN, null, "", Map.of()),
+            "lemmas must not be null"),
+        invalid(() -> new Synset("test-1-n", WordNetPOS.NOUN, nullLemma, "", Map.of()),
+            "lemmas must not contain a null or empty element for synset test-1-n"),
+        invalid(() -> new Synset("test-1-n", WordNetPOS.NOUN, List.of(""), "", Map.of()),
+            "lemmas must not contain a null or empty element for synset test-1-n"),
+        invalid(() -> new Synset("test-1-n", WordNetPOS.NOUN, List.of("dog"), null, Map.of()),
+            "gloss must not be null"),
+        invalid(() -> new Synset("test-1-n", WordNetPOS.NOUN, List.of("dog"), "", null),
+            "relations must not be null"),
+        invalid(() -> new Synset("test-1-n", WordNetPOS.NOUN, List.of("dog"), "", nullKey),
+            "relations must not contain a null key for synset test-1-n"),
+        invalid(() -> new Synset("test-1-n", WordNetPOS.NOUN, List.of("dog"), "", nullTargets),
+            "Relation HYPERNYM must map to a non-empty target list for synset test-1-n"),
+        invalid(() -> new Synset("test-1-n", WordNetPOS.NOUN, List.of("dog"), "",
+                Map.of(WordNetRelation.HYPERNYM, List.of())),
+            "Relation HYPERNYM must map to a non-empty target list for synset test-1-n"),
+        invalid(() -> new Synset("test-1-n", WordNetPOS.NOUN, List.of("dog"), "",
+                Map.of(WordNetRelation.HYPERNYM, List.of(""))),
+            "Relation HYPERNYM must not contain a null or empty target id for synset test-1-n"),
+        invalid(() -> dog().related(null), "relation must not be null"));
+  }
+
+  private static Arguments invalid(Executable call, String message) {
+    return Arguments.of(call, message);
   }
 }

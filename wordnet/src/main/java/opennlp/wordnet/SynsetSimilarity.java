@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.wordnet.LexicalKnowledgeBase;
 import opennlp.tools.wordnet.WordNetRelation;
 
@@ -58,10 +59,7 @@ public final class SynsetSimilarity {
    * @throws IllegalArgumentException Thrown if {@code knowledgeBase} is {@code null}.
    */
   public SynsetSimilarity(LexicalKnowledgeBase knowledgeBase) {
-    if (knowledgeBase == null) {
-      throw new IllegalArgumentException("knowledgeBase must not be null");
-    }
-    this.knowledgeBase = knowledgeBase;
+    this.knowledgeBase = ParamChecks.requireNonNullArg(knowledgeBase, "knowledgeBase");
   }
 
   /**
@@ -135,10 +133,7 @@ public final class SynsetSimilarity {
   public double leacockChodorow(String synsetId, String otherSynsetId,
       int taxonomyDepth) {
     validateIds(synsetId, otherSynsetId);
-    if (taxonomyDepth <= 0) {
-      throw new IllegalArgumentException(
-          "taxonomyDepth must be positive: " + taxonomyDepth);
-    }
+    ParamChecks.requirePositive(taxonomyDepth, "taxonomyDepth");
     final int distance = shortestDistance(synsetId, otherSynsetId);
     if (distance < 0) {
       return 0.0;
@@ -182,12 +177,8 @@ public final class SynsetSimilarity {
    *         {@code otherSynsetId} is {@code null}.
    */
   private void validateIds(String synsetId, String otherSynsetId) {
-    if (synsetId == null) {
-      throw new IllegalArgumentException("synsetId must not be null");
-    }
-    if (otherSynsetId == null) {
-      throw new IllegalArgumentException("otherSynsetId must not be null");
-    }
+    ParamChecks.requireNonNullArg(synsetId, "synsetId");
+    ParamChecks.requireNonNullArg(otherSynsetId, "otherSynsetId");
   }
 
   /**

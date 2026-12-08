@@ -25,6 +25,7 @@ import java.util.Optional;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -54,14 +55,36 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 public class LexicalExpanderTest {
 
+  /** The verb shikaru, to scold, U+53F1 U+308B. */
+  private static final String SHIKARU = "\u53f1\u308b";
+  /** The Russian noun pyos, dog, with the precomposed yo U+0451. */
+  private static final String PYOS = "\u043f\u0451\u0441";
+  /** The Russian noun sobaka, dog. */
+  private static final String SOBAKA = "\u0441\u043e\u0431\u0430\u043a\u0430";
+  /** The Russian noun shavka, mutt. */
+  private static final String SHAVKA = "\u0448\u0430\u0432\u043a\u0430";
+  /** The Russian noun zhivotnoe, animal. */
+  private static final String ZHIVOTNOE = "\u0436\u0438\u0432\u043e\u0442\u043d\u043e\u0435";
+
   // dog: sense 1 = {dog, domestic dog} -> canid -> carnivore, with hyponym puppy;
   //      sense 2 = {dog, frank, hot dog} -> sausage. The verb sense = {dog, chase}.
   // hot dog: the standalone multiword sense {hot dog, red hot}.
   // alpha <-> beta form a malformed hypernym cycle.
   // poly: four singleton-synonym senses, one more than the default maxSenses of 3.
   // hub: one synset with 24 synonyms, more than the default maxExpansions of 20.
+  // swimming: the noun sense {swimming, swim}; swim is also a verb {swim}.
+  // U+53F1 U+308B (shikaru, to scold): the verb sense with its supplementary-plane kanji
+  // spelling U+20B9F U+308B and its halfwidth katakana spelling U+FF7C U+FF76 U+FF99.
+  // sobaka: sense 1 = {sobaka, pyos} -> animal; sense 2 = {sobaka, pyos, shavka} -> animal,
+  //      with the yo of pyos written as e and a combining diaeresis.
+  // paris: the instance {paris, city of light} of {city, metropolis}.
   // Lookups fold through LemmaFolding, exactly as the readers fold their keys at load time.
-  private static LexicalKnowledgeBase lexicon() {
+
+  /**
+   * {@return the hand-built lexicon described above, also used by
+   * {@link LexicalExpansionUsageExampleTest}}
+   */
+  static LexicalKnowledgeBase lexicon() {
     final Map<String, Synset> synsets = new HashMap<>();
     final Map<String, List<Synset>> senses = new HashMap<>();
 
@@ -99,9 +122,28 @@ public class LexicalExpanderTest {
       hubMembers.add(String.format(Locale.ROOT, "spoke%02d", i));
     }
     final Synset b1 = new Synset("b1", WordNetPOS.NOUN, hubMembers, "wide synset", Map.of());
+    final Synset s1 = new Synset("s1", WordNetPOS.NOUN, List.of("swimming", "swim"),
+        "the act of swimming", Map.of());
+    final Synset s2 = new Synset("s2", WordNetPOS.VERB, List.of("swim"),
+        "travel through water", Map.of());
+    final Synset j1 = new Synset("j1", WordNetPOS.VERB,
+        List.of(SHIKARU, "\ud842\udf9f\u308b", "\uff7c\uff76\uff99"), "to scold", Map.of());
+
+    final Synset r1 = new Synset("r1", WordNetPOS.NOUN, List.of(SOBAKA, PYOS), "dog",
+        Map.of(WordNetRelation.HYPERNYM, List.of("r3")));
+    final Synset r2 = new Synset("r2", WordNetPOS.NOUN,
+        List.of(SOBAKA, "\u043f\u0435\u0308\u0441", SHAVKA), "mongrel",
+        Map.of(WordNetRelation.HYPERNYM, List.of("r3")));
+    final Synset r3 = new Synset("r3", WordNetPOS.NOUN, List.of(ZHIVOTNOE), "animal",
+        Map.of());
+
+    final Synset i1 = new Synset("i1", WordNetPOS.NOUN, List.of("paris", "city of light"),
+        "capital of France", Map.of(WordNetRelation.INSTANCE_HYPERNYM, List.of("i2")));
+    final Synset i2 = new Synset("i2", WordNetPOS.NOUN, List.of("city", "metropolis"),
+        "large town", Map.of(WordNetRelation.INSTANCE_HYPONYM, List.of("i1")));
 
     for (final Synset synset : List.of(n1, n2, n3, n4, n5, n6, v1, m1, c1, c2,
-        p1, p2, p3, p4, b1)) {
+        p1, p2, p3, p4, b1, s1, s2, j1, r1, r2, r3, i1, i2)) {
       synsets.put(synset.id(), synset);
     }
     senses.put("dog|NOUN", List.of(n1, n5));
@@ -111,6 +153,13 @@ public class LexicalExpanderTest {
     senses.put("alpha|NOUN", List.of(c1));
     senses.put("poly|NOUN", List.of(p1, p2, p3, p4));
     senses.put("hub|NOUN", List.of(b1));
+    senses.put("swimming|NOUN", List.of(s1));
+    senses.put("swim|NOUN", List.of(s1));
+    senses.put("swim|VERB", List.of(s2));
+    senses.put(SHIKARU + "|VERB", List.of(j1));
+    senses.put(SOBAKA + "|NOUN", List.of(r1, r2));
+    senses.put("paris|NOUN", List.of(i1));
+    senses.put("city|NOUN", List.of(i2));
 
     return new LexicalKnowledgeBase() {
       @Override
@@ -124,6 +173,32 @@ public class LexicalExpanderTest {
       @Override
       public Optional<Synset> synset(String synsetId) {
         return Optional.ofNullable(synsets.get(synsetId));
+      }
+    };
+  }
+
+  /**
+   * Builds a lemmatizer that maps folded tokens to lemmas and every other token to
+   * {@link MorphyLemmatizer#UNKNOWN_LEMMA}, whatever the tag.
+   *
+   * @param lemmas The lemma of each folded token.
+   * @return The lemmatizer.
+   */
+  private static Lemmatizer lemmatizer(Map<String, String> lemmas) {
+    return new Lemmatizer() {
+      @Override
+      public String[] lemmatize(String[] tokens, String[] tags) {
+        final String[] result = new String[tokens.length];
+        for (int i = 0; i < tokens.length; i++) {
+          result[i] = lemmas.getOrDefault(LemmaFolding.fold(tokens[i]),
+              MorphyLemmatizer.UNKNOWN_LEMMA);
+        }
+        return result;
+      }
+
+      @Override
+      public List<List<String>> lemmatize(List<String> tokens, List<String> tags) {
+        throw new UnsupportedOperationException();
       }
     };
   }
@@ -168,7 +243,7 @@ public class LexicalExpanderTest {
   void testExcludesInputTerm() {
     for (final Expansion expansion :
         LexicalExpander.builder(lexicon()).build().expand("dog", WordNetPOS.NOUN)) {
-      assertFalse(expansion.term().equalsIgnoreCase("dog"), "got " + expansion);
+      assertFalse(LemmaFolding.fold(expansion.term()).equals("dog"), "got " + expansion);
     }
   }
 
@@ -190,6 +265,24 @@ public class LexicalExpanderTest {
     final Expansion puppy = find(expansions, "puppy");
     assertEquals(Kind.HYPONYM, puppy.kind());
     assertEquals(0.5, puppy.weight());
+  }
+
+  /** Follows the instance relations like the class relations, up and down. */
+  @Test
+  void testFollowsInstanceRelations() {
+    final LexicalExpander expander =
+        LexicalExpander.builder(lexicon()).includeHyponyms(true).build();
+
+    assertEquals(List.of(
+            new Expansion("city of light", Kind.SYNONYM, 0, 0, 1.0),
+            new Expansion("city", Kind.HYPERNYM, 1, 0, 0.5),
+            new Expansion("metropolis", Kind.HYPERNYM, 1, 0, 0.5)),
+        expander.expand("paris", WordNetPOS.NOUN));
+    assertEquals(List.of(
+            new Expansion("metropolis", Kind.SYNONYM, 0, 0, 1.0),
+            new Expansion("city of light", Kind.HYPONYM, 1, 0, 0.5),
+            new Expansion("paris", Kind.HYPONYM, 1, 0, 0.5)),
+        expander.expand("city", WordNetPOS.NOUN));
   }
 
   @Test
@@ -233,6 +326,21 @@ public class LexicalExpanderTest {
     assertEquals(1, expansions.stream().filter(e -> e.term().equals("dog")).count());
   }
 
+  /**
+   * Deduplicates terms through the lexicon's lemma folding: the second sense writes the yo of
+   * pyos decomposed, which folds to the first sense's spelling, so pyos appears once with the
+   * first sense's weight. The query in capitals is excluded as the input.
+   */
+  @Test
+  void testDeduplicatesCanonicallyEquivalentTerms() {
+    assertEquals(List.of(
+            new Expansion(PYOS, Kind.SYNONYM, 0, 0, 1.0),
+            new Expansion(SHAVKA, Kind.SYNONYM, 0, 1, 0.5),
+            new Expansion(ZHIVOTNOE, Kind.HYPERNYM, 1, 0, 0.5)),
+        LexicalExpander.builder(lexicon()).build()
+            .expand("\u0421\u041e\u0411\u0410\u041a\u0410", WordNetPOS.NOUN));
+  }
+
   @Test
   void testOrderingIsWeightDescendingAndStable() {
     final List<Expansion> expansions = LexicalExpander.builder(lexicon())
@@ -245,6 +353,18 @@ public class LexicalExpanderTest {
     assertEquals(expansions,
         LexicalExpander.builder(lexicon()).hypernymDepth(2).includeHyponyms(true).build()
             .expand("dog", WordNetPOS.NOUN));
+  }
+
+  /**
+   * Orders terms of equal weight and kind by code point: the halfwidth katakana spelling
+   * (U+FF7C) comes before the supplementary-plane kanji spelling (U+20B9F), although its UTF-16
+   * code unit is greater than the high surrogate U+D842.
+   */
+  @Test
+  void testOrdersTiedTermsByCodePoint() {
+    assertEquals(List.of("\uff7c\uff76\uff99", "\ud842\udf9f\u308b"),
+        LexicalExpander.builder(lexicon()).build().expand(SHIKARU, WordNetPOS.VERB).stream()
+            .map(Expansion::term).toList());
   }
 
   @Test
@@ -266,22 +386,7 @@ public class LexicalExpanderTest {
   @Test
   void testLemmatizerFallbackExpandsInflectedInput() {
     final LexicalExpander expander = LexicalExpander.builder(lexicon())
-        .lemmatizer(new Lemmatizer() {
-          @Override
-          public String[] lemmatize(String[] tokens, String[] tags) {
-            final String[] lemmas = new String[tokens.length];
-            for (int i = 0; i < tokens.length; i++) {
-              lemmas[i] = "dogs".equals(tokens[i]) ? "dog" : "O";
-            }
-            return lemmas;
-          }
-
-          @Override
-          public List<List<String>> lemmatize(List<String> tokens, List<String> tags) {
-            throw new UnsupportedOperationException();
-          }
-        })
-        .build();
+        .lemmatizer(lemmatizer(Map.of("dogs", "dog"))).build();
 
     final List<Expansion> expansions = expander.expand("dogs", WordNetPOS.NOUN);
     // The lemma is the input in another form, so it is excluded like the input itself.
@@ -298,26 +403,26 @@ public class LexicalExpanderTest {
   @Test
   void testLemmatizerFallbackExcludesTheLemmaRegardlessOfCase() {
     final LexicalExpander expander = LexicalExpander.builder(lexicon())
-        .lemmatizer(new Lemmatizer() {
-          @Override
-          public String[] lemmatize(String[] tokens, String[] tags) {
-            final String[] lemmas = new String[tokens.length];
-            for (int i = 0; i < tokens.length; i++) {
-              lemmas[i] = "dogs".equals(LemmaFolding.fold(tokens[i])) ? "Dog" : "O";
-            }
-            return lemmas;
-          }
-
-          @Override
-          public List<List<String>> lemmatize(List<String> tokens, List<String> tags) {
-            throw new UnsupportedOperationException();
-          }
-        })
-        .build();
+        .lemmatizer(lemmatizer(Map.of("dogs", "Dog"))).build();
 
     final List<Expansion> expansions = expander.expand("DOGS", WordNetPOS.NOUN);
     assertNull(find(expansions, "dog"));
     assertNotNull(find(expansions, "domestic dog"));
+  }
+
+  /**
+   * Excludes a lemma that one part of speech resolves from the expansions of every part of
+   * speech. The verb lemma of {@code swimming} is {@code swim}, which the noun sense
+   * {swimming, swim} also lists; it must not come back as a noun synonym just because nouns
+   * are expanded before verbs.
+   */
+  @Test
+  void testAllPosExpansionExcludesTheLemmaOfEveryPartOfSpeech() {
+    final LexicalExpander expander = LexicalExpander.builder(lexicon())
+        .lemmatizer(lemmatizer(Map.of("swimming", "swim"))).build();
+
+    assertEquals(List.of(), expander.expand("swimming", WordNetPOS.VERB));
+    assertEquals(List.of(), expander.expand("swimming"));
   }
 
   @Test
@@ -375,23 +480,50 @@ public class LexicalExpanderTest {
         .expand("hub", WordNetPOS.NOUN).size());
   }
 
-  @Test
-  void testRejectsInvalidArguments() {
-    assertThrows(IllegalArgumentException.class, () -> LexicalExpander.builder(null));
+  private static Stream<Arguments> invalidArguments() {
     final LexicalExpander.Builder builder = LexicalExpander.builder(lexicon());
-    assertThrows(IllegalArgumentException.class, () -> builder.lemmatizer(null));
-    assertThrows(IllegalArgumentException.class, () -> builder.maxSenses(0));
-    assertThrows(IllegalArgumentException.class, () -> builder.hypernymDepth(-1));
-    assertThrows(IllegalArgumentException.class, () -> builder.maxExpansions(0));
-    assertThrows(IllegalArgumentException.class, () -> builder.senseDecay(0));
-    assertThrows(IllegalArgumentException.class, () -> builder.senseDecay(1.5));
-    assertThrows(IllegalArgumentException.class, () -> builder.depthDecay(0));
-    assertThrows(IllegalArgumentException.class, () -> builder.depthDecay(1.5));
-
     final LexicalExpander expander = builder.build();
-    assertThrows(IllegalArgumentException.class, () -> expander.expand(null));
-    assertThrows(IllegalArgumentException.class, () -> expander.expand("  "));
-    assertThrows(IllegalArgumentException.class, () -> expander.expand("dog", null));
+    final String blankTerm = "term must not be null or blank";
+    final String senseDecay = "senseDecay must be in (0, 1]";
+    final String depthDecay = "depthDecay must be in (0, 1]";
+    return Stream.of(
+        Arguments.of("builder(null)", (Executable) () -> LexicalExpander.builder(null),
+            "lexicon must not be null"),
+        Arguments.of("lemmatizer(null)", (Executable) () -> builder.lemmatizer(null),
+            "lemmatizer must not be null"),
+        Arguments.of("maxSenses(0)", (Executable) () -> builder.maxSenses(0),
+            "maxSenses must be positive"),
+        Arguments.of("hypernymDepth(-1)", (Executable) () -> builder.hypernymDepth(-1),
+            "hypernymDepth must not be negative"),
+        Arguments.of("maxExpansions(0)", (Executable) () -> builder.maxExpansions(0),
+            "maxExpansions must be positive"),
+        Arguments.of("senseDecay(0)", (Executable) () -> builder.senseDecay(0), senseDecay),
+        Arguments.of("senseDecay(1.5)", (Executable) () -> builder.senseDecay(1.5), senseDecay),
+        Arguments.of("senseDecay(NaN)", (Executable) () -> builder.senseDecay(Double.NaN),
+            senseDecay),
+        Arguments.of("depthDecay(0)", (Executable) () -> builder.depthDecay(0), depthDecay),
+        Arguments.of("depthDecay(1.5)", (Executable) () -> builder.depthDecay(1.5), depthDecay),
+        Arguments.of("expand(null)", (Executable) () -> expander.expand(null), blankTerm),
+        Arguments.of("expand(spaces)", (Executable) () -> expander.expand("  "), blankTerm),
+        Arguments.of("expand(ideographic space)",
+            (Executable) () -> expander.expand("\u3000"), blankTerm),
+        Arguments.of("expand(null, NOUN)",
+            (Executable) () -> expander.expand(null, WordNetPOS.NOUN), blankTerm),
+        Arguments.of("expand(dog, null)", (Executable) () -> expander.expand("dog", null),
+            "pos must not be null"));
+  }
+
+  /**
+   * Rejects each invalid builder setting and expand argument with its message.
+   *
+   * @param call    What is called.
+   * @param invalid The call with the invalid argument.
+   * @param message The expected message.
+   */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("invalidArguments")
+  void testRejectsInvalidArguments(String call, Executable invalid, String message) {
+    assertEquals(message, assertThrows(IllegalArgumentException.class, invalid).getMessage());
   }
 
   /**
@@ -417,31 +549,34 @@ public class LexicalExpanderTest {
   }
 
   private static Stream<Arguments> invalidExpansions() {
+    final String blankTerm = "term must not be null or blank";
+    final String weight = "weight must be in (0, 1]";
     return Stream.of(
-        Arguments.of(null, Kind.SYNONYM, 0, 0, 1.0),
-        Arguments.of(" ", Kind.SYNONYM, 0, 0, 1.0),
-        Arguments.of("dog", null, 0, 0, 1.0),
-        Arguments.of("dog", Kind.SYNONYM, -1, 0, 1.0),
-        Arguments.of("dog", Kind.SYNONYM, 1, 0, 1.0),
-        Arguments.of("dog", Kind.HYPERNYM, 0, 0, 1.0),
-        Arguments.of("dog", Kind.HYPONYM, 0, 0, 1.0),
-        Arguments.of("dog", Kind.HYPONYM, 2, 0, 1.0),
-        Arguments.of("dog", Kind.SYNONYM, 0, -1, 1.0),
-        Arguments.of("dog", Kind.SYNONYM, 0, 0, 0.0),
-        Arguments.of("dog", Kind.SYNONYM, 0, 0, 1.5),
-        Arguments.of("dog", Kind.SYNONYM, 0, 0, Double.NaN));
+        Arguments.of(null, Kind.SYNONYM, 0, 0, 1.0, blankTerm),
+        Arguments.of(" ", Kind.SYNONYM, 0, 0, 1.0, blankTerm),
+        Arguments.of("\u2003", Kind.SYNONYM, 0, 0, 1.0, blankTerm),
+        Arguments.of("dog", null, 0, 0, 1.0, "kind must not be null"),
+        Arguments.of("dog", Kind.SYNONYM, -1, 0, 1.0, "depth must not be negative"),
+        Arguments.of("dog", Kind.SYNONYM, 1, 0, 1.0, "depth must be 0 for a synonym"),
+        Arguments.of("dog", Kind.HYPERNYM, 0, 0, 1.0, "depth must be positive for a hypernym"),
+        Arguments.of("dog", Kind.HYPONYM, 0, 0, 1.0, "depth must be 1 for a hyponym"),
+        Arguments.of("dog", Kind.HYPONYM, 2, 0, 1.0, "depth must be 1 for a hyponym"),
+        Arguments.of("dog", Kind.SYNONYM, 0, -1, 1.0, "senseRank must not be negative"),
+        Arguments.of("dog", Kind.SYNONYM, 0, 0, 0.0, weight),
+        Arguments.of("dog", Kind.SYNONYM, 0, 0, 1.5, weight),
+        Arguments.of("dog", Kind.SYNONYM, 0, 0, Double.NaN, weight));
   }
 
   /**
    * Verifies that the {@link Expansion} record rejects every component
-   * outside its documented range with an {@link IllegalArgumentException}.
+   * outside its documented range with an {@link IllegalArgumentException} and its message.
    */
   @ParameterizedTest
   @MethodSource("invalidExpansions")
   void testExpansionValidatesItsComponents(String term, Kind kind, int depth, int senseRank,
-                                           double weight) {
-    assertThrows(IllegalArgumentException.class,
-        () -> new Expansion(term, kind, depth, senseRank, weight));
+                                           double weight, String message) {
+    assertEquals(message, assertThrows(IllegalArgumentException.class,
+        () -> new Expansion(term, kind, depth, senseRank, weight)).getMessage());
   }
 
   /**

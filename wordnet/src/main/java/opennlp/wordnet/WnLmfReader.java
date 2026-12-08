@@ -42,6 +42,7 @@ import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.XMLStreamReader;
 
 import opennlp.tools.util.InvalidFormatException;
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.model.UncloseableInputStream;
 import opennlp.tools.wordnet.LexicalKnowledgeBase;
 import opennlp.tools.wordnet.Synset;
@@ -65,21 +66,29 @@ import opennlp.wordnet.WnLmfRawModel.RawSynset;
  * <a href="https://github.com/globalwordnet/english-wordnet">Open English WordNet</a> and many
  * other language wordnets) into a {@link LexicalKnowledgeBase} using the JDK StAX parser.
  *
- * <p>It reads lexical entries, synsets with their definitions and every typed relation in WN-LMF
- * 1.4, and sense relations, which are lifted to the synset level as documented on
- * {@link WordNetRelation}. Elements outside that subset are skipped, as are relations of type
- * {@code other}, the format's untyped escape hatch. Any other unknown relation type fails loud.</p>
+ * <p>It reads lexical entries, synsets with their definitions, every typed synset relation in
+ * WN-LMF 1.4, and sense relations, which are represented at the synset level as documented on
+ * {@link WordNetRelation}: a sense relation to another sense links the two senses' synsets, and
+ * a sense relation to a synset links the source sense's synset to it. Elements outside that
+ * subset are skipped. Relations of type {@code other} are also skipped because the format
+ * supplies no relation type to retain. Unknown typed relations cause an
+ * {@link InvalidFormatException}. Multiple definitions are joined with {@code "; "} in document
+ * order.</p>
  *
- * <p>Lexicons must be direct children of the {@code LexicalResource} root. Within
- * each lexicon, parsed elements must have their WN-LMF parent, and lexical entries
- * must have a lemma. Skipped elements include their complete subtrees; nested
- * content cannot add entries, senses, definitions, relations, or dependencies.
- * The reader does not perform full DTD validation.</p>
+ * <p>Lexicons and lexicon extensions must be direct children of the {@code LexicalResource}
+ * root. Within each of them, parsed elements must have their WN-LMF parent, and lexical entries
+ * must have a lemma whose written form is not blank (made only of underscores and whitespace).
+ * Skipped elements include their complete subtrees; nested content cannot add entries, senses,
+ * definitions, relations, or dependencies. The reader does not perform full DTD
+ * validation.</p>
  *
- * <p>A sense must point to a synset with the same part of speech and a member
- * lemma matching after case and underscore normalization. Missing targets or members
- * and mismatched parts of speech raise {@link InvalidFormatException} with the source
- * name and line.</p>
+ * <p>Lemmas are matched and indexed after folding: Unicode Normalization Form C, lowercase by
+ * code point in every script, and one space for each run of underscores and Unicode whitespace.
+ * Lookup folds the query the same way, and synsets keep each lemma as written. A sense must
+ * point to a synset with the same part of speech and a member lemma that matches after
+ * folding; a synset whose {@code members} attribute is missing or blank takes its members from
+ * its senses. Missing targets or members and mismatched parts of speech raise
+ * {@link InvalidFormatException} with the source name and line.</p>
  *
  * <p>The parser is hardened against XXE: DTD processing and external entities are disabled, so a
  * DOCTYPE is skipped but nothing it names is fetched or resolved.</p>
@@ -170,9 +179,6 @@ public final class WnLmfReader {
 
   /** The element declaring an extension's base lexicon. */
   private static final String EXTENDS_ELEMENT = "Extends";
-
-  /** The message for a null resolver argument. */
-  private static final String RESOLVER_NULL = "resolver must not be null";
 
   /** The element referencing a base lexical entry to attach additive content to. */
   private static final String EXTERNAL_LEXICAL_ENTRY_ELEMENT = "ExternalLexicalEntry";
@@ -281,9 +287,7 @@ public final class WnLmfReader {
    * @throws IllegalStateException If the resolver returns null or a consumed or closed source.
    */
   public static WnLmfResource readResource(Path file, WnLmfResolver resolver) throws IOException {
-    if (resolver == null) {
-      throw new IllegalArgumentException(RESOLVER_NULL);
-    }
+    ParamChecks.requireNonNullArg(resolver, "resolver");
     return readResourceFromFile(file, resolver);
   }
 
@@ -360,9 +364,7 @@ public final class WnLmfReader {
    */
   public static WnLmfResource readResource(InputStream in, String resourceName,
       WnLmfResolver resolver) throws IOException {
-    if (resolver == null) {
-      throw new IllegalArgumentException(RESOLVER_NULL);
-    }
+    ParamChecks.requireNonNullArg(resolver, "resolver");
     return readResourceInternal(in, resourceName, resolver);
   }
 
@@ -377,9 +379,7 @@ public final class WnLmfReader {
    */
   private static WnLmfResource readResourceFromFile(Path file, WnLmfResolver resolver)
       throws IOException {
-    if (file == null) {
-      throw new IllegalArgumentException("file must not be null");
-    }
+    ParamChecks.requireNonNullArg(file, "file");
     if (!Files.isRegularFile(file)) {
       throw new IllegalArgumentException("file does not exist or is not a regular file: " + file);
     }
@@ -401,12 +401,8 @@ public final class WnLmfReader {
    */
   private static WnLmfResource readResourceInternal(InputStream in, String resourceName,
       WnLmfResolver resolver) throws IOException {
-    if (in == null) {
-      throw new IllegalArgumentException("in must not be null");
-    }
-    if (resourceName == null) {
-      throw new IllegalArgumentException("resourceName must not be null");
-    }
+    ParamChecks.requireNonNullArg(in, "in");
+    ParamChecks.requireNonNullArg(resourceName, "resourceName");
     final RawResource raw = parseRaw(in, resourceName, resolver != null);
     rejectSameDocumentBase(raw, resourceName);
     final Composition composition =
@@ -713,6 +709,10 @@ public final class WnLmfReader {
           }
           requireParent(reader, LEXICAL_ENTRY_ELEMENT);
           currentEntryLemma = requireAttribute(reader, "writtenForm");
+          if (LemmaFolding.fold(currentEntryLemma).isEmpty()) {
+            throw malformedAt(reader.getLocation(),
+                "Lemma writtenForm is blank in LexicalEntry " + currentEntryId, null);
+          }
           currentEntryPos = parsePos(requireAttribute(reader, PART_OF_SPEECH_ATTRIBUTE),
               reader.getLocation());
         }
@@ -1350,7 +1350,8 @@ public final class WnLmfReader {
 
     /**
      * Resolves a raw synset's own and lifted relations into typed target-id lists, deduplicated
-     * in source order.
+     * in source order. A sense relation to a sense targets that sense's synset, and a sense
+     * relation to a synset targets it directly.
      *
      * @param raw    The raw synset.
      * @param senses The senses pointing to this synset, in source order.
@@ -1370,12 +1371,17 @@ public final class WnLmfReader {
           if (OTHER_RELATION.equals(relation.relType())) {
             continue;
           }
-          final RawSense target = lexicon.senses().get(relation.target());
-          if (target == null) {
+          final RawSense targetSense = lexicon.senses().get(relation.target());
+          final String targetSynsetId;
+          if (targetSense != null) {
+            targetSynsetId = targetSense.synsetId();
+          } else if (lexicon.synsets().containsKey(relation.target())) {
+            targetSynsetId = relation.target();
+          } else {
             throw fail("SenseRelation at line " + relation.line() + " from sense "
-                + sense.id() + " references undeclared sense " + relation.target());
+                + sense.id() + " references undeclared sense or synset " + relation.target());
           }
-          combined.add(new LiftableRelation(relation.relType(), target.synsetId(),
+          combined.add(new LiftableRelation(relation.relType(), targetSynsetId,
               relation.line(), true));
         }
       }
@@ -1402,9 +1408,9 @@ public final class WnLmfReader {
 
     /**
      * Resolves a synset's member sense ids to their entry lemmas, from the {@code members}
-     * attribute when present and otherwise from the senses that pointed at the synset, then
-     * appends the entry ids composition added. Legacy documents that put lexical-entry ids in
-     * {@code members} remain accepted.
+     * attribute when it lists at least one id and otherwise from the senses that point at the
+     * synset, then appends the entry ids composition added. A {@code members} attribute that
+     * lists lexical-entry ids instead of sense ids is also accepted.
      *
      * <p>The XML parser normalizes tabs and line breaks written directly in the attribute to spaces.
      * Character references retain their characters, per
@@ -1419,9 +1425,10 @@ public final class WnLmfReader {
     private List<String> memberLemmas(RawSynset raw, List<RawSense> senses)
         throws InvalidFormatException {
       final List<String> memberIds = new ArrayList<>();
-      if (raw.members() != null && !raw.members().isEmpty()) {
+      if (raw.members() != null) {
         memberIds.addAll(LemmaFolding.splitOnSpaces(raw.members()));
-      } else {
+      }
+      if (memberIds.isEmpty()) {
         for (final RawSense sense : senses) {
           memberIds.add(sense.entryId());
         }

@@ -19,6 +19,7 @@ package opennlp.wordnet;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -26,7 +27,7 @@ import java.util.Map;
 import java.util.Set;
 
 import opennlp.tools.lemmatizer.Lemmatizer;
-import opennlp.tools.util.StringUtil;
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.wordnet.LexicalKnowledgeBase;
 import opennlp.tools.wordnet.Synset;
 import opennlp.tools.wordnet.WordNetPOS;
@@ -45,12 +46,15 @@ import opennlp.tools.wordnet.WordNetRelation;
  * lemmatized and the lemma expanded instead; the lemmatizer is invoked with the
  * {@link WordNetPOS} name as the tag.</p>
  *
- * <p>Hypernym walks follow both the direct and the instance relation, track visited synsets so
- * malformed cyclic data cannot loop, and exclude the term itself and, when a lemmatizer resolved
- * it, its lemma; both are compared after the same case and underscore folding the lexicon applies.
- * Results are deduplicated
- * case-insensitively, keeping the highest weight, and ordered by weight descending, then kind,
- * then term, so output is stable across runs.</p>
+ * <p>Hypernym walks follow both the direct and the instance relation and track visited synsets
+ * so malformed cyclic data cannot loop. The result never holds the term itself, nor a lemma a
+ * lemmatizer resolved it to for any of the requested parts of speech. Terms are compared in
+ * the lookup form of the readers' lexicons: Unicode Normalization Form C, lowercased by code
+ * point, with each run of underscores and Unicode whitespace as one space. So a query in
+ * capitals, with decomposed accents or with underscores excludes its own lemma, and lemmas that
+ * differ only that way are one expansion, with the highest weight and the written form that
+ * reached it first. Results are ordered by weight descending, then kind, then term in code
+ * point order, so output is stable across runs.</p>
  *
  * <p>Instances are immutable and safe for concurrent use when the configured lexicon and
  * lemmatizer are.</p>
@@ -59,7 +63,7 @@ import opennlp.tools.wordnet.WordNetRelation;
  */
 public final class LexicalExpander {
 
-  private static final String TERM_BLANK = "term must not be null or blank";
+  private static final String TERM = "term";
 
   /**
    * How an expansion relates to the input term.
@@ -81,7 +85,7 @@ public final class LexicalExpander {
   /**
    * One expansion of a term.
    *
-   * @param term      The expanded term, in the lexicon's written form (multiword terms contain
+   * @param term      The expanded term, as the lexicon writes it (multiword terms contain
    *                  spaces).
    * @param kind      How the term relates to the input.
    * @param depth     The relation distance: {@code 0} for synonyms, the number of hypernym steps
@@ -100,30 +104,20 @@ public final class LexicalExpander {
      *         {@code senseRank} is negative, or {@code weight} is not in {@code (0, 1]}.
      */
     public Expansion {
-      if (StringUtil.isUnicodeBlank(term)) {
-        throw new IllegalArgumentException(TERM_BLANK);
-      }
-      if (kind == null) {
-        throw new IllegalArgumentException("kind must not be null");
-      }
-      if (depth < 0) {
-        throw new IllegalArgumentException("depth must not be negative: " + depth);
-      }
+      ParamChecks.requireNonBlank(term, TERM);
+      ParamChecks.requireNonNullArg(kind, "kind");
+      ParamChecks.requireNonNegative(depth, "depth");
       if (kind == Kind.SYNONYM && depth != 0) {
-        throw new IllegalArgumentException("depth must be 0 for a synonym: " + depth);
+        throw new IllegalArgumentException("depth must be 0 for a synonym");
       }
       if (kind == Kind.HYPERNYM && depth == 0) {
-        throw new IllegalArgumentException("depth must be positive for a hypernym: " + depth);
+        throw new IllegalArgumentException("depth must be positive for a hypernym");
       }
       if (kind == Kind.HYPONYM && depth != 1) {
-        throw new IllegalArgumentException("depth must be 1 for a hyponym: " + depth);
+        throw new IllegalArgumentException("depth must be 1 for a hyponym");
       }
-      if (senseRank < 0) {
-        throw new IllegalArgumentException("senseRank must not be negative: " + senseRank);
-      }
-      if (!(weight > 0.0 && weight <= 1.0)) {
-        throw new IllegalArgumentException("weight must be in (0, 1]: " + weight);
-      }
+      ParamChecks.requireNonNegative(senseRank, "senseRank");
+      ParamChecks.requirePositiveFraction(weight, "weight");
     }
   }
 
@@ -175,9 +169,7 @@ public final class LexicalExpander {
    *     {@code pos} is {@code null}.
    */
   public List<Expansion> expand(String term, WordNetPOS pos) {
-    if (pos == null) {
-      throw new IllegalArgumentException("pos must not be null");
-    }
+    ParamChecks.requireNonNullArg(pos, "pos");
     return collect(term, List.of(pos));
   }
 
@@ -203,21 +195,23 @@ public final class LexicalExpander {
    * @throws IllegalArgumentException Thrown if {@code term} is {@code null} or blank.
    */
   private List<Expansion> collect(String term, List<WordNetPOS> poses) {
-    if (StringUtil.isUnicodeBlank(term)) {
-      throw new IllegalArgumentException(TERM_BLANK);
-    }
-    final Map<String, Expansion> best = new HashMap<>();
+    ParamChecks.requireNonBlank(term, TERM);
+    final Map<WordNetPOS, String> subjects = new EnumMap<>(WordNetPOS.class);
     final Set<String> excluded = new HashSet<>();
     excluded.add(LemmaFolding.fold(term));
-
     for (final WordNetPOS pos : poses) {
       final String subject = resolveSubject(term, pos);
-      if (subject == null) {
-        continue;
+      if (subject != null) {
+        subjects.put(pos, subject);
+        // The lemma is the input in another form, so it is excluded like the input itself,
+        // from the expansions of every part of speech.
+        excluded.add(LemmaFolding.fold(subject));
       }
-      // The lemma is the input in another form, so it is excluded like the input itself.
-      excluded.add(LemmaFolding.fold(subject));
-      final List<Synset> senses = lexicon.lookup(subject, pos);
+    }
+
+    final Map<String, Expansion> best = new HashMap<>();
+    for (final Map.Entry<WordNetPOS, String> subject : subjects.entrySet()) {
+      final List<Synset> senses = lexicon.lookup(subject.getValue(), subject.getKey());
       final int senseCount = Math.min(senses.size(), maxSenses);
       for (int rank = 0; rank < senseCount; rank++) {
         final double senseWeight = Math.pow(senseDecay, rank);
@@ -228,9 +222,32 @@ public final class LexicalExpander {
     final List<Expansion> ordered = new ArrayList<>(best.values());
     ordered.sort(Comparator.comparingDouble(Expansion::weight).reversed()
         .thenComparing(Expansion::kind)
-        .thenComparing(Expansion::term));
+        .thenComparing(Expansion::term, this::compareByCodePoint));
     return ordered.size() > maxExpansions ? List.copyOf(ordered.subList(0, maxExpansions))
         : List.copyOf(ordered);
+  }
+
+  /**
+   * Compares two terms code point by code point, so a supplementary character orders by its
+   * code point and not by its UTF-16 surrogates.
+   *
+   * @param term  The first term. Must not be {@code null}.
+   * @param other The second term. Must not be {@code null}.
+   * @return A negative number, zero, or a positive number as {@code term} orders before, with,
+   *     or after {@code other}.
+   */
+  private int compareByCodePoint(String term, String other) {
+    int i = 0;
+    while (i < term.length() && i < other.length()) {
+      final int codePoint = term.codePointAt(i);
+      final int otherCodePoint = other.codePointAt(i);
+      if (codePoint != otherCodePoint) {
+        return Integer.compare(codePoint, otherCodePoint);
+      }
+      // Equal code points take the same number of chars, so one index serves both terms.
+      i += Character.charCount(codePoint);
+    }
+    return Integer.compare(term.length(), other.length());
   }
 
   /**
@@ -389,10 +406,7 @@ public final class LexicalExpander {
      * @throws IllegalArgumentException Thrown if {@code lexicon} is {@code null}.
      */
     private Builder(LexicalKnowledgeBase lexicon) {
-      if (lexicon == null) {
-        throw new IllegalArgumentException("lexicon must not be null");
-      }
-      this.lexicon = lexicon;
+      this.lexicon = ParamChecks.requireNonNullArg(lexicon, "lexicon");
     }
 
     /**
@@ -404,10 +418,7 @@ public final class LexicalExpander {
      * @throws IllegalArgumentException Thrown if {@code lemmatizer} is {@code null}.
      */
     public Builder lemmatizer(Lemmatizer lemmatizer) {
-      if (lemmatizer == null) {
-        throw new IllegalArgumentException("lemmatizer must not be null");
-      }
-      this.lemmatizer = lemmatizer;
+      this.lemmatizer = ParamChecks.requireNonNullArg(lemmatizer, "lemmatizer");
       return this;
     }
 
@@ -419,10 +430,7 @@ public final class LexicalExpander {
      * @throws IllegalArgumentException Thrown if {@code maxSenses} is not positive.
      */
     public Builder maxSenses(int maxSenses) {
-      if (maxSenses < 1) {
-        throw new IllegalArgumentException("maxSenses must be positive: " + maxSenses);
-      }
-      this.maxSenses = maxSenses;
+      this.maxSenses = ParamChecks.requirePositive(maxSenses, "maxSenses");
       return this;
     }
 
@@ -434,11 +442,7 @@ public final class LexicalExpander {
      * @throws IllegalArgumentException Thrown if {@code hypernymDepth} is negative.
      */
     public Builder hypernymDepth(int hypernymDepth) {
-      if (hypernymDepth < 0) {
-        throw new IllegalArgumentException(
-            "hypernymDepth must not be negative: " + hypernymDepth);
-      }
-      this.hypernymDepth = hypernymDepth;
+      this.hypernymDepth = ParamChecks.requireNonNegative(hypernymDepth, "hypernymDepth");
       return this;
     }
 
@@ -461,11 +465,7 @@ public final class LexicalExpander {
      * @throws IllegalArgumentException Thrown if {@code maxExpansions} is not positive.
      */
     public Builder maxExpansions(int maxExpansions) {
-      if (maxExpansions < 1) {
-        throw new IllegalArgumentException(
-            "maxExpansions must be positive: " + maxExpansions);
-      }
-      this.maxExpansions = maxExpansions;
+      this.maxExpansions = ParamChecks.requirePositive(maxExpansions, "maxExpansions");
       return this;
     }
 
@@ -477,11 +477,7 @@ public final class LexicalExpander {
      * @throws IllegalArgumentException Thrown if {@code senseDecay} is outside {@code (0, 1]}.
      */
     public Builder senseDecay(double senseDecay) {
-      if (!(senseDecay > 0 && senseDecay <= 1)) {
-        throw new IllegalArgumentException(
-            "senseDecay must be in (0, 1]: " + senseDecay);
-      }
-      this.senseDecay = senseDecay;
+      this.senseDecay = ParamChecks.requirePositiveFraction(senseDecay, "senseDecay");
       return this;
     }
 
@@ -493,11 +489,7 @@ public final class LexicalExpander {
      * @throws IllegalArgumentException Thrown if {@code depthDecay} is outside {@code (0, 1]}.
      */
     public Builder depthDecay(double depthDecay) {
-      if (!(depthDecay > 0 && depthDecay <= 1)) {
-        throw new IllegalArgumentException(
-            "depthDecay must be in (0, 1]: " + depthDecay);
-      }
-      this.depthDecay = depthDecay;
+      this.depthDecay = ParamChecks.requirePositiveFraction(depthDecay, "depthDecay");
       return this;
     }
 

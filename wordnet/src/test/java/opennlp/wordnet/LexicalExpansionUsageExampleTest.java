@@ -14,11 +14,10 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
 package opennlp.wordnet;
 
-import java.util.ArrayList;
-import java.util.HashMap;
+import java.io.IOException;
+import java.io.InputStream;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -27,139 +26,102 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
 import opennlp.tools.wordnet.LexicalKnowledgeBase;
-import opennlp.tools.wordnet.Synset;
 import opennlp.tools.wordnet.WordNetPOS;
-import opennlp.tools.wordnet.WordNetRelation;
 import opennlp.wordnet.LexicalExpander.Expansion;
 import opennlp.wordnet.LexicalExpander.Kind;
 
 import static opennlp.wordnet.ExpansionAssertions.find;
 
-/** Checks the lexical expansion, similarity, and typing examples in {@code wordnet.xml}. */
+/**
+ * Checks the lexical expansion, similarity, and typing examples in {@code wordnet.xml}. The
+ * expansion examples use the lexicon of {@link LexicalExpanderTest}, the similarity and typing
+ * examples the taxonomy of {@link SynsetSimilarityTest}, and the examples in other scripts
+ * {@link UnicodeTaxonomyFixture}.
+ */
 public class LexicalExpansionUsageExampleTest {
-
-  /**
-   * dog sense 1 = {dog, domestic dog} -> canid; sense 2 = {dog, frank, hot dog} -> sausage.
-   */
-  private static LexicalKnowledgeBase dogTaxonomy() {
-    final Map<String, Synset> synsets = new HashMap<>();
-    final Map<String, List<Synset>> senses = new HashMap<>();
-
-    final Synset n1 = new Synset("n1", WordNetPOS.NOUN, List.of("dog", "domestic dog"), "canine",
-        Map.of(WordNetRelation.HYPERNYM, List.of("n2")));
-    final Synset n2 = new Synset("n2", WordNetPOS.NOUN, List.of("canid"), "canid family", Map.of());
-    final Synset n5 = new Synset("n5", WordNetPOS.NOUN, List.of("dog", "frank", "hot dog"),
-        "sausage in a bun", Map.of(WordNetRelation.HYPERNYM, List.of("n6")));
-    final Synset n6 = new Synset("n6", WordNetPOS.NOUN, List.of("sausage"), "ground meat",
-        Map.of());
-
-    for (final Synset synset : List.of(n1, n2, n5, n6)) {
-      synsets.put(synset.id(), synset);
-    }
-    senses.put("dog|NOUN", List.of(n1, n5));
-    senses.put("domestic dog|NOUN", List.of(n1));
-
-    return new LexicalKnowledgeBase() {
-      @Override
-      public List<Synset> lookup(String lemma, WordNetPOS pos) {
-        if (lemma == null) {
-          throw new IllegalArgumentException("lemma must not be null");
-        }
-        if (pos == null) {
-          throw new IllegalArgumentException("pos must not be null");
-        }
-        return senses.getOrDefault(LemmaFolding.fold(lemma) + "|" + pos, List.of());
-      }
-
-      @Override
-      public Optional<Synset> synset(String synsetId) {
-        return Optional.ofNullable(synsets.get(synsetId));
-      }
-    };
-  }
-
-  /**
-   * The taxonomy shown in the chapter's similarity and typing listings:
-   * chemist -> scientist -> person -> organism -> physical -> entity; city -> location ->
-   * physical; paris is an instance of city.
-   */
-  private static LexicalKnowledgeBase similarityTaxonomy() {
-    final Map<String, Synset> byId = new HashMap<>();
-    final Map<String, List<Synset>> byLemma = new HashMap<>();
-    add(byId, byLemma, "n1", "entity", WordNetRelation.HYPERNYM);
-    add(byId, byLemma, "n2", "physical", WordNetRelation.HYPERNYM, "n1");
-    add(byId, byLemma, "n3", "organism", WordNetRelation.HYPERNYM, "n2");
-    add(byId, byLemma, "n4", "person", WordNetRelation.HYPERNYM, "n3");
-    add(byId, byLemma, "n5", "scientist", WordNetRelation.HYPERNYM, "n4");
-    add(byId, byLemma, "n6", "chemist", WordNetRelation.HYPERNYM, "n5");
-    add(byId, byLemma, "n7", "location", WordNetRelation.HYPERNYM, "n2");
-    add(byId, byLemma, "n8", "city", WordNetRelation.HYPERNYM, "n7");
-    add(byId, byLemma, "n9", "paris", WordNetRelation.INSTANCE_HYPERNYM, "n8");
-    return new LexicalKnowledgeBase() {
-      @Override
-      public List<Synset> lookup(String lemma, WordNetPOS pos) {
-        return byLemma.getOrDefault(lemma, List.of());
-      }
-
-      @Override
-      public Optional<Synset> synset(String synsetId) {
-        return Optional.ofNullable(byId.get(synsetId));
-      }
-    };
-  }
-
-  private static void add(Map<String, Synset> byId, Map<String, List<Synset>> byLemma,
-                          String id, String lemma, WordNetRelation relation, String... parents) {
-    final Map<WordNetRelation, List<String>> relations = parents.length == 0
-        ? Map.of() : Map.of(relation, List.of(parents));
-    final Synset synset = new Synset(id, WordNetPOS.NOUN, List.of(lemma), "fixture", relations);
-    byId.put(id, synset);
-    byLemma.computeIfAbsent(lemma, key -> new ArrayList<>()).add(synset);
-  }
 
   /** Checks the default synonym and hypernym weights for noun {@code dog}. */
   @Test
   void testExpandDogNoun() {
+    final LexicalKnowledgeBase lexicon = LexicalExpanderTest.lexicon();
     final List<Expansion> expansions =
-        LexicalExpander.builder(dogTaxonomy()).build().expand("dog", WordNetPOS.NOUN);
+        LexicalExpander.builder(lexicon).build().expand("dog", WordNetPOS.NOUN);
 
-    final Expansion domesticDog = find(expansions, "domestic dog");
-    Assertions.assertNotNull(domesticDog);
-    Assertions.assertEquals(Kind.SYNONYM, domesticDog.kind());
-    Assertions.assertEquals(1.0, domesticDog.weight());
-    Assertions.assertEquals(0, domesticDog.senseRank());
+    Assertions.assertEquals(new Expansion("domestic dog", Kind.SYNONYM, 0, 0, 1.0),
+        find(expansions, "domestic dog"));
+    Assertions.assertEquals(new Expansion("canid", Kind.HYPERNYM, 1, 0, 0.5),
+        find(expansions, "canid"));
+    Assertions.assertEquals(new Expansion("frank", Kind.SYNONYM, 0, 1, 0.5),
+        find(expansions, "frank"));
+  }
 
-    final Expansion canid = find(expansions, "canid");
-    Assertions.assertNotNull(canid);
-    Assertions.assertEquals(Kind.HYPERNYM, canid.kind());
-    Assertions.assertEquals(1, canid.depth());
-    Assertions.assertEquals(0.5, canid.weight());
+  /**
+   * Checks the configured expansion of the inflected {@code dogs}: Morphy resolves the lemma,
+   * which is excluded like the input, the walk goes two hypernym steps up, hyponyms are
+   * included, and the cap drops the lowest-ranked term.
+   */
+  @Test
+  void testExpandWithLemmatizerHyponymsAndCap() {
+    final LexicalKnowledgeBase lexicon = LexicalExpanderTest.lexicon();
+    final MorphyExceptions exceptions = MorphyExceptionsTest.fixture();
+    final LexicalExpander wide = LexicalExpander.builder(lexicon)
+        .lemmatizer(new MorphyLemmatizer(lexicon, exceptions))
+        .hypernymDepth(2)
+        .includeHyponyms(true)
+        .maxExpansions(6)
+        .build();
 
-    final Expansion frank = find(expansions, "frank");
-    Assertions.assertNotNull(frank);
-    Assertions.assertEquals(Kind.SYNONYM, frank.kind());
-    Assertions.assertEquals(1, frank.senseRank());
-    Assertions.assertEquals(0.5, frank.weight());
+    Assertions.assertEquals(
+        List.of("domestic dog", "frank", "hot dog", "canid", "puppy", "carnivore"),
+        wide.expand("dogs", WordNetPOS.NOUN).stream().map(Expansion::term).toList());
   }
 
   /** Checks the similarity scores shown in the manual. */
   @Test
   void testSynsetSimilarityScores() {
-    final SynsetSimilarity similarity = new SynsetSimilarity(similarityTaxonomy());
+    final SynsetSimilarity similarity = new SynsetSimilarity(SynsetSimilarityTest.taxonomy());
     Assertions.assertEquals(0.5, similarity.path("n6", "n5"), 1e-9);
     Assertions.assertEquals(10.0 / 11.0, similarity.wuPalmer("n5", "n6"), 1e-9);
     Assertions.assertEquals(1.0 / 7.0, similarity.path("n6", "n8"), 1e-9);
     Assertions.assertEquals(Math.log(6.0),
         similarity.leacockChodorow("n6", "n5", 6), 1e-9);
+    Assertions.assertEquals(0.0, similarity.path("n6", "n12"), 1e-9);
   }
 
   /** Checks hypernym typing through direct and instance relations. */
   @Test
   void testHypernymAnchoredTyping() {
-    final HypernymTyper typer = new HypernymTyper(similarityTaxonomy(),
+    final HypernymTyper typer = new HypernymTyper(SynsetSimilarityTest.taxonomy(),
         Map.of("person", "person", "location", "location"));
     Assertions.assertEquals(Optional.of("person"), typer.type("chemist"));
     Assertions.assertEquals(Optional.of("location"), typer.type("paris"));
     Assertions.assertEquals(Optional.empty(), typer.type("organism"));
+  }
+
+  /**
+   * Checks expansion and typing in Russian: a query in capitals excludes its own lemma, and a
+   * capitalized query reaches the anchor written in lowercase.
+   */
+  @Test
+  void testExpansionAndTypingInOtherScripts() throws IOException {
+    final LexicalKnowledgeBase russian;
+    try (InputStream inputStream = getClass().getResourceAsStream(
+        UnicodeTaxonomyFixture.RESOURCE_NAME)) {
+      Assertions.assertNotNull(inputStream);
+      russian = WnLmfReader.readResource(inputStream, "unicode-taxonomy-wn-lmf.xml")
+          .lexicon("t-ru").orElseThrow().knowledgeBase();
+    }
+
+    Assertions.assertEquals(List.of(
+            new Expansion("пёс", Kind.SYNONYM, 0, 0, 1.0),
+            new Expansion("животное",
+                Kind.HYPERNYM, 1, 0, 0.5)),
+        LexicalExpander.builder(russian).build()
+            .expand("СОБАКА", WordNetPOS.NOUN));
+
+    final HypernymTyper typer = new HypernymTyper(russian,
+        Map.of("человек", "person"));
+    Assertions.assertEquals(Optional.of("person"),
+        typer.type("Химик"));
   }
 }

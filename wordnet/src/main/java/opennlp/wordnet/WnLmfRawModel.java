@@ -170,10 +170,11 @@ final class WnLmfRawModel {
   }
 
   /**
-   * One parsed {@code SenseRelation}, kept by name until both sense ids are known.
+   * One parsed {@code SenseRelation}, kept by name until its target, a sense or a synset, is
+   * known.
    *
    * @param relType The WN-LMF relation name.
-   * @param target  The target sense id.
+   * @param target  The id of the target sense or synset.
    * @param line    The line the element started on.
    */
   record RawSenseRelation(String relType, String target, int line) {

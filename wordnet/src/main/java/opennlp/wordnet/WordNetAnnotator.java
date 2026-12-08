@@ -46,7 +46,8 @@ import opennlp.tools.wordnet.WordNetPOS;
  * configured {@link Lemmatizer} when the lexicon does not know the written form. With a
  * {@link Layers#POS_TAGS} layer, a token's tag selects its one WordNet part of speech, mapped as
  * {@link MorphyLemmatizer} maps tags, and a tag without one, such as a determiner, leaves the
- * token out. Without tags every part of speech is tried, in {@link WordNetPOS} order.</p>
+ * token out. Without tags every part of speech is tried, in {@link WordNetPOS} order. A token
+ * whose lookup form holds only underscores and whitespace gets no senses.</p>
  *
  * <p>Each sense is one {@link #SENSES} annotation on the token's span, at most
  * {@code maxSenses} per part of speech in the lexicon's sense order. With a
@@ -121,7 +122,7 @@ public final class WordNetAnnotator implements DocumentAnnotator {
       if (tags == null) {
         poses = List.of(WordNetPOS.values());
       } else {
-        final WordNetPOS pos = MorphyLemmatizer.posFromTag(tags.get(i).value());
+        final WordNetPOS pos = PosTagMapping.wordNetPos(tags.get(i).value());
         if (pos == null) {
           continue;
         }
@@ -131,6 +132,10 @@ public final class WordNetAnnotator implements DocumentAnnotator {
       final String documentLemma = lemmas == null ? null : lemmas.get(i).value();
       for (final WordNetPOS pos : poses) {
         final String lemma = LemmaFolding.fold(lemma(token, documentLemma, pos));
+        if (lemma.isEmpty()) {
+          // Underscores alone fold to nothing, which no lexicon holds.
+          continue;
+        }
         final List<Synset> synsets = lexicon.lookup(lemma, pos);
         for (int rank = 0; rank < Math.min(maxSenses, synsets.size()); rank++) {
           senses.add(new Annotation<>(span, new WordNetSense(lemma, pos, synsets.get(rank), rank)));
@@ -176,7 +181,7 @@ public final class WordNetAnnotator implements DocumentAnnotator {
    * @return The layer, or {@code null} when the document does not have it.
    * @throws IllegalArgumentException Thrown if the layer is present but not aligned.
    */
-  private static List<Annotation<String>> optionalAligned(Document document,
+  private List<Annotation<String>> optionalAligned(Document document,
       LayerKey<String> layer) {
     if (!document.layers().contains(layer)) {
       return null;

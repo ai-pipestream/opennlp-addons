@@ -735,7 +735,7 @@ class WnLmfExtensionTest {
     final IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
         () -> new WnLmfLexicon("ext", "ext", "en", "1", Map.of(), List.of(), null,
             knowledgeBase));
-    assertEquals("extensionOf must not be null; use Optional.empty()", error.getMessage());
+    assertEquals("extensionOf must not be null", error.getMessage());
   }
 
   /**
