@@ -78,7 +78,7 @@ import opennlp.tools.util.normalizer.UrlCharSequenceNormalizer;
 public final class BoundedUrlCharSequenceNormalizer implements OffsetAwareNormalizer {
 
   @Serial
-  private static final long serialVersionUID = -1024195904855005L;
+  private static final long serialVersionUID = -8092886326506692548L;
 
   /** The type of a {@link Span} that {@link #find(CharSequence)} reports for a URL. */
   public static final String TYPE_URL = "url";
