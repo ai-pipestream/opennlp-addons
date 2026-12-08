@@ -18,7 +18,6 @@
 package opennlp.tools.depparse.annotation;
 
 import java.io.IOException;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -33,17 +32,10 @@ import opennlp.tools.document.Annotation;
 import opennlp.tools.document.Document;
 import opennlp.tools.document.DocumentAnalyzer;
 import opennlp.tools.document.Layers;
-import opennlp.tools.postag.POSTagger;
 import opennlp.tools.postag.POSTaggerAnnotator;
-import opennlp.tools.sentdetect.SentenceDetector;
 import opennlp.tools.sentdetect.SentenceDetectorAnnotator;
-import opennlp.tools.tokenize.Tokenizer;
 import opennlp.tools.tokenize.TokenizerAnnotator;
-import opennlp.tools.util.ObjectStreamUtils;
-import opennlp.tools.util.Parameters;
-import opennlp.tools.util.Sequence;
 import opennlp.tools.util.Span;
-import opennlp.tools.util.TrainingParameters;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -56,88 +48,11 @@ public class DependencyAnnotatorPipelineTest {
       "the", "DT", "dog", "NN", "barks", "VBZ",
       "she", "PRP", "eats", "VBZ", "fish", "NN");
 
-  private static final SentenceDetector PERIOD_SPLITTER = new SentenceDetector() {
-
-    @Override
-    public String[] sentDetect(CharSequence s) {
-      throw new UnsupportedOperationException("the pipeline only calls sentPosDetect");
-    }
-
-    @Override
-    public Span[] sentPosDetect(CharSequence s) {
-      final String text = s.toString();
-      final List<Span> spans = new ArrayList<>();
-      int start = 0;
-      for (int i = 0; i < text.length(); i++) {
-        if (text.charAt(i) == '.') {
-          spans.add(new Span(start, i + 1));
-          start = i + 2;
-        }
-      }
-      return spans.toArray(new Span[0]);
-    }
-  };
-
-  private static final Tokenizer WORD_TOKENIZER = new Tokenizer() {
-
-    @Override
-    public String[] tokenize(String s) {
-      throw new UnsupportedOperationException("the pipeline only calls tokenizePos");
-    }
-
-    @Override
-    public Span[] tokenizePos(String s) {
-      final List<Span> spans = new ArrayList<>();
-      int start = -1;
-      for (int i = 0; i <= s.length(); i++) {
-        final boolean boundary =
-            i == s.length() || s.charAt(i) == ' ' || s.charAt(i) == '.';
-        if (boundary && start >= 0) {
-          spans.add(new Span(start, i));
-          start = -1;
-        } else if (!boundary && start < 0) {
-          start = i;
-        }
-      }
-      return spans.toArray(new Span[0]);
-    }
-  };
-
-  private static final POSTagger LEXICON_TAGGER = new POSTagger() {
-
-    @Override
-    public String[] tag(String[] sentence) {
-      final String[] tags = new String[sentence.length];
-      for (int i = 0; i < sentence.length; i++) {
-        final String tag = LEXICON.get(sentence[i]);
-        if (tag == null) {
-          throw new IllegalArgumentException("token is not in the test lexicon: " + sentence[i]);
-        }
-        tags[i] = tag;
-      }
-      return tags;
-    }
-
-    @Override
-    public String[] tag(String[] sentence, Object[] additionalContext) {
-      return tag(sentence);
-    }
-
-    @Override
-    public Sequence[] topKSequences(String[] sentence) {
-      throw new UnsupportedOperationException("the pipeline only calls tag");
-    }
-
-    @Override
-    public Sequence[] topKSequences(String[] sentence, Object[] additionalContext) {
-      throw new UnsupportedOperationException("the pipeline only calls tag");
-    }
-  };
-
   private static DependencyParserME parser;
 
-  private static List<DependencySample> corpus() {
-    final List<DependencySample> distinct = List.of(
+  @BeforeAll
+  static void trainParser() throws IOException {
+    parser = TestPipelineComponents.trainParser(List.of(
         new DependencySample(
             new String[] {"the", "dog", "barks"},
             new String[] {"DT", "NN", "VBZ"},
@@ -149,27 +64,14 @@ public class DependencyAnnotatorPipelineTest {
             DependencyTree.of(new int[] {1, -1, 1},
                 new String[] {"nsubj", "root", "obj"})),
         new DependencySample(new String[] {"barks"}, new String[] {"VBZ"},
-            DependencyTree.of(new int[] {-1}, new String[] {"root"})));
-    final List<DependencySample> corpus = new ArrayList<>();
-    for (int i = 0; i < 40; i++) {
-      corpus.addAll(distinct);
-    }
-    return corpus;
-  }
-
-  @BeforeAll
-  static void trainParser() throws IOException {
-    final TrainingParameters parameters = TrainingParameters.defaultParams();
-    parameters.put(Parameters.CUTOFF_PARAM, 0);
-    parser = new DependencyParserME(DependencyParserME.train("eng",
-        ObjectStreamUtils.createObjectStream(corpus()), parameters));
+            DependencyTree.of(new int[] {-1}, new String[] {"root"}))));
   }
 
   private static DocumentAnalyzer pipeline() {
     return DocumentAnalyzer.builder()
-        .add(new SentenceDetectorAnnotator(PERIOD_SPLITTER))
-        .add(new TokenizerAnnotator(WORD_TOKENIZER))
-        .add(new POSTaggerAnnotator(LEXICON_TAGGER))
+        .add(new SentenceDetectorAnnotator(TestPipelineComponents.PERIOD_SPLITTER))
+        .add(new TokenizerAnnotator(TestPipelineComponents.WORD_TOKENIZER))
+        .add(new POSTaggerAnnotator(TestPipelineComponents.lexiconTagger(LEXICON)))
         .add(new DependencyAnnotator(parser))
         .build();
   }
