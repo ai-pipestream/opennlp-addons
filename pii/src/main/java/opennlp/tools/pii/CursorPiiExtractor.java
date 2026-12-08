@@ -400,7 +400,7 @@ public final class CursorPiiExtractor implements PiiExtractor {
    * use {@link PhoneNumberLengths}. When a longer run fails, separator-delimited prefixes
    * are tried longest first. Paired parentheses are included in the selected span. A
    * domestic candidate is rejected when it has the layout of a hyphenated ISBN-10 or of a
-   * number grouped in thousands.
+   * number grouped in thousands, or a single-digit group between its first and last.
    *
    * @param text The text to scan.
    * @param boundaries The boundary checks over {@code text}.
@@ -476,6 +476,7 @@ public final class CursorPiiExtractor implements PiiExtractor {
             ? count <= PHONE_MAX_DIGITS && PhoneNumberLengths.plausibleInternational(candidate)
             : count >= PHONE_DOMESTIC_MIN_DIGITS && count <= PHONE_DOMESTIC_MAX_DIGITS
                 && visiblySeparated && !endsInSingleDigitGroup(groups, g)
+                && !singleDigitGroupInside(groups, g)
                 && !phoneGroupedInThousands(groups, g, digitRun);
         if (!lengthOk || !boundaries.onNumberEnd(end, PHONE_CONTINUATIONS)) {
           continue;
@@ -503,6 +504,25 @@ public final class CursorPiiExtractor implements PiiExtractor {
   private boolean endsInSingleDigitGroup(List<int[]> groups, int cut) {
     return cut >= PHONE_EXTENSION_MAX_GROUPS
         && groups.get(cut)[1] - groups.get(cut - 1)[1] == 1;
+  }
+
+  /**
+   * Tests whether a domestic candidate has a single-digit group between its first and
+   * last groups, as a list of small numbers such as {@code 1 2 3 4 5 6 7 8 9 10} has. A
+   * single digit is a trunk or country digit as the first group, and an extension as the
+   * last.
+   *
+   * @param groups The candidate cuts, one per separator and one for the complete run.
+   * @param cut The index of the cut being tried; the candidate has {@code cut + 1} groups.
+   * @return {@code true} if the candidate is rejected for its group layout.
+   */
+  private boolean singleDigitGroupInside(List<int[]> groups, int cut) {
+    for (int g = 1; g < cut; g++) {
+      if (groups.get(g)[1] - groups.get(g - 1)[1] == 1) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**

@@ -780,6 +780,23 @@ public class CursorPiiExtractorTest {
   }
 
   /**
+   * Checks that a domestic candidate with a single-digit group between its first and last
+   * groups is not a phone, so a list of small numbers is not read as one. A single digit
+   * stays possible as the first group, a trunk or country digit, and as the last group of
+   * at most 3, an extension.
+   *
+   * @param text The text to scan.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {
+      "sequence 1 2 3 4 5 6 7 8 9 10",
+      "rows 12 3 45 6 78 90 end",
+      "codes 555-1-234-5678 end"})
+  void testPhoneRejectsSingleDigitGroupsInside(String text) {
+    Assertions.assertTrue(extractor.extract(text).isEmpty(), text);
+  }
+
+  /**
    * Verifies that international candidates are judged against the per-calling-code
    * national lengths: a four-digit national number under a code that assigns that
    * length is accepted even though the whole number is short, while a
