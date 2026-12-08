@@ -133,6 +133,44 @@ class VectorIndexContractTest {
     assertEquals("id must not be null or blank", e.getMessage());
   }
 
+  static Stream<Arguments> idsWithAnUnpairedSurrogate() {
+    return Stream.of(
+        Arguments.of("Alice\uD83D", "id must not contain an unpaired surrogate, found U+D83D "
+            + "at index 5"),
+        Arguments.of("\uDC07Rabbit", "id must not contain an unpaired surrogate, found U+DC07 "
+            + "at index 0"),
+        Arguments.of("\uD83D\uDC07 and \uDC07", "id must not contain an unpaired surrogate, "
+            + "found U+DC07 at index 7"));
+  }
+
+  /** The ids file is UTF-8, which cannot encode a surrogate that is not part of a pair. */
+  @ParameterizedTest
+  @MethodSource("idsWithAnUnpairedSurrogate")
+  void testAHitIdWithAnUnpairedSurrogateIsRejected(String id, String message) {
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> new VectorIndex.Hit(id, 0.0));
+    assertEquals(message, e.getMessage());
+  }
+
+  static Stream<Arguments> indexesAndIdsWithAnUnpairedSurrogate() {
+    return withEachIndex(idsWithAnUnpairedSurrogate().toArray(Arguments[]::new));
+  }
+
+  /**
+   * An index refuses an id it could not write to its UTF-8 ids file, and stays as it was.
+   */
+  @ParameterizedTest
+  @MethodSource("indexesAndIdsWithAnUnpairedSurrogate")
+  void testAnIdWithAnUnpairedSurrogateIsRejected(IntFunction<VectorIndex> factory, String id,
+                                                 String message) {
+    final VectorIndex index = factory.apply(DIMENSION);
+
+    final IllegalArgumentException e =
+        assertThrows(IllegalArgumentException.class, () -> index.add(id, axis(0)));
+    assertEquals(message, e.getMessage());
+    assertEquals(0, index.size());
+  }
+
   @ParameterizedTest
   @MethodSource("indexes")
   void testSelfRetrievalRanksTheIndexedVectorFirst(IntFunction<VectorIndex> factory) {
