@@ -182,7 +182,7 @@ class HnswBaselineTest {
     final SearchEvaluator.IndexMetrics emptyExact =
         new SearchEvaluator.IndexMetrics("exact", 0, 0.0, 0, 0.0);
     final SearchEvaluator.RetrievalMetrics noQueries =
-        new SearchEvaluator.RetrievalMetrics("hnsw", 0, 0.0, 0.0, 0.0);
+        new SearchEvaluator.RetrievalMetrics("hnsw", 0, 0, 0.0, 0.0, 0.0);
 
     assertThrows(IllegalArgumentException.class, () -> new HnswBaseline.Report(
         1, 1, 0, 0, 2, 1, emptyExact, oneRowHnsw,
