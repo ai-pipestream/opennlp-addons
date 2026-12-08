@@ -40,17 +40,25 @@ import opennlp.tools.util.normalizer.UrlCharSequenceNormalizer;
  * in any letter case and starts the text or follows a code point that is neither a letter,
  * a digit, nor one of {@code _ + - . :}, so the {@code https} inside {@code git+https://}
  * or {@code blob:https://} is not a URL of its own. The body runs to the end of the text or
- * to the first Unicode whitespace, control character, unpaired surrogate, typographic
- * quotation mark, or one of {@code < > "}; it therefore includes a port, userinfo, percent
- * escapes, a bracketed IPv6 host, and non-ASCII host names and paths. Trailing sentence
- * punctuation ({@code . , ; : ! ?}), a trailing apostrophe, and a closing bracket without its
- * opening bracket inside the body are not part of the URL. A URL with another scheme is kept
- * as it is, and no email address is matched inside it.</p>
+ * to the first Unicode whitespace, control character, unpaired surrogate, initial or final
+ * quotation mark (general category Pi or Pf, such as {@code \u201C} and {@code \u2019}), or
+ * one of {@code < > "}; it therefore includes a port, userinfo, percent escapes, a bracketed
+ * IPv6 host, and non-ASCII host names and paths. Trailing sentence punctuation
+ * ({@code . , ; : ! ?}), a trailing apostrophe, and a closing bracket without its opening
+ * bracket inside the body are not part of the URL.</p>
+ *
+ * <p>A URL with another scheme, such as {@code git+https://} or {@code ftp://}, is kept as it
+ * is, and no email address is matched inside it. A scheme after a colon, as in
+ * {@code blob:https://} or {@code view-source:http://}, starts no URL, so the text after it
+ * is searched for addresses like running text: in {@code blob:https://user:pass@example.com/}
+ * the address {@code pass@example.com} is replaced.</p>
  *
  * <p>Email addresses are matched as in {@link UrlCharSequenceNormalizer}: a maximal run of
  * {@code [-+_.0-9A-Za-z]} whose left neighbor is outside that set, an {@code @}, and a domain
- * run out of {@code [-.0-9A-Za-z]} that does not start with a dot and spans at least two
- * chars. {@link #withInternationalizedAddresses()} adds every non-ASCII letter, digit and
+ * run out of {@code [-.0-9A-Za-z]} that does not start with a dot and spans at least 2
+ * chars. The local part may therefore start or end with a dot, and the domain takes a final
+ * dot or hyphen with it, so the period after {@code me@example.com.} is replaced with the
+ * address. {@link #withInternationalizedAddresses()} adds every non-ASCII letter, digit and
  * combining mark to both runs and takes U+3002, U+FF0E and U+FF61 as dots in the domain, so
  * {@code Jos\u00E9@example.com} is replaced as a whole.</p>
  *
@@ -143,8 +151,8 @@ public final class BoundedUrlCharSequenceNormalizer implements OffsetAwareNormal
   /**
    * {@inheritDoc}
    * URLs and email addresses are found in one pass, so an address inside a URL of any
-   * scheme is never matched on its own. Returns {@code text} without copying when nothing
-   * is replaced.
+   * scheme is not matched on its own. Returns {@code text} without copying when no URL or
+   * address is replaced.
    */
   @Override
   public CharSequence normalize(CharSequence text) {
@@ -300,8 +308,8 @@ public final class BoundedUrlCharSequenceNormalizer implements OffsetAwareNormal
    * Tests whether a code point ends a URL body.
    *
    * @param codePoint The code point, an unpaired surrogate read as its own code point included.
-   * @return {@code true} for whitespace, a control character, an unpaired surrogate, a
-   *         typographic quotation mark, or a delimiter.
+   * @return {@code true} for whitespace, a control character, an unpaired surrogate, an
+   *         initial or final quotation mark, or a delimiter.
    */
   private boolean endsBody(int codePoint) {
     final int type = Character.getType(codePoint);
@@ -377,7 +385,8 @@ public final class BoundedUrlCharSequenceNormalizer implements OffsetAwareNormal
       return false;
     }
     for (int k = 0; k < schemeLength; k++) {
-      if (Character.toLowerCase(text.charAt(start + k)) != expected.charAt(k)) {
+      // The scheme is ASCII, so setting bit 0x20 lowercases a letter.
+      if ((text.charAt(start + k) | 0x20) != expected.charAt(k)) {
         return false;
       }
     }
