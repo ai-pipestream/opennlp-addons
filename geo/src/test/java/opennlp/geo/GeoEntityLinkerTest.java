@@ -25,6 +25,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import opennlp.tools.document.Annotation;
 import opennlp.tools.document.Document;
@@ -162,6 +163,13 @@ class GeoEntityLinkerTest {
     assertTrue(paris.get(0).populationScore() < france.populationScore());
   }
 
+  /** Orange in Vaucluse and the larger Orange in California. */
+  private static final InMemoryGazetteer ORANGES = InMemoryGazetteer.fromEntries(List.of(
+      place("2989317", "Orange", 44.1381, 4.8075, "FR",
+          List.of("Provence-Alpes-Côte d'Azur", "Vaucluse"), 28_500),
+      place("5379513", "Orange", 33.7879, -117.8531, "US",
+          List.of("California", "Orange County"), 139_000)));
+
   /**
    * Verifies that a region name written with an apostrophe is found in the text:
    * {@code Provence-Alpes-Côte d’Azur} next to the mention moves Orange to Vaucluse,
@@ -169,14 +177,9 @@ class GeoEntityLinkerTest {
    */
   @Test
   void testRegionNameWithAnApostropheIsFound() throws IOException {
-    final InMemoryGazetteer oranges = InMemoryGazetteer.fromEntries(List.of(
-        place("2989317", "Orange", 44.1381, 4.8075, "FR",
-            List.of("Provence-Alpes-Côte d'Azur", "Vaucluse"), 28_500),
-        place("5379513", "Orange", 33.7879, -117.8531, "US",
-            List.of("California", "Orange County"), 139_000)));
     final String text = "Orange, in Provence-Alpes-Côte d’Azur, keeps a Roman theatre.";
     final List<LinkedCandidate> orange =
-        new GeoEntityLinker(oranges).link(text, List.of(mentionOf(text, "Orange"))).get(0);
+        new GeoEntityLinker(ORANGES).link(text, List.of(mentionOf(text, "Orange"))).get(0);
     assertEquals("2989317", orange.get(0).entry().recordId());
     assertTrue(orange.get(0).provinceScore() > 0.95, orange.get(0).toString());
   }
@@ -266,6 +269,30 @@ class GeoEntityLinkerTest {
     for (final LinkedCandidate candidate : newmarket) {
       assertEquals(0.5, candidate.provinceScore(), candidate.toString());
     }
+  }
+
+  /**
+   * Verifies that the gap between a mention and its evidence counts code points, so text
+   * of any script, inside or outside the Basic Multilingual Plane, weakens evidence alike:
+   * with 248 code points of filler and the two spaces around it, the gap equals the
+   * default decay of 250, the evidence weighs 0.5 and the score is 0.75.
+   *
+   * @param filler One code point, repeated between the mention and the evidence.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"x", "中", "😀", "𠮷", "𝔸"})
+  void testEvidenceGapsCountCodePoints(String filler) throws IOException {
+    final String gap = " " + filler.repeat(248) + " ";
+    final String valencia = "Valencia" + gap + "Spain";
+    assertEquals(0.75, new GeoEntityLinker(NAMESAKES)
+        .link(valencia, List.of(mentionOf(valencia, "Valencia"))).get(0).get(0)
+        .countryScore(), 1e-12);
+    final String orange = "Orange" + gap + "Provence-Alpes-Côte d'Azur";
+    final LinkedCandidate vaucluse = new GeoEntityLinker(ORANGES)
+        .link(orange, List.of(mentionOf(orange, "Orange"))).get(0).stream()
+        .filter(candidate -> candidate.entry().countryCode().equals("FR")).findFirst()
+        .orElseThrow();
+    assertEquals(0.75, vaucluse.provinceScore(), 1e-12);
   }
 
   /**
