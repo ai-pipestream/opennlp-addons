@@ -32,8 +32,9 @@ import opennlp.tools.util.StringUtil;
  *
  * <p>Reports are written as tab-separated rows with {@link #TSV_HEADER}, one file per
  * evaluation, so a run's figures can be compared across commits. Field values are plain text:
- * not blank, without a tab or line break, so each row stays one line, and without an unpaired
- * surrogate, so each row can be written as UTF-8.</p>
+ * not blank, without a tab or a line terminator as {@link StringUtil#isLineTerminator(int)}
+ * defines them, so each row stays one line, and without an unpaired surrogate, so each row can
+ * be written as UTF-8.</p>
  *
  * @param metric The metric name, such as {@code upos.accuracy}.
  * @param dataset The dataset the metric was measured on.
@@ -143,12 +144,12 @@ public record EvalReport(String metric, String dataset, String model, double val
    */
   private static void requireField(String field, String name) {
     ParamChecks.requireNonBlank(field, name);
-    if (field.indexOf('\t') >= 0 || field.indexOf('\n') >= 0 || field.indexOf('\r') >= 0) {
-      throw new IllegalArgumentException(name + " must not contain a tab or line break: "
-          + field);
-    }
     for (int i = 0; i < field.length(); ) {
       final int codePoint = field.codePointAt(i);
+      if (codePoint == '\t' || StringUtil.isLineTerminator(codePoint)) {
+        throw new IllegalArgumentException(name + " must not contain a tab or line break: "
+            + field);
+      }
       if (StringUtil.isUnpairedSurrogate(codePoint)) {
         throw new IllegalArgumentException(name
             + " must not contain an unpaired surrogate at index " + i);
