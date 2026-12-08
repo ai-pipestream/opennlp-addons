@@ -73,6 +73,9 @@ public class ConlluCorefDocumentStream implements ObjectStream<Document> {
   private BufferedReader reader;
   private String pendingLine;
 
+  /** The number of lines read since the input was opened. */
+  private int lineNumber;
+
   /**
    * Initializes the stream.
    *
@@ -99,7 +102,7 @@ public class ConlluCorefDocumentStream implements ObjectStream<Document> {
   public Document read() throws IOException {
     while (true) {
       final List<String> lines = new ArrayList<>();
-      String line = pendingLine != null ? pendingLine : reader.readLine();
+      String line = pendingLine != null ? pendingLine : nextLine();
       pendingLine = null;
       while (line != null) {
         if (line.startsWith(NEWDOC) && !lines.isEmpty()) {
@@ -107,7 +110,7 @@ public class ConlluCorefDocumentStream implements ObjectStream<Document> {
           break;
         }
         lines.add(line);
-        line = reader.readLine();
+        line = nextLine();
       }
       for (final String candidate : lines) {
         if (!candidate.isEmpty() && candidate.charAt(0) != '#') {
@@ -127,6 +130,22 @@ public class ConlluCorefDocumentStream implements ObjectStream<Document> {
     reader = new BufferedReader(new InputStreamReader(in.createInputStream(),
         StandardCharsets.UTF_8));
     pendingLine = null;
+    lineNumber = 0;
+  }
+
+  /**
+   * Reads the next line, without the byte order mark a UTF-8 file may open with.
+   *
+   * @return The line, or {@code null} at the end of the input.
+   * @throws IOException Thrown if reading fails.
+   */
+  private String nextLine() throws IOException {
+    final String line = reader.readLine();
+    if (line == null) {
+      return null;
+    }
+    lineNumber++;
+    return lineNumber == 1 ? StringUtil.stripByteOrderMark(line) : line;
   }
 
   /** {@inheritDoc} */
