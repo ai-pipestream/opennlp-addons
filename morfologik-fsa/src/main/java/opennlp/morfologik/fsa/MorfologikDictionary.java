@@ -81,10 +81,10 @@ public final class MorfologikDictionary {
    * @param info The {@code .info} metadata, referenced by an open {@link InputStream}. Must
    *             not be {@code null}.
    * @return The dictionary.
-   * @throws IllegalArgumentException Thrown if an argument is {@code null}, a required metadata
-   *         key is missing or a metadata value is invalid.
-   * @throws IOException Thrown on IO errors, if the automaton is not a supported or valid FSA,
-   *         or if the metadata is not valid UTF-8.
+   * @throws IllegalArgumentException Thrown if an argument is {@code null}.
+   * @throws InvalidFormatException Thrown if the metadata is not valid UTF-8, misses a required
+   *         key or has an invalid value, or the automaton is not a supported or valid FSA.
+   * @throws IOException Thrown if reading fails.
    */
   public static MorfologikDictionary read(InputStream dictionary, InputStream info)
       throws IOException {

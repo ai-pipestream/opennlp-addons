@@ -130,11 +130,11 @@ public final class MorfologikDictionaryReader {
    *                   {@code fsa.dict.separator}, {@code fsa.dict.encoding}, and
    *                   {@code fsa.dict.encoder}.
    * @return A {@link DictionaryLemmatizer} over the decoded entries.
-   * @throws IllegalArgumentException Thrown if an argument is {@code null}, a required metadata
-   *                                  key is missing or a metadata value is invalid.
-   * @throws InvalidFormatException Thrown if the dictionary is not a supported FSA automaton or
-   *         an entry does not decode.
-   * @throws IOException Thrown if reading fails or the metadata is not valid UTF-8.
+   * @throws IllegalArgumentException Thrown if an argument is {@code null}.
+   * @throws InvalidFormatException Thrown if the metadata is not valid UTF-8, misses a required
+   *         key or has an invalid value, the dictionary is not a supported FSA automaton, or an
+   *         entry does not decode.
+   * @throws IOException Thrown if reading fails.
    */
   public static DictionaryLemmatizer read(InputStream dictionary, InputStream info)
       throws IOException {

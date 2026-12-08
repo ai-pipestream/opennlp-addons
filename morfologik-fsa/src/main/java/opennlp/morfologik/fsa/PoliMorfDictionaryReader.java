@@ -21,10 +21,12 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 
 import opennlp.tools.lemmatizer.DictionaryLemmatizer;
+import opennlp.tools.util.InvalidFormatException;
 import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.StringUtil;
 
@@ -65,7 +67,9 @@ public final class PoliMorfDictionaryReader {
    *                   {@code null}.
    * @return A {@link DictionaryLemmatizer} over the adapted entries.
    * @throws IllegalArgumentException Thrown if {@code dictionary} is {@code null}.
-   * @throws IOException Thrown on IO errors, missing tab-separated fields or invalid character data.
+   * @throws InvalidFormatException Thrown if a line has fewer than three tab-separated fields
+   *         or bytes the charset cannot decode; the message names the line.
+   * @throws IOException Thrown if reading fails.
    */
   public static DictionaryLemmatizer read(InputStream dictionary) throws IOException {
     return read(dictionary, StandardCharsets.UTF_8);
@@ -82,7 +86,9 @@ public final class PoliMorfDictionaryReader {
    * @return A {@link DictionaryLemmatizer} over the adapted entries.
    * @throws IllegalArgumentException Thrown if {@code dictionary} or {@code charset} is
    *                                  {@code null}.
-   * @throws IOException Thrown on IO errors, missing tab-separated fields or invalid character data.
+   * @throws InvalidFormatException Thrown if a line has fewer than three tab-separated fields
+   *         or bytes the charset cannot decode; the message names the line.
+   * @throws IOException Thrown if reading fails.
    */
   public static DictionaryLemmatizer read(InputStream dictionary, Charset charset)
       throws IOException {
@@ -92,9 +98,18 @@ public final class PoliMorfDictionaryReader {
     final LemmatizerEntries entries = new LemmatizerEntries();
     try (BufferedReader reader =
         new BufferedReader(new InputStreamReader(dictionary, charset.newDecoder()))) {
-      String line;
       int lineNumber = 0;
-      while ((line = reader.readLine()) != null) {
+      while (true) {
+        String line;
+        try {
+          line = reader.readLine();
+        } catch (CharacterCodingException e) {
+          throw new InvalidFormatException("PoliMorf line " + (lineNumber + 1)
+              + " is not valid " + charset, e);
+        }
+        if (line == null) {
+          break;
+        }
         lineNumber++;
         if (lineNumber == 1) {
           line = StringUtil.stripByteOrderMark(line);
@@ -105,7 +120,7 @@ public final class PoliMorfDictionaryReader {
         final int firstTab = line.indexOf(FIELD_SEPARATOR);
         final int secondTab = firstTab < 0 ? -1 : line.indexOf(FIELD_SEPARATOR, firstTab + 1);
         if (secondTab < 0) {
-          throw new IOException("PoliMorf line " + lineNumber
+          throw new InvalidFormatException("PoliMorf line " + lineNumber
               + " has fewer than " + MIN_FIELDS + " tab-separated fields: " + line);
         }
         final int thirdTab = line.indexOf(FIELD_SEPARATOR, secondTab + 1);
@@ -118,5 +133,4 @@ public final class PoliMorfDictionaryReader {
 
     return entries.toLemmatizer(MorfologikInputConversion.NONE);
   }
-
 }

@@ -31,6 +31,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 
 import opennlp.morfologik.fsa.MorfologikDictionaryReader.BaseFormEncoding;
 import opennlp.tools.lemmatizer.DictionaryLemmatizer;
+import opennlp.tools.util.InvalidFormatException;
 
 /**
  * Validates {@link MorfologikDictionaryReader}. The base-form decode cases and the end-to-end
@@ -190,27 +191,32 @@ public class MorfologikDictionaryReaderTest {
         lemmatizer.lemmatize(new String[] {"mice"}, new String[] {"NN"}));
   }
 
-  /** Missing required metadata fails loudly. */
-  @Test
-  void testMissingMetadataKeyRejected() {
-    Assertions.assertThrows(IllegalArgumentException.class, () ->
-        MorfologikDictionaryReader.read(cfsa2(), info("fsa.dict.separator=+\n")));
+  /**
+   * Missing required metadata names the first missing key.
+   *
+   * @param properties The metadata, with {@code \n} for a line break.
+   * @param key The missing key.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', value = {
+      "''|fsa.dict.separator",
+      "fsa.dict.separator=+|fsa.dict.encoding",
+      "fsa.dict.separator=+\\nfsa.dict.encoding=iso-8859-1|fsa.dict.encoder",
+      "fsa.dict.encoding=iso-8859-1\\nfsa.dict.encoder=suffix|fsa.dict.separator"})
+  void testMissingMetadataKeyRejected(String properties, String key) {
+    Assertions.assertEquals("missing required metadata key: " + key, Assertions.assertThrows(
+        InvalidFormatException.class, () -> MorfologikDictionaryReader.read(cfsa2(),
+            info(properties.replace("\\n", "\n")))).getMessage());
   }
 
   /** A separator that is not exactly one character fails loudly. */
   @Test
   void testMultiCharacterSeparatorRejected() {
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> MorfologikDictionaryReader.read(cfsa2(),
-            info("fsa.dict.separator=++\nfsa.dict.encoding=iso-8859-1\nfsa.dict.encoder=suffix\n")));
-  }
-
-  /** An encoder name no {@link BaseFormEncoding} constant matches fails loudly. */
-  @Test
-  void testUnknownEncoderRejected() {
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> MorfologikDictionaryReader.read(cfsa2(),
-            info("fsa.dict.separator=+\nfsa.dict.encoding=iso-8859-1\nfsa.dict.encoder=circumfix\n")));
+    Assertions.assertEquals("fsa.dict.separator must be a single character: '++'",
+        Assertions.assertThrows(InvalidFormatException.class,
+            () -> MorfologikDictionaryReader.read(cfsa2(), info(
+                "fsa.dict.separator=++\nfsa.dict.encoding=iso-8859-1\nfsa.dict.encoder=suffix\n")))
+            .getMessage());
   }
 
   /** An entry that carries no separator is reported instead of being read as a lemma-less form. */

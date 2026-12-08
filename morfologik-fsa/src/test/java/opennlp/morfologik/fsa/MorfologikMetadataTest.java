@@ -35,6 +35,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import opennlp.morfologik.fsa.MorfologikDictionaryReader.BaseFormEncoding;
 import opennlp.tools.lemmatizer.DictionaryLemmatizer;
+import opennlp.tools.util.InvalidFormatException;
 
 /** Checks metadata character encodings and invalid dictionary text. */
 class MorfologikMetadataTest {
@@ -83,23 +84,26 @@ class MorfologikMetadataTest {
   }
 
   /**
-   * Supplies separator definitions that cannot encode as a single byte.
+   * Supplies separator definitions that are not one character or cannot encode as a single byte.
    *
-   * @return Invalid separator cases.
+   * @return Invalid separator cases with the expected message.
    */
   private static Stream<Arguments> invalidSeparators() {
+    final String oneByte = "fsa.dict.separator must encode as one byte in ";
+    final String unencodable = "fsa.dict.separator cannot be encoded in ";
+    final String oneCharacter = "fsa.dict.separator must be a single character: ";
     return Stream.of(
-        Arguments.of("UTF-8", "\\u00e9"),
-        Arguments.of("UTF-8", "\\u20ac"),
-        Arguments.of("UTF-16", "+"),
-        Arguments.of("UTF-16LE", "+"),
-        Arguments.of("US-ASCII", "\\u20ac"),
-        Arguments.of("ISO-8859-1", "\\u20ac"),
-        Arguments.of("UTF-8", "\\uD800"),
-        Arguments.of("UTF-8", "\\uDC00"),
-        Arguments.of("UTF-8", "\\uD83D\\uDE00"),
-        Arguments.of("UTF-8", "++"),
-        Arguments.of("UTF-8", ""));
+        Arguments.of("UTF-8", "\\u00e9", oneByte + "UTF-8"),
+        Arguments.of("UTF-8", "\\u20ac", oneByte + "UTF-8"),
+        Arguments.of("UTF-16", "+", oneByte + "UTF-16"),
+        Arguments.of("UTF-16LE", "+", oneByte + "UTF-16LE"),
+        Arguments.of("US-ASCII", "\\u20ac", unencodable + "US-ASCII"),
+        Arguments.of("ISO-8859-1", "\\u20ac", unencodable + "ISO-8859-1"),
+        Arguments.of("UTF-8", "\\uD800", unencodable + "UTF-8"),
+        Arguments.of("UTF-8", "\\uDC00", unencodable + "UTF-8"),
+        Arguments.of("UTF-8", "\\uD83D\\uDE00", oneCharacter + "'\uD83D\uDE00'"),
+        Arguments.of("UTF-8", "++", oneCharacter + "'++'"),
+        Arguments.of("UTF-8", "", oneCharacter + "''"));
   }
 
   /**
@@ -107,19 +111,22 @@ class MorfologikMetadataTest {
    *
    * @param charset The dictionary charset.
    * @param separator The separator property.
+   * @param message The expected message.
    */
   @ParameterizedTest
   @MethodSource("invalidSeparators")
-  void testInvalidSeparators(String charset, String separator) {
-    final InputStream unread = new InputStream() {
-      /** {@inheritDoc} */
-      @Override
-      public int read() {
-        throw new AssertionError("invalid metadata must not read the dictionary");
-      }
-    };
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> MorfologikDictionaryReader.read(unread, info(charset, separator)));
+  void testInvalidSeparators(String charset, String separator, String message) {
+    Assertions.assertEquals(message, Assertions.assertThrows(InvalidFormatException.class,
+        () -> MorfologikDictionaryReader.read(unread(), info(charset, separator))).getMessage());
+  }
+
+  /** A charset name the JVM does not support is rejected with the name. */
+  @Test
+  void testUnsupportedCharset() {
+    Assertions.assertEquals("fsa.dict.encoding names an unsupported charset: 'no-such-charset'",
+        Assertions.assertThrows(InvalidFormatException.class,
+            () -> MorfologikDictionary.read(unread(), info("no-such-charset", "+")))
+            .getMessage());
   }
 
   /**
@@ -181,9 +188,10 @@ class MorfologikMetadataTest {
     final byte[] metadata = ("fsa.dict.separator=+\nfsa.dict.encoding=UTF-8\n"
         + "fsa.dict.encoder=NONE\n#x").getBytes(StandardCharsets.UTF_8);
     metadata[metadata.length - 1] = (byte) 0xff;
-    Assertions.assertThrows(IOException.class, () -> MorfologikDictionaryReader.read(
-        automaton("word+lemma+NN".getBytes(StandardCharsets.UTF_8), false),
-        new ByteArrayInputStream(metadata)));
+    Assertions.assertEquals(".info metadata is not valid UTF-8", Assertions.assertThrows(
+        InvalidFormatException.class, () -> MorfologikDictionaryReader.read(
+            automaton("word+lemma+NN".getBytes(StandardCharsets.UTF_8), false),
+            new ByteArrayInputStream(metadata))).getMessage());
   }
 
   /**
@@ -205,19 +213,34 @@ class MorfologikMetadataTest {
         dictionary.lemmatize(List.of("word"), List.of("NN")));
   }
 
+  /** {@return encoder values that are not an encoder name, with the name the message shows} */
+  private static Stream<Arguments> invalidEncoders() {
+    return Stream.of(
+        Arguments.of("NO NE", "NO NE"),
+        Arguments.of("none\\u00a0", "none\u00a0"),
+        Arguments.of("\\u2003NONE", "\u2003NONE"),
+        Arguments.of(" NONE extra ", "NONE extra"),
+        Arguments.of(" ", ""),
+        Arguments.of("\\t\\n", ""),
+        Arguments.of("circumfix", "circumfix"));
+  }
+
   /**
    * Whitespace handling does not allow unknown or internally separated encoder names.
    *
    * @param encoder The invalid encoder property.
+   * @param name The trimmed name the message shows.
    */
   @ParameterizedTest
-  @ValueSource(strings = {"NO NE", "none\\u00a0", "\\u2003NONE", " NONE extra ", " ", "\\t\\n"})
-  void testInvalidEncoderWhitespace(String encoder) {
+  @MethodSource("invalidEncoders")
+  void testInvalidEncoderWhitespace(String encoder, String name) {
     final String metadata = "fsa.dict.separator=+\nfsa.dict.encoding=UTF-8\n"
         + "fsa.dict.encoder=" + encoder + "\n";
-    Assertions.assertThrows(IllegalArgumentException.class, () -> MorfologikDictionaryReader.read(
-        InputStream.nullInputStream(),
-        new ByteArrayInputStream(metadata.getBytes(StandardCharsets.UTF_8))));
+    Assertions.assertEquals(
+        "fsa.dict.encoder must be one of [NONE, SUFFIX, PREFIX, INFIX]: '" + name + "'",
+        Assertions.assertThrows(InvalidFormatException.class, () -> MorfologikDictionaryReader.read(
+            InputStream.nullInputStream(),
+            new ByteArrayInputStream(metadata.getBytes(StandardCharsets.UTF_8)))).getMessage());
   }
 
   /**
@@ -251,6 +274,21 @@ class MorfologikMetadataTest {
     return new ByteArrayInputStream(("fsa.dict.separator=" + separator
         + "\nfsa.dict.encoding=" + charset + "\nfsa.dict.encoder=NONE\n")
         .getBytes(StandardCharsets.UTF_8));
+  }
+
+  /**
+   * Returns a dictionary stream that must not be read.
+   *
+   * @return A stream that fails the test when read.
+   */
+  private InputStream unread() {
+    return new InputStream() {
+      /** {@inheritDoc} */
+      @Override
+      public int read() {
+        throw new AssertionError("invalid metadata must not read the dictionary");
+      }
+    };
   }
 
   /**

@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.Set;
 
 import opennlp.tools.lemmatizer.DictionaryLemmatizer;
+import opennlp.tools.util.InvalidFormatException;
 
 /**
  * Applies ordered substitutions from Morfologik input-conversion metadata.
@@ -58,9 +59,10 @@ final class MorfologikInputConversion {
    *
    * @param value The property value after Java properties escaping.
    * @return The ordered substitutions.
-   * @throws IllegalArgumentException Thrown if a substitution is malformed or repeats an input string.
+   * @throws InvalidFormatException Thrown if a substitution is malformed or repeats an input
+   *         string.
    */
-  static MorfologikInputConversion parse(String value) {
+  static MorfologikInputConversion parse(String value) throws InvalidFormatException {
     final List<String> pairs = new ArrayList<>();
     int start = 0;
     boolean separated = false;
@@ -89,12 +91,13 @@ final class MorfologikInputConversion {
       final int space = trimmed.indexOf(WORD_SEPARATOR);
       if (space <= 0 || space == trimmed.length() - 1
           || trimmed.indexOf(WORD_SEPARATOR, space + 1) >= 0) {
-        throw new IllegalArgumentException(PROPERTY + " requires space-separated string pairs");
+        throw new InvalidFormatException(PROPERTY
+            + " requires pairs of strings separated by one space: '" + pair + "'");
       }
       final String from = trimmed.substring(0, space);
       final String to = trimmed.substring(space + 1);
       if (!inputs.add(from)) {
-        throw new IllegalArgumentException(PROPERTY + " repeats input string: " + from);
+        throw new InvalidFormatException(PROPERTY + " repeats input string: '" + from + "'");
       }
       if (!from.equals(to)) {
         replacements.add(new Replacement(from, to));

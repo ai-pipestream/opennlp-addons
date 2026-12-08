@@ -32,9 +32,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
-import org.junit.jupiter.params.provider.ValueSource;
 
 import opennlp.tools.lemmatizer.DictionaryLemmatizer;
+import opennlp.tools.util.InvalidFormatException;
 
 /** Checks metadata substitutions before lemmatizer lookup. */
 class MorfologikInputConversionTest {
@@ -108,15 +108,37 @@ class MorfologikInputConversionTest {
         dictionary.lemmatize(List.of("unlisted"), List.of("tag")));
   }
 
+  /** {@return invalid conversion properties with the part the message quotes} */
+  private static Stream<Arguments> invalidConversions() {
+    final String pairs = "fsa.dict.input-conversion requires pairs of strings separated by one"
+        + " space: ";
+    final String repeats = "fsa.dict.input-conversion repeats input string: ";
+    return Stream.of(
+        Arguments.of("", pairs + "''"),
+        Arguments.of(" ", pairs + "''"),
+        Arguments.of("a", pairs + "'a'"),
+        Arguments.of("a ", pairs + "'a '"),
+        Arguments.of(" a", pairs + "'a'"),
+        Arguments.of("a  b", pairs + "'a  b'"),
+        Arguments.of("a b c", pairs + "'a b c'"),
+        Arguments.of("a\\tb", pairs + "'a\tb'"),
+        Arguments.of("a\\u00a0b", pairs + "'a\u00a0b'"),
+        Arguments.of("a b,a c", repeats + "'a'"),
+        Arguments.of("a b,a b", repeats + "'a'"),
+        Arguments.of(",a b", pairs + "''"),
+        Arguments.of("a b,,c d", pairs + "''"),
+        Arguments.of("a b,\\u0000", pairs + "'\u0000'"));
+  }
+
   /**
    * Invalid conversion definitions are rejected before reading the automaton.
    *
    * @param rules The invalid conversion property.
+   * @param message The expected message.
    */
   @ParameterizedTest
-  @ValueSource(strings = {"", " ", "a", "a ", " a", "a  b", "a b c", "a\\tb",
-      "a b,a c", "a b,a b", ",a b", "a b,,c d", "a b,\\u0000"})
-  void testInvalidConversions(String rules) {
+  @MethodSource("invalidConversions")
+  void testInvalidConversions(String rules, String message) {
     final InputStream unread = new InputStream() {
       /** {@inheritDoc} */
       @Override
@@ -124,8 +146,8 @@ class MorfologikInputConversionTest {
         throw new AssertionError("invalid metadata must not read the dictionary");
       }
     };
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> MorfologikDictionaryReader.read(unread, metadata(rules)));
+    Assertions.assertEquals(message, Assertions.assertThrows(InvalidFormatException.class,
+        () -> MorfologikDictionaryReader.read(unread, metadata(rules))).getMessage());
   }
 
   /**
