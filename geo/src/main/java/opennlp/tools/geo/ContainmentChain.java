@@ -19,18 +19,20 @@ package opennlp.tools.geo;
 
 import java.util.List;
 
+import opennlp.tools.commons.ThreadSafe;
 import opennlp.tools.util.ParamChecks;
 
 /**
  * The containment chain of one resolved place: its enclosing places from the nearest
- * outward, so a neighborhood expands to its borough, city, region, and country in
- * order.
+ * outward, so a neighbourhood expands to its borough, city, region, and country in
+ * order. Instances are immutable.
  *
  * @param ancestors The enclosing places, nearest first. Must not be {@code null} or
  *                  empty, and no element may be {@code null}.
  *
  * @since 3.0.0
  */
+@ThreadSafe
 public record ContainmentChain(List<PlaceAncestor> ancestors) {
 
   /**

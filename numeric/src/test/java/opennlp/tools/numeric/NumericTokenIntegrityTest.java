@@ -119,14 +119,15 @@ class NumericTokenIntegrityTest {
   }
 
   /**
-   * Numeric suffixes and identifier connectors cannot be dropped from a unit.
+   * Numeric suffixes and identifier connectors cannot be dropped from a unit: with only
+   * {@code m} in the set, {@code 5m\u00B2} is no length.
    *
    * @param suffix The continuation of the unit or identifier.
    */
   @ParameterizedTest
   @ValueSource(strings = {"\u00B2", "\u2163", "\u2460", "_item"})
   void testUnitContinuations(String suffix) {
-    Assertions.assertTrue(new CursorQuantityExtractor().extract("5m" + suffix).isEmpty());
+    Assertions.assertTrue(new CursorQuantityExtractor(Set.of("m")).extract("5m" + suffix).isEmpty());
   }
 
   /**
@@ -224,13 +225,17 @@ class NumericTokenIntegrityTest {
     Assertions.assertEquals(expected, new CursorMoneyExtractor().extract(prefix + "$5").size());
   }
 
-  /** Currency-like text without a recognized amount does not suppress a measurement. */
+  /**
+   * A currency code without a recognized amount does not suppress a measurement, but a
+   * currency sign attached to the number does: {@code $5kg} is a price per kilogram and
+   * {@code FOO$3m} an amount in a currency the table does not know, neither a quantity.
+   */
   @Test
   void testUnrecognizedCurrencyContext() {
     final String text = "$5kg; USD 8kg; 12kg USD; FOO$3m";
     Assertions.assertTrue(new CursorMoneyExtractor().extract(text).isEmpty());
     final List<Quantity> quantities = new CursorQuantityExtractor().extract(text);
-    Assertions.assertEquals(List.of("5kg", "8kg", "12kg", "3m"), quantities.stream()
+    Assertions.assertEquals(List.of("8kg", "12kg"), quantities.stream()
         .map(quantity -> quantity.span().getCoveredText(text).toString()).toList());
   }
 

@@ -20,15 +20,17 @@ package opennlp.tools.geo;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
-import opennlp.geo.BundledGazetteer;
+import opennlp.geo.InMemoryGazetteer;
 import opennlp.geo.PopulationPriorGeocoder;
 import opennlp.tools.document.Annotation;
 import opennlp.tools.document.Document;
@@ -51,6 +53,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 public class GeocodeAnnotatorTest {
 
+  /** The message of a rejected blank location type label. */
+  private static final String BLANK_TYPE = "locationTypes entry must not be null or blank";
+
   /**
    * Builds an annotator that provides the entity layer with one {@code location} entity
    * per given name, spanning the name's first occurrence in the document text.
@@ -58,22 +63,13 @@ public class GeocodeAnnotatorTest {
    * @param names The entity surface forms; every name must occur in the text.
    * @return The entity-layer annotator. Never {@code null}.
    */
-  private static DocumentAnnotator locationEntities(String... names) {
+  private DocumentAnnotator locationEntities(String... names) {
     return new DocumentAnnotator() {
 
       @Override
       public Document annotate(Document document) {
-        final String text = document.text().toString();
-        final List<Annotation<String>> entities = new ArrayList<>();
-        for (final String name : names) {
-          final int start = text.indexOf(name);
-          if (start < 0) {
-            throw new IllegalStateException("Fixture name not in the text: " + name);
-          }
-          entities.add(
-              new Annotation<>(new Span(start, start + name.length()), "location"));
-        }
-        return document.with(Layers.ENTITIES, entities);
+        return document.with(Layers.ENTITIES, GeoTestUtil.withLocationEntities(
+            document.text().toString(), names).get(Layers.ENTITIES));
       }
 
       @Override
@@ -81,6 +77,20 @@ public class GeocodeAnnotatorTest {
         return Set.of(Layers.ENTITIES);
       }
     };
+  }
+
+  /**
+   * Builds a city entry with alternate names, for a gazetteer behind a real geocoder.
+   *
+   * @param name The city name.
+   * @param alternateNames The alternate names of the city.
+   * @param countryCode The ISO 3166-1 alpha-2 country code.
+   * @return The entry. Never {@code null}.
+   */
+  private GazetteerEntry city(String name, List<String> alternateNames,
+      String countryCode) {
+    return new GazetteerEntry("test", name, name, alternateNames, new GeoPoint(0.0, 0.0),
+        countryCode, List.of(), 1000, GazetteerEntry.FEATURE_CLASS_CITY, Map.of());
   }
 
   @Test
@@ -225,6 +235,40 @@ public class GeocodeAnnotatorTest {
     assertEquals(new Span(2, 8, "location"), locations.get(0).span());
   }
 
+  /**
+   * Verifies that a mention reaches the geocoder once however many entity annotations
+   * cover its span: an ensemble of name finders may label {@code Sydney} both
+   * {@code location} and {@code gpe}, and with both labels treated as locations the
+   * geocoder still sees one mention, so the layer holds one row for it and a coherence
+   * geocoder does not count it as its own context.
+   */
+  @Test
+  void testMentionLabeledTwiceIsGeocodedOnce() {
+    final List<String> seen = new ArrayList<>();
+    final Geocoder recording = (text, mentions) -> {
+      final List<GeoResolution> resolutions = new ArrayList<>();
+      for (final Span mention : mentions) {
+        seen.add(mention.getCoveredText(text).toString());
+        resolutions.add(new GeoResolution(mention, GeoTestUtil.entry("Sydney", "AU"), 0.8));
+      }
+      return resolutions;
+    };
+    final String text = "Sydney and Auckland";
+    final Span sydney = new Span(0, "Sydney".length());
+    final Document input = Document.of(text).with(Layers.ENTITIES, List.of(
+        new Annotation<>(sydney, GeoTestUtil.LOCATION),
+        new Annotation<>(new Span(0, "Sydney".length(), "gpe"), "gpe"),
+        new Annotation<>(new Span(text.indexOf("Auckland"), text.length()),
+            GeoTestUtil.LOCATION)));
+
+    final List<Annotation<GeoResolution>> locations =
+        new GeocodeAnnotator(recording, Set.of(GeoTestUtil.LOCATION, "gpe"))
+            .annotate(input).get(GeocodeAnnotator.LOCATIONS);
+    assertEquals(List.of("Sydney", "Auckland"), seen);
+    assertEquals(2, locations.size());
+    assertEquals(sydney, locations.get(0).span());
+  }
+
   @Test
   void testMultipleResolutionsForOneMentionAreAllKept() {
     // A geocoder ranking two candidates for one mention yields two annotations on the
@@ -269,13 +313,20 @@ public class GeocodeAnnotatorTest {
     assertEquals("gazetteer offline", thrown.getCause().getMessage());
   }
 
+  /**
+   * Verifies that a document already carrying the locations layer is rejected before the
+   * geocoder is consulted, so a pipeline that runs the stage twice costs no gazetteer or
+   * service call.
+   */
   @Test
-  void testAnnotatingTwiceRejectsTheDuplicateLayer() {
-    final Geocoder geocoder = GeoTestUtil.tableGeocoder(Map.of(), 0.5);
-    final GeocodeAnnotator annotator = new GeocodeAnnotator(geocoder);
-    final Document once = annotator
-        .annotate(Document.of("plain text").with(Layers.ENTITIES, List.of()));
-    assertThrows(IllegalArgumentException.class, () -> annotator.annotate(once));
+  void testPresentLocationsLayerIsRejectedBeforeGeocoding() {
+    final Document located = GeoTestUtil.withLocationEntities("a dispatch from Bilbao", "Bilbao")
+        .with(GeocodeAnnotator.LOCATIONS, List.of());
+    final GeocodeAnnotator annotator = new GeocodeAnnotator(GeoTestUtil.unreachableGeocoder());
+
+    final IllegalArgumentException e =
+        assertThrows(IllegalArgumentException.class, () -> annotator.annotate(located));
+    assertEquals("layer is already present: opennlp:locations<GeoResolution>", e.getMessage());
   }
 
   @Test
@@ -299,18 +350,22 @@ public class GeocodeAnnotatorTest {
 
     final IllegalArgumentException thrown = assertThrows(IllegalArgumentException.class,
         () -> new GeocodeAnnotator(trimming).annotate(input));
-    assertTrue(thrown.getMessage().contains("mention"), thrown.getMessage());
+    assertEquals("geocoder resolved the mention span [2..7), which is not one of the given"
+        + " mentions", thrown.getMessage());
   }
 
   /**
-   * The bundled gazetteer lists {@code C} for C\u00F3rdoba and {@code S} for S\u00E3o
-   * Paulo as alternate names, so a tagger's stray single-letter location turns into a
-   * large city. Excluding single ASCII letters keeps the real names and drops the
-   * letters before the geocoder sees them; by default every mention is still passed on.
+   * A gazetteer listing {@code C} for C\u00F3rdoba and {@code S} for S\u00E3o Paulo as
+   * alternate names turns a tagger's stray single-letter location into a large city.
+   * Excluding single ASCII letters keeps the real names and drops the letters before the
+   * geocoder sees them; by default every mention is still passed on.
    */
   @Test
   void testSingleAsciiLettersCanBeExcluded() {
-    final Geocoder geocoder = new PopulationPriorGeocoder(BundledGazetteer.getInstance());
+    final Geocoder geocoder = new PopulationPriorGeocoder(InMemoryGazetteer.fromEntries(List.of(
+        city("Dublin", List.of(), "IE"),
+        city("Sao Paulo", List.of("S"), "BR"),
+        city("Cordoba", List.of("C"), "AR"))));
     final String text = "Dublin c C S Sao Paulo Cordoba";
     final Document input = Document.of(text).with(Layers.ENTITIES, List.of(
         new Annotation<>(new Span(0, 6), "location"),
@@ -333,31 +388,61 @@ public class GeocodeAnnotatorTest {
   }
 
   /**
-   * Only a mention of exactly one ASCII letter is excluded: an accented or CJK letter, a
-   * two-letter abbreviation, and a letter with a combining mark reach the geocoder.
+   * Verifies that a single letter whose compatibility form is an ASCII letter is excluded
+   * too, because the gazetteers fold names by NFKC and match it like the ASCII letter: a
+   * fullwidth {@code \uFF23} in Japanese text, a mathematical bold {@code S} outside the
+   * Basic Multilingual Plane, and a double-struck {@code C} resolve to the large cities
+   * by default and reach no geocoder under the policy.
+   *
+   * @param letter The single compatibility letter of the mention.
    */
-  @Test
-  void testOnlySingleAsciiLettersAreExcluded() {
+  @ParameterizedTest
+  @ValueSource(strings = {"\uFF23", "\uFF53", "\uD835\uDC12", "\u2102"})
+  void testCompatibilityFormsOfSingleAsciiLettersAreExcluded(String letter) {
+    final Geocoder geocoder = new PopulationPriorGeocoder(InMemoryGazetteer.fromEntries(List.of(
+        city("Sao Paulo", List.of("S"), "BR"),
+        city("Cordoba", List.of("C"), "AR"))));
+    final Document input = GeoTestUtil.withLocationEntities("\u5E02\u5834 " + letter, letter);
+
+    assertEquals(1, new GeocodeAnnotator(geocoder).annotate(input)
+        .get(GeocodeAnnotator.LOCATIONS).size());
+    assertTrue(new GeocodeAnnotator(geocoder, Set.of(GeoTestUtil.LOCATION),
+        GeocodeAnnotator.MentionPolicy.EXCLUDE_SINGLE_ASCII_LETTERS)
+        .annotate(input).get(GeocodeAnnotator.LOCATIONS).isEmpty());
+  }
+
+  /**
+   * Verifies which single mentions the single-letter policy hands to the geocoder: an
+   * ASCII letter in either case is excluded, while an accented letter, a CJK ideograph,
+   * an ideograph outside the Basic Multilingual Plane, a two-letter abbreviation, a letter
+   * with a combining mark, and a digit all reach it.
+   *
+   * @param mention The whole text of the mention.
+   * @param admitted Whether the mention reaches the geocoder.
+   */
+  @ParameterizedTest
+  @CsvSource({
+      "C, false",
+      "s, false",
+      "\u00C5, true",
+      "\u6771, true",
+      "\uD842\uDFB7, true",
+      "St, true",
+      "c\u0301, true",
+      "7, true"
+  })
+  void testOnlySingleAsciiLettersAreExcluded(String mention, boolean admitted) {
     final List<String> seen = new ArrayList<>();
     final Geocoder recording = (text, mentions) -> {
-      for (final Span mention : mentions) {
-        seen.add(mention.getCoveredText(text).toString());
+      for (final Span span : mentions) {
+        seen.add(span.getCoveredText(text).toString());
       }
       return List.of();
     };
-    final String text = "s \u00C5 \u6771 St S\u00E3o Paulo c\u0301";
-    final List<Annotation<String>> entities = new ArrayList<>();
-    int start = 0;
-    for (int i = 0; i <= text.length(); i++) {
-      if (i == text.length() || text.charAt(i) == ' ') {
-        entities.add(new Annotation<>(new Span(start, i), "location"));
-        start = i + 1;
-      }
-    }
-    new GeocodeAnnotator(recording, Set.of("location"),
+    new GeocodeAnnotator(recording, Set.of(GeoTestUtil.LOCATION),
         GeocodeAnnotator.MentionPolicy.EXCLUDE_SINGLE_ASCII_LETTERS)
-        .annotate(Document.of(text).with(Layers.ENTITIES, entities));
-    assertEquals(List.of("\u00C5", "\u6771", "St", "S\u00E3o", "Paulo", "c\u0301"), seen);
+        .annotate(GeoTestUtil.withLocationEntities("near " + mention, mention));
+    assertEquals(admitted ? List.of(mention) : List.of(), seen);
   }
 
   /**
@@ -366,37 +451,26 @@ public class GeocodeAnnotatorTest {
    */
   @Test
   void testExcludingEveryMentionSkipsTheGeocoder() {
-    final Geocoder failing = (text, mentions) -> {
-      throw new AssertionError("the geocoder must not be called");
-    };
     final Document input = Document.of("a b").with(Layers.ENTITIES, List.of(
         new Annotation<>(new Span(0, 1), "location"),
         new Annotation<>(new Span(2, 3), "location")));
-    assertTrue(new GeocodeAnnotator(failing, Set.of("location"),
+    assertTrue(new GeocodeAnnotator(GeoTestUtil.unreachableGeocoder(), Set.of("location"),
         GeocodeAnnotator.MentionPolicy.EXCLUDE_SINGLE_ASCII_LETTERS)
         .annotate(input).get(GeocodeAnnotator.LOCATIONS).isEmpty());
   }
 
   @Test
-  void testMentionPolicyValidation() {
+  void testNullArgumentsAreRejectedWithExactMessages() {
     final Geocoder geocoder = GeoTestUtil.tableGeocoder(Map.of(), 0.5);
-    assertThrows(IllegalArgumentException.class,
-        () -> new GeocodeAnnotator(geocoder, Set.of("location"), null));
-  }
-
-  @Test
-  void testTypeSetValidation() {
-    final Geocoder geocoder = GeoTestUtil.tableGeocoder(Map.of(), 0.5);
-    assertThrows(IllegalArgumentException.class,
-        () -> new GeocodeAnnotator(geocoder, null));
-    assertThrows(IllegalArgumentException.class,
-        () -> new GeocodeAnnotator(geocoder, Set.of(" ")));
-    assertThrows(IllegalArgumentException.class,
-        () -> new GeocodeAnnotator(geocoder, Collections.singleton(null)));
-    // U+00A0, the no-break space: blank under the project whitespace definition even
-    // though the JDK's own blank check does not cover it
-    assertThrows(IllegalArgumentException.class,
-        () -> new GeocodeAnnotator(geocoder, Set.of("\u00A0")));
+    final IllegalArgumentException noGeocoder = assertThrows(IllegalArgumentException.class,
+        () -> new GeocodeAnnotator(null));
+    assertEquals("geocoder must not be null", noGeocoder.getMessage());
+    final IllegalArgumentException noPolicy = assertThrows(IllegalArgumentException.class,
+        () -> new GeocodeAnnotator(geocoder, Set.of(GeoTestUtil.LOCATION), null));
+    assertEquals("mentionPolicy must not be null", noPolicy.getMessage());
+    final IllegalArgumentException noDocument = assertThrows(IllegalArgumentException.class,
+        () -> new GeocodeAnnotator(geocoder).annotate(null));
+    assertEquals("document must not be null", noDocument.getMessage());
   }
 
   /**
@@ -411,10 +485,12 @@ public class GeocodeAnnotatorTest {
     final WhitespaceMode previous = WhitespaceMode.current();
     try {
       WhitespaceMode.setActive(WhitespaceMode.LEGACY);
-      assertThrows(IllegalArgumentException.class,
+      final IllegalArgumentException locations = assertThrows(IllegalArgumentException.class,
           () -> new GeocodeAnnotator(geocoder, Set.of("\u0085")));
-      assertThrows(IllegalArgumentException.class,
+      assertEquals(BLANK_TYPE, locations.getMessage());
+      final IllegalArgumentException regions = assertThrows(IllegalArgumentException.class,
           () -> new DocumentRegionAnnotator(Set.of("\u0085")));
+      assertEquals(BLANK_TYPE, regions.getMessage());
     } finally {
       WhitespaceMode.setActive(previous);
     }

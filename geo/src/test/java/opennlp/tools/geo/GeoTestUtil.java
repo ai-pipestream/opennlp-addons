@@ -175,6 +175,20 @@ public class GeoTestUtil {
   }
 
   /**
+   * Runs the location pipeline over a document: the geocode annotator provides the
+   * locations layer and the region annotator derives the ballot from it.
+   *
+   * @param geocoder The geocoder backing the locations layer. Must not be {@code null}.
+   * @param document The document carrying an entity layer. Must not be {@code null}.
+   * @return The document with the locations and regions layers added. Never
+   *         {@code null}.
+   */
+  static Document locateAndVote(Geocoder geocoder, Document document) {
+    return new DocumentRegionAnnotator()
+        .annotate(new GeocodeAnnotator(geocoder).annotate(document));
+  }
+
+  /**
    * Builds a document carrying a region ballot with a single full-share vote for one
    * country, as a downstream annotator sees it.
    *

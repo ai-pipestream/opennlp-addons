@@ -17,7 +17,6 @@
 
 package opennlp.geo;
 
-import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
@@ -65,7 +64,7 @@ import opennlp.tools.util.StringUtil;
  *       <a href="https://datatracker.ietf.org/doc/html/rfc7946#section-5">RFC 7946,
  *       section 5</a></li>
  *   <li>administrative containment chain, outermost first, separated by {@code |}</li>
- *   <li>further columns: one {@code key=value} attribute each</li>
+ *   <li>further columns: one {@code key=value} attribute each; an empty column holds none</li>
  * </ol>
  *
  * <p>A row needs either both coordinates or a bounding box; with only a bounding box the point
@@ -75,13 +74,12 @@ import opennlp.tools.util.StringUtil;
  * read as UTF-8, ignoring a leading byte order mark. Names containing a tab or {@code |} are not
  * representable in this format.</p>
  *
- * <p>Lookup matches the canonical and alternate names by the one matching rule of this module's
- * gazetteers: names and queries are folded through NFC, case fold, accent fold and
- * UAX&#160;#29 word tokens joined by one space. A canonical or alternate name that folds to
- * nothing, for example one made of punctuation only, fails the load with its line number: the
- * file is hand-written, so the author can correct it. Candidates are ranked like the other
- * loaders of this module, by population descending with the feature-class prior on ties. Instances are
- * immutable after loading and safe to share between threads.</p>
+ * <p>Lookup matches the canonical and alternate names by the
+ * {@linkplain opennlp.geo name matching rule of this package}. A canonical or alternate name
+ * that folds to nothing, for example one made of punctuation only, fails the load with its line
+ * number: the file is hand-written, so the author can correct it. Candidates are ranked like the
+ * other loaders of this package, by population descending with the feature-class prior on ties.
+ * Instances are immutable after loading and safe to share between threads.</p>
  *
  * @since 3.0.0
  */
@@ -102,6 +100,12 @@ public final class UserGazetteer implements Gazetteer {
 
   /** The number of edges in the bounding-box field. */
   private static final int BOX_EDGES = 4;
+
+  /** The zero-based column of the first attribute; every later column holds one too. */
+  private static final int FIRST_ATTRIBUTE_COLUMN = 10;
+
+  /** The most columns of a suppression rule: name, country code and feature class. */
+  private static final int SUPPRESSION_COLUMNS = 3;
 
   private final String source;
   private final GazetteerIndex index;
@@ -147,8 +151,7 @@ public final class UserGazetteer implements Gazetteer {
   public static UserGazetteer load(InputStream in, String source) throws IOException {
     ParamChecks.requireNonNullArg(in, "in");
     ParamChecks.requireNonBlank(source, "source");
-    final GazetteerIndex index = GazetteerIndex.load(in, true,
-        (line, lineNumber) -> parseRow(line, lineNumber, source),
+    final GazetteerIndex index = GazetteerIndex.load(in, true, new Rows(source),
         GazetteerIndex.UnmatchableAlternates.REJECT);
     return new UserGazetteer(source, index);
   }
@@ -187,38 +190,25 @@ public final class UserGazetteer implements Gazetteer {
   public static List<Suppression> loadSuppressions(InputStream in) throws IOException {
     ParamChecks.requireNonNullArg(in, "in");
     final List<Suppression> rules = new ArrayList<>();
-    final BufferedReader reader = GazetteerIndex.utf8Reader(in);
-    String line;
-    int lineNumber = 0;
-    while ((line = reader.readLine()) != null) {
-      lineNumber++;
-      if (lineNumber == 1) {
-        line = StringUtil.stripByteOrderMark(line);
-      }
-      if (StringUtil.isUnicodeBlank(line) || line.charAt(0) == '#') {
-        continue;
-      }
-      final String[] fields = StringUtil.split(line, FIELD_SEPARATOR, GazetteerIndex.KEEP_EMPTY_FIELDS);
-      if (fields.length > 3) {
-        throw new InvalidFormatException("line " + lineNumber + " has " + fields.length
-            + " columns, expected at most 3");
+    GazetteerIndex.readDataLines(in, true, (line, lineNumber) -> {
+      final TableRow row = new TableRow(line, FIELD_SEPARATOR);
+      if (row.columns() > SUPPRESSION_COLUMNS) {
+        throw new InvalidFormatException("line " + lineNumber + " has " + row.columns()
+            + " columns, expected at most " + SUPPRESSION_COLUMNS);
       }
       try {
-        rules.add(new Suppression(StringUtil.trimUnicodeWhitespace(fields[0]),
-            absent(fields, 1) ? null : StringUtil.trimUnicodeWhitespace(fields[1]),
-            absent(fields, 2) ? null : StringUtil.trimUnicodeWhitespace(fields[2])));
+        rules.add(new Suppression(row.text(0), row.optional(1), row.optional(2)));
       } catch (IllegalArgumentException e) {
         throw new InvalidFormatException(
             "line " + lineNumber + " is not a suppression rule: " + e.getMessage(), e);
       }
-    }
+    });
     return List.copyOf(rules);
   }
 
   /** {@inheritDoc} */
   @Override
   public List<GazetteerEntry> lookup(CharSequence name) {
-    ParamChecks.requireNonNullArg(name, "name");
     return index.lookup(name);
   }
 
@@ -237,8 +227,6 @@ public final class UserGazetteer implements Gazetteer {
   /** {@inheritDoc} */
   @Override
   public Optional<GazetteerEntry> byId(String source, String recordId) {
-    ParamChecks.requireNonNullArg(source, "source");
-    ParamChecks.requireNonNullArg(recordId, "recordId");
     return index.byId(source, recordId);
   }
 
@@ -254,20 +242,94 @@ public final class UserGazetteer implements Gazetteer {
     return Set.of(source);
   }
 
-  /** Parses one row into an entry and includes the line number in format errors. */
-  private static GazetteerEntry parseRow(String line, int lineNumber, String source)
-      throws InvalidFormatException {
-    final String[] fields = StringUtil.split(line, FIELD_SEPARATOR, GazetteerIndex.KEEP_EMPTY_FIELDS);
-    if (fields.length < 2) {
-      throw new InvalidFormatException("line " + lineNumber + " has " + fields.length
-          + " columns, expected at least record id and name");
+  /** Parses the rows of one user table into entries scoped to the table's source. */
+  private static final class Rows implements GazetteerIndex.RowParser {
+
+    private final String source;
+
+    /**
+     * Creates the parser of one table.
+     *
+     * @param source The dataset identifier of the table's records.
+     */
+    private Rows(String source) {
+      this.source = source;
     }
-    try {
-      final GeoBoundingBox box =
-          absent(fields, 8) ? null : parseBox(StringUtil.trimUnicodeWhitespace(fields[8]));
+
+    /** {@inheritDoc} */
+    @Override
+    public GazetteerEntry parse(String line, int lineNumber) throws InvalidFormatException {
+      final TableRow row = new TableRow(line, FIELD_SEPARATOR);
+      if (row.columns() < 2) {
+        throw new InvalidFormatException("line " + lineNumber + " has " + row.columns()
+            + " columns, expected at least record id and name");
+      }
+      try {
+        final GeoBoundingBox box = box(row.optional(8));
+        return new GazetteerEntry(source, row.text(0), row.text(1), row.list(2, LIST_SEPARATOR),
+            location(row, box), box, row.optional(5), row.list(9, LIST_SEPARATOR),
+            row.population(7), row.optional(6), attributes(row));
+      } catch (IllegalArgumentException e) {
+        throw new InvalidFormatException(
+            "line " + lineNumber + " is not a gazetteer row: " + e.getMessage(), e);
+      }
+    }
+
+    /**
+     * Resolves a row's point location: both coordinate columns when present, otherwise the
+     * center of the bounding box.
+     *
+     * @throws IllegalArgumentException Thrown if only one coordinate is present, or both are
+     *     absent and there is no bounding box.
+     */
+    private GeoPoint location(TableRow row, GeoBoundingBox box) {
+      final boolean hasLatitude = row.optional(3) != null;
+      if (hasLatitude != (row.optional(4) != null)) {
+        throw new IllegalArgumentException(
+            "latitude and longitude must be present together or absent together");
+      }
+      if (hasLatitude) {
+        return row.point(3, 4);
+      }
+      if (box == null) {
+        throw new IllegalArgumentException("a row needs coordinates or a bounding box");
+      }
+      return box.center();
+    }
+
+    /**
+     * Parses the bounding-box field: four decimal edges in the order west, south, east, north.
+     *
+     * @param field The trimmed field, or {@code null} when it is absent.
+     * @return The box, or {@code null} when the field is absent.
+     * @throws IllegalArgumentException Thrown if the field does not hold four valid edges.
+     */
+    private GeoBoundingBox box(String field) {
+      if (field == null) {
+        return null;
+      }
+      final TableRow edges = new TableRow(field, BOX_SEPARATOR);
+      if (edges.columns() != BOX_EDGES) {
+        throw new IllegalArgumentException(
+            "a bounding box must read west,south,east,north, got: " + field);
+      }
+      return new GeoBoundingBox(edges.decimal(0), edges.decimal(1), edges.decimal(2),
+          edges.decimal(3));
+    }
+
+    /**
+     * Parses the attribute columns, one {@code key=value} pair each, skipping empty columns.
+     *
+     * @throws IllegalArgumentException Thrown if a column is not a {@code key=value} pair or a
+     *     key repeats.
+     */
+    private Map<String, AttributeValue> attributes(TableRow row) {
       final Map<String, AttributeValue> attributes = new LinkedHashMap<>();
-      for (int i = 10; i < fields.length; i++) {
-        final String field = StringUtil.trimUnicodeWhitespace(fields[i]);
+      for (int column = FIRST_ATTRIBUTE_COLUMN; column < row.columns(); column++) {
+        final String field = row.text(column);
+        if (field.isEmpty()) {
+          continue;
+        }
         final int separator = field.indexOf(ATTRIBUTE_SEPARATOR);
         if (separator < 1) {
           throw new IllegalArgumentException(
@@ -279,76 +341,7 @@ public final class UserGazetteer implements Gazetteer {
           throw new IllegalArgumentException("the attribute key repeats: " + key);
         }
       }
-      return new GazetteerEntry(source, StringUtil.trimUnicodeWhitespace(fields[0]),
-          StringUtil.trimUnicodeWhitespace(fields[1]),
-          absent(fields, 2) ? List.of() : names(fields[2]),
-          location(fields, box), box,
-          absent(fields, 5) ? null : StringUtil.trimUnicodeWhitespace(fields[5]),
-          absent(fields, 9) ? List.of() : names(fields[9]),
-          absent(fields, 7) ? 0L : Long.parseLong(StringUtil.trimUnicodeWhitespace(fields[7])),
-          absent(fields, 6) ? null : StringUtil.trimUnicodeWhitespace(fields[6]),
-          attributes);
-    } catch (IllegalArgumentException e) {
-      throw new InvalidFormatException(
-          "line " + lineNumber + " is not a gazetteer row: " + e.getMessage(), e);
+      return attributes;
     }
-  }
-
-  /**
-   * Resolves a row's point location: both coordinate columns when present, otherwise the center
-   * of the bounding box.
-   *
-   * @throws IllegalArgumentException Thrown if only one coordinate is present, or both are
-   *     absent and there is no bounding box.
-   */
-  private static GeoPoint location(String[] fields, GeoBoundingBox box) {
-    final boolean hasLatitude = !absent(fields, 3);
-    final boolean hasLongitude = !absent(fields, 4);
-    if (hasLatitude != hasLongitude) {
-      throw new IllegalArgumentException(
-          "latitude and longitude must be present together or absent together");
-    }
-    if (hasLatitude) {
-      return new GeoPoint(Double.parseDouble(StringUtil.trimUnicodeWhitespace(fields[3])),
-          Double.parseDouble(StringUtil.trimUnicodeWhitespace(fields[4])));
-    }
-    if (box == null) {
-      throw new IllegalArgumentException("a row needs coordinates or a bounding box");
-    }
-    return box.center();
-  }
-
-  /**
-   * Parses the bounding-box field: four decimal edges in the order west, south, east, north.
-   *
-   * @throws IllegalArgumentException Thrown if the field does not hold four valid edges.
-   */
-  private static GeoBoundingBox parseBox(String field) {
-    final String[] edges = StringUtil.split(field, BOX_SEPARATOR, GazetteerIndex.KEEP_EMPTY_FIELDS);
-    if (edges.length != BOX_EDGES) {
-      throw new IllegalArgumentException(
-          "a bounding box must read west,south,east,north, got: " + field);
-    }
-    return new GeoBoundingBox(Double.parseDouble(StringUtil.trimUnicodeWhitespace(edges[0])),
-        Double.parseDouble(StringUtil.trimUnicodeWhitespace(edges[1])),
-        Double.parseDouble(StringUtil.trimUnicodeWhitespace(edges[2])),
-        Double.parseDouble(StringUtil.trimUnicodeWhitespace(edges[3])));
-  }
-
-  /** Splits a {@code |}-separated list field, dropping blank elements. */
-  private static List<String> names(String field) {
-    final List<String> elements = new ArrayList<>();
-    for (final String element : StringUtil.split(field, LIST_SEPARATOR)) {
-      final String trimmed = StringUtil.trimUnicodeWhitespace(element);
-      if (!trimmed.isEmpty()) {
-        elements.add(trimmed);
-      }
-    }
-    return elements;
-  }
-
-  /** {@return {@code true} if the column at {@code i} is missing or empty after trimming} */
-  private static boolean absent(String[] fields, int i) {
-    return fields.length <= i || StringUtil.trimUnicodeWhitespace(fields[i]).isEmpty();
   }
 }

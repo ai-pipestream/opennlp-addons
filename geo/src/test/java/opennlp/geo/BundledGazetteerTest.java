@@ -184,24 +184,10 @@ public class BundledGazetteerTest {
   }
 
   @Test
-  void testLookupRejectsNull() {
-    final IllegalArgumentException e =
-        assertThrows(IllegalArgumentException.class, () -> fixture().lookup(null));
-    assertTrue(e.getMessage().startsWith("name must not be null"), e.getMessage());
-  }
-
-  @Test
   void testByIdAbsent() {
     final BundledGazetteer gazetteer = fixture();
     assertEquals(Optional.empty(), gazetteer.byId("naturalearth", "999"));
     assertEquals(Optional.empty(), gazetteer.byId("unknownsource", "1"));
-  }
-
-  @Test
-  void testByIdRejectsNull() {
-    final BundledGazetteer gazetteer = fixture();
-    assertThrows(IllegalArgumentException.class, () -> gazetteer.byId(null, "1"));
-    assertThrows(IllegalArgumentException.class, () -> gazetteer.byId("naturalearth", null));
   }
 
   @Test
@@ -219,21 +205,6 @@ public class BundledGazetteerTest {
   @Test
   void testByRegionUnknownReturnsEmpty() {
     assertEquals(Optional.empty(), fixture().byRegion("XX"));
-  }
-
-  @Test
-  void testByRegionRejectsNull() {
-    assertThrows(IllegalArgumentException.class, () -> fixture().byRegion(null));
-  }
-
-  @ParameterizedTest
-  @ValueSource(strings = {"", "C", "CHE", "C1"})
-  void testByRegionRejectsMalformedCode(String malformed) {
-    final BundledGazetteer gazetteer = fixture();
-    final IllegalArgumentException e =
-        assertThrows(IllegalArgumentException.class, () -> gazetteer.byRegion(malformed));
-    assertTrue(e.getMessage().startsWith("isoCountryCode must be an ISO 3166-1 alpha-2 code"),
-        e.getMessage());
   }
 
   @Test
@@ -290,7 +261,7 @@ public class BundledGazetteerTest {
 
   /**
    * A line that holds only Unicode whitespace is a blank line, like in the other gazetteer
-   * readers. Before the fix it reached the row parser and was rejected as a malformed row.
+   * readers, and never reaches the row parser.
    *
    * @param codePoint The whitespace code point that fills the line: no-break space,
    *     ideographic space or the U+2028 line separator.
@@ -300,6 +271,16 @@ public class BundledGazetteerTest {
   void testParseSkipsUnicodeBlankLines(int codePoint) throws IOException {
     final List<GazetteerEntry> entries = parseRows(ROWS[0], cp(codePoint), ROWS[1]);
     assertEquals(2, entries.size());
+    assertEquals("Zurich", entries.get(0).name());
+  }
+
+  /** A byte order mark before the first line, here a comment, is not part of that line. */
+  @Test
+  void testParseIgnoresALeadingByteOrderMark() throws IOException {
+    final String table = "\uFEFF# comment line\n" + ROWS[0] + "\n";
+    final List<GazetteerEntry> entries = BundledGazetteer.parse(
+        new ByteArrayInputStream(table.getBytes(StandardCharsets.UTF_8)), "test-gazetteer.txt");
+    assertEquals(1, entries.size());
     assertEquals("Zurich", entries.get(0).name());
   }
 

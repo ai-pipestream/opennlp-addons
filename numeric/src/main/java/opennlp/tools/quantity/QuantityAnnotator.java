@@ -17,17 +17,14 @@
 
 package opennlp.tools.quantity;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Set;
 
-import opennlp.tools.document.Annotation;
 import opennlp.tools.document.Document;
 import opennlp.tools.document.DocumentAnnotator;
 import opennlp.tools.document.LayerKey;
 import opennlp.tools.document.Layers;
+import opennlp.tools.extraction.MentionLayer;
 import opennlp.tools.util.ParamChecks;
-import opennlp.tools.util.Span;
 
 /**
  * Extracts quantities from the original document text into {@link #QUANTITIES}.
@@ -48,6 +45,8 @@ public final class QuantityAnnotator implements DocumentAnnotator {
       Layers.key("quantities", Quantity.class);
 
   private final QuantityExtractor extractor;
+
+  private final MentionLayer<Quantity> layer = new MentionLayer<>(QUANTITIES, Quantity::span);
 
   /**
    * Initializes the adapter.
@@ -70,33 +69,9 @@ public final class QuantityAnnotator implements DocumentAnnotator {
    */
   @Override
   public Document annotate(Document document) {
-    ParamChecks.requireNonNullArg(document, "document");
-    if (document.layers().contains(QUANTITIES)) {
-      throw new IllegalArgumentException("layer is already present: " + QUANTITIES);
-    }
+    layer.requireAbsent(document);
     final CharSequence text = document.text();
-    final int textLength = text.length();
-    final List<Quantity> extracted = extractor.extract(text);
-    if (extracted == null) {
-      throw new IllegalArgumentException("extractor returned a null result");
-    }
-    final List<Annotation<Quantity>> mentions = new ArrayList<>();
-    int previousEnd = 0;
-    for (final Quantity quantity : extracted) {
-      if (quantity == null) {
-        throw new IllegalArgumentException("extractor returned a null mention");
-      }
-      final Span span = quantity.span();
-      if (span.getEnd() > textLength) {
-        throw new IllegalArgumentException("extractor returned a span beyond the text: " + span);
-      }
-      if (span.getStart() < previousEnd) {
-        throw new IllegalArgumentException("extractor returned an unordered or overlapping span: " + span);
-      }
-      previousEnd = span.getEnd();
-      mentions.add(new Annotation<>(span, quantity));
-    }
-    return document.with(QUANTITIES, mentions);
+    return layer.with(document, layer.checked(extractor.extract(text), text.length()));
   }
 
   /** {@inheritDoc} */

@@ -168,6 +168,33 @@ public class ContainmentSpineTest {
     Assertions.assertEquals("locality", chain.get(0).type());
   }
 
+  /** A byte order mark at the start of a neutral table is not part of the first id. */
+  @Test
+  void testNeutralTableIgnoresALeadingByteOrderMark(@TempDir Path dir) throws IOException {
+    final Path table = dir.resolve("containment.tsv");
+    Files.writeString(table, "\uFEFF85633793\t\tUnited States\tcountry\n"
+        + "85688543\t85633793\tNew York\tregion\n", StandardCharsets.UTF_8);
+
+    final ContainmentSpine spine = ContainmentSpine.builder().addTable(table).build();
+
+    Assertions.assertEquals(List.of(new PlaceAncestor("85633793", "United States", "country")),
+        spine.ancestors("85688543"));
+  }
+
+  /** A byte order mark at the start of a meta CSV is not part of the first header column. */
+  @Test
+  void testWofMetaCsvIgnoresALeadingByteOrderMark(@TempDir Path dir) throws IOException {
+    final Path meta = dir.resolve("wof-region-latest.csv");
+    Files.writeString(meta, "\uFEFFid,parent_id,name,placetype\n"
+        + "85688543,85633793,New York,region\n"
+        + "85633793,-1,United States,country\n", StandardCharsets.UTF_8);
+
+    final ContainmentSpine spine = ContainmentSpine.builder().addWofMeta(meta).build();
+
+    Assertions.assertEquals(List.of(new PlaceAncestor("85633793", "United States", "country")),
+        spine.ancestors("85688543"));
+  }
+
   /** Verifies that a quoted newline stays within its RFC 4180 record. */
   @Test
   void testWofMetaCsvKeepsQuotedNewlinesInOneRecord(@TempDir Path dir) throws IOException {
@@ -333,32 +360,6 @@ public class ContainmentSpineTest {
 
     Assertions.assertEquals(List.of(new PlaceAncestor("123", "Brazil", "country")),
         spine.ancestors("999"));
-  }
-
-  /**
-   * Verifies that a byte order mark at the start of either table format is not read as
-   * part of the first line, where it would hide a comment marker or the header's first
-   * column name.
-   */
-  @Test
-  void testLeadingByteOrderMarkIsIgnored(@TempDir Path dir) throws IOException {
-    final Path table = dir.resolve("containment.tsv");
-    Files.write(table, String.join("\n",
-        "\uFEFF# containment of New York",
-        "Q60\tQ1384\tNew York City\tcity",
-        "Q1384\t\tNew York\tstate",
-        "").getBytes(StandardCharsets.UTF_8));
-    Assertions.assertEquals(List.of(new PlaceAncestor("Q1384", "New York", "state")),
-        ContainmentSpine.builder().addTable(table).build().ancestors("Q60"));
-
-    final Path meta = dir.resolve("wof-locality-latest.csv");
-    Files.write(meta, String.join("\n",
-        "\uFEFFid,parent_id,name,placetype",
-        "85977539,85688543,Brooklyn,borough",
-        "85688543,-1,New York,locality",
-        "").getBytes(StandardCharsets.UTF_8));
-    Assertions.assertEquals(List.of(new PlaceAncestor("85688543", "New York", "locality")),
-        ContainmentSpine.builder().addWofMeta(meta).build().ancestors("85977539"));
   }
 
   /** Verifies the RFC 4180 doubled-quote escape. */

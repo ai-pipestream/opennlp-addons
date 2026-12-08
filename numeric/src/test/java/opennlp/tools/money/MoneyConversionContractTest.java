@@ -54,7 +54,10 @@ class MoneyConversionContractTest {
         ? new MoneyConversionAnnotator(provider, "USD", DATE)
         : new MoneyConversionAnnotator(provider, "USD");
     final Document input = input().with(MoneyConversionAnnotator.CONVERTED_MONEY, List.of());
-    Assertions.assertThrows(IllegalArgumentException.class, () -> annotator.annotate(input));
+    final IllegalArgumentException error =
+        Assertions.assertThrows(IllegalArgumentException.class, () -> annotator.annotate(input));
+    Assertions.assertEquals("layer is already present: " + MoneyConversionAnnotator.CONVERTED_MONEY,
+        error.getMessage());
     Assertions.assertEquals(0, calls.get());
   }
 

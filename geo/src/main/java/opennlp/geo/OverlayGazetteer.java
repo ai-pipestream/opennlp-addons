@@ -46,8 +46,9 @@ import opennlp.tools.util.ParamChecks;
  * <p>Suppressions hide entries of the base only, never additions, so a rule plus an addition
  * with the same name replaces a base entry. A suppressed entry is hidden from every query,
  * including {@link #byId(String, String)} and {@link #byRegion(String)}. An addition with the
- * same (source, record id) as a base entry replaces it without a rule: {@link #byId} answers
- * with the addition and {@link #lookup(CharSequence)} lists the record once.</p>
+ * same (source, record id) as a base entry replaces it without a rule: the base copy is hidden
+ * from every query like a suppressed entry, even when the addition carries another name or
+ * country, so only the addition answers.</p>
  *
  * <p>Instances are immutable and thread-safe when the composed gazetteers are.</p>
  *
@@ -93,9 +94,9 @@ public final class OverlayGazetteer implements Gazetteer {
   /**
    * {@inheritDoc}
    *
-   * <p>Candidates from the additions come first, then the base candidates that no suppression
-   * matches and that no addition carries under the same (source, recordId); each side keeps its
-   * own documented ranking.</p>
+   * <p>Candidates from the additions come first, then the base candidates that are neither
+   * suppressed nor replaced by an addition with the same (source, recordId); each side keeps
+   * its own documented ranking.</p>
    */
   @Override
   public List<GazetteerEntry> lookup(CharSequence name) throws IOException {
@@ -105,7 +106,7 @@ public final class OverlayGazetteer implements Gazetteer {
       merged.addAll(additions.lookup(name));
     }
     for (final GazetteerEntry entry : base.lookup(name)) {
-      if (!suppressed(entry) && !replaced(entry, merged)) {
+      if (!hidden(entry)) {
         merged.add(entry);
       }
     }
@@ -124,17 +125,12 @@ public final class OverlayGazetteer implements Gazetteer {
       double minSimilarity, int limit) throws IOException {
     GazetteerIndex.validateFuzzyArguments(name, metric, minSimilarity, limit);
     final List<GazetteerMatch> merged = new ArrayList<>();
-    final List<GazetteerEntry> added = new ArrayList<>();
     if (additions != null) {
-      for (final GazetteerMatch match : additions.lookupFuzzy(name, metric, minSimilarity,
-          limit)) {
-        merged.add(match);
-        added.add(match.entry());
-      }
+      merged.addAll(additions.lookupFuzzy(name, metric, minSimilarity, limit));
     }
     for (final GazetteerMatch match : base.lookupFuzzy(name, metric, minSimilarity,
         Integer.MAX_VALUE)) {
-      if (!suppressed(match.entry()) && !replaced(match.entry(), added)) {
+      if (!hidden(match.entry())) {
         merged.add(match);
       }
     }
@@ -165,15 +161,17 @@ public final class OverlayGazetteer implements Gazetteer {
    * {@inheritDoc}
    *
    * <p>The representative is the more populous of the two sides' representatives, the additions
-   * winning ties. When the base's representative is suppressed the base contributes no candidate
-   * at all, because {@link Gazetteer#byRegion(String)} offers no second choice; the additions'
-   * representative, when there is one, then stands alone.</p>
+   * winning ties. When the base's representative is suppressed or replaced the base contributes
+   * no candidate at all, because {@link Gazetteer#byRegion(String)} offers no second choice; the
+   * additions' representative, when there is one, then stands alone.</p>
    */
   @Override
   public Optional<GazetteerEntry> byRegion(String isoCountryCode) throws IOException {
     final String regionCode = GazetteerIndex.normalizeRegionCode(isoCountryCode);
-    final Optional<GazetteerEntry> fromBase =
-        base.byRegion(regionCode).filter(entry -> !suppressed(entry));
+    Optional<GazetteerEntry> fromBase = base.byRegion(regionCode);
+    if (fromBase.isPresent() && hidden(fromBase.get())) {
+      fromBase = Optional.empty();
+    }
     if (additions == null) {
       return fromBase;
     }
@@ -197,20 +195,16 @@ public final class OverlayGazetteer implements Gazetteer {
   }
 
   /**
-   * Tests whether an addition already listed carries the same (source, record id) as a base
-   * entry, in which case the addition replaces it.
+   * Tests whether a base entry is hidden from the merged view: a suppression rule matches it, or
+   * the additions carry a record with its (source, record id), which replaces it.
    *
-   * @param entry     The base entry.
-   * @param additions The candidates from the additions.
-   * @return {@code true} if an addition shares the entry's (source, record id).
+   * @param entry The base entry.
+   * @return {@code true} if the entry must not be returned.
+   * @throws IOException Thrown if the additions gazetteer fails.
    */
-  private boolean replaced(GazetteerEntry entry, List<GazetteerEntry> additions) {
-    for (final GazetteerEntry added : additions) {
-      if (added.source().equals(entry.source()) && added.recordId().equals(entry.recordId())) {
-        return true;
-      }
-    }
-    return false;
+  private boolean hidden(GazetteerEntry entry) throws IOException {
+    return suppressed(entry)
+        || additions != null && additions.byId(entry.source(), entry.recordId()).isPresent();
   }
 
   /** {@return {@code true} if any suppression rule matches {@code entry}} */

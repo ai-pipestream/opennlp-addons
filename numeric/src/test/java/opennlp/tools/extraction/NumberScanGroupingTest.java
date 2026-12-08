@@ -100,17 +100,19 @@ class NumberScanGroupingTest {
   }
 
   /**
-   * Verifies the space and apostrophe groups, in both notations: a no-break, thin, or
-   * narrow no-break space, an apostrophe, or a right single quote between groups of three.
-   * With such a group the dot and the comma both mark the fraction, since neither can be
-   * a group separator any more.
+   * Verifies the space and apostrophe groups, in both notations: a no-break space (U+00A0,
+   * the figure space U+2007, or the narrow U+202F), a six-per-em, punctuation, thin, or
+   * hair space (U+2006, U+2008, U+2009, U+200A), an apostrophe, or a right single quote
+   * between groups of three. With such a group the dot and the comma both mark the
+   * fraction, since neither can be a group separator any more.
    *
    * @param notation The notation to scan in.
    */
   @ParameterizedTest
   @EnumSource(NumberNotation.class)
   void testSpaceAndApostropheGroups(NumberNotation notation) {
-    for (final String sep : new String[] {"\u00A0", "\u2009", "\u202F", "'", "\u2019"}) {
+    for (final String sep : new String[] {"\u00A0", "\u2007", "\u202F", "\u2006", "\u2008",
+        "\u2009", "\u200A", "'", "\u2019"}) {
       assertWhole(notation, "1" + sep + "000", "1000");
       assertWhole(notation, "1" + sep + "234" + sep + "567", "1234567");
       assertWhole(notation, "1" + sep + "234.56", "1234.56");
@@ -119,6 +121,30 @@ class NumberScanGroupingTest {
           "1" + sep + "234" + sep + "56", "1234" + sep + "567"}) {
         assertNotWhole(notation, bad);
       }
+    }
+  }
+
+  /**
+   * Verifies that a word space, such as an ASCII, en, or ideographic space, between a
+   * leading group of one to three digits and a group of three rejects the scan: the text
+   * may be a number grouped with spaces, and reading only the leading group would report
+   * a partial value. A leading run of four digits, as in a year, is no group, so the scan
+   * reads it and stops at the space.
+   *
+   * @param space The word space between the digit runs.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {" ", "\u2002", "\u3000"})
+  void testWordSpaceBeforeAGroupOfThreeRejectsTheScan(String space) {
+    for (final NumberNotation notation : NumberNotation.values()) {
+      final NumberScan scan = new NumberScan(notation);
+      for (final String text : new String[] {"1" + space + "000", "12" + space + "345",
+          "999" + space + "000" + space + "000", "1" + space + "000 million"}) {
+        Assertions.assertNull(scan.parse(text, 0, true), () -> notation + ": " + text);
+      }
+      Assertions.assertEquals(4, scan.parse("2026" + space + "100", 0, true).end());
+      Assertions.assertEquals(1, scan.parse("5" + space + "10", 0, true).end());
+      Assertions.assertEquals(1, scan.parse("5" + space + "1000", 0, true).end());
     }
   }
 

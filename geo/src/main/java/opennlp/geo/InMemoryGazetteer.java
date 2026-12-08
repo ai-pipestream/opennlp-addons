@@ -26,14 +26,12 @@ import opennlp.tools.geo.FuzzyMetric;
 import opennlp.tools.geo.Gazetteer;
 import opennlp.tools.geo.GazetteerEntry;
 import opennlp.tools.geo.GazetteerMatch;
-import opennlp.tools.util.ParamChecks;
 
 /**
  * A {@link Gazetteer} over caller-supplied entries held in memory, indexed and ranked by the
- * one matching rule of this module's gazetteers (names and queries folded through NFC, case
- * fold, accent fold and UAX&#160;#29 word tokens; candidates ordered by the population prior),
- * so place records from any origin, for example a database or a remote service, behave like
- * the {@link BundledGazetteer} without a file format in between.
+ * {@linkplain opennlp.geo name matching rule of this package} and its population prior, so
+ * place records from any origin, for example a database or a remote service, behave like the
+ * {@link BundledGazetteer} without a file format in between.
  *
  * <p>The bundled table is never loaded and the shared
  * {@link BundledGazetteer#getInstance()} instance is not affected, so callers can build
@@ -69,7 +67,6 @@ public final class InMemoryGazetteer implements Gazetteer {
   /** {@inheritDoc} */
   @Override
   public List<GazetteerEntry> lookup(CharSequence name) {
-    ParamChecks.requireNonNullArg(name, "name");
     return index.lookup(name);
   }
 
@@ -88,8 +85,6 @@ public final class InMemoryGazetteer implements Gazetteer {
   /** {@inheritDoc} */
   @Override
   public Optional<GazetteerEntry> byId(String source, String recordId) {
-    ParamChecks.requireNonNullArg(source, "source");
-    ParamChecks.requireNonNullArg(recordId, "recordId");
     return index.byId(source, recordId);
   }
 

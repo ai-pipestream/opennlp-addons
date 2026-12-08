@@ -28,6 +28,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 
 import opennlp.tools.commons.ThreadSafe;
 import opennlp.tools.extraction.NumberNotation;
@@ -41,10 +42,10 @@ import opennlp.tools.util.StringUtil;
  * regular expressions, recognizing the common written money shapes.
  *
  * <p>Recognized forms: a currency symbol before or after the number ({@code $1,234.56},
- * {@code 50\u20AC}), an ISO 4217 code before or after the number ({@code USD 100},
- * {@code 100 USD}), a spelled-out currency word after the number
+ * {@code 50\u20AC}, {@code 1.234,56 \u20AC}), an ISO 4217 code before or after the number
+ * ({@code USD 100}, {@code 100 USD}), a spelled-out currency word after the number
  * ({@code 1.2 million dollars}), an optional leading minus ({@code -$5},
- * {@code -USD 5}), and scale
+ * {@code -USD 5}), written as a hyphen-minus or as the minus sign U+2212, and scale
  * markers, either
  * an immediate suffix ({@code $1.2M}, {@code \u00A32.5k}, {@code $3bn}) or a following word
  * ({@code $3 billion}). Digit grouping is validated: once a group separator appears, every
@@ -55,6 +56,12 @@ import opennlp.tools.util.StringUtil;
  * a number never seeds a mention of its own. A bare number without a currency marker is
  * never money.</p>
  *
+ * <p>A symbol, code, or word may be attached to the number or separated from it by one
+ * character with the Unicode {@code White_Space} property, such as the no-break space
+ * that German or French puts between an amount and its symbol, as in
+ * {@code 1.234,56\u00A0\u20AC}. A symbol behind such a gap that is directly followed by a
+ * digit opens the next amount instead, so {@code 2 $5} is five dollars.</p>
+ *
  * <p>Amounts are read in one {@link NumberNotation}, {@link NumberNotation#LATIN_US} by
  * default: {@code $1,234.56} is a little over a thousand dollars. A document written in
  * the European convention is read by an extractor built for it, either with the notation
@@ -63,7 +70,12 @@ import opennlp.tools.util.StringUtil;
  * the selected one; invalid grouping is rejected.</p>
  *
  * <p>Currency symbols are inherently ambiguous; the default table maps each symbol to
- * the ISO code it most commonly denotes, for example {@code $} to {@code USD}. Callers
+ * the ISO code it most commonly denotes, for example {@code $} to {@code USD}. It holds
+ * the dollar, euro, pound, yen, rupee, won, ruble, lira, sheqel, baht, and dong signs and
+ * the signs that name one currency only: hryvnia, naira, peso (PHP), tenge, manat (AZN),
+ * lari, kip, tugrik, colon (CRC), guarani, cedi, dram, taka, riel, and afghani. Signs
+ * shared by several currencies, such as the rupee sign U+20A8 or the rial sign U+FDFC,
+ * and signs without an ISO 4217 code, such as the bitcoin sign, are not in the table. Callers
  * working in another convention supply their own mapping through
  * {@link #CursorMoneyExtractor(Map)}. ISO codes are taken from
  * {@link Currency#getAvailableCurrencies()}, except the testing code {@code XTS} and the
@@ -84,6 +96,12 @@ import opennlp.tools.util.StringUtil;
  * {@code NT$} and {@code TW$}, {@code MX$}, {@code R$} for the Brazilian real, and
  * {@code Z$}. The prefix must start at a word boundary, so {@code wordA$50} names
  * nothing.</p>
+ *
+ * <p>Fullwidth forms read like their ASCII and narrow counterparts, as
+ * {@link NumberScan#foldWidths(CharSequence)} folds them: {@code \uFF04\uFF11\uFF10\uFF10}
+ * is 100 USD, {@code \uFFE5} reads as the yen sign U+00A5, and a fullwidth ISO code
+ * names its currency. A symbol table is folded the same way, so the two widths of one
+ * symbol always denote one currency.</p>
  *
  * <p>Not recognized: accounting negatives in parentheses and other multi-character
  * symbols such as {@code kr}. A known symbol directly preceded by a Latin letter is read
@@ -107,6 +125,15 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
   private static final String ILS = "ILS";
   private static final String THB = "THB";
   private static final String CNY = "CNY";
+  private static final String AUD = "AUD";
+  private static final String CAD = "CAD";
+  private static final String SGD = "SGD";
+  private static final String TWD = "TWD";
+
+  /** The currency words of sterling, which also name a weight. */
+  private static final String POUND = "pound";
+  private static final String POUNDS = "pounds";
+  private static final String STERLING = "sterling";
 
   private static final Map<Integer, String> DEFAULT_SYMBOLS = Map.ofEntries(
       Map.entry((int) '$', USD),
@@ -119,7 +146,22 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
       Map.entry(0x20BA, "TRY"),   // lira sign
       Map.entry(0x20AA, ILS),   // sheqel sign
       Map.entry(0x0E3F, THB),   // baht sign
-      Map.entry(0x20AB, "VND"));  // dong sign
+      Map.entry(0x20AB, "VND"),   // dong sign
+      Map.entry(0x20B4, "UAH"),   // hryvnia sign
+      Map.entry(0x20A6, "NGN"),   // naira sign
+      Map.entry(0x20B1, "PHP"),   // peso sign
+      Map.entry(0x20B8, "KZT"),   // tenge sign
+      Map.entry(0x20BC, "AZN"),   // manat sign
+      Map.entry(0x20BE, "GEL"),   // lari sign
+      Map.entry(0x20AD, "LAK"),   // kip sign
+      Map.entry(0x20AE, "MNT"),   // tugrik sign
+      Map.entry(0x20A1, "CRC"),   // colon sign
+      Map.entry(0x20B2, "PYG"),   // guarani sign
+      Map.entry(0x20B5, "GHS"),   // cedi sign
+      Map.entry(0x058F, "AMD"),   // Armenian dram sign
+      Map.entry(0x09F3, "BDT"),   // Bengali rupee sign, the taka
+      Map.entry(0x17DB, "KHR"),   // Khmer riel sign
+      Map.entry(0x060B, "AFN"));  // Afghani sign
 
   /**
    * English currency words mapped to their conventional default ISO 4217 code. See the
@@ -130,9 +172,9 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
       Map.entry("dollars", USD),
       Map.entry("euro", EUR),
       Map.entry("euros", EUR),
-      Map.entry("pound", GBP),
-      Map.entry("pounds", GBP),
-      Map.entry("sterling", GBP),
+      Map.entry(POUND, GBP),
+      Map.entry(POUNDS, GBP),
+      Map.entry(STERLING, GBP),
       Map.entry("yen", JPY),
       Map.entry("rupee", INR),
       Map.entry("rupees", INR),
@@ -151,18 +193,18 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
    * denotes by convention. The symbol is the prefix followed by {@code $}.
    */
   private static final Map<String, String> DOLLAR_PREFIXES = Map.ofEntries(
-      Map.entry("A", "AUD"),
-      Map.entry("AU", "AUD"),
-      Map.entry("C", "CAD"),
-      Map.entry("CA", "CAD"),
+      Map.entry("A", AUD),
+      Map.entry("AU", AUD),
+      Map.entry("C", CAD),
+      Map.entry("CA", CAD),
       Map.entry("HK", "HKD"),
       Map.entry("MX", "MXN"),
-      Map.entry("NT", "TWD"),
+      Map.entry("NT", TWD),
       Map.entry("NZ", "NZD"),
       Map.entry("R", "BRL"),
-      Map.entry("S", "SGD"),
-      Map.entry("SG", "SGD"),
-      Map.entry("TW", "TWD"),
+      Map.entry("S", SGD),
+      Map.entry("SG", SGD),
+      Map.entry("TW", TWD),
       Map.entry("US", USD),
       Map.entry("Z", "ZWL"));
 
@@ -172,11 +214,11 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
   /** The length of the longest currency word, {@code sterling} and {@code renminbi}. */
   private static final int MAX_CURRENCY_WORD_LENGTH = 8;
 
-  /** The prefix of the failure naming a region without a currency. */
+  /** The parameter name of the symbol table. */
+  private static final String SYMBOL_CURRENCIES = "symbolCurrencies";
+
   /** The result of {@link #currencySign(Currency, Locale)} for a currency without a single sign. */
   static final int NO_CURRENCY_SIGN = -1;
-
-  private static final String NO_REGION_CURRENCY = "region has no currency: ";
 
   private static final Set<String> ISO_CODES = isoCodes();
 
@@ -198,10 +240,8 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
   /** Whether the symbol table knows {@code $}, which the region prefixes build on. */
   private final boolean dollarPrefixes;
 
-  private final NumberNotation notation;
   /** The number scanner for the configured notation. */
   private final NumberScan scan;
-
 
   /**
    * Initializes the extractor with the default symbol table and
@@ -231,7 +271,8 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
    *                         {@code null}, every key must be a Unicode currency-symbol
    *                         code point, and every value must be a known ISO 4217 code.
    * @throws IllegalArgumentException Thrown if the map is {@code null} or empty, maps a
-   *         {@code null} or non-currency-symbol code point, or names an unknown code.
+   *         {@code null} or non-currency-symbol code point, names an unknown code, or
+   *         maps a fullwidth symbol and its narrow form to different currencies.
    */
   public CursorMoneyExtractor(Map<Integer, String> symbolCurrencies) {
     this(symbolCurrencies, NumberNotation.LATIN_US);
@@ -248,18 +289,16 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
    *                 Must not be {@code null}.
    * @throws IllegalArgumentException Thrown if the map is {@code null} or empty, maps a
    *         {@code null} or non-currency-symbol code point, names an unknown currency
-   *         code, or {@code notation} is {@code null}.
+   *         code, maps a fullwidth symbol and its narrow form to different currencies,
+   *         or {@code notation} is {@code null}.
    */
   public CursorMoneyExtractor(Map<Integer, String> symbolCurrencies, NumberNotation notation) {
-    if (symbolCurrencies == null || symbolCurrencies.isEmpty()) {
-      throw new IllegalArgumentException("symbolCurrencies must not be null or empty");
-    }
+    ParamChecks.requireNonNullArg(symbolCurrencies, SYMBOL_CURRENCIES);
+    ParamChecks.requireNonEmpty(symbolCurrencies.keySet(), SYMBOL_CURRENCIES);
     ParamChecks.requireNonNullArg(notation, "notation");
-    this.notation = notation;
     this.scan = new NumberScan(notation);
-    final List<Map.Entry<Integer, String>> symbols =
-        new ArrayList<>(symbolCurrencies.entrySet());
-    for (final Map.Entry<Integer, String> symbol : symbols) {
+    final TreeMap<Integer, String> symbols = new TreeMap<>();
+    for (final Map.Entry<Integer, String> symbol : symbolCurrencies.entrySet()) {
       if (symbol.getKey() == null) {
         throw new IllegalArgumentException("symbolCurrencies must not map a null code point");
       }
@@ -274,12 +313,18 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
       if (code == null || !ISO_CODES.contains(code)) {
         throw new IllegalArgumentException("not an ISO 4217 currency code: " + code);
       }
+      final int narrow = Character.codePointAt(
+          scan.foldWidths(Character.toString(symbol.getKey())), 0);
+      final String previous = symbols.put(narrow, code);
+      if (previous != null && !previous.equals(code)) {
+        throw new IllegalArgumentException("symbolCurrencies maps the fullwidth and narrow "
+            + "forms of code point " + narrow + " to different currencies");
+      }
     }
-    symbols.sort(Map.Entry.comparingByKey());
     this.symbolCodePoints = new int[symbols.size()];
     this.currencyCodes = new String[symbols.size()];
     int i = 0;
-    for (final Map.Entry<Integer, String> symbol : symbols) {
+    for (final Map.Entry<Integer, String> symbol : symbols.entrySet()) {
       symbolCodePoints[i] = symbol.getKey();
       currencyCodes[i] = symbol.getValue();
       i++;
@@ -311,14 +356,15 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
    */
   public static CursorMoneyExtractor forRegion(Locale region) {
     ParamChecks.requireNonNullArg(region, "region");
-    final Currency currency;
+    Currency currency = null;
+    IllegalArgumentException unknownRegion = null;
     try {
       currency = Currency.getInstance(region);
     } catch (IllegalArgumentException e) {
-      throw new IllegalArgumentException(NO_REGION_CURRENCY + region, e);
+      unknownRegion = e;
     }
     if (currency == null) {
-      throw new IllegalArgumentException(NO_REGION_CURRENCY + region);
+      throw new IllegalArgumentException("region has no currency: " + region, unknownRegion);
     }
     final NumberNotation regionNotation = NumberNotation.forLocale(region);
     final int sign = currencySign(currency, region);
@@ -337,12 +383,14 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
    * @param currency The currency. Must not be {@code null}.
    * @param locale The locale whose spelling of the symbol is read. Must not be
    *               {@code null}.
-   * @return The code point of the symbol, or {@link #NO_CURRENCY_SIGN} if the locale
-   *         spells the currency with more than one code point or with a code point that
-   *         is not a currency sign, such as {@code CHF}.
+   * @return The code point of the symbol with fullwidth forms folded, as the scan reads
+   *         it, or {@link #NO_CURRENCY_SIGN} if the locale spells the currency with more
+   *         than one code point or with a code point that is not a currency sign, such as
+   *         {@code CHF}.
    */
   static int currencySign(Currency currency, Locale locale) {
-    final String symbol = currency.getSymbol(locale);
+    final String symbol = new NumberScan(NumberNotation.forLocale(locale))
+        .foldWidths(currency.getSymbol(locale)).toString();
     if (symbol.codePointCount(0, symbol.length()) != 1) {
       return NO_CURRENCY_SIGN;
     }
@@ -358,6 +406,16 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
   @Override
   public List<MoneyAmount> extract(CharSequence text) {
     ParamChecks.requireNonNullArg(text, "text");
+    return scan(scan.foldWidths(text));
+  }
+
+  /**
+   * Scans width-folded text, whose offsets are those of the original text.
+   *
+   * @param text The text with fullwidth forms folded. Must not be {@code null}.
+   * @return The mentions in text order, non-overlapping. Never {@code null}.
+   */
+  private List<MoneyAmount> scan(CharSequence text) {
     final List<MoneyAmount> mentions = new ArrayList<>();
     int i = 0;
     while (i < text.length()) {
@@ -374,7 +432,7 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
 
   /**
    * Tries the three mention shapes at one position: symbol first, ISO code first,
-   * number first. A leading {@code -} counts as a minus sign only at a left boundary,
+   * number first. A leading minus, {@code -} or U+2212, counts only at a left boundary,
    * on every path alike, so {@code -USD 5} is negative while the hyphen in a range
    * such as {@code $100-$200} or {@code USD 10-USD 20} never negates the second
    * amount. A digit that
@@ -392,7 +450,7 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
   private MoneyAmount matchAt(CharSequence text, int start) {
     int i = start;
     boolean negative = false;
-    if (scan.charAt(text, i) == '-') {
+    if (scan.minusAt(text, i)) {
       negative = true;
       i++;
     }
@@ -506,6 +564,12 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
       return mention(text, start, extended, currency, negative);
     }
     if (cp != NumberScan.NO_CODE_POINT && scan.whitespaceAt(text, number.end())) {
+      final int symbol = scan.codePointAt(text, number.end() + 1);
+      final String symbolCurrency = currencyFor(symbol);
+      if (symbolCurrency != null) {
+        return mention(text, start, new NumberScan.Result(number.value(),
+            number.end() + 1 + Character.charCount(symbol)), symbolCurrency, negative);
+      }
       final String code = isoCodeAt(text, number.end() + 1);
       if (code != null) {
         return mention(text, start,
@@ -553,14 +617,14 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
     if (currency == null) {
       return null;
     }
-    if ("pound".equals(word) || "pounds".equals(word)) {
+    if (POUND.equals(word) || POUNDS.equals(word)) {
       final int sterlingEnd = sterlingEnd(text, end);
       if (sterlingEnd > 0) {
         return new CurrencyWord(currency, sterlingEnd);
       }
       final NumberScan.Result unscaled = scan.parse(text, digitIndex, false);
       if (unscaled != null && unscaled.end() == number.end()
-          && PoundWeight.isWeight(scan, text, digitIndex, end)) {
+          && new PoundWeight(scan, text).isWeight(digitIndex, end)) {
         return null;
       }
     }
@@ -580,7 +644,7 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
       return -1;
     }
     final int end = scan.wordEnd(text, index + 1, MAX_CURRENCY_WORD_LENGTH);
-    return end > 0 && "sterling".equals(StringUtil.toLowerCase(text.subSequence(index + 1, end)))
+    return end > 0 && STERLING.equals(StringUtil.toLowerCase(text.subSequence(index + 1, end)))
         ? end : -1;
   }
 
@@ -642,10 +706,13 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
   }
 
   /**
+   * Classifies a letter of an ISO 4217 code or a dollar prefix.
+   *
    * @param cp The code point to classify.
    * @return {@code true} if {@code cp} is an ASCII capital letter.
    */
   private boolean isUpperAscii(int cp) {
+    // ISO 4217 alphabetic codes, and the region prefixes built on them, are uppercase ASCII.
     return cp >= 'A' && cp <= 'Z';
   }
 

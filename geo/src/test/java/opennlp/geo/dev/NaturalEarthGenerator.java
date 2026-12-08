@@ -42,9 +42,35 @@ public final class NaturalEarthGenerator {
   private static final String MIRROR_COMMIT = "789c9904087846cc3361302857aa2e76b0ae71ff";
   private static final String EXTRACTION_DATE = "2026-07-06";
   private static final Map<Long, String> NAME_CORRECTIONS = Map.of(1159112843L, "Sidi Bouzid");
-  private static final Map<String, String> ALT_REPAIRS = Map.of(
-      "EdDamer", "Ed Damer", "Hai PhNng", "Hai Phong", "Hai Phnng", "Hai Phong",
-      "MMabatho (Mafikeng)", "Mmabatho (Mafikeng)");
+  // Verified against the display name, an accent-bearing localized name or another alternate of
+  // the same record. An accented letter replaced by a wrong letter cannot be told from a
+  // transliteration by rule, as Majkop for Maikop shows, so these are listed.
+  private static final Map<String, String> ALT_REPAIRS = Map.ofEntries(
+      Map.entry("Athnnai", "Athinai"),
+      Map.entry("Ciudad de Mdxico", "Ciudad de Mexico"),
+      Map.entry("Cramqi (Wulumqi)", "Urumqi (Wulumqi)"),
+      Map.entry("EdDamer", "Ed Damer"),
+      Map.entry("Grande S o Luss", "Grande Sao Luis"),
+      Map.entry("Grande Vitaria", "Grande Vitoria"),
+      Map.entry("Hai PhNng", "Hai Phong"),
+      Map.entry("Hai Phnng", "Hai Phong"),
+      Map.entry("Hh Noi", "Ha Noi"),
+      Map.entry("Kaln", "Koln"),
+      Map.entry("MMabatho (Mafikeng)", "Mmabatho (Mafikeng)"),
+      Map.entry("Mhnchen", "Munchen"),
+      Map.entry("N'Djamnna", "N'Djamena"),
+      Map.entry("Phrto Alegre", "Porto Alegre"),
+      Map.entry("San Miguel de Tucumnn", "San Miguel de Tucuman"),
+      Map.entry("Th nh Pho Ho Chy Minh", "Thanh Pho Ho Chi Minh"),
+      Map.entry("Thanh Pho Ho Cha Minh", "Thanh Pho Ho Chi Minh"),
+      Map.entry("rumqi", "Urumqi"));
+  // Damaged in the same way, but the source holds no verified spelling for the record.
+  private static final Set<String> DAMAGED_ALTERNATES =
+      Set.of("El Djazacr", "El Djazasr", "Grande Vitpria");
+  // The display name and the localized names in Latin scripts, whose accents locate damage.
+  private static final List<String> SPELLING_FIELDS = List.of("NAME", "NAME_DE", "NAME_EN",
+      "NAME_ES", "NAME_FR", "NAME_HU", "NAME_ID", "NAME_IT", "NAME_NL", "NAME_PL", "NAME_PT",
+      "NAME_SV", "NAME_TR", "NAME_VI");
   // Verified against accent-bearing sibling records or documented region names in the source.
   private static final Map<String, String> ADM1_REPAIRS = Map.ofEntries(
       Map.entry("Algeria\tBZchar", "Bechar"),
@@ -91,13 +117,15 @@ public final class NaturalEarthGenerator {
   private static final Set<String> LEGIT_CASE_ANOMALIES =
       Set.of("KwaZulu-Natal", "HaMerkaz", "HaDarom", "HaZafon");
   private static final JsonMapper JSON = JsonMapper.builder().build();
+  private final Countries countries;
   private final Set<Long> seen = new HashSet<>();
   private final Set<String> usedRepairs = new HashSet<>();
   private final Map<String, Integer> counts = new HashMap<>();
 
-  NaturalEarthGenerator() {
+  NaturalEarthGenerator(Countries countries) {
+    this.countries = countries;
     for (String key : List.of("name_corrected", "name_fallback", "alt_repaired",
-        "alt_dropped_nonascii", "alt_dropped_damaged", "adm1_repaired",
+        "alt_dropped_nonascii", "alt_dropped_damaged", "alt_dropped_country", "adm1_repaired",
         "adm1_omitted_damaged", "adm1_omitted_nonascii")) {
       counts.put(key, 0);
     }
@@ -119,7 +147,7 @@ public final class NaturalEarthGenerator {
     }
     JsonNode features = document.path("features");
     require(features.isArray() && !features.isEmpty(), "Expected a nonempty features array");
-    var generator = new NaturalEarthGenerator();
+    var generator = new NaturalEarthGenerator(Countries.of(features));
     Map<Long, String> rows = new TreeMap<>();
     for (JsonNode feature : features) {
       String row = generator.row(feature);
@@ -166,6 +194,7 @@ public final class NaturalEarthGenerator {
     }
     clean(name);
     Fold display = fold(rawName);
+    List<Fold> spellings = accentedSpellings(properties);
     var alternates = new ArrayList<String>();
     var alternateKeys = new HashSet<String>();
     alternateKeys.add(StringUtil.toLowerCase(name));
@@ -184,6 +213,11 @@ public final class NaturalEarthGenerator {
       if (raw.isEmpty()) {
         continue;
       }
+      if (DAMAGED_ALTERNATES.contains(raw)) {
+        increment("alt_dropped_damaged");
+        usedRepairs.add("DROP:" + raw);
+        continue;
+      }
       String alternate = ALT_REPAIRS.get(raw);
       if (alternate == null) {
         alternate = collapse(fold(raw).text());
@@ -195,15 +229,22 @@ public final class NaturalEarthGenerator {
         increment("alt_dropped_nonascii");
         continue;
       }
-      if (ascii(display.text()) && damagedVariant(alternate, display)) {
+      String key = StringUtil.toLowerCase(alternate);
+      if (alternate.isEmpty() || alternateKeys.contains(key)) {
+        continue;
+      }
+      if (damaged(alternate, name, display, spellings)) {
         increment("alt_dropped_damaged");
+        continue;
+      }
+      if (countries.named(alternate)) {
+        increment("alt_dropped_country");
         continue;
       }
       require(!corrupted(alternate), "Unrecognized damaged alternate for " + id + ": " + raw);
       clean(alternate);
-      if (!alternate.isEmpty() && alternateKeys.add(StringUtil.toLowerCase(alternate))) {
-        alternates.add(alternate);
-      }
+      alternateKeys.add(key);
+      alternates.add(alternate);
     }
     JsonNode geometry = feature.path("geometry");
     require("Point".equals(geometry.path("type").asString()), "Expected Point geometry for " + id);
@@ -254,6 +295,7 @@ public final class NaturalEarthGenerator {
     var expected = new HashSet<String>();
     NAME_CORRECTIONS.keySet().forEach(key -> expected.add("NAME:" + key));
     ALT_REPAIRS.keySet().forEach(key -> expected.add("ALT:" + key));
+    DAMAGED_ALTERNATES.forEach(value -> expected.add("DROP:" + value));
     ADM1_REPAIRS.keySet().forEach(key -> expected.add("ADM1:" + key));
     expected.removeAll(usedRepairs);
     require(expected.isEmpty(), "Stale repair table entries: " + expected);
@@ -269,6 +311,51 @@ public final class NaturalEarthGenerator {
 
   /** A folded string with the positions derived from non-ASCII input marked. */
   record Fold(String text, List<Boolean> accented) { }
+
+  /** The lowercase names and codes of the countries of the source, which name no place. */
+  record Countries(Set<String> keys) {
+    /**
+     * {@return the countries the features belong to: their admin-0 and sovereign names, their
+     * ISO 3166-1 alpha-2 and Natural Earth alpha-3 codes, and UK}
+     */
+    static Countries of(JsonNode features) {
+      var keys = new HashSet<String>();
+      // ISO 3166-1 exceptionally reserves UK for the United Kingdom; the source writes it for
+      // the country that operates an Antarctic station.
+      keys.add("uk");
+      for (JsonNode feature : features) {
+        JsonNode properties = feature.path("properties");
+        for (String field : List.of("ADM0NAME", "SOV0NAME")) {
+          String name = collapse(fold(text(properties, field)).text());
+          if (!name.isEmpty()) {
+            keys.add(StringUtil.toLowerCase(name));
+          }
+        }
+        for (String field : List.of("ISO_A2", "ADM0_A3", "SOV_A3")) {
+          String code = StringUtil.trimUnicodeWhitespace(text(properties, field));
+          // ISO 3166-1 codes are two or three ASCII capitals; this skips the -99 sentinel.
+          if (code.length() >= 2 && code.length() <= 3
+              && code.chars().allMatch(letter -> upper((char) letter))) {
+            keys.add(StringUtil.toLowerCase(code));
+          }
+        }
+      }
+      return new Countries(Set.copyOf(keys));
+    }
+
+    /**
+     * {@return {@code true} if {@code alternate}, or a comma separated part of it, is the name
+     * or code of a country, ignoring case, as in {@code USA} or {@code South Orkney Islands, UK}}
+     */
+    boolean named(String alternate) {
+      for (String part : StringUtil.split(alternate, ',')) {
+        if (keys.contains(StringUtil.toLowerCase(StringUtil.trimUnicodeWhitespace(part)))) {
+          return true;
+        }
+      }
+      return false;
+    }
+  }
 
   static Fold fold(String value) {
     var output = new StringBuilder();
@@ -325,6 +412,97 @@ public final class NaturalEarthGenerator {
       }
     }
     return differences == 1;
+  }
+
+  /**
+   * {@return the folds of the display name and the localized names in Latin scripts that carry
+   * an accent and fold to ASCII}
+   */
+  private List<Fold> accentedSpellings(JsonNode properties) {
+    var spellings = new ArrayList<Fold>();
+    for (String field : SPELLING_FIELDS) {
+      Fold spelling = fold(collapse(text(properties, field)));
+      if (ascii(spelling.text()) && spelling.accented().contains(true)) {
+        spellings.add(spelling);
+      }
+    }
+    return spellings;
+  }
+
+  /**
+   * {@return {@code true} if the ASCII {@code alternate} carries upstream damage: a one letter
+   * corruption of the display name at an accented position, the first letter of the name
+   * alone, or an accent-bearing spelling of the record with accented letters replaced by other
+   * characters than letters or cut at an accented letter}
+   */
+  private boolean damaged(String alternate, String name, Fold display, List<Fold> spellings) {
+    if (ascii(display.text()) && damagedVariant(alternate, display) || initialOf(alternate, name)) {
+      return true;
+    }
+    for (Fold spelling : spellings) {
+      if (accentsReplacedByNonLetters(alternate, spelling) || cutAtAnAccent(alternate, spelling)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * {@return {@code true} if {@code alternate} is the first letter of {@code name} alone, where
+   * the upstream distribution lost the rest of the value, as in {@code F} for Fez, whose accent
+   * the display name does not carry}
+   */
+  private boolean initialOf(String alternate, String name) {
+    return alternate.codePointCount(0, alternate.length()) == 1
+        && alternate.length() < name.length() && name.startsWith(alternate)
+        && Character.isLetter(name.codePointAt(alternate.length()));
+  }
+
+  /**
+   * {@return {@code true} if the ASCII {@code alternate} is the ASCII {@code spelling} with one
+   * or more accented letters replaced by characters that are not letters, as in {@code F-s} for
+   * Fes, folded from Fès}
+   */
+  private boolean accentsReplacedByNonLetters(String alternate, Fold spelling) {
+    String actual = StringUtil.toLowerCase(alternate);
+    String expected = StringUtil.toLowerCase(spelling.text());
+    if (actual.length() != expected.length() || actual.equals(expected)) {
+      return false;
+    }
+    for (int index = 0; index < expected.length(); index++) {
+      if (actual.charAt(index) != expected.charAt(index) && (!spelling.accented().get(index)
+          || !Character.isLetter(expected.charAt(index))
+          || Character.isLetter(actual.charAt(index)))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * {@return {@code true} if the ASCII {@code alternate}, or its part from one of its words on,
+   * is the start of the ASCII {@code spelling} cut at an accented letter, where the upstream
+   * distribution lost the rest of the value, as in {@code Ciudad de M} for Ciudad de Mexico,
+   * folded from Ciudad de México, or {@code Grande S}, whose {@code S} starts Sao Luis, folded
+   * from São Luís}
+   */
+  private boolean cutAtAnAccent(String alternate, Fold spelling) {
+    String value = StringUtil.toLowerCase(alternate);
+    String text = StringUtil.toLowerCase(spelling.text());
+    for (int start = 0; start >= 0; start = nextWord(value, start)) {
+      int cut = value.length() - start;
+      if (cut > 0 && cut < text.length() && value.regionMatches(start, text, 0, cut)
+          && spelling.accented().get(cut) && Character.isLetter(text.charAt(cut))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** {@return the start of the word after the one at {@code start}, or -1 after the last} */
+  private int nextWord(String text, int start) {
+    int space = text.indexOf(' ', start);
+    return space < 0 ? -1 : space + 1;
   }
 
   static String collapse(String value) {

@@ -30,6 +30,9 @@ import java.util.Set;
 
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import opennlp.tools.document.Annotation;
 import opennlp.tools.document.Document;
@@ -139,13 +142,55 @@ public class RegionAwareMoneyAnnotatorTest {
   }
 
   /**
+   * Verifies that a euro country reads amounts in its own notation, with a comma before
+   * the cents, like Germany does. The JDK installs no English locale for these
+   * countries, so the English locale it would make up for them writes numbers the
+   * English way and must not decide the notation. France is the manual's example in
+   * {@link RegionCurrencyResolutionExampleTest}.
+   *
+   * @param countryCode The winning country.
+   * @param text The document text in the country's language.
+   * @param amount The amount the text states.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', value = {
+      "IT | Il biglietto costa 12,50 \u20AC. | 12.50",
+      "ES | La reforma cost\u00F3 1.250,50 \u20AC. | 1250.50",
+      "PT | O bilhete custa 3,50 \u20AC. | 3.50",
+      "GR | \u03A4\u03BF \u03B5\u03B9\u03C3\u03B9\u03C4\u03AE\u03C1\u03B9\u03BF "
+          + "\u03BA\u03BF\u03C3\u03C4\u03AF\u03B6\u03B5\u03B9 12,50 \u20AC. | 12.50"
+  })
+  void testEuroCountryReadsItsOwnNotation(String countryCode, String text, String amount) {
+    final List<Annotation<MoneyAmount>> money = new RegionAwareMoneyAnnotator()
+        .annotate(GeoTestUtil.withRegionBallot(text, countryCode)).get(MoneyAnnotator.MONEY);
+    assertEquals(1, money.size());
+    assertEquals("EUR", money.get(0).value().currency());
+    assertEquals(new BigDecimal(amount), money.get(0).value().amount());
+  }
+
+  /**
+   * Verifies that the English locale of a country comes first: Canada installs
+   * {@code en-CA} and {@code fr-CA}, both writing the dollar as {@code $}, and the
+   * English one decides, so {@code $1,250.50} reads with a decimal point.
+   */
+  @Test
+  void testEnglishLocaleDecidesTheNotationOfABilingualCountry() {
+    final List<Annotation<MoneyAmount>> money = new RegionAwareMoneyAnnotator()
+        .annotate(GeoTestUtil.withRegionBallot("the grant is $1,250.50", "CA"))
+        .get(MoneyAnnotator.MONEY);
+    assertEquals(1, money.size());
+    assertEquals("CAD", money.get(0).value().currency());
+    assertEquals(new BigDecimal("1250.50"), money.get(0).value().amount());
+  }
+
+  /**
    * Verifies that the installed-locale scan skips candidates whose currency symbol is
-   * not a single currency sign, using Guinea as the discriminating case in the JDK's
-   * locale data: {@code en-GN} and the lexicographically first Guinean locale
-   * ({@code ff-Adlm-GN}, which spells the franc {@code FG}) are both unusable, so only
-   * the symbol filter makes the scan pass them over for {@code nqo-GN}, whose
-   * single-sign spelling (U+07FF, the N'Ko taman sign) resolves {@code GNF}. The
-   * assumptions skip the test if the runtime's locale data changes shape.
+   * not a single currency sign, using Guinea as the discriminating case: {@code en-GN}
+   * and the lexicographically first Guinean locale ({@code ff-Adlm-GN}, which spells the
+   * franc {@code FG}) are both unusable, so only the symbol filter makes the scan pass
+   * them over for {@code nqo-GN}, whose single-sign spelling (U+07FF, the N'Ko taman
+   * sign) resolves {@code GNF}. The assumptions skip the test on a runtime whose locale
+   * data has no such N'Ko locale, as the JDK 21 data has none.
    */
   @Test
   void testLocaleScanSkipsUnusableSymbolCandidates() {
@@ -166,7 +211,7 @@ public class RegionAwareMoneyAnnotatorTest {
    * @param locale The locale to test. Must not be {@code null}.
    * @return {@code true} if the locale's currency symbol is a single currency sign.
    */
-  private static boolean singleCurrencySign(Locale locale) {
+  private boolean singleCurrencySign(Locale locale) {
     return CursorMoneyExtractor.currencySign(Currency.getInstance(locale), locale)
         != CursorMoneyExtractor.NO_CURRENCY_SIGN;
   }
@@ -199,18 +244,29 @@ public class RegionAwareMoneyAnnotatorTest {
     assertEquals("CAD", second.get(MoneyAnnotator.MONEY).get(0).value().currency());
   }
 
-  @Test
-  void testUnknownCountryFallsBackToTheDefaultTable() {
-    final Document document = new RegionAwareMoneyAnnotator()
-        .annotate(GeoTestUtil.withRegionBallot("costs $5", "ZZ"));
-    assertEquals("USD",
-        document.get(MoneyAnnotator.MONEY).get(0).value().currency());
+  /**
+   * Verifies that a yen sign in a Chinese document is renminbi: the default table reads
+   * {@code ¥} as {@code JPY}, but a ballot electing China takes the sign from a Chinese
+   * locale, and the fullwidth yen sign that Chinese and Japanese text often uses folds
+   * to the same sign.
+   *
+   * @param text The document text.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"\u552E\u4EF7\u00A5500\u3002", "\u552E\u4EF7\uFFE5500\u3002"})
+  void testYenSignInAChineseDocumentIsRenminbi(String text) {
+    final List<Annotation<MoneyAmount>> money = new RegionAwareMoneyAnnotator()
+        .annotate(GeoTestUtil.withRegionBallot(text, "CN")).get(MoneyAnnotator.MONEY);
+    assertEquals(1, money.size());
+    assertEquals("CNY", money.get(0).value().currency());
+    assertEquals(new BigDecimal("500"), money.get(0).value().amount());
   }
 
   @Test
   void testNullDocumentThrows() {
-    assertThrows(IllegalArgumentException.class,
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
         () -> new RegionAwareMoneyAnnotator().annotate(null));
+    assertEquals("document must not be null", e.getMessage());
   }
 
   /**

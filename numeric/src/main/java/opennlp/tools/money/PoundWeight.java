@@ -65,35 +65,44 @@ final class PoundWeight {
   /** The longest cue word read, in UTF-16 code units. */
   private static final int MAX_CUE_LENGTH = 12;
 
-  private PoundWeight() {
+  private final NumberScan scan;
+  private final CharSequence text;
+
+  /**
+   * Initializes the cue reader for one text.
+   *
+   * @param scan The scanner supplying the word and whitespace rules. Must not be
+   *             {@code null}.
+   * @param text The text being scanned. Must not be {@code null}.
+   */
+  PoundWeight(NumberScan scan, CharSequence text) {
+    this.scan = scan;
+    this.text = text;
   }
 
   /**
    * Decides whether {@code pound} or {@code pounds} ending at {@code end}, behind a number
    * starting at {@code digitStart}, names a weight.
    *
-   * @param scan The scanner supplying the word and whitespace rules. Must not be
-   *             {@code null}.
-   * @param text The text being scanned. Must not be {@code null}.
    * @param digitStart The offset of the first digit of the number.
    * @param end The exclusive end offset of the word {@code pound} or {@code pounds}.
    * @return {@code true} if the words around the mention mark a weight.
    */
-  static boolean isWeight(NumberScan scan, CharSequence text, int digitStart, int end) {
+  boolean isWeight(int digitStart, int end) {
     String next = null;
     if (scan.whitespaceAt(text, end)) {
       final int nextStart = end + 1;
       final int nextEnd = scan.wordEnd(text, nextStart, MAX_CUE_LENGTH);
       if (nextEnd > 0) {
-        next = lower(text, nextStart, nextEnd);
-        if (FOLLOWING.contains(next) || followedBy(scan, text, next, nextEnd)) {
+        next = lower(nextStart, nextEnd);
+        if (FOLLOWING.contains(next) || followedBy(next, nextEnd)) {
           return true;
         }
-      } else if (ouncesAt(scan, text, nextStart)) {
+      } else if (ouncesAt(nextStart)) {
         return true;
       }
     }
-    final String previous = wordBefore(scan, text, digitStart);
+    final String previous = wordBefore(digitStart);
     if (previous == null) {
       return false;
     }
@@ -107,14 +116,11 @@ final class PoundWeight {
    * Checks the two- and three-word cues that start with the word after {@code pounds}:
    * {@code of flour}, {@code in weight}, and {@code per square inch}.
    *
-   * @param scan The scanner supplying the word and whitespace rules.
-   * @param text The text being scanned.
    * @param next The lowercase word after {@code pounds}.
    * @param nextEnd The exclusive end offset of that word.
    * @return {@code true} if a weight cue starts with {@code next}.
    */
-  private static boolean followedBy(NumberScan scan, CharSequence text, String next,
-      int nextEnd) {
+  private boolean followedBy(String next, int nextEnd) {
     if (!scan.whitespaceAt(text, nextEnd)) {
       return false;
     }
@@ -123,12 +129,12 @@ final class PoundWeight {
     if (secondEnd < 0) {
       return false;
     }
-    final String second = lower(text, secondStart, secondEnd);
+    final String second = lower(secondStart, secondEnd);
     return switch (next) {
       case "of" -> OF_NOUNS.contains(second);
       case "in" -> "weight".equals(second);
       case "per" -> ("square".equals(second) || "sq".equals(second))
-          && inchAt(scan, text, secondEnd);
+          && inchAt(secondEnd);
       default -> false;
     };
   }
@@ -136,32 +142,28 @@ final class PoundWeight {
   /**
    * Checks for an inch word after one whitespace character, as in {@code per sq in}.
    *
-   * @param scan The scanner supplying the word and whitespace rules.
-   * @param text The text being scanned.
    * @param index The offset of the whitespace before the candidate word.
    * @return {@code true} if an inch word follows.
    */
-  private static boolean inchAt(NumberScan scan, CharSequence text, int index) {
+  private boolean inchAt(int index) {
     if (!scan.whitespaceAt(text, index)) {
       return false;
     }
     final int end = scan.wordEnd(text, index + 1, MAX_CUE_LENGTH);
-    return end > 0 && INCHES.contains(lower(text, index + 1, end));
+    return end > 0 && INCHES.contains(lower(index + 1, end));
   }
 
   /**
-   * Checks for ASCII digits and an ounce unit, with or without a space between them, as
-   * in {@code 3 pounds 8 ounces}.
+   * Checks for decimal digits of any script and an ounce unit, with or without a space
+   * between them, as in {@code 3 pounds 8 ounces}.
    *
-   * @param scan The scanner supplying the word and whitespace rules.
-   * @param text The text being scanned.
    * @param start The offset of the first candidate digit.
    * @return {@code true} if a count of ounces starts at {@code start}.
    */
-  private static boolean ouncesAt(NumberScan scan, CharSequence text, int start) {
+  private boolean ouncesAt(int start) {
     int i = start;
-    while (i < text.length() && text.charAt(i) >= '0' && text.charAt(i) <= '9') {
-      i++;
+    while (Character.isDigit(scan.codePointAt(text, i))) {
+      i += Character.charCount(scan.codePointAt(text, i));
     }
     if (i == start) {
       return false;
@@ -170,21 +172,19 @@ final class PoundWeight {
       i++;
     }
     final int end = scan.wordEnd(text, i, MAX_CUE_LENGTH);
-    return end > 0 && OUNCES.contains(lower(text, i, end));
+    return end > 0 && OUNCES.contains(lower(i, end));
   }
 
   /**
    * Reads the word before a number: an optional minus sign directly before the number is
    * skipped, then at least one whitespace character must separate the word from it.
    *
-   * @param scan The scanner supplying the whitespace rule.
-   * @param text The text being scanned.
    * @param digitStart The offset of the first digit of the number.
    * @return The lowercase word, or {@code null} when no word stands before the number.
    */
-  private static String wordBefore(NumberScan scan, CharSequence text, int digitStart) {
+  private String wordBefore(int digitStart) {
     int i = digitStart;
-    if (i > 0 && text.charAt(i - 1) == '-') {
+    if (scan.minusAt(text, i - 1)) {
       i--;
     }
     if (i == 0 || !scan.whitespaceAt(text, i - 1)) {
@@ -197,16 +197,17 @@ final class PoundWeight {
     while (i > 0 && Character.isLetter(Character.codePointBefore(text, i))) {
       i -= Character.charCount(Character.codePointBefore(text, i));
     }
-    return i == end ? null : lower(text, i, end);
+    return i == end ? null : lower(i, end);
   }
 
   /**
-   * @param text The text being scanned.
+   * Reads a cue word.
+   *
    * @param start The inclusive start offset.
    * @param end The exclusive end offset.
    * @return The text between the offsets, lowercased code point by code point.
    */
-  private static String lower(CharSequence text, int start, int end) {
+  private String lower(int start, int end) {
     return StringUtil.toLowerCase(text.subSequence(start, end));
   }
 }

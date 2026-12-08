@@ -35,14 +35,16 @@ import opennlp.tools.geo.GeoPoint;
 import opennlp.tools.util.InvalidFormatException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Pins the one name-matching rule shared by every gazetteer of this module: names and queries
- * are folded through the same chain (NFC, case fold under {@code Locale.ROOT}, accent fold,
- * UAX #29 word tokens joined by one space), so the same mention resolves the same way whichever
- * gazetteer answers, including through an {@link OverlayGazetteer}.
+ * are folded through the same chain (UAX #29 word tokens, each NFKC normalized, full case
+ * folded and accent folded, with apostrophes folded and invisible format characters removed,
+ * joined by one space), so the same mention resolves the same way whichever gazetteer answers,
+ * including through an {@link OverlayGazetteer}.
  */
 public class GazetteerFoldingRuleTest {
 
@@ -61,7 +63,16 @@ public class GazetteerFoldingRuleTest {
       entry("ny", "New York", List.of("NYC")),
       entry("sp", SAO_PAULO, List.of()),
       entry("ist", "Istanbul", List.of("Constantinople")),
-      entry("des", "Deseret " + DESERET_CAPITAL, List.of()));
+      entry("des", "Deseret " + DESERET_CAPITAL, List.of()),
+      entry("cdi", "Côte d'Ivoire", List.of()),
+      entry("fj", "Fiji", List.of()),
+      entry("gr", "Ελλάς", List.of()),
+      entry("tyo", "東京", List.of("トウキョウ")),
+      entry("cai", "القاهرة", List.of()),
+      entry("del", "दिल्ली", List.of()),
+      entry("bkk", "กรุงเทพมหานคร", List.of()),
+      entry("mow", "Москва", List.of()),
+      entry("yos", "\uD842\uDFB7野家", List.of()));
 
   private static GazetteerEntry entry(String id, String name, List<String> alternates) {
     return new GazetteerEntry("fixture", id, name, alternates, new GeoPoint(1.0, 2.0), "US",
@@ -132,7 +143,34 @@ public class GazetteerFoldingRuleTest {
   }
 
   static Stream<Arguments> gazetteersAndQueries() throws IOException {
-    return gazetteers().flatMap(g -> queries().map(q ->
+    return withEveryGazetteer(queries());
+  }
+
+  /**
+   * Spellings Unicode treats as equivalent for matching: typographic apostrophes, compatibility
+   * forms (a ligature, fullwidth and halfwidth letters), a soft hyphen, and a Greek final sigma
+   * written as the medial form, as code point by code point lower casing produces it.
+   */
+  static Stream<Arguments> equivalentSpellings() {
+    return Stream.of(
+        Arguments.of("Côte d\u2019Ivoire", "cdi"),
+        Arguments.of("COTE D\u02BCIVOIRE", "cdi"),
+        Arguments.of("Cote d\uFF07Ivoire", "cdi"),
+        Arguments.of("\uFB01ji", "fj"),
+        Arguments.of("ελλασ", "gr"),
+        Arguments.of("Istan\u00ADbul", "ist"),
+        Arguments.of("\uFF2E\uFF25\uFF37 \uFF39\uFF2F\uFF32\uFF2B", "ny"),
+        Arguments.of("\uFF84\uFF73\uFF77\uFF6E\uFF73", "tyo"));
+  }
+
+  static Stream<Arguments> gazetteersAndEquivalentSpellings() throws IOException {
+    return withEveryGazetteer(equivalentSpellings());
+  }
+
+  private static Stream<Arguments> withEveryGazetteer(Stream<Arguments> queries)
+      throws IOException {
+    final List<Arguments> cases = queries.toList();
+    return gazetteers().flatMap(g -> cases.stream().map(q ->
         Arguments.of(g.get()[0], g.get()[1], q.get()[0], q.get()[1])));
   }
 
@@ -146,6 +184,68 @@ public class GazetteerFoldingRuleTest {
     for (final GazetteerEntry entry : found) {
       assertEquals(expectedId, entry.recordId(), kind);
     }
+  }
+
+  @ParameterizedTest(name = "{0}: {2}")
+  @MethodSource("gazetteersAndEquivalentSpellings")
+  void testEquivalentSpellingsFoldToTheSameKey(String kind, Gazetteer gazetteer, String query,
+                                               String expectedId) throws IOException {
+    final List<GazetteerEntry> found = gazetteer.lookup(query);
+    assertFalse(found.isEmpty(), () -> kind + " misses " + query);
+    for (final GazetteerEntry entry : found) {
+      assertEquals(expectedId, entry.recordId(), kind);
+    }
+  }
+
+  /**
+   * Names in other scripts match by their own letters: Greek and Cyrillic fold case and
+   * accents, a stress mark included, and a supplementary-plane ideograph is one letter.
+   */
+  static Stream<Arguments> otherScripts() {
+    return Stream.of(
+        Arguments.of("ΕΛΛΑΣ", "gr"),
+        Arguments.of("Ελλας", "gr"),
+        Arguments.of("МОСКВА", "mow"),
+        Arguments.of("Москва\u0301", "mow"),
+        Arguments.of("東京", "tyo"),
+        Arguments.of("トウキョウ", "tyo"),
+        Arguments.of("القاهرة", "cai"),
+        Arguments.of("दिल्ली", "del"),
+        Arguments.of("กรุงเทพมหานคร", "bkk"),
+        Arguments.of("\uD842\uDFB7野家", "yos"));
+  }
+
+  static Stream<Arguments> gazetteersAndOtherScripts() throws IOException {
+    return withEveryGazetteer(otherScripts());
+  }
+
+  @ParameterizedTest(name = "{0}: {2}")
+  @MethodSource("gazetteersAndOtherScripts")
+  void testNamesInOtherScriptsMatch(String kind, Gazetteer gazetteer, String query,
+                                    String expectedId) throws IOException {
+    final List<GazetteerEntry> found = gazetteer.lookup(query);
+    assertFalse(found.isEmpty(), () -> kind + " misses " + query);
+    for (final GazetteerEntry entry : found) {
+      assertEquals(expectedId, entry.recordId(), kind);
+    }
+  }
+
+  /**
+   * Marks that are part of a script's spelling are not accents: Devanagari without its vowel
+   * signs and virama, or Arabic with a different letter, is another name. A Han ideograph
+   * missing from a name, or the plain-plane look-alike of a supplementary one, does not match.
+   */
+  static Stream<Arguments> gazetteersAndOtherNames() throws IOException {
+    final List<String> otherNames = List.of("दलल", "القاهر", "東", "吉野家");
+    return gazetteers().flatMap(g -> otherNames.stream()
+        .map(query -> Arguments.of(g.get()[0], g.get()[1], query)));
+  }
+
+  @ParameterizedTest(name = "{0}: {2}")
+  @MethodSource("gazetteersAndOtherNames")
+  void testScriptMarksAndLettersStaySignificant(String kind, Gazetteer gazetteer, String query)
+      throws IOException {
+    assertTrue(gazetteer.lookup(query).isEmpty(), () -> kind + " matches " + query);
   }
 
   @ParameterizedTest(name = "{0}")
