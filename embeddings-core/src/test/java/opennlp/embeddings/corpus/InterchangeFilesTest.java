@@ -194,6 +194,21 @@ public class InterchangeFilesTest {
     assertThrows(InvalidFormatException.class, () -> TermCount.readTsv(file));
   }
 
+  /**
+   * A count is a whole number in ASCII digits, as the writer produces it: a sign, digits of
+   * another script, surrounding spaces, an exponent or a value beyond a long are malformed.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"+3", "-0", "-1", "\u0663", " 3", "3 ", "1e3", "99999999999999999999"})
+  void testVocabularyCountsAreAsciiDigits(String count, @TempDir Path dir) throws IOException {
+    final Path file = dir.resolve("vocabulary.tsv");
+    Files.writeString(file, "term\t" + count + "\tcorpus\n");
+
+    final InvalidFormatException e =
+        assertThrows(InvalidFormatException.class, () -> TermCount.readTsv(file));
+    assertEquals("Invalid count '" + count + "' on line 1 of " + file, e.getMessage());
+  }
+
   @Test
   void testVocabularyTsvRejectsBlankTermsAsInvalidFormat(@TempDir Path dir)
       throws IOException {
