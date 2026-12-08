@@ -498,10 +498,9 @@ public final class SentencePieceTokenizer implements SubwordTokenizer, OffsetAwa
         }
         // Decomposes the unknown region into byte pieces; the final byte receives the source range.
         for (int i = segment.from(); i < segment.to(); i++) {
-          final int b = norm[i] & 0xFF;
+          final int id = byteToId[norm[i] & 0xFF];
           final boolean last = i == segment.to() - 1;
-          out.add(new SubwordPiece(BYTE_PIECES[b], byteToId[b], origBegin,
-              last ? origEnd : origBegin));
+          out.add(new SubwordPiece(pieces[id], id, origBegin, last ? origEnd : origBegin));
         }
       } else if (isUnk) {
         if (pendingUnk == null) {
@@ -715,16 +714,6 @@ public final class SentencePieceTokenizer implements SubwordTokenizer, OffsetAwa
   // The prefix of a byte-fallback piece string; a full piece has the form "<0xAB>".
   private static final String BYTE_PIECE_PREFIX = "<0x";
 
-  // "<0xAB>" piece strings for all byte values, as byte fallback emits them.
-  private static final String[] BYTE_PIECES = new String[256];
-
-  static {
-    final char[] hex = "0123456789ABCDEF".toCharArray();
-    for (int b = 0; b < 256; b++) {
-      BYTE_PIECES[b] = BYTE_PIECE_PREFIX + hex[b >>> 4] + hex[b & 0xF] + ">";
-    }
-  }
-
   /**
    * Parses a byte-fallback piece string of the form {@code <0xAB>} into its byte value.
    *
@@ -735,27 +724,25 @@ public final class SentencePieceTokenizer implements SubwordTokenizer, OffsetAwa
     if (piece.length() != 6 || !piece.startsWith(BYTE_PIECE_PREFIX) || piece.charAt(5) != '>') {
       return -1;
     }
-    final int high = asciiHexValue(piece.charAt(3));
-    final int low = asciiHexValue(piece.charAt(4));
+    final int high = upperHexValue(piece.charAt(3));
+    final int low = upperHexValue(piece.charAt(4));
     return high < 0 || low < 0 ? -1 : (high << 4) | low;
   }
 
   /**
-   * Returns the value of a hexadecimal digit. The SentencePiece model format spells byte pieces
-   * with ASCII digits only, so digits from other scripts are rejected.
+   * Returns the value of a hexadecimal digit as a byte piece spells it. The reference writes
+   * byte pieces with ASCII digits and upper-case letters and refuses any other spelling, so
+   * lower-case letters and digits from other scripts are rejected.
    *
    * @param c The character to convert.
    * @return The digit value in {@code [0, 15]}, or {@code -1} for any other character.
    */
-  private int asciiHexValue(char c) {
+  private int upperHexValue(char c) {
     if (c >= '0' && c <= '9') {
       return c - '0';
     }
     if (c >= 'A' && c <= 'F') {
       return c - 'A' + 10;
-    }
-    if (c >= 'a' && c <= 'f') {
-      return c - 'a' + 10;
     }
     return -1;
   }
