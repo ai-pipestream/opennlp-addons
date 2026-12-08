@@ -188,9 +188,10 @@ class StaticEmbeddingModelQuantizedTest {
     assertTrue(Files.isRegularFile(directory.resolve(ModelFileNames.QUANTIZED)));
     final InvalidFormatException e =
         assertThrows(InvalidFormatException.class, () -> StaticEmbeddingModel.load(directory));
-    assertTrue(e.getMessage().contains("has both"), e.getMessage());
-    assertTrue(e.getMessage().contains(ModelFileNames.QUANTIZED), e.getMessage());
-    assertTrue(e.getMessage().contains(ModelFileNames.SAFETENSORS), e.getMessage());
+    assertEquals("Model directory " + directory + " has both model.quantized and "
+        + "model.safetensors; delete one so the matrix source is unambiguous (keep "
+        + "model.quantized for a quantized deployment, or model.safetensors for the float "
+        + "matrix)", e.getMessage());
   }
 
   @Test
@@ -309,6 +310,61 @@ class StaticEmbeddingModelQuantizedTest {
         "the analogy result must exclude every query term");
   }
 
+  @Test
+  void testQuantizedDirectoryKeepsItsConfiguredTokenLimit(@TempDir Path directory)
+      throws IOException {
+    writeModelDirectory(directory, false);
+    Files.writeString(directory.resolve(ModelFileNames.CONFIG),
+        "{\"normalize\": true, \"max_length\": 1}");
+    deployQuantized(directory, 4);
+
+    final StaticEmbeddingModel model = StaticEmbeddingModel.load(directory);
+
+    assertEquals(1, model.maxTokens());
+    // The first token is the only one pooled.
+    assertArrayEquals(model.embed("hello"), model.embed("hello world"), 0f);
+  }
+
+  @Test
+  void testWithMaxTokensSharesTheQuantizedTable(@TempDir Path directory) throws IOException {
+    writeModelDirectory(directory, false);
+    deployQuantized(directory, 4);
+    final StaticEmbeddingModel model = StaticEmbeddingModel.load(directory);
+
+    final StaticEmbeddingModel limited = model.withMaxTokens(1);
+
+    assertEquals(512, model.maxTokens());
+    assertEquals(1, limited.maxTokens());
+    assertArrayEquals(model.embed("hello"), limited.embed("hello world"), 0f);
+    assertEquals(model.mostSimilar("river", 3), limited.mostSimilar("river", 3));
+  }
+
+  @Test
+  void testTinyAndZeroRowsOfAQuantizedTable(@TempDir Path directory) throws IOException {
+    Files.write(directory.resolve(ModelFileNames.VOCABULARY),
+        List.of("[CLS]", "[SEP]", "[UNK]", "tiny", "zero"));
+    SafetensorsTestFiles.write(directory.resolve(ModelFileNames.SAFETENSORS),
+        SafetensorsTestFiles.matrix("embeddings", new float[][] {
+            {0f, 0f}, {0f, 0f}, {0f, 0f}, {3e-14f, 4e-14f}, {0f, 0f}
+        }));
+    Files.writeString(directory.resolve(ModelFileNames.CONFIG), "{\"normalize\": true}");
+    Files.writeString(directory.resolve(ModelFileNames.TOKENIZER_CONFIG),
+        "{\"do_lower_case\": true}");
+    deployQuantized(directory, 4);
+    final StaticEmbeddingModel model = StaticEmbeddingModel.load(directory);
+
+    // A row of length 5e-14 keeps a direction: normalizing gives it unit length.
+    final float[] tiny = model.embed("tiny");
+    assertEquals(1.0, Math.sqrt((double) tiny[0] * tiny[0] + (double) tiny[1] * tiny[1]), 1e-6);
+    assertTrue(cosine(new float[] {0.6f, 0.8f}, tiny) > 0.99, "direction " + tiny[0] + ", "
+        + tiny[1]);
+    // A zero row has none: it embeds to the zero vector and scores 0 as a neighbor.
+    assertArrayEquals(new float[2], model.embed("zero"), 0f);
+    final List<Neighbor> neighbors = model.mostSimilar("tiny", 2);
+    assertEquals(List.of("tiny", "zero"), neighbors.stream().map(Neighbor::token).toList());
+    assertEquals(0.0, neighbors.get(1).similarity(), 0.0);
+  }
+
   @ParameterizedTest
   @CsvSource({"2, 0.9", "4, 0.98"})
   void testQuantizedFileSmallerAndVerified(int bits, double minCosine, @TempDir Path directory)
@@ -354,14 +410,17 @@ class StaticEmbeddingModelQuantizedTest {
     Files.write(vocabularyFile, extended);
     final InvalidFormatException e =
         assertThrows(InvalidFormatException.class, () -> StaticEmbeddingModel.load(directory));
-    assertTrue(e.getMessage().contains("do not belong to the same model"), e.getMessage());
+    assertEquals("Vocabulary " + vocabularyFile + " has 16 tokens but quantized matrix "
+        + directory.resolve(ModelFileNames.QUANTIZED) + " has 15 rows; these files do not "
+        + "belong to the same model", e.getMessage());
   }
 
   @Test
   void testQuantizerRequiresTheSafetensors(@TempDir Path directory) {
     final InvalidFormatException e = assertThrows(InvalidFormatException.class,
         () -> ModelQuantizer.quantize(directory, 4, SEED));
-    assertTrue(e.getMessage().contains(ModelFileNames.SAFETENSORS), e.getMessage());
+    assertEquals("Model directory " + directory + " has no model.safetensors to quantize",
+        e.getMessage());
   }
 
   @ParameterizedTest

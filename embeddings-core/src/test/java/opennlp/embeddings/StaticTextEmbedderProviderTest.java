@@ -32,7 +32,6 @@ import org.junit.jupiter.params.provider.ValueSource;
 import opennlp.tools.embeddings.TextEmbedder;
 import opennlp.tools.embeddings.TextEmbedderProvider;
 import opennlp.tools.util.InvalidFormatException;
-import opennlp.tools.util.InvalidFormatException;
 import opennlp.tools.util.ext.ProviderSpec;
 import opennlp.tools.util.ext.Providers;
 

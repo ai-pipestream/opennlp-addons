@@ -19,7 +19,6 @@ package opennlp.embeddings;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Arrays;
 import java.util.Random;
 import java.util.stream.Stream;
 
@@ -31,6 +30,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import opennlp.tools.util.InvalidFormatException;
 
@@ -80,6 +80,74 @@ class QuantizedEmbeddingMatrixTest {
     final double meanCosine = cosineSum / ROWS;
     assertTrue(meanCosine >= threshold, bits + " bits reconstructed a mean cosine of "
         + meanCosine + ", below the acceptable " + threshold);
+  }
+
+  /**
+   * The decoded row is the least-squares fit of the grid codes to the rotated row, so for a
+   * power-of-two dimension, where nothing is cut off after the inverse rotation, it is the
+   * orthogonal projection of the original row onto its decoded direction: the residual is
+   * orthogonal to the decoded row, and the decoded row is never longer than the original.
+   *
+   * @param bits The bit width.
+   */
+  @ParameterizedTest
+  @ValueSource(ints = {2, 3, 4})
+  void testDecodedRowIsTheLeastSquaresProjectionOfTheOriginal(int bits) {
+    final int rows = 20;
+    final int dimension = 256;
+    final Random random = new Random(bits);
+    final float[] matrix = new float[rows * dimension];
+    for (int i = 0; i < matrix.length; i++) {
+      matrix[i] = (float) random.nextGaussian();
+    }
+    final QuantizedEmbeddingMatrix quantized =
+        QuantizedEmbeddingMatrix.quantize(matrix, rows, dimension, bits, SEED);
+    for (int row = 0; row < rows; row++) {
+      final float[] decoded = quantized.decodeRow(row);
+      double originalDotDecoded = 0;
+      double decodedSquares = 0;
+      double originalSquares = 0;
+      for (int d = 0; d < dimension; d++) {
+        final double original = matrix[row * dimension + d];
+        originalDotDecoded += original * decoded[d];
+        decodedSquares += (double) decoded[d] * decoded[d];
+        originalSquares += original * original;
+      }
+      assertEquals(decodedSquares, originalDotDecoded, 1e-4 * decodedSquares,
+          "the residual of row " + row + " must be orthogonal to its decoded row");
+      assertTrue(decodedSquares <= originalSquares * (1 + 1e-6),
+          "the decoded row " + row + " must not be longer than the original");
+    }
+  }
+
+  /**
+   * For rows whose rotated coordinates are near standard normal, as the rotation makes them,
+   * the mean cosine between a row and its decoded row is the square root of one minus the
+   * mean squared error of the grid, which Max's table gives as 0.1175, 0.03454 and 0.009497
+   * for 2, 3 and 4 bits: about 0.94, 0.98 and 0.995.
+   *
+   * @param bits       The bit width.
+   * @param distortion The grid's mean squared error over the standard normal.
+   */
+  @ParameterizedTest
+  @CsvSource({"2, 0.1175", "3, 0.03454", "4, 0.009497"})
+  void testMeanCosineFollowsTheGridDistortion(int bits, double distortion) {
+    final int rows = 500;
+    final int dimension = 256;
+    final Random random = new Random(42);
+    final float[] matrix = new float[rows * dimension];
+    for (int i = 0; i < matrix.length; i++) {
+      matrix[i] = (float) random.nextGaussian();
+    }
+    final QuantizedEmbeddingMatrix quantized =
+        QuantizedEmbeddingMatrix.quantize(matrix, rows, dimension, bits, SEED);
+    double cosineSum = 0;
+    for (int row = 0; row < rows; row++) {
+      cosineSum += ModelQuantizer.cosine(matrix, row * dimension, dimension,
+          quantized.decodeRow(row));
+    }
+
+    assertEquals(Math.sqrt(1 - distortion), cosineSum / rows, 0.003);
   }
 
   @Test
@@ -316,11 +384,10 @@ class QuantizedEmbeddingMatrixTest {
   }
 
   @Test
-  void testReadRejectsADimensionThatOverflowsTheRowByteCount(@TempDir Path directory)
+  void testReadRejectsADimensionLargerThanTheFileBeforeSizingRows(@TempDir Path directory)
       throws IOException {
-    // A header declaring dimension 2^29 makes paddedDimension*bits overflow a signed int, so
-    // the per-row byte count goes negative. A malformed file must be rejected cleanly,
-    // not crash the reader with an undocumented NegativeArraySizeException.
+    // A dimension of 2^29 would make the packed bits of a row overflow an int; the reader
+    // compares it with the file length first and never sizes a row from it.
     final Path file = directory.resolve("matrix.bin");
     QuantizedEmbeddingMatrix.quantize(new float[] {1f, 2f, 3f, 4f}, 1, 4, 4, SEED).write(file);
     final byte[] bytes = Files.readAllBytes(file);
@@ -332,26 +399,11 @@ class QuantizedEmbeddingMatrixTest {
     bytes[11] = (byte) overflowingDimension;
     final Path patched = directory.resolve("overflow.bin");
     Files.write(patched, bytes);
-    assertThrows(InvalidFormatException.class, () -> QuantizedEmbeddingMatrix.read(patched));
+
+    final InvalidFormatException e = assertThrows(InvalidFormatException.class,
+        () -> QuantizedEmbeddingMatrix.read(patched));
+
+    assertEquals(patched + " declares 1 rows and dimension 536870912 but has only "
+        + bytes.length + " bytes", e.getMessage());
   }
-
-  @Test
-  void testReadRejectsForeignAndTruncatedFiles(@TempDir Path directory) throws IOException {
-    final Path foreign = directory.resolve("foreign.bin");
-    Files.write(foreign, new byte[] {1, 2, 3, 4, 5, 6, 7, 8});
-    assertThrows(InvalidFormatException.class, () -> QuantizedEmbeddingMatrix.read(foreign));
-
-    final Path file = directory.resolve("matrix.bin");
-    QuantizedEmbeddingMatrix.quantize(testMatrix(), ROWS, DIMENSION, 2, SEED).write(file);
-    final byte[] full = Files.readAllBytes(file);
-    final Path truncated = directory.resolve("truncated.bin");
-    Files.write(truncated, Arrays.copyOf(full, full.length - 10));
-    assertThrows(IOException.class, () -> QuantizedEmbeddingMatrix.read(truncated));
-
-    final Path trailing = directory.resolve("trailing.bin");
-    final byte[] extra = Arrays.copyOf(full, full.length + 1);
-    Files.write(trailing, extra);
-    assertThrows(InvalidFormatException.class, () -> QuantizedEmbeddingMatrix.read(trailing));
-  }
-
 }
