@@ -181,17 +181,86 @@ class FeedforwardPOSTrainerValidationTest {
   }
 
   /**
+   * {@return words at and just past the longest symbol the model format stores, in
+   * one-, two-, three- and six-byte modified UTF-8 characters}
+   */
+  private static Stream<Arguments> longWords() {
+    return Stream.of(
+        Arguments.of("a".repeat(65535), true, "65535 one-byte characters"),
+        Arguments.of("a".repeat(65536), false, "65536 one-byte characters"),
+        Arguments.of("\u00e9".repeat(32767), true, "32767 two-byte characters"),
+        Arguments.of("\u00e9".repeat(32768), false, "32768 two-byte characters"),
+        Arguments.of("\u0800".repeat(21845), true, "21845 three-byte characters"),
+        Arguments.of("\u0800".repeat(21846), false, "21846 three-byte characters"),
+        Arguments.of("\uD83D\uDC15".repeat(10922), true, "10922 supplementary characters"),
+        Arguments.of("\uD83D\uDC15".repeat(10923), false, "10923 supplementary characters"));
+  }
+
+  /**
+   * A training word too long for the model format is left out of the word and vector
+   * vocabularies, so it tags as an unknown word and the trained model can still be
+   * saved and loaded. A word that fits keeps its own embedding and vector.
+   *
+   * @param word The long training word.
+   * @param stored Whether the word fits the model format.
+   * @param description The word, described for the test name.
+   * @throws IOException If training, saving or loading fails.
+   */
+  @ParameterizedTest(name = "{2}")
+  @MethodSource("longWords")
+  void testLongTrainingWordKeepsTheModelStorable(String word, boolean stored,
+      String description) throws IOException {
+    final List<POSSample> samples = List.of(
+        new POSSample(new String[] {"the", word}, new String[] {"DT", "NN"}),
+        new POSSample(new String[] {"the", DOG}, new String[] {"DT", "NN"}));
+    final FeedforwardPOSModel model = FeedforwardPOSTrainer.train(
+        ObjectStreamUtils.createObjectStream(samples), settings(0.05, 0),
+        token -> new float[] {1f, 0f});
+    final String[] sentence = {"the", word};
+    assertArrayEquals(new FeedforwardPOSTagger(model).tag(sentence),
+        new FeedforwardPOSTagger(assertLoadable(model)).tag(sentence));
+    assertEquals(stored, model.wordIds().containsKey(word));
+    assertEquals(stored,
+        model.pretrainedRows(sentence, 1)[2] != FeedforwardPOSModel.NO_VECTOR);
+  }
+
+  /**
+   * A lexicon word too long for the model format is skipped like a word without a
+   * vector, so the trained model can still be saved and loaded.
+   *
+   * @param word The long lexicon word.
+   * @param stored Whether the word fits the model format.
+   * @param description The word, described for the test name.
+   * @throws IOException If training, saving or loading fails.
+   */
+  @ParameterizedTest(name = "{2}")
+  @MethodSource("longWords")
+  void testLongLexiconWordKeepsTheModelStorable(String word, boolean stored,
+      String description) throws IOException {
+    final FeedforwardPOSModel model = FeedforwardPOSTrainer.train(
+        ObjectStreamUtils.createObjectStream(SAMPLES), settings(0.05, 0),
+        token -> new float[] {1f, 0f}, List.of(word));
+    final String[] sentence = {word};
+    assertArrayEquals(new FeedforwardPOSTagger(model).tag(sentence),
+        new FeedforwardPOSTagger(assertLoadable(model)).tag(sentence));
+    assertEquals(stored,
+        model.pretrainedRows(sentence, 0)[2] != FeedforwardPOSModel.NO_VECTOR);
+  }
+
+  /**
    * Confirms that a trained model satisfies the serialized model contract.
    *
    * @param model The trained model.
+   * @return The model after a serialization round trip.
    * @throws IOException If serialization or loading fails.
    */
-  private void assertLoadable(FeedforwardPOSModel model) throws IOException {
+  private FeedforwardPOSModel assertLoadable(FeedforwardPOSModel model) throws IOException {
     final ByteArrayOutputStream output = new ByteArrayOutputStream();
     model.serialize(output);
     final FeedforwardPOSModel reloaded = FeedforwardPOSModel.load(
         new ByteArrayInputStream(output.toByteArray()));
     assertArrayEquals(model.tags(), reloaded.tags());
+    return reloaded;
   }
 
   /**
