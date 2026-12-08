@@ -213,6 +213,38 @@ public class InterchangeFilesTest {
   }
 
   /**
+   * A byte order mark that an editor writes at the start of a UTF-8 file is not part of the
+   * first headword, term or JSON object.
+   */
+  @Test
+  void testReadersSkipALeadingByteOrderMark(@TempDir Path dir) throws IOException {
+    final Path dictionary = dir.resolve("dictionary.tsv");
+    Files.writeString(dictionary, "﻿ABATEMENT\ta reduction of a claim.\n");
+    assertEquals(List.of(new DictionaryEntry("ABATEMENT", "a reduction of a claim.")),
+        DictionaryEntry.readTsv(dictionary));
+
+    final Path vocabulary = dir.resolve("vocabulary.tsv");
+    Files.writeString(vocabulary, "﻿abatement\t3\tdictionary\n");
+    assertEquals(List.of(new TermCount("abatement", 3, true)), TermCount.readTsv(vocabulary));
+
+    final Path passages = dir.resolve("passages.jsonl");
+    Files.writeString(passages,
+        "﻿{\"id\": \"1\", \"case\": \"Alder v. Birch\", \"cite\": \"1 Fict. 1\", "
+            + "\"date\": \"1904-01-01\", \"vol\": \"1\", \"text\": \"Opinion text.\"}\n");
+    assertEquals(List.of(new CasePassage("1", "Alder v. Birch", "1 Fict. 1", "1904-01-01", "1",
+        "Opinion text.")), CasePassage.readJsonl(passages));
+  }
+
+  /** A U+FEFF after the first character is text, a zero width no-break space, and is kept. */
+  @Test
+  void testByteOrderMarkInsideAFileIsKept(@TempDir Path dir) throws IOException {
+    final Path dictionary = dir.resolve("dictionary.tsv");
+    Files.writeString(dictionary, "A\tfirst entry text.\n﻿B\tsecond entry text.\n");
+
+    assertEquals("﻿B", DictionaryEntry.readTsv(dictionary).get(1).headword());
+  }
+
+  /**
    * A value made of Unicode whitespace only (no-break space, ideographic space, line separator)
    * is blank for the records, and a line made of it only is skipped by the readers, exactly as
    * an ASCII space is.
