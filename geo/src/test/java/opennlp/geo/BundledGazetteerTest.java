@@ -303,6 +303,16 @@ public class BundledGazetteerTest {
     assertEquals("Zurich", entries.get(0).name());
   }
 
+  /** A byte order mark before the first line, here a comment, is not part of that line. */
+  @Test
+  void testParseIgnoresALeadingByteOrderMark() throws IOException {
+    final String table = "\uFEFF# comment line\n" + ROWS[0] + "\n";
+    final List<GazetteerEntry> entries = BundledGazetteer.parse(
+        new ByteArrayInputStream(table.getBytes(StandardCharsets.UTF_8)), "test-gazetteer.txt");
+    assertEquals(1, entries.size());
+    assertEquals("Zurich", entries.get(0).name());
+  }
+
   @Test
   void testParseReportsTheFailingLineNotTheFirst() {
     // Two good rows before the bad one: the reported line number is the bad row's.
