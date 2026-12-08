@@ -118,7 +118,7 @@ final class Utf8Images {
   }
 
   /**
-   * Tests whether a run that holds one sequence image is mojibake.
+   * Tests whether a run of one sequence image is mojibake.
    *
    * <p>The run is mojibake at the start of the text, after a character that is not a
    * letter or digit, and for a four-byte sequence. After a letter or digit, a 2-byte

@@ -28,7 +28,7 @@ import opennlp.tools.util.StringUtil;
 
 /**
  * Finds lines that recur in a document: the running headers, footers and page labels that
- * text extracted from paged documents carries once per page.
+ * text extracted from paged documents repeats on every page.
  *
  * <p>This follows the duplicate-line rule of the Gopher quality filters (Rae et al. 2021)
  * and reports the lines themselves. A line ends at a mandatory break of UAX #14. Lines are

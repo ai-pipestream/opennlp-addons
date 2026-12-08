@@ -27,22 +27,22 @@ import opennlp.tools.util.Span;
  * lead byte followed by the images of the continuation bytes that lead needs, in
  * Windows-1252 or MacRoman.
  *
- * <p>The run check of {@link MojibakeRuns} needs a whole run of non-ASCII
- * characters to decode. It misses text that was damaged further: a genuine character next
- * to the image, a byte Windows-1252 leaves undefined replaced by U+FFFD, and UTF-8 read
+ * <p>The run check of {@link MojibakeRuns} needs every character of a run of non-ASCII
+ * characters to decode. It misses text that was damaged further: a character outside the
+ * image next to it, a byte Windows-1252 leaves undefined replaced by U+FFFD, and UTF-8 read
  * as MacRoman. This scan looks at each sequence on its own, so it finds those too.</p>
  *
- * <p>A two-character image can occur by chance in genuine text, such as an accented
+ * <p>A two-character image can occur by chance in clean text, such as an accented
  * capital before a typographic quote, so a sequence counts only when it decodes to a
  * character mojibake is usually made of. For Windows-1252, a two-byte sequence must
  * decode to U+00A0 to U+017F (Latin-1 Supplement and Latin Extended-A) or U+0370 to
- * U+04FF (Greek and Cyrillic), and a longer one to any scalar value. For MacRoman, whose
- * upper half holds the accented lowercase letters that follow quotes and dashes in
- * genuine text, a two-byte sequence must decode to U+00A0 to U+00FF and a three-byte one
- * must start with byte 0xE2 and decode to U+2000 to U+214F, the general punctuation,
- * currency and letterlike symbols. These are the ranges the character classes of
- * <a href="https://github.com/rspeer/python-ftfy">ftfy</a> single out. A sequence with no
- * sequence image next to it must also pass
+ * U+04FF (Greek and Cyrillic), and a longer one to any scalar value. MacRoman maps its
+ * upper bytes to the accented lowercase letters that follow quotes and dashes in clean
+ * text, so for MacRoman a two-byte sequence must decode to U+00A0 to U+00FF and a
+ * three-byte one must start with byte 0xE2 and decode to U+2000 to U+214F, the general
+ * punctuation, currency and letterlike symbols. These are the ranges the character
+ * classes of <a href="https://github.com/rspeer/python-ftfy">ftfy</a> single out. A
+ * sequence with no sequence image next to it must also pass
  * {@link Utf8Images#acceptsSingle(CharSequence, int, int, int)}.</p>
  *
  * <p>A U+FFFD in a continuation slot stands for one of the five bytes Windows-1252
@@ -125,7 +125,7 @@ final class MojibakeSequences {
    * @param text The text.
    * @param start The run start, or -1 when there is no run.
    * @param end The run end.
-   * @param several Whether the run holds more than one sequence.
+   * @param several Whether the run has more than one sequence.
    * @param type The artifact type to report.
    * @param found The list to add the finding to.
    */

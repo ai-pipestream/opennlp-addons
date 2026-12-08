@@ -27,111 +27,185 @@ import opennlp.tools.document.Annotation;
 import opennlp.tools.document.Document;
 import opennlp.tools.util.Span;
 
-import static opennlp.tools.artifacts.ArtifactTestSupport.cp;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
-/** Verifies the types and offsets in the manual's {@code artifacts.xml} examples. */
+/**
+ * Runs the listings of the manual chapter {@code artifacts.xml}. The body of each method
+ * is the listing of the section the method is named after, copied verbatim, so a change
+ * here belongs in the chapter too.
+ */
 public class ArtifactsManualExampleTest {
 
-  /** The chapter's damaged word ending: U+00E9 read back through a single-byte decoding. */
-  private static final String DAMAGED_E_ACUTE = new String(new int[] {0x00C3, 0x00A9}, 0, 2);
-
-  /** The replacement character in the chapter's example. */
-  private static final String REPLACEMENT = new String(new int[] {0xFFFD}, 0, 1);
-
-  /** The chapter's example text, constructed with code points. */
-  private static final String TEXT = "caf" + DAMAGED_E_ACUTE + " costs " + REPLACEMENT + "8";
-
-  /** The detection example: two findings with the printed types and offsets. */
+  /** The listing of the section "Introduction". */
   @Test
-  void testDetectionExamplePrintsTheStatedLines() {
-    final ArtifactDetector detector = new CursorArtifactDetector();
-    final List<TextArtifact> artifacts = detector.detect(TEXT);
-    assertEquals(2, artifacts.size());
-    assertEquals("mojibake [3..5)",
-        artifacts.get(0).type() + " " + artifacts.get(0).span());
-    assertEquals("replacement [12..13)",
-        artifacts.get(1).type() + " " + artifacts.get(1).span());
+  void testIntroduction() {
+    ArtifactDetector detector = new CursorArtifactDetector();
+    String text = "cafÃ© costs \uFFFD8";
+
+    List<String> found = detector.detect(text).stream()
+        .map(artifact -> artifact.type() + " " + artifact.span())
+        .toList();
+
+    assertEquals(List.of("mojibake [3..5)", "replacement [12..13)"), found);
   }
 
-  /** Accented text produces no artifacts. */
+  /** The listing of the section "Selecting types". */
   @Test
-  void testAccentedTextYieldsNothing() {
-    final String dejaVu = "d" + new String(new int[] {0x00E9}, 0, 1) + "j"
-        + new String(new int[] {0x00E0}, 0, 1) + " vu";
-    assertEquals(List.of(), new CursorArtifactDetector().detect(dejaVu));
-  }
-
-  /** The selective-constructor example reports text damage but not replacement markers. */
-  @Test
-  void testSelectiveDetectorExample() {
-    final ArtifactDetector textDamage = new CursorArtifactDetector(Set.of(
+  void testSelectingTypes() {
+    ArtifactDetector textDamage = new CursorArtifactDetector(Set.of(
         TextArtifact.TYPE_MOJIBAKE,
         TextArtifact.TYPE_UNICODE_TAG));
 
-    final List<TextArtifact> damage = textDamage.detect(TEXT);
+    List<TextArtifact> damage = textDamage.detect("cafÃ© costs \uFFFD8");
 
-    assertEquals(1, damage.size());
-    assertEquals(TextArtifact.TYPE_MOJIBAKE, damage.get(0).type());
+    assertEquals(List.of(new TextArtifact(new Span(3, 5), TextArtifact.TYPE_MOJIBAKE)), damage);
+    assertThrows(IllegalArgumentException.class,
+        () -> new CursorArtifactDetector(Set.of("mojibak")));
   }
 
-  /** The optional-types example prints the stated lines; the default reports nothing. */
+  /** The listing of the section "Character classes". */
   @Test
-  void testOptionalTypesExamplePrintsTheStatedLines() {
-    final CursorArtifactDetector detector = new CursorArtifactDetector()
-        .withMojibakeSequences()
-        .withRepeatedLines(3);
-    final String text = "ACME Report\ncaf" + DAMAGED_E_ACUTE
-        + new String(new int[] {0x2026}, 0, 1) + "\nACME Report\nACME Report";
+  void testCharacterClasses() {
+    String text = "a\u0000\u001Bb\tc\uFDD0d\uE000e\u202Ef\uD800";
 
-    final List<String> printed = new ArrayList<>();
-    for (TextArtifact artifact : detector.detect(text)) {
-      printed.add(artifact.type() + " " + artifact.span());
-    }
+    List<String> found = new CursorArtifactDetector().detect(text).stream()
+        .map(artifact -> artifact.type() + " " + artifact.span())
+        .toList();
 
-    assertEquals(List.of("repeated-line [0..11)", "mojibake-sequence [15..17)",
-        "repeated-line [19..30)", "repeated-line [31..42)"), printed);
-    assertEquals(List.of(), new CursorArtifactDetector().detect(text));
+    assertEquals(List.of("control [1..3)", "noncharacter [6..7)", "private-use [8..9)",
+        "bidi-control [10..11)", "unpaired-surrogate [12..13)"), found);
   }
 
-  /** Masks reported characters without changing offsets. */
+  /** The listing of the section "Zero-width characters and variation selectors". */
   @Test
-  void testMaskingExampleProducesTheStatedString() {
-    final Document document = new ArtifactAnnotator().annotate(Document.of(TEXT));
-    final List<Annotation<TextArtifact>> artifacts =
-        document.get(ArtifactAnnotator.ARTIFACTS);
-    final StringBuilder masked = new StringBuilder(TEXT);
-    for (Annotation<TextArtifact> artifact : artifacts) {
+  void testZeroWidthCharacters() {
+    ArtifactDetector detector = new CursorArtifactDetector();
+
+    assertEquals(List.of(), detector.detect("Silben\u00ADtrennung"));
+    assertEquals(List.of(), detector.detect("\u2764\uFE0F\u200D\uD83D\uDD25"));
+    assertEquals(List.of(new TextArtifact(new Span(4, 6), TextArtifact.TYPE_ZERO_WIDTH)),
+        detector.detect("pass\u200B\u200Bword"));
+    assertEquals(List.of(new TextArtifact(new Span(2, 8), TextArtifact.TYPE_ZERO_WIDTH)),
+        detector.detect("\uD83D\uDE00\uDB40\uDD01\uDB40\uDD02\uDB40\uDD03"));
+  }
+
+  /** The listing of the section "Unicode tags". */
+  @Test
+  void testUnicodeTags() {
+    String flag = "\uD83C\uDFF4";
+    String england = flag + "\uDB40\uDC67\uDB40\uDC62\uDB40\uDC65\uDB40\uDC6E\uDB40\uDC67\uDB40\uDC7F";
+    String hidden = "ok\uDB40\uDC68\uDB40\uDC69";
+
+    ArtifactDetector detector = new CursorArtifactDetector();
+
+    assertEquals(List.of(), detector.detect(england));
+    assertEquals(List.of(new TextArtifact(new Span(2, 6), TextArtifact.TYPE_UNICODE_TAG)),
+        detector.detect(hidden));
+  }
+
+  /** The listing of the section "Mojibake". */
+  @Test
+  void testMojibake() {
+    ArtifactDetector detector = new CursorArtifactDetector();
+
+    assertEquals(List.of(new TextArtifact(new Span(3, 6), TextArtifact.TYPE_MOJIBAKE)),
+        detector.detect("donâ€™t"));
+    assertEquals(List.of(), detector.detect("déjà vu"));
+    assertEquals(List.of(), detector.detect("JOSÉ” and café\u00A0»"));
+    assertEquals(List.of(new TextArtifact(new Span(3, 5), TextArtifact.TYPE_MOJIBAKE)),
+        detector.detect("TÄMÄ”"));
+  }
+
+  /** The listing of the section "Mojibake sequences". */
+  @Test
+  void testMojibakeSequences() {
+    CursorArtifactDetector detector = new CursorArtifactDetector().withMojibakeSequences();
+    String sequence = TextArtifact.TYPE_MOJIBAKE_SEQUENCE;
+
+    assertEquals(List.of(), new CursorArtifactDetector().detect("cafÃ©…"));
+    assertEquals(List.of(new TextArtifact(new Span(3, 5), sequence)),
+        detector.detect("cafÃ©…"));
+    assertEquals(List.of(new TextArtifact(new Span(3, 5), sequence)),
+        detector.detect("caf√©"));
+    assertEquals(List.of(new TextArtifact(new Span(4, 7), sequence)),
+        detector.detect("say â€\uFFFDhi"));
+  }
+
+  /** The listing of the section "Repeated lines". */
+  @Test
+  void testRepeatedLines() {
+    CursorArtifactDetector detector = new CursorArtifactDetector().withRepeatedLines(3);
+    String text = "ACME Report\nPage 1 of 3\nIntro\nACME Report\nPage 2 of 3\nBody\n"
+        + "ACME Report\nPage 3 of  3\nEnd";
+
+    List<String> lines = detector.detect(text).stream()
+        .map(artifact -> artifact.span().getCoveredText(text).toString())
+        .toList();
+
+    assertEquals(List.of("ACME Report", "Page 1 of 3", "ACME Report", "Page 2 of 3",
+        "ACME Report", "Page 3 of  3"), lines);
+  }
+
+  /** The listing of the section "Overlapping findings". */
+  @Test
+  void testOverlappingFindings() {
+    CursorArtifactDetector detector = new CursorArtifactDetector().withRepeatedLines(2);
+    String text = "Total Â\u0080\u0000\nTotal Â\u0080\u0000";
+
+    List<String> found = detector.detect(text).stream()
+        .map(artifact -> artifact.type() + " " + artifact.span())
+        .toList();
+
+    assertEquals(List.of("repeated-line [0..6)", "mojibake [6..8)", "control [8..9)",
+        "repeated-line [10..16)", "mojibake [16..18)", "control [18..19)"), found);
+  }
+
+  /** The listing of the section "The artifacts layer". */
+  @Test
+  void testArtifactsLayer() {
+    Document document = new ArtifactAnnotator()
+        .annotate(Document.of("cafÃ© costs \uFFFD8"));
+
+    List<Annotation<TextArtifact>> artifacts = document.get(ArtifactAnnotator.ARTIFACTS);
+
+    assertEquals(2, artifacts.size());
+    assertEquals("Ã©", artifacts.get(0).span().getCoveredText(document.text()).toString());
+    assertEquals(TextArtifact.TYPE_MOJIBAKE, artifacts.get(0).value().type());
+  }
+
+  /** The listing of the section "Masking findings". */
+  @Test
+  void testMaskingFindings() {
+    String text = "cafÃ© costs \uFFFD8";
+    Document document = new ArtifactAnnotator().annotate(Document.of(text));
+
+    StringBuilder masked = new StringBuilder(text);
+    for (Annotation<TextArtifact> artifact : document.get(ArtifactAnnotator.ARTIFACTS)) {
       for (int i = artifact.span().getStart(); i < artifact.span().getEnd(); i++) {
         masked.setCharAt(i, '#');
       }
     }
+
     assertEquals("caf## costs #8", masked.toString());
   }
 
-  /** The layer example: two annotations, the first covering the damaged word part. */
+  /** The listing of the section "Custom detectors". */
   @Test
-  void testLayerExampleCarriesTheStatedAnnotations() {
-    final Document document = new ArtifactAnnotator().annotate(Document.of(TEXT));
-    final List<Annotation<TextArtifact>> artifacts =
-        document.get(ArtifactAnnotator.ARTIFACTS);
-    assertEquals(2, artifacts.size());
-    assertEquals(DAMAGED_E_ACUTE,
-        artifacts.get(0).span().getCoveredText(TEXT).toString());
-    assertEquals(TextArtifact.TYPE_MOJIBAKE, artifacts.get(0).value().type());
-  }
+  void testCustomDetectors() {
+    ArtifactDetector tabs = text -> {
+      List<TextArtifact> found = new ArrayList<>();
+      for (int i = 0; i < text.length(); i++) {
+        if (text.charAt(i) == '\t') {
+          found.add(new TextArtifact(new Span(i, i + 1), "tab"));
+        }
+      }
+      return found;
+    };
 
-  /** A mojibake finding does not absorb the following NUL in the document layer. */
-  @Test
-  void testAdjacentControlExample() {
-    final String text = "value " + cp(0x00C2, 0x0080, 0x0000);
-    final Document document = new ArtifactAnnotator().annotate(Document.of(text));
-    final List<Annotation<TextArtifact>> artifacts = document.get(ArtifactAnnotator.ARTIFACTS);
-    assertEquals(2, artifacts.size());
-    assertEquals(new Span(6, 8), artifacts.get(0).span());
-    assertEquals(TextArtifact.TYPE_MOJIBAKE, artifacts.get(0).value().type());
-    assertEquals(new Span(8, 9), artifacts.get(1).span());
-    assertEquals(TextArtifact.TYPE_CONTROL, artifacts.get(1).value().type());
-    assertEquals(text, document.text().toString());
+    Document document = new ArtifactAnnotator(tabs).annotate(Document.of("a\tb"));
+
+    assertEquals(List.of(new Annotation<>(new Span(1, 2), new TextArtifact(new Span(1, 2), "tab"))),
+        document.get(ArtifactAnnotator.ARTIFACTS));
   }
 }

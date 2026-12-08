@@ -77,13 +77,14 @@ public record TextArtifact(Span span, String type) {
 
   /**
    * A possible encoding error from reading UTF-8 bytes through a single-byte decoding: a
-   * run of characters whose Windows-1252 bytes form well-formed UTF-8 as a whole.
+   * run of characters that maps to well-formed UTF-8 through Windows-1252, with the
+   * ISO-8859-1 bytes for the characters up to U+00FF.
    */
   public static final String TYPE_MOJIBAKE = "mojibake";
 
   /**
    * A run of UTF-8 sequence images found one sequence at a time, in Windows-1252 or
-   * MacRoman, where the run as a whole does not decode. Detectors report this type only
+   * MacRoman, where the run itself does not decode. Detectors report this type only
    * when it is selected.
    */
   public static final String TYPE_MOJIBAKE_SEQUENCE = "mojibake-sequence";

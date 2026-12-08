@@ -28,13 +28,13 @@ import opennlp.tools.util.Span;
  * more UTF-8 sequences that RFC 3629 allows. Such a run is most likely UTF-8 that was
  * decoded with the single-byte code page; it is a heuristic, not proof.
  *
- * <p>A run that holds a single sequence must also pass
+ * <p>A run of a single sequence must also pass
  * {@link Utf8Images#acceptsSingle(CharSequence, int, int, int)}, so a word that ends in an
  * accented letter before a quote or a no-break space is not reported.</p>
  */
 final class MojibakeRuns {
 
-  /** The decoded value of a run that holds more than one sequence. */
+  /** The decoded value of a run of more than one sequence. */
   private static final int SEVERAL = -1;
 
   /** The decoded value of a run whose bytes are not UTF-8. */

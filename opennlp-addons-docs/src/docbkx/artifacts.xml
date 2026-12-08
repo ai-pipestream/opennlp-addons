@@ -20,197 +20,457 @@
 	<section xml:id="tools.artifacts.introduction">
 		<title>Introduction</title>
 		<para>
-			The package <code>opennlp.tools.artifacts</code> identifies possible decoding
-			errors, control characters, and hidden Unicode characters. Each finding has a
-			type and UTF-16 offsets into the original text. Detection does not change the
-			text. Callers can inspect, mask, or repair the reported spans.
+			The <code>text-artifacts</code> add-on, package
+			<code>opennlp.tools.artifacts</code>, finds characters that point to damaged or
+			hidden content: decoding errors, control characters, invisible format characters
+			and Unicode tags. Each finding is a <code>TextArtifact</code>, a type and a
+			<code>Span</code> of UTF-16 offsets into the original text. Detection leaves the
+			text as it is; callers decide whether to inspect, mask or repair the reported
+			spans.
 		</para>
 		<para>
-			The built-in detector reports these types, each a constant on
-			<code>TextArtifact</code>: <code>replacement</code> (U+FFFD runs),
-			<code>control</code> (control characters that are not whitespace),
-			<code>noncharacter</code>, <code>unpaired-surrogate</code>,
-			<code>private-use</code>, <code>bidi-control</code> (explicit directional
-			overrides and isolates), <code>zero-width</code>, <code>unicode-tag</code>
-			(characters from the
-			<link xlink:href="https://www.unicode.org/charts/PDF/UE0000.pdf">Unicode Tags
-			block</link> outside the flag syntax described below), and
-			<code>mojibake</code> (a stretch for which the
-			reverse single-byte mapping produces valid multibyte UTF-8).
+			<code>CursorArtifactDetector</code> reports the following types, each a
+			<code>TYPE_</code> constant on <code>TextArtifact</code>. The last two are
+			optional and reported only when selected.
 		</para>
+		<variablelist>
+			<varlistentry>
+				<term><code>replacement</code></term>
+				<listitem><para>Runs of U+FFFD REPLACEMENT CHARACTER, left by a failed decode.</para></listitem>
+			</varlistentry>
+			<varlistentry>
+				<term><code>control</code></term>
+				<listitem><para>Runs of C0 and C1 control characters that are not white space.</para></listitem>
+			</varlistentry>
+			<varlistentry>
+				<term><code>noncharacter</code></term>
+				<listitem><para>Runs of the code points Unicode reserves for internal use.</para></listitem>
+			</varlistentry>
+			<varlistentry>
+				<term><code>unpaired-surrogate</code></term>
+				<listitem><para>UTF-16 surrogates without their partner.</para></listitem>
+			</varlistentry>
+			<varlistentry>
+				<term><code>private-use</code></term>
+				<listitem><para>Runs from the private use areas, such as icon font glyphs.</para></listitem>
+			</varlistentry>
+			<varlistentry>
+				<term><code>bidi-control</code></term>
+				<listitem><para>Runs of explicit bidirectional formatting characters, which can
+				show text in an order other than the stored one.</para></listitem>
+			</varlistentry>
+			<varlistentry>
+				<term><code>zero-width</code></term>
+				<listitem><para>Invisible format characters and stray variation selectors, by
+				context.</para></listitem>
+			</varlistentry>
+			<varlistentry>
+				<term><code>unicode-tag</code></term>
+				<listitem><para>Runs from the Tags block outside emoji flag sequences.</para></listitem>
+			</varlistentry>
+			<varlistentry>
+				<term><code>mojibake</code></term>
+				<listitem><para>Runs of characters that are UTF-8 read through a single-byte
+				decoding.</para></listitem>
+			</varlistentry>
+			<varlistentry>
+				<term><code>mojibake-sequence</code> (optional)</term>
+				<listitem><para>UTF-8 sequence images found one at a time, including MacRoman
+				images and bytes lost to U+FFFD.</para></listitem>
+			</varlistentry>
+			<varlistentry>
+				<term><code>repeated-line</code> (optional)</term>
+				<listitem><para>Lines that occur at least a given number of times, such as
+				running headers.</para></listitem>
+			</varlistentry>
+		</variablelist>
 		<para>
-			The <code>zero-width</code> type covers U+200B ZERO WIDTH SPACE, the joining
-			controls U+200C and U+200D, U+2060 WORD JOINER, U+FEFF ZERO WIDTH NO-BREAK SPACE,
-			U+00AD SOFT HYPHEN, the invisible operators U+2061 to U+2064 and U+180E MONGOLIAN
-			VOWEL SEPARATOR.
-			A single zero-width character between letters is left unreported, even when
-			combining marks intervene. This includes joining controls in words from scripts
-			such as Malayalam and Sinhala. A single joiner next to a pictograph or emoji
-			variation selector is also left unreported. Runs of two or more zero-width
-			characters are reported.
-		</para>
-		<para>
-			The Unicode-tag exception requires U+1F3F4 BLACK FLAG, a region or subdivision
-			code, and U+E007F CANCEL TAG. The code syntax follows
-			<link xlink:href="https://www.unicode.org/reports/tr51/#flag-emoji-tag-sequences">UTS #51</link>
-			and <link xlink:href="https://www.unicode.org/reports/tr35/#unicode_subdivision_id">UTS #35</link>:
-			two lowercase region letters followed by one to four lowercase letters or digits,
-			or three region digits with an optional suffix of one to four lowercase letters
-			or digits. Longer tag runs are reported. The detector does not check whether
-			CLDR assigns the code.
-		</para>
-		<para>
-			These are detection heuristics, not language or security validation. Bidi
-			controls, private-use characters, and other reported characters can be intentional.
-			Inspect findings before deleting or replacing text.
-		</para>
-	</section>
-
-	<section xml:id="tools.artifacts.detection">
-		<title>Detecting artifacts</title>
-		<para>
-			The detector works on any character sequence. In the text below,
-			<code>cafÃ©</code> is what <code>café</code> becomes when its UTF-8
-			bytes are read through the Windows-1252 decoding, and <code>U+FFFD</code> is a
-			replacement character left by a failed decode:
+			In the example below, <code>cafÃ©</code> is what <code>café</code> becomes when
+			its UTF-8 bytes are read as Windows-1252, and U+FFFD is the mark a failed decode
+			leaves:
 			<programlisting language="java"><![CDATA[
 ArtifactDetector detector = new CursorArtifactDetector();
 String text = "cafÃ© costs \uFFFD8";
 
-for (TextArtifact artifact : detector.detect(text)) {
-    System.out.println(artifact.type() + " " + artifact.span());
-}]]>
+List<String> found = detector.detect(text).stream()
+    .map(artifact -> artifact.type() + " " + artifact.span())
+    .toList();
+
+assertEquals(List.of("mojibake [3..5)", "replacement [12..13)"), found);]]>
 			</programlisting>
-			This prints one line per finding, with exact offsets into the original text:
-			<programlisting><![CDATA[
-mojibake [3..5)
-replacement [12..13)]]>
-			</programlisting>
-			The reverse mapping covers both Windows-1252 and ISO-8859-1. The latter preserves
-			bytes 0x80 through 0x9F as C1 controls, so damaged text such as the UTF-8 euro
-			sign read through Latin-1 is reported as one mojibake span, not a separate control.
-			Controls outside the mojibake span remain separate findings.
-			Text such as <code>déjà vu</code> produces no finding because its reverse mapping
-			is not valid UTF-8. This check does not prove which decoder was used. A run that
-			is a single UTF-8 sequence right after a letter or digit can be valid UTF-8 by
-			coincidence: a word that ends in an accented letter or <code>ß</code> directly
-			followed by a curly quote, an ellipsis, a no-break space or a sign, as in
-			<code>weiß“</code>, <code>NESTLÉ®</code> or French <code>café&#160;»</code> with a
-			no-break space. Such a run is reported only when it has the shape of mojibake, an
-			upper-case image right after a lower-case letter as in <code>cafÃ©</code>, or
-			decodes to a character mojibake is usually made of: Latin-1, Latin Extended-A,
-			Greek or basic Cyrillic for two bytes, and Vietnamese letters, punctuation,
-			symbols or presentation forms for three. The capitals Ã, Ä, Å and Ð still count
-			before a quote, as in Finnish <code>TÄMÄ”</code>, because they are the most
-			common mojibake leads.
-			<code>ArtifactsManualExampleTest</code> verifies the behavior shown here.
+			This example runs as <code>ArtifactsManualExampleTest.testIntroduction</code>.
+			Findings come in text order and do not overlap.
 		</para>
 		<para>
-			The default constructor reports every built-in type except the two optional
-			types described in the next section. A caller can limit findings to selected
-			types with the set constructor:
+			The detector scans by code point in linear time. Its configuration is immutable
+			and it keeps no state between calls, so one instance can serve many threads.
+			The rules are heuristics, not language or security validation: bidi controls,
+			private-use characters and the other reported characters can be intentional.
+			Inspect findings before deleting or replacing text.
+		</para>
+	</section>
+
+	<section xml:id="tools.artifacts.types">
+		<title>Selecting types</title>
+		<para>
+			The default constructor reports every type except the two optional ones. The set
+			constructor reports any subset of the types, the optional ones included:
 			<programlisting language="java"><![CDATA[
 ArtifactDetector textDamage = new CursorArtifactDetector(Set.of(
     TextArtifact.TYPE_MOJIBAKE,
     TextArtifact.TYPE_UNICODE_TAG));
 
-List<TextArtifact> damage = textDamage.detect(text);]]>
+List<TextArtifact> damage = textDamage.detect("cafÃ© costs \uFFFD8");
+
+assertEquals(List.of(new TextArtifact(new Span(3, 5), TextArtifact.TYPE_MOJIBAKE)), damage);
+assertThrows(IllegalArgumentException.class,
+    () -> new CursorArtifactDetector(Set.of("mojibak")));]]>
 			</programlisting>
-			The set must be non-empty, contain no null elements, and contain only the constants
-			in <code>TextArtifact</code>. It is copied during construction, so later changes to
-			the supplied set do not alter the detector.
-			<code>ArtifactsManualExampleTest</code> verifies this configuration.
+			This example runs as <code>ArtifactsManualExampleTest.testSelectingTypes</code>.
+			The set must not be empty and may contain only the <code>TYPE_</code> constants of
+			<code>TextArtifact</code>; <code>null</code> or an unknown type, such as a
+			misspelled one, is rejected with an <code>IllegalArgumentException</code>. The
+			set is copied, so later changes to it do not alter the detector.
 		</para>
 	</section>
 
-	<section xml:id="tools.artifacts.optional">
-		<title>Optional types</title>
+	<section xml:id="tools.artifacts.classes">
+		<title>Character classes</title>
 		<para>
-			Two types go further than the defaults and are reported only when selected,
-			through the set constructor or the <code>with</code> methods, which return a new
-			detector:
+			Six types are classes of single code points. Each is reported as a maximal run of
+			the same class, and runs of different classes abut without overlapping.
+		</para>
+		<itemizedlist>
+			<listitem><para><code>replacement</code>: U+FFFD.</para></listitem>
+			<listitem><para><code>control</code>: U+0000 to U+001F and U+007F to U+009F,
+			except the characters with the Unicode <code>White_Space</code> property: tab,
+			line feed, line tabulation, form feed, carriage return and U+0085 NEXT LINE. The
+			information separators U+001C to U+001F are reported.</para></listitem>
+			<listitem><para><code>noncharacter</code>: U+FDD0 to U+FDEF and the last two code
+			points of each of the 17 planes, U+FFFE and U+FFFF, U+1FFFE and U+1FFFF, and so on
+			up to U+10FFFF.</para></listitem>
+			<listitem><para><code>unpaired-surrogate</code>: a high surrogate not followed by
+			a low one, or a low surrogate not preceded by a high one. A high surrogate
+			followed by a low one is one supplementary code point and is classified as
+			such.</para></listitem>
+			<listitem><para><code>private-use</code>: U+E000 to U+F8FF, U+F0000 to U+FFFFD and
+			U+100000 to U+10FFFD.</para></listitem>
+			<listitem><para><code>bidi-control</code>: the embeddings and overrides U+202A to
+			U+202E, the isolates U+2066 to U+2069, the marks U+200E and U+200F, and U+061C
+			ARABIC LETTER MARK.</para></listitem>
+		</itemizedlist>
+		<para>
+			In the example below, the NUL and the escape form one control run, the tab is not
+			reported, and each other class has a run of its own:
 			<programlisting language="java"><![CDATA[
-CursorArtifactDetector detector = new CursorArtifactDetector()
-    .withMojibakeSequences()
-    .withRepeatedLines(3);
-String text = "ACME Report\ncafÃ©…\nACME Report\nACME Report";
+String text = "a\u0000\u001Bb\tc\uFDD0d\uE000e\u202Ef\uD800";
 
-for (TextArtifact artifact : detector.detect(text)) {
-    System.out.println(artifact.type() + " " + artifact.span());
-}]]>
+List<String> found = new CursorArtifactDetector().detect(text).stream()
+    .map(artifact -> artifact.type() + " " + artifact.span())
+    .toList();
+
+assertEquals(List.of("control [1..3)", "noncharacter [6..7)", "private-use [8..9)",
+    "bidi-control [10..11)", "unpaired-surrogate [12..13)"), found);]]>
 			</programlisting>
-			This prints:
-			<programlisting><![CDATA[
-repeated-line [0..11)
-mojibake-sequence [15..17)
-repeated-line [19..30)
-repeated-line [31..42)]]>
-			</programlisting>
+			This example runs as <code>ArtifactsManualExampleTest.testCharacterClasses</code>.
+		</para>
+	</section>
+
+	<section xml:id="tools.artifacts.zerowidth">
+		<title>Zero-width characters and variation selectors</title>
+		<para>
+			The <code>zero-width</code> type covers U+200B ZERO WIDTH SPACE, U+200C ZERO WIDTH
+			NON-JOINER, U+200D ZERO WIDTH JOINER, U+2060 WORD JOINER, U+FEFF ZERO WIDTH
+			NO-BREAK SPACE (the byte order mark), U+00AD SOFT HYPHEN, the invisible operators
+			U+2061 to U+2064 and U+180E MONGOLIAN VOWEL SEPARATOR. A single one between
+			letters is left unreported, even with combining marks in between, which keeps
+			soft hyphens and the joiners in words of scripts such as Malayalam, Sinhala and
+			Persian. A single joiner next to a pictograph or U+FE0F is also left unreported,
+			which keeps emoji ZWJ sequences. A run of two or more is reported, and so is a
+			single one anywhere else, such as at the start of the text. These rules do not
+			validate orthography.
 		</para>
 		<para>
-			<code>mojibake-sequence</code> examines one UTF-8 sequence image at a time, in
-			Windows-1252 or MacRoman. The default mojibake rule needs a whole run of
-			non-ASCII characters to decode, so it misses <code>Ã©</code> above: the typed
-			ellipsis after it is byte 0x85, a bare continuation byte. The sequence rule
-			also finds a sequence whose undefined Windows-1252 byte a decoder replaced with
-			U+FFFD, and UTF-8 read as MacRoman, such as <code>caf√©</code>. A two-character
-			image can occur by chance, so a sequence counts only when it decodes to a
-			character mojibake is usually made of: Latin-1 Supplement, Latin Extended-A,
-			Greek or Cyrillic for a two-byte sequence, and any character for a longer one,
-			with narrower ranges for MacRoman. Round-trip mojibake takes precedence over a
-			sequence finding.
+			Variation selectors pick a glyph for the character before them: the Mongolian free
+			variation selectors U+180B to U+180D and U+180F, U+FE00 to U+FE0F and U+E0100 to
+			U+E01EF. A run of two or more is reported as <code>zero-width</code>, because a
+			variation sequence has one selector; after an emoji, such a run can hide any data,
+			one byte per selector. A single selector with no base, at the start of the text or
+			after white space or a control character, is reported too. A single selector after
+			any other character is left unreported, since the detector does not check the
+			registered variation sequences. A zero-width run and a selector run that touch are
+			one finding.
+			<programlisting language="java"><![CDATA[
+ArtifactDetector detector = new CursorArtifactDetector();
+
+assertEquals(List.of(), detector.detect("Silben\u00ADtrennung"));
+assertEquals(List.of(), detector.detect("\u2764\uFE0F\u200D\uD83D\uDD25"));
+assertEquals(List.of(new TextArtifact(new Span(4, 6), TextArtifact.TYPE_ZERO_WIDTH)),
+    detector.detect("pass\u200B\u200Bword"));
+assertEquals(List.of(new TextArtifact(new Span(2, 8), TextArtifact.TYPE_ZERO_WIDTH)),
+    detector.detect("\uD83D\uDE00\uDB40\uDD01\uDB40\uDD02\uDB40\uDD03"));]]>
+			</programlisting>
+			This example runs as <code>ArtifactsManualExampleTest.testZeroWidthCharacters</code>:
+			the soft hyphen in a German word and the joiner of the heart on fire emoji are
+			kept, while a doubled zero width space and three selectors after an emoji are
+			reported.
+		</para>
+	</section>
+
+	<section xml:id="tools.artifacts.tags">
+		<title>Unicode tags</title>
+		<para>
+			The characters of the
+			<link xlink:href="https://www.unicode.org/charts/PDF/UE0000.pdf">Tags block</link>,
+			U+E0000 to U+E007F, are invisible and mirror ASCII, so they can hide text. A run of
+			them is reported unless it follows U+1F3F4 WAVING BLACK FLAG and has the syntax of
+			an emoji flag tag sequence from
+			<link xlink:href="https://www.unicode.org/reports/tr51/#flag-emoji-tag-sequences">UTS #51</link>
+			and <link xlink:href="https://www.unicode.org/reports/tr35/#unicode_subdivision_id">UTS #35</link>:
+			two lowercase region letters followed by one to four lowercase letters or digits,
+			or three region digits with an optional suffix of one to four, then U+E007F CANCEL
+			TAG. Longer runs are reported. The detector checks the syntax, not whether CLDR
+			assigns the code.
+			<programlisting language="java"><![CDATA[
+String flag = "\uD83C\uDFF4";
+String england = flag + "\uDB40\uDC67\uDB40\uDC62\uDB40\uDC65\uDB40\uDC6E\uDB40\uDC67\uDB40\uDC7F";
+String hidden = "ok\uDB40\uDC68\uDB40\uDC69";
+
+ArtifactDetector detector = new CursorArtifactDetector();
+
+assertEquals(List.of(), detector.detect(england));
+assertEquals(List.of(new TextArtifact(new Span(2, 6), TextArtifact.TYPE_UNICODE_TAG)),
+    detector.detect(hidden));]]>
+			</programlisting>
+			This example runs as <code>ArtifactsManualExampleTest.testUnicodeTags</code>: the
+			flag of England is kept and the tag letters <code>hi</code> are reported.
+		</para>
+	</section>
+
+	<section xml:id="tools.artifacts.mojibake">
+		<title>Mojibake</title>
+		<para>
+			Mojibake is what UTF-8 text becomes when its bytes are decoded with a single-byte
+			encoding: <code>é</code>, bytes C3 A9, turns into <code>Ã©</code>, and
+			<code>’</code>, bytes E2 80 99, into <code>â€™</code>. The detector maps each
+			maximal run of characters outside ASCII back to bytes through Windows-1252, with
+			ISO-8859-1 for the characters up to U+00FF, and reports the run when those bytes
+			are well-formed UTF-8 as defined by
+			<link xlink:href="https://www.rfc-editor.org/rfc/rfc3629#section-3">RFC 3629</link>.
+			Since ISO-8859-1 keeps bytes 0x80 to 0x9F as C1 controls, UTF-8 read as Latin-1 is
+			found too, and the C1 controls of such a run belong to the mojibake finding, not to
+			a control finding.
 		</para>
 		<para>
-			<code>repeated-line</code> reports every occurrence of a line that occurs at least
-			the given number of times, three by default: the running headers, footers and
-			page labels of text extracted from paged documents. Lines are compared after
-			trimming whitespace, with each inner whitespace run read as one space and each
-			run of decimal digits read as one digit, so <code>Page 3 of 12</code> and
-			<code>Page 4 of 12</code> are the same line. Lines without a letter, such as bare
-			page numbers or table cells, are not compared. A character finding inside a
-			repeated line keeps its span, and the line is reported around it.
-			<code>ArtifactsManualExampleTest</code> verifies the behavior shown here.
+			Text in other languages rarely maps back to UTF-8: <code>déjà vu</code> gives the
+			bytes E9 6A E0, which do not decode. The exception is a run of one UTF-8 sequence
+			right after a letter or digit, which occurs by chance when a word ends in an
+			accented letter directly followed by a quote, a dash, an ellipsis, a no-break space
+			or a sign, as in <code>JOSÉ”</code>, <code>NESTLÉ®</code> or French
+			<code>café&#160;»</code> with a no-break space. Such a run is reported only when it
+			looks like mojibake, an upper-case image right after a lower-case letter as in
+			<code>cafÃ©</code>, or decodes to a character mojibake is usually made of: Latin-1
+			Supplement, Latin Extended-A, Greek or basic Cyrillic for a 2-byte sequence, and
+			Vietnamese letters, punctuation, symbols, CJK punctuation, private use or
+			presentation forms for a 3-byte one. A 4-byte sequence, such as a damaged emoji,
+			always counts. The capitals Ã, Ä, Å and Ð still count before a curly quote, as in
+			Finnish <code>TÄMÄ”</code>, because they are the most common leads of mojibake.
+			The check does not prove which decoder was used.
+			<programlisting language="java"><![CDATA[
+ArtifactDetector detector = new CursorArtifactDetector();
+
+assertEquals(List.of(new TextArtifact(new Span(3, 6), TextArtifact.TYPE_MOJIBAKE)),
+    detector.detect("donâ€™t"));
+assertEquals(List.of(), detector.detect("déjà vu"));
+assertEquals(List.of(), detector.detect("JOSÉ” and café\u00A0»"));
+assertEquals(List.of(new TextArtifact(new Span(3, 5), TextArtifact.TYPE_MOJIBAKE)),
+    detector.detect("TÄMÄ”"));]]>
+			</programlisting>
+			This example runs as <code>ArtifactsManualExampleTest.testMojibake</code>.
+		</para>
+		<para>
+			The Windows-1252 mapping comes from the Unicode mapping file
+			<code>CP1252.TXT</code> and the MacRoman mapping of the next section from the
+			macintosh index of the
+			<link xlink:href="https://encoding.spec.whatwg.org/">WHATWG Encoding Standard</link>.
+		</para>
+	</section>
+
+	<section xml:id="tools.artifacts.sequences">
+		<title>Mojibake sequences</title>
+		<para>
+			<code>withMojibakeSequences()</code> returns a detector that also reports
+			<code>mojibake-sequence</code>, which looks at one UTF-8 sequence image at a time,
+			in Windows-1252 and in MacRoman. It finds damage the run rule misses: an image next
+			to a character outside ASCII that is not part of it, such as the ellipsis after
+			<code>cafÃ©</code>, which maps to the bare continuation byte 0x85; a sequence with a
+			byte that a decoder replaced with U+FFFD because Windows-1252 leaves it undefined
+			(0x81, 0x8D, 0x8F, 0x90 and 0x9D); and UTF-8 read as MacRoman, such as
+			<code>caf√©</code>.
+		</para>
+		<para>
+			An image of a few characters can occur by chance, so a sequence counts only when it
+			decodes to a character mojibake is usually made of. For Windows-1252 that is U+00A0
+			to U+017F or U+0370 to U+04FF for 2 bytes, and any character for 3 or 4. MacRoman
+			maps its upper bytes to the accented lower-case letters that follow quotes and
+			dashes in clean text, so for MacRoman it is U+00A0 to U+00FF for 2 bytes, and for 3
+			bytes only lead byte 0xE2 with U+2000 to U+214F. A single sequence after a letter or digit
+			must also pass the rule of the previous section. Adjacent images form one finding,
+			and a sequence that overlaps a <code>mojibake</code> finding is not reported.
+			<programlisting language="java"><![CDATA[
+CursorArtifactDetector detector = new CursorArtifactDetector().withMojibakeSequences();
+String sequence = TextArtifact.TYPE_MOJIBAKE_SEQUENCE;
+
+assertEquals(List.of(), new CursorArtifactDetector().detect("cafÃ©…"));
+assertEquals(List.of(new TextArtifact(new Span(3, 5), sequence)),
+    detector.detect("cafÃ©…"));
+assertEquals(List.of(new TextArtifact(new Span(3, 5), sequence)),
+    detector.detect("caf√©"));
+assertEquals(List.of(new TextArtifact(new Span(4, 7), sequence)),
+    detector.detect("say â€\uFFFDhi"));]]>
+			</programlisting>
+			This example runs as <code>ArtifactsManualExampleTest.testMojibakeSequences</code>.
+			In the last text, the byte lost to U+FFFD is 0x9D, and the sequence is the right
+			double quotation mark.
+		</para>
+	</section>
+
+	<section xml:id="tools.artifacts.repeated">
+		<title>Repeated lines</title>
+		<para>
+			<code>withRepeatedLines(int)</code> returns a detector that also reports
+			<code>repeated-line</code>: every occurrence of a line that occurs at least the
+			given number of times, which must be at least 2. When the type is selected through
+			the set constructor the number is 3: a line on two pages may be a coincidence, a
+			line on three is a header or a footer. These are the running headers, footers and
+			page labels that text extracted from paged documents repeats on every page.
+		</para>
+		<para>
+			A line ends at a mandatory break of
+			<link xlink:href="https://www.unicode.org/reports/tr14/">UAX #14</link>: line
+			feed, carriage return (CR LF ends one line), line tabulation, form feed, U+0085
+			NEXT LINE, U+2028 LINE SEPARATOR and U+2029 PARAGRAPH SEPARATOR. Lines are
+			compared after trimming <code>White_Space</code> at both ends, with each inner run
+			of <code>White_Space</code> read as one space and each run of decimal digits
+			(general category Nd, in any script) read as one digit, so
+			<code>Page 3 of 12</code> and <code>Page 4 of  12</code> are the same line. Case
+			and marks are compared as written. Lines without an alphabetic character, such as
+			bare page numbers or table cells, are not compared. The span covers the trimmed
+			line.
+			<programlisting language="java"><![CDATA[
+CursorArtifactDetector detector = new CursorArtifactDetector().withRepeatedLines(3);
+String text = "ACME Report\nPage 1 of 3\nIntro\nACME Report\nPage 2 of 3\nBody\n"
+    + "ACME Report\nPage 3 of  3\nEnd";
+
+List<String> lines = detector.detect(text).stream()
+    .map(artifact -> artifact.span().getCoveredText(text).toString())
+    .toList();
+
+assertEquals(List.of("ACME Report", "Page 1 of 3", "ACME Report", "Page 2 of 3",
+    "ACME Report", "Page 3 of  3"), lines);]]>
+			</programlisting>
+			This example runs as <code>ArtifactsManualExampleTest.testRepeatedLines</code>.
+		</para>
+	</section>
+
+	<section xml:id="tools.artifacts.overlaps">
+		<title>Overlapping findings</title>
+		<para>
+			Findings do not overlap. Where they would, the more specific finding keeps its
+			span and the other is cut around it, in this order: <code>mojibake</code>, then
+			<code>mojibake-sequence</code>, then the character classes, zero-width characters
+			and tags, then <code>repeated-line</code>. The part of a lower finding outside a
+			higher one stays a finding of its own type.
+			<programlisting language="java"><![CDATA[
+CursorArtifactDetector detector = new CursorArtifactDetector().withRepeatedLines(2);
+String text = "Total Â\u0080\u0000\nTotal Â\u0080\u0000";
+
+List<String> found = detector.detect(text).stream()
+    .map(artifact -> artifact.type() + " " + artifact.span())
+    .toList();
+
+assertEquals(List.of("repeated-line [0..6)", "mojibake [6..8)", "control [8..9)",
+    "repeated-line [10..16)", "mojibake [16..18)", "control [18..19)"), found);]]>
+			</programlisting>
+			This example runs as <code>ArtifactsManualExampleTest.testOverlappingFindings</code>.
+			In each line the C1 control U+0080 belongs to the mojibake <code>Â</code> U+0080,
+			bytes C2 80, the NUL after it stays a control finding, and the repeated line is
+			reported around both.
 		</para>
 	</section>
 
 	<section xml:id="tools.artifacts.pipeline">
 		<title>The artifacts layer</title>
 		<para>
-			<code>ArtifactAnnotator</code> adapts the detector to the document pipeline. It
-			requires no other layer and provides <code>opennlp:artifacts</code>, one
-			annotation per finding with a <code>TextArtifact</code> value:
+			<code>ArtifactAnnotator</code> adapts a detector to the document pipeline. It
+			requires no other layer and adds <code>opennlp:artifacts</code>, the
+			<code>ARTIFACTS</code> key, with one annotation per finding and the
+			<code>TextArtifact</code> as its value, in the order the detector returns them.
+			The layer is added even when it is empty. The default constructor uses a
+			<code>CursorArtifactDetector</code> with the default types; the other constructor
+			takes any <code>ArtifactDetector</code>.
 			<programlisting language="java"><![CDATA[
 Document document = new ArtifactAnnotator()
     .annotate(Document.of("cafÃ© costs \uFFFD8"));
 
 List<Annotation<TextArtifact>> artifacts = document.get(ArtifactAnnotator.ARTIFACTS);
-// Two annotations; the first covers "Ã©" with type "mojibake".]]>
+
+assertEquals(2, artifacts.size());
+assertEquals("Ã©", artifacts.get(0).span().getCoveredText(document.text()).toString());
+assertEquals(TextArtifact.TYPE_MOJIBAKE, artifacts.get(0).value().type());]]>
 			</programlisting>
-			The offsets can be used to mask reported characters without changing the text
-			length:
-			<programlisting language="java"><![CDATA[
-StringBuilder masked = new StringBuilder("cafÃ© costs \uFFFD8");
-for (Annotation<TextArtifact> artifact : artifacts) {
-    for (int i = artifact.span().getStart(); i < artifact.span().getEnd(); i++) {
-        masked.setCharAt(i, '#');
-    }
-}
-// masked.toString(): "caf## costs #8"]]>
-			</programlisting>
-			<code>ArtifactsManualExampleTest</code> verifies the behavior shown here.
+			This example runs as <code>ArtifactsManualExampleTest.testArtifactsLayer</code>.
 		</para>
+	</section>
+
+	<section xml:id="tools.artifacts.masking">
+		<title>Masking findings</title>
 		<para>
-			Adjacent findings keep separate spans. Here, mojibake occupies offsets 6 to 8
-			and the following NUL occupies offsets 8 to 9:
+			The offsets can mask reported characters without changing the length of the text,
+			so other offsets into it stay valid:
 			<programlisting language="java"><![CDATA[
-String text = "value " + new String(new int[] {0x00C2, 0x0080, 0x0000}, 0, 3);
+String text = "cafÃ© costs \uFFFD8";
 Document document = new ArtifactAnnotator().annotate(Document.of(text));
-List<Annotation<TextArtifact>> artifacts = document.get(ArtifactAnnotator.ARTIFACTS);
-// artifacts.get(0): mojibake [6..8)
-// artifacts.get(1): control [8..9)]]>
+
+StringBuilder masked = new StringBuilder(text);
+for (Annotation<TextArtifact> artifact : document.get(ArtifactAnnotator.ARTIFACTS)) {
+  for (int i = artifact.span().getStart(); i < artifact.span().getEnd(); i++) {
+    masked.setCharAt(i, '#');
+  }
+}
+
+assertEquals("caf## costs #8", masked.toString());]]>
 			</programlisting>
-			The original text remains unchanged. <code>ArtifactsManualExampleTest</code>
-			verifies these spans through the document layer.
+			This example runs as <code>ArtifactsManualExampleTest.testMaskingFindings</code>.
+		</para>
+	</section>
+
+	<section xml:id="tools.artifacts.custom">
+		<title>Custom detectors</title>
+		<para>
+			<code>ArtifactDetector</code> has one method, so a detector can be a lambda. Types
+			are open strings, and a custom detector can report types beyond the constants of
+			<code>TextArtifact</code>, which rejects a <code>null</code> span and a
+			<code>null</code> or blank type. The annotator rejects a <code>null</code> result, a
+			<code>null</code> artifact and an artifact that ends past the text with an
+			<code>IllegalArgumentException</code>.
+			<programlisting language="java"><![CDATA[
+ArtifactDetector tabs = text -> {
+  List<TextArtifact> found = new ArrayList<>();
+  for (int i = 0; i < text.length(); i++) {
+    if (text.charAt(i) == '\t') {
+      found.add(new TextArtifact(new Span(i, i + 1), "tab"));
+    }
+  }
+  return found;
+};
+
+Document document = new ArtifactAnnotator(tabs).annotate(Document.of("a\tb"));
+
+assertEquals(List.of(new Annotation<>(new Span(1, 2), new TextArtifact(new Span(1, 2), "tab"))),
+    document.get(ArtifactAnnotator.ARTIFACTS));]]>
+			</programlisting>
+			This example runs as <code>ArtifactsManualExampleTest.testCustomDetectors</code>.
 		</para>
 	</section>
 </chapter>

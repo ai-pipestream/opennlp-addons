@@ -63,17 +63,19 @@ import opennlp.tools.util.normalizer.CodePointSet;
  *
  * <p>Two types go further and are off unless selected. {@link TextArtifact#TYPE_MOJIBAKE_SEQUENCE}
  * finds UTF-8 sequence images one at a time, in Windows-1252 or MacRoman, so it also
- * finds mojibake next to a genuine character, with a byte lost to U+FFFD, or read as
- * MacRoman. {@link TextArtifact#TYPE_REPEATED_LINE} reports lines that occur at least
- * three times, or the number given to {@link #withRepeatedLines(int)}, after whitespace
- * and digit runs are folded, such as running headers and page labels.</p>
+ * finds mojibake next to a character outside the image, with a byte lost to U+FFFD, or
+ * read as MacRoman. {@link TextArtifact#TYPE_REPEATED_LINE} reports lines that occur at
+ * least three times, or the number given to {@link #withRepeatedLines(int)}, compared
+ * with whitespace and digit runs read as one character, such as running headers and page
+ * labels.</p>
  *
- * <p>Findings never overlap. Where they would, the more specific finding keeps its span
+ * <p>Findings do not overlap. Where they would, the more specific finding keeps its span
  * and the other is cut around it: round-trip mojibake first, then mojibake sequences,
- * then the character classes, then repeated lines.</p>
+ * then the character classes, zero-width characters and tags, then repeated lines.</p>
  *
  * <p>The default constructor reports every type except the two optional ones; the
- * {@link #CursorArtifactDetector(Set)} constructor selects any subset of all eleven.</p>
+ * {@link #CursorArtifactDetector(Set)} constructor selects any subset of the default and
+ * optional types.</p>
  *
  * <p>The detector has immutable configuration and no per-call state, and is safe for
  * concurrent use by multiple threads.</p>
