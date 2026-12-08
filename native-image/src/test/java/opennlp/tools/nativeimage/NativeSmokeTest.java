@@ -44,9 +44,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 public class NativeSmokeTest {
 
-  private static final String[] MODELS = {NativeSmoke.SENTENCE_MODEL, NativeSmoke.TOKENIZER_MODEL,
-      NativeSmoke.POS_MODEL, NativeSmoke.NER_MODEL};
-
   private final ByteArrayOutputStream out = new ByteArrayOutputStream();
 
   private final ByteArrayOutputStream err = new ByteArrayOutputStream();
@@ -112,7 +109,7 @@ public class NativeSmokeTest {
 
   @Test
   void testUnreadableModelIsReportedAsFailure(@TempDir Path dir) throws IOException {
-    for (String model : MODELS) {
+    for (String model : NativeSmoke.MODELS) {
       Files.createFile(dir.resolve(model));
     }
     assertEquals(NativeSmoke.EXIT_FAILED, run(dir.toString()));

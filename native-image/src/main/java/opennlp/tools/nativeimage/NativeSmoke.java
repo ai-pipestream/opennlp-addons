@@ -37,6 +37,7 @@ import opennlp.tools.stopword.StopwordLists;
 import opennlp.tools.tokenize.TokenizerME;
 import opennlp.tools.tokenize.TokenizerModel;
 import opennlp.tools.util.Span;
+import opennlp.tools.util.StringUtil;
 import opennlp.tools.util.Version;
 
 /**
@@ -48,8 +49,9 @@ import opennlp.tools.util.Version;
  * core reads or looks up by name. Prints an {@code OK} line when every check
  * passes; otherwise prints a {@code FAIL} line for each failed check and exits
  * with status {@value #EXIT_FAILED}, so that a CI job fails when a code path
- * stops working in the image. A wrong argument exits with status
- * {@value #EXIT_USAGE}.
+ * stops working in the image. A missing or blank argument, a directory that
+ * does not exist and missing model files are reported on the error stream with
+ * exit status {@value #EXIT_USAGE}, before any check runs.
  * <p>
  * Expected files in the model directory:
  * <ul>
@@ -67,6 +69,9 @@ public final class NativeSmoke {
   static final String POS_MODEL = "opennlp-en-ud-ewt-pos-1.3-2.5.4.bin";
   static final String NER_MODEL = "en-ner-person.bin";
 
+  /** The model files the smoke test loads, in the order it loads them. */
+  static final List<String> MODELS = List.of(SENTENCE_MODEL, TOKENIZER_MODEL, POS_MODEL, NER_MODEL);
+
   static final String TEXT = "Pierre Vinken, 61 years old, will join the board as a nonexecutive director. "
       + "Mr. Vinken is chairman of Elsevier N.V., the Dutch publishing group.";
 
@@ -82,6 +87,10 @@ public final class NativeSmoke {
   static final String USAGE = "usage: " + NativeSmoke.class.getSimpleName() + " <model directory>";
 
   static final String FAIL = "FAIL: ";
+
+  static final String NO_DIRECTORY = "no model directory at ";
+
+  static final String MISSING_MODELS = "missing model files in ";
 
   private NativeSmoke() {
   }
@@ -103,15 +112,26 @@ public final class NativeSmoke {
    *
    * @param args The model directory as the only argument.
    * @param out Receives the results and the {@code OK} or {@code FAIL} lines.
-   * @param err Receives the usage line and the stack trace of an unexpected exception.
+   * @param err Receives the usage line, the argument errors and the stack trace of an
+   *            unexpected exception.
    * @return The exit status: {@value #EXIT_OK}, {@value #EXIT_FAILED} or {@value #EXIT_USAGE}.
    */
   static int run(String[] args, PrintStream out, PrintStream err) {
-    if (args.length != 1) {
+    if (args.length != 1 || StringUtil.isUnicodeBlank(args[0])) {
       err.println(USAGE);
       return EXIT_USAGE;
     }
     final Path dir = Path.of(args[0]);
+    if (!Files.isDirectory(dir)) {
+      err.println(NO_DIRECTORY + dir.toAbsolutePath());
+      return EXIT_USAGE;
+    }
+    final List<String> missing = MODELS.stream()
+        .filter(model -> !Files.isRegularFile(dir.resolve(model))).toList();
+    if (!missing.isEmpty()) {
+      err.println(MISSING_MODELS + dir.toAbsolutePath() + ": " + String.join(", ", missing));
+      return EXIT_USAGE;
+    }
     final List<String> failures = new ArrayList<>();
     try {
       checkModels(dir, failures, out);
@@ -137,7 +157,7 @@ public final class NativeSmoke {
    * @param dir The directory holding the model files.
    * @param failures Receives one message per failed check.
    * @param out Receives the results.
-   * @throws IOException Thrown if a model file is missing or cannot be read.
+   * @throws IOException Thrown if a model file cannot be read or holds no valid model.
    */
   private static void checkModels(Path dir, List<String> failures, PrintStream out)
       throws IOException {
@@ -203,14 +223,10 @@ public final class NativeSmoke {
    * @param reader The model constructor to apply to the stream.
    * @param <T> The model type.
    * @return The model.
-   * @throws IOException Thrown if the file is missing or cannot be read.
+   * @throws IOException Thrown if the file cannot be read or holds no valid model.
    */
   private static <T> T load(Path dir, String name, ModelReader<T> reader) throws IOException {
-    final Path file = dir.resolve(name);
-    if (!Files.isRegularFile(file)) {
-      throw new IOException("model file not found: " + file.toAbsolutePath());
-    }
-    try (InputStream in = Files.newInputStream(file)) {
+    try (InputStream in = Files.newInputStream(dir.resolve(name))) {
       return reader.read(in);
     }
   }
