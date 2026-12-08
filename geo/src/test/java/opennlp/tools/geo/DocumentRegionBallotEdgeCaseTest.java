@@ -121,6 +121,21 @@ public class DocumentRegionBallotEdgeCaseTest {
   }
 
   /**
+   * Verifies that a document already carrying a ballot is rejected before the geocoder
+   * is consulted, so a misassembled pipeline costs no gazetteer or service call.
+   */
+  @Test
+  void testPresentRegionLayerIsRejectedBeforeGeocoding() {
+    final DocumentRegionAnnotator annotator =
+        new DocumentRegionAnnotator(GeoTestUtil.unreachableGeocoder());
+    final Document document = GeoTestUtil.withLocations("a dispatch from Bilbao", "Bilbao")
+        .with(DocumentRegionAnnotator.REGIONS, List.of());
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> annotator.annotate(document));
+    assertEquals("layer is already present: opennlp:regions<RegionVote>", e.getMessage());
+  }
+
+  /**
    * Verifies that confidence weights the vote rather than the mention count: two French
    * mentions at low confidence lose to one US mention at high confidence, and the
    * shares are the exact confidence sums over the ballot total.
