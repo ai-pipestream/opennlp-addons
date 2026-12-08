@@ -26,6 +26,7 @@ import java.nio.CharBuffer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -114,6 +115,21 @@ public class SymbolJoinerCharSequenceNormalizerTest {
   }
 
   /**
+   * Maps each symbol of the table with and without an emoji presentation selector.
+   *
+   * @param symbol The symbol.
+   * @param word The English replacement.
+   */
+  @ParameterizedTest
+  @MethodSource("opennlp.tools.symboljoiner.SymbolWordsTest#mappedSymbols")
+  void testEveryMappedSymbolSpellsOut(String symbol, String word) {
+    assertSame(word, NORMALIZER.normalize(symbol));
+    assertSame(word, NORMALIZER.normalize(symbol + "\uFE0F"));
+    final String repeated = symbol + symbol;
+    assertSame(repeated, NORMALIZER.normalize(repeated));
+  }
+
+  /**
    * Does not expand embedded symbols, padded input, variants, or unsupported forms.
    *
    * @param token The input to preserve.
@@ -124,7 +140,8 @@ public class SymbolJoinerCharSequenceNormalizerTest {
       "\u200B&", "&\u200D", "\u2211", "\u2030", "\u2117", "\u2120", "\u2103", "\u214B",
       "\uD83D\uDE74", "\u00BA", "\u02DA",
       "\u00A9\uFE0F\uFE0F", "\uFE0F\u00A9", "\uFE0F", "\u00A9\uFE00", "&\u20E3",
-      "\u00A9\uFE0F ", "\u00A9\u200D\uFE0F", "\u00AE\uDB40\uDD00"})
+      "\u00A9\uFE0F ", "\u00A9\u200D\uFE0F", "\u00AE\uDB40\uDD00", "\uD800", "\uDC00",
+      "&\uD800", "\uDBFF\uDFFF"})
   void testEmbeddedSymbolsAreLeftAlone(String token) {
     assertSame(token, NORMALIZER.normalize(token));
     final CharBuffer buffer = CharBuffer.wrap(token);

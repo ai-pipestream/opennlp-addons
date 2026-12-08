@@ -22,17 +22,21 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
+import java.nio.CharBuffer;
+import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import opennlp.tools.util.Span;
 import opennlp.tools.util.normalizer.AlignedText;
 import opennlp.tools.util.normalizer.OffsetAwareNormalizer;
 import opennlp.tools.util.normalizer.TextNormalizer;
+import opennlp.tools.util.normalizer.UnicodeWhitespace;
 
 /** Tests replacing symbols that stand alone in running text. */
 class StandaloneSymbolCharSequenceNormalizerTest {
@@ -108,6 +112,111 @@ class StandaloneSymbolCharSequenceNormalizerTest {
 
     Assertions.assertEquals("q and a", aligned.normalizedString());
     Assertions.assertEquals(new Span(2, 3), aligned.toOriginalSpan(2, 5));
+  }
+
+  @ParameterizedTest
+  @MethodSource("opennlp.tools.symboljoiner.SymbolWordsTest#mappedSymbols")
+  void testEveryMappedSymbolStandsAlone(String symbol, String word) {
+    Assertions.assertEquals("a " + word + " b", normalize("a " + symbol + " b"));
+    Assertions.assertEquals(word, normalize(symbol));
+    final String touching = "a" + symbol;
+    Assertions.assertSame(touching, SYMBOLS.normalize(touching));
+  }
+
+  /** {@return the code points with the Unicode White_Space property} */
+  static IntStream whitespace() {
+    return IntStream.of(UnicodeWhitespace.codePoints());
+  }
+
+  @ParameterizedTest
+  @MethodSource("whitespace")
+  void testEveryWhiteSpaceCharacterSeparatesASymbol(int whitespace) {
+    final String space = Character.toString(whitespace);
+
+    Assertions.assertEquals("a" + space + "and" + space + "b",
+        normalize("a" + space + "&" + space + "b"));
+  }
+
+  @Test
+  void testLookalikesOfWhitespaceDoNotSeparateASymbol() {
+    Assertions.assertEquals(6, UnicodeWhitespace.lookalikes().size());
+    for (final UnicodeWhitespace.RelatedCharacter lookalike : UnicodeWhitespace.lookalikes()) {
+      final String format = Character.toString(lookalike.codePoint());
+      final String text = "a" + format + "&" + format + "b";
+
+      Assertions.assertSame(text, SYMBOLS.normalize(text), lookalike.name());
+      Assertions.assertEquals("a " + format + "& b", normalize("a " + format + "& b"));
+      Assertions.assertEquals("a and " + format + "b", normalize("a & " + format + "b"));
+    }
+  }
+
+  @Test
+  void testSupplementaryNeighbors() {
+    final AlignedText aligned = SYMBOLS.normalizeAligned("\uD835\uDC00 & \uD835\uDC01");
+
+    Assertions.assertEquals("\uD835\uDC00 and \uD835\uDC01", aligned.normalizedString());
+    Assertions.assertEquals(new Span(3, 4), aligned.toOriginalSpan(3, 6));
+    Assertions.assertEquals(new Span(7, 9), aligned.toNormalizedSpan(5, 7));
+    Assertions.assertEquals("\uD800 and \uDC00", normalize("\uD800 & \uDC00"));
+    Assertions.assertEquals("\uD835\uDC00&", normalize("\uD835\uDC00&"));
+    Assertions.assertEquals("&\uDC00", normalize("&\uDC00"));
+  }
+
+  @Test
+  void testAlignmentAtTheEdgesOfTheWords() {
+    final AlignedText aligned = SYMBOLS.normalizeAligned("& x &");
+
+    Assertions.assertEquals("and x and", aligned.normalizedString());
+    Assertions.assertEquals(new Span(0, 1), aligned.toOriginalSpan(1, 2));
+    Assertions.assertEquals(new Span(0, 5), aligned.toOriginalSpan(0, 9));
+    Assertions.assertEquals(new Span(4, 5), aligned.toOriginalSpan(7, 9));
+    Assertions.assertEquals(new Span(1, 1), aligned.toOriginalSpan(3, 3));
+    Assertions.assertEquals(new Span(5, 5), aligned.toOriginalSpan(9, 9));
+    Assertions.assertEquals(new Span(0, 3), aligned.toNormalizedSpan(0, 1));
+    Assertions.assertEquals(new Span(4, 5), aligned.toNormalizedSpan(2, 3));
+    Assertions.assertEquals(new Span(6, 9), aligned.toNormalizedSpan(4, 5));
+  }
+
+  @Test
+  void testWordsMapBackThroughOtherAlignedSteps() {
+    final OffsetAwareNormalizer pipeline = TextNormalizer.builder()
+        .whitespace()
+        .with(SYMBOLS)
+        .fullCaseFold()
+        .buildAligned();
+
+    final AlignedText aligned = pipeline.normalizeAligned("Stra\u00DFe\u3000\u3000&\tCo");
+
+    Assertions.assertEquals("strasse and co", aligned.normalizedString());
+    Assertions.assertEquals(new Span(8, 9), aligned.toOriginalSpan(8, 11));
+    Assertions.assertEquals(new Span(8, 11), aligned.toNormalizedSpan(8, 9));
+    Assertions.assertEquals(new Span(10, 12), aligned.toOriginalSpan(12, 14));
+  }
+
+  @Test
+  void testCharSequenceViews() {
+    final CharBuffer buffer = CharBuffer.wrap("x& y");
+    buffer.position(1);
+
+    Assertions.assertEquals("and y", SYMBOLS.normalize(buffer).toString());
+    Assertions.assertEquals("and y", SYMBOLS.normalizeAligned(buffer).normalizedString());
+    Assertions.assertEquals(1, buffer.position());
+    final StringBuilder unchanged = new StringBuilder("R&D");
+    Assertions.assertSame(unchanged, SYMBOLS.normalize(unchanged));
+  }
+
+  @Test
+  void testListMarkersAreSymbolsToo() {
+    Assertions.assertEquals("plus milk\nplus eggs", normalize("+ milk\n+ eggs"));
+  }
+
+  @Test
+  void testLongInput() {
+    final String text = "R&D & QA ".repeat(20_000);
+    final AlignedText aligned = SYMBOLS.normalizeAligned(text);
+
+    Assertions.assertEquals("R&D and QA ".repeat(20_000), aligned.normalizedString());
+    Assertions.assertEquals(new Span(179_995, 179_996), aligned.toOriginalSpan(219_993, 219_996));
   }
 
   @Test
