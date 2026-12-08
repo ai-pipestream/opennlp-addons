@@ -318,8 +318,8 @@ public final class BilstmPOSTrainer {
    * @param settings The hyperparameters. Must not be {@code null}.
    * @return A trained {@link BilstmPOSModel}. Never {@code null}.
    * @throws IOException Thrown if reading the samples fails.
-   * @throws IllegalArgumentException Thrown if a parameter is {@code null} or the
-   *         samples contain no token.
+   * @throws IllegalArgumentException Thrown if a parameter is {@code null}, the
+   *         samples contain no token, or a tag is too long for the model format.
    * @throws IllegalStateException Thrown if training is interrupted, a worker fails,
    *         or training arithmetic produces a non-finite value.
    */
@@ -330,8 +330,9 @@ public final class BilstmPOSTrainer {
 
   /**
    * Trains a model from POS samples with pretrained vectors and learned word
-   * embeddings. For every distinct normalized (lowercased) training word
-   * the function is asked once for a vector; {@code null} means the word has none.
+   * embeddings. For every distinct normalized (lowercased) training word the model
+   * format can store, the function is asked once for a vector; {@code null} means the
+   * word has none.
    * Returned vectors must have one consistent positive length and finite components.
    * Training copies them into the model without changing the provider's arrays, so
    * tagging requires no vector provider.
@@ -346,7 +347,8 @@ public final class BilstmPOSTrainer {
    * @throws IOException Thrown if reading the samples fails.
    * @throws IllegalArgumentException Thrown if a parameter is {@code null}, the
    *         samples contain no token, {@code wordVectors} violates its contract,
-   *         or the combined word representation exceeds {@link Integer#MAX_VALUE}.
+   *         the combined word representation exceeds {@link Integer#MAX_VALUE}, or a
+   *         tag is too long for the model format.
    * @throws IllegalStateException Thrown if training is interrupted, a worker fails,
    *         or training arithmetic produces a non-finite value.
    */
@@ -371,13 +373,15 @@ public final class BilstmPOSTrainer {
    *                    training or lexicon word.
    * @param lexicon Additional words to store vectors for, normalized like the training
    *                words. Must not be {@code null} or contain {@code null}; words the
-   *                source has no vector for are skipped.
+   *                source has no vector for and words too long for the model format
+   *                are skipped.
    * @return A trained {@link BilstmPOSModel} carrying the vector table. Never
    *         {@code null}.
    * @throws IOException Thrown if reading the samples fails.
    * @throws IllegalArgumentException Thrown if a parameter is {@code null}, the
    *         samples contain no token, {@code wordVectors} violates its contract,
-   *         or the combined word representation exceeds {@link Integer#MAX_VALUE}.
+   *         the combined word representation exceeds {@link Integer#MAX_VALUE}, or a
+   *         tag is too long for the model format.
    * @throws IllegalStateException Thrown if training is interrupted, a worker fails,
    *         or training arithmetic produces a non-finite value.
    */
@@ -1064,10 +1068,20 @@ public final class BilstmPOSTrainer {
         }
       }
 
+      for (final String tag : tagSet) {
+        if (!FeedforwardPOSModel.isStorable(tag)) {
+          throw new IllegalArgumentException("a tag is too long for the model format, which "
+              + "stores at most " + FeedforwardPOSModel.MAX_SYMBOL_BYTES
+              + " bytes of modified UTF-8 per symbol");
+        }
+      }
+
+      // A word the model format cannot store tags as an unknown word.
       final LinkedHashMap<String, Integer> words = new LinkedHashMap<>();
       words.put(BilstmPOSModel.UNKNOWN, 0);
       for (final Map.Entry<String, Integer> entry : wordCounts.entrySet()) {
-        if (entry.getValue() >= settings.wordCutoff()) {
+        if (entry.getValue() >= settings.wordCutoff()
+            && FeedforwardPOSModel.isStorable(entry.getKey())) {
           words.putIfAbsent(entry.getKey(), words.size());
         }
       }
@@ -1282,7 +1296,8 @@ public final class BilstmPOSTrainer {
 
     /**
      * Asks the vector source for each candidate word not already collected and appends
-     * the vectors it returns, assigning row numbers in encounter order.
+     * the vectors it returns, assigning row numbers in encounter order. A word the model
+     * format cannot store is skipped without asking the source.
      *
      * @param candidates The normalized words to look up.
      * @param wordVectors The word vector source.
@@ -1295,7 +1310,7 @@ public final class BilstmPOSTrainer {
         Function<CharSequence, float[]> wordVectors,
         LinkedHashMap<String, Integer> ids, List<float[]> collected) {
       for (final String word : candidates) {
-        if (ids.containsKey(word)) {
+        if (ids.containsKey(word) || !FeedforwardPOSModel.isStorable(word)) {
           continue;
         }
         final float[] vector = wordVectors.apply(word);
