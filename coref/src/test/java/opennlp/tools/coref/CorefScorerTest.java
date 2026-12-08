@@ -24,6 +24,7 @@ import java.util.Set;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 
 import opennlp.tools.coref.CorefScores.Score;
 
@@ -143,18 +144,18 @@ public class CorefScorerTest {
   @Test
   void testRejectsInvalidPartitions() {
     final CorefScorer scorer = new CorefScorer();
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class, "key must not be null",
         () -> scorer.add(null, RESPONSE));
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class, "response must not be null",
         () -> scorer.add(KEY, null));
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class, "key must not contain an empty entity",
         () -> scorer.add(List.of(Set.of()), RESPONSE));
     final List<Set<String>> overlapping = List.of(Set.of("a", "b"), Set.of("b", "c"));
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class, "key places mention b in two entities",
         () -> scorer.add(overlapping, RESPONSE));
     final List<Set<String>> withNull = new ArrayList<>();
     withNull.add(null);
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class, "response must not contain an empty entity",
         () -> scorer.add(KEY, withNull));
   }
 
@@ -193,21 +194,31 @@ public class CorefScorerTest {
 
   @Test
   void testScoreRejectsValuesOutsideUnitInterval() {
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class, "precision must lie in [0, 1]: 1.5",
         () -> new Score(1.5, 0.0, 0.0));
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class, "recall must lie in [0, 1]: NaN",
         () -> new Score(0.0, Double.NaN, 0.0));
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class, "scores must not be null",
         () -> new CorefScores(null, null, null, null, null, 0.0));
   }
 
   @Test
   void testScoreRecordsRejectInconsistentDerivedValues() {
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class,
+        "f1 must equal the harmonic mean of precision and recall: 1.0",
         () -> new Score(1.0, 1.0, 0.0));
 
     final Score perfect = new Score(1.0, 1.0, 1.0);
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class,
+        "conll must equal the coreference F1 average: 1.0",
         () -> new CorefScores(perfect, perfect, perfect, perfect, perfect, 0.0));
+  }
+
+  /** Asserts that {@code call} throws {@code type} with exactly {@code message}. */
+  private static <T extends Throwable> T assertRejects(Class<T> type, String message,
+      Executable call) {
+    final T thrown = Assertions.assertThrows(type, call);
+    Assertions.assertEquals(message, thrown.getMessage());
+    return thrown;
   }
 }

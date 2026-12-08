@@ -28,7 +28,7 @@ import java.util.Properties;
 import opennlp.tools.ml.model.AbstractModel;
 import opennlp.tools.ml.model.MaxentModel;
 import opennlp.tools.util.InvalidFormatException;
-import opennlp.tools.util.StringUtil;
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.model.BaseModel;
 
 /**
@@ -104,14 +104,10 @@ public class CorefModel extends BaseModel {
    */
   public CorefModel(String languageCode, MaxentModel pairModel, boolean ranking,
       int tokenVectorDimension, Map<String, String> manifestInfoEntries) {
-    super(COMPONENT_NAME, requireLanguageCode(languageCode), manifestInfoEntries);
-    if (pairModel == null) {
-      throw new IllegalArgumentException("pairModel must not be null");
-    }
-    if (tokenVectorDimension < 0) {
-      throw new IllegalArgumentException(
-          "tokenVectorDimension must not be negative: " + tokenVectorDimension);
-    }
+    super(COMPONENT_NAME, ParamChecks.requireNonBlank(languageCode, "languageCode"),
+        manifestInfoEntries);
+    ParamChecks.requireNonNullArg(pairModel, "pairModel");
+    ParamChecks.requireNonNegative(tokenVectorDimension, "tokenVectorDimension");
     artifactMap.put(COREF_MODEL_ENTRY_NAME, pairModel);
     final Properties manifest = (Properties) artifactMap.get(MANIFEST_ENTRY);
     manifest.setProperty(RANKING_PROPERTY, Boolean.toString(ranking));
@@ -143,7 +139,7 @@ public class CorefModel extends BaseModel {
    * @throws IllegalArgumentException Thrown if the model contents are invalid.
    */
   public CorefModel(InputStream in) throws IOException {
-    super(COMPONENT_NAME, requireSource(in, "in"));
+    super(COMPONENT_NAME, ParamChecks.requireNonNullArg(in, "in"));
   }
 
   /**
@@ -154,7 +150,7 @@ public class CorefModel extends BaseModel {
    * @throws IllegalArgumentException Thrown if the model contents are invalid.
    */
   public CorefModel(File modelFile) throws IOException {
-    super(COMPONENT_NAME, requireSource(modelFile, "modelFile"));
+    super(COMPONENT_NAME, ParamChecks.requireNonNullArg(modelFile, "modelFile"));
   }
 
   /**
@@ -165,38 +161,7 @@ public class CorefModel extends BaseModel {
    * @throws IllegalArgumentException Thrown if the model contents are invalid.
    */
   public CorefModel(Path modelPath) throws IOException {
-    super(COMPONENT_NAME, requireSource(modelPath, "modelPath"));
-  }
-
-  /**
-   * Validates a model source before it is read.
-   *
-   * @param source The model source.
-   * @param name The source parameter name.
-   * @return The validated source.
-   * @param <T> The source type.
-   * @throws IllegalArgumentException Thrown if {@code source} is {@code null}.
-   */
-  private static <T> T requireSource(T source, String name) {
-    if (source == null) {
-      throw new IllegalArgumentException(name + " must not be null");
-    }
-    return source;
-  }
-
-  /**
-   * Validates a language code before model construction or training.
-   *
-   * @param languageCode The language code.
-   * @return The validated language code.
-   * @throws IllegalArgumentException Thrown if {@code languageCode} is {@code null} or
-   *         blank.
-   */
-  static String requireLanguageCode(String languageCode) {
-    if (StringUtil.isUnicodeBlank(languageCode)) {
-      throw new IllegalArgumentException("languageCode must not be null or blank");
-    }
-    return languageCode;
+    super(COMPONENT_NAME, ParamChecks.requireNonNullArg(modelPath, "modelPath"));
   }
 
   /**

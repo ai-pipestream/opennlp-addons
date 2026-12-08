@@ -27,6 +27,7 @@ import java.util.Map;
 import java.util.Set;
 
 import opennlp.tools.coref.CorefScores.Score;
+import opennlp.tools.util.ParamChecks;
 
 /**
  * Scores coreference partitions of predicted mentions against key partitions with the
@@ -136,9 +137,7 @@ public final class CorefScorer {
    */
   private <M> Map<M, Integer> index(Collection<? extends Set<M>> partition,
       String name) {
-    if (partition == null) {
-      throw new IllegalArgumentException(name + " must not be null");
-    }
+    ParamChecks.requireNonNullArg(partition, name);
     final Map<M, Integer> entityOf = new HashMap<>();
     int entity = 0;
     for (final Set<M> mentions : partition) {

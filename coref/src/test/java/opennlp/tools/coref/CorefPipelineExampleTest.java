@@ -408,6 +408,12 @@ public class CorefPipelineExampleTest {
     Assertions.assertEquals(Set.of(CorefAnnotator.CHAINS), annotator.provides());
 
     final DocumentAnalyzer.Builder incomplete = DocumentAnalyzer.builder().add(annotator);
-    Assertions.assertThrows(IllegalArgumentException.class, incomplete::build);
+    final String message =
+        Assertions.assertThrows(IllegalArgumentException.class, incomplete::build).getMessage();
+    // The annotator declares its required layers as a set, so which one the
+    // pipeline names first is not fixed.
+    Assertions.assertTrue(message.startsWith("annotator " + annotator + " requires layer "),
+        message);
+    Assertions.assertTrue(message.endsWith(", which no earlier annotator provides"), message);
   }
 }

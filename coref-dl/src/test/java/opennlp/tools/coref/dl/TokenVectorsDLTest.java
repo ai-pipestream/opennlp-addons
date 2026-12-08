@@ -27,6 +27,7 @@ import ai.onnxruntime.OrtException;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.junit.jupiter.api.function.Executable;
 
 import opennlp.dl.InferenceOptions;
 
@@ -81,15 +82,17 @@ public class TokenVectorsDLTest {
   @Test
   void testRejectsInvalidInput() {
     final TokenVectorsDL encoder = tokenizerOnly();
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class, "vocab must not be null",
         () -> new TokenVectorsDL(null, null, null, true));
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class, "options must not be null",
         () -> new TokenVectorsDL(null, null, VOCAB, true, null));
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class, "dimension must be positive: 0",
         () -> new TokenVectorsDL(null, null, VOCAB, true, new InferenceOptions(), 0));
-    Assertions.assertThrows(IllegalArgumentException.class, () -> encoder.vectors(null));
-    Assertions.assertThrows(IllegalArgumentException.class, () -> encoder.vectors(new String[0]));
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class,
+        "tokens must not be null or empty", () -> encoder.vectors(null));
+    assertRejects(IllegalArgumentException.class,
+        "tokens must not be null or empty", () -> encoder.vectors(new String[0]));
+    assertRejects(IllegalArgumentException.class, "tokens must not contain null at index 1",
         () -> encoder.vectors(new String[] {"the", null}));
   }
 
@@ -116,17 +119,20 @@ public class TokenVectorsDLTest {
 
   @Test
   void testRejectsInvalidEncoderOutput() {
-    Assertions.assertThrows(IllegalStateException.class,
+    assertRejects(IllegalStateException.class, "token encoder output must contain one float matrix",
         () -> TokenVectorsDL.hiddenFromOutput(null, 3));
-    Assertions.assertThrows(IllegalStateException.class,
+    assertRejects(IllegalStateException.class, "token encoder output must contain one float matrix",
         () -> TokenVectorsDL.hiddenFromOutput(new float[0][][], 3));
-    Assertions.assertThrows(IllegalStateException.class,
+    assertRejects(IllegalStateException.class, "token encoder returned 2 positions, expected 3",
         () -> TokenVectorsDL.hiddenFromOutput(new float[][][] {{{1}, {2}}}, 3));
-    Assertions.assertThrows(IllegalStateException.class,
+    assertRejects(IllegalStateException.class,
+        "token encoder returned dimension 2 at position 1, expected 1",
         () -> TokenVectorsDL.hiddenFromOutput(new float[][][] {{{1}, {2, 3}, {4}}}, 3));
-    Assertions.assertThrows(IllegalStateException.class,
+    assertRejects(IllegalStateException.class,
+        "token encoder returned an empty vector at position 0",
         () -> TokenVectorsDL.hiddenFromOutput(new float[][][] {{{}, {}, {}}}, 3));
-    Assertions.assertThrows(IllegalStateException.class,
+    assertRejects(IllegalStateException.class,
+        "token encoder returned a non-finite value at position 1, dimension 0",
         () -> TokenVectorsDL.hiddenFromOutput(
             new float[][][] {{{1}, {Float.NaN}, {3}}}, 3));
 
@@ -179,5 +185,13 @@ public class TokenVectorsDLTest {
       vv += v[d] * v[d];
     }
     return dot / Math.sqrt(uu * vv);
+  }
+
+  /** Asserts that {@code call} throws {@code type} with exactly {@code message}. */
+  private static <T extends Throwable> T assertRejects(Class<T> type, String message,
+      Executable call) {
+    final T thrown = Assertions.assertThrows(type, call);
+    Assertions.assertEquals(message, thrown.getMessage());
+    return thrown;
   }
 }

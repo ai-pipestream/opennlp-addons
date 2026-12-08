@@ -24,6 +24,7 @@ import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -34,6 +35,8 @@ import opennlp.tools.document.Annotation;
 import opennlp.tools.document.Document;
 import opennlp.tools.document.LayerKey;
 import opennlp.tools.document.Layers;
+import opennlp.tools.ml.maxent.GISModel;
+import opennlp.tools.ml.model.Context;
 import opennlp.tools.namefind.NameFinderAnnotator;
 import opennlp.tools.parser.ParserAnnotator;
 import opennlp.tools.parser.ParserAnnotator.Phrase;
@@ -232,7 +235,8 @@ public class CorefAnnotatorTest {
   @Test
   void testNullDocumentAndMisalignedLayersAreRejected() {
     final CorefAnnotator annotator = new CorefAnnotator();
-    Assertions.assertThrows(IllegalArgumentException.class, () -> annotator.annotate(null));
+    assertRejects(IllegalArgumentException.class, "document must not be null",
+        () -> annotator.annotate(null));
 
     final String text = "a b";
     final List<Annotation<String>> toks = tokens(text, "a", "b");
@@ -241,7 +245,8 @@ public class CorefAnnotatorTest {
         .with(Layers.TOKENS, toks)
         .with(Layers.POS_TAGS, List.of())
         .with(Layers.ENTITIES, List.of());
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class,
+        "document needs aligned opennlp:tokens<String> and opennlp:pos<String> layers",
         () -> annotator.annotate(misaligned));
   }
 
@@ -257,7 +262,7 @@ public class CorefAnnotatorTest {
             new Annotation<>(toks.get(0).span(), "NN")))
         .with(Layers.ENTITIES, List.of());
 
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class, "token and POS tag spans differ at index 1",
         () -> new CorefAnnotator().annotate(misaligned));
   }
 
@@ -271,7 +276,8 @@ public class CorefAnnotatorTest {
         .with(Layers.TOKENS, reversed)
         .with(Layers.POS_TAGS, values(reversed, "VBD", "NNP", "."))
         .with(Layers.ENTITIES, List.of());
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class,
+        "token spans overlap or are out of order at index 1",
         () -> new CorefAnnotator().annotate(outOfOrder));
 
     final List<Annotation<String>> overlapping = List.of(
@@ -281,7 +287,8 @@ public class CorefAnnotatorTest {
         .with(Layers.TOKENS, overlapping)
         .with(Layers.POS_TAGS, values(overlapping, "NNP", "VBD", "."))
         .with(Layers.ENTITIES, List.of());
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class,
+        "token spans overlap or are out of order at index 1",
         () -> new CorefAnnotator().annotate(overlap));
   }
 
@@ -295,7 +302,8 @@ public class CorefAnnotatorTest {
         .with(Layers.POS_TAGS, values(toks, "DT", "NN"))
         .with(Layers.ENTITIES, List.of());
 
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class,
+        "token at index 1 falls outside the sentence layer",
         () -> new CorefAnnotator().annotate(uncovered));
   }
 
@@ -312,7 +320,8 @@ public class CorefAnnotatorTest {
         .with(Layers.POS_TAGS, values(toks, "NNP", "VBD", "."))
         .with(Layers.ENTITIES, List.of());
 
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class,
+        "sentence spans overlap or are out of order at index 1",
         () -> new CorefAnnotator().annotate(overlapping));
   }
 
@@ -331,7 +340,8 @@ public class CorefAnnotatorTest {
         .with(Layers.ENTITIES,
             List.of(new Annotation<>(new Span(0, 15), "person")));
 
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class,
+        "entity at index 0 falls outside the sentence layer",
         () -> new CorefAnnotator().annotate(crossing));
   }
 
@@ -345,18 +355,21 @@ public class CorefAnnotatorTest {
         .with(Layers.ENTITIES,
             List.of(new Annotation<>(new Span(0, 5), "person")));
 
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class,
+        "entity at index 0 falls outside the sentence layer",
         () -> new CorefAnnotator().annotate(inconsistent));
   }
 
   private static Stream<Arguments> invalidTypeSets() {
     return Stream.of(
-        Arguments.of(null, Set.of("organization")),
-        Arguments.of(Set.of(), Set.of("organization")),
-        Arguments.of(Set.of(" "), Set.of("organization")),
-        Arguments.of(Set.of("person"), null),
-        Arguments.of(Set.of("person"), Set.of()),
-        Arguments.of(Set.of("person"), Set.of(" ")));
+        Arguments.of(null, Set.of("organization"), "personTypes must not be null or empty"),
+        Arguments.of(Set.of(), Set.of("organization"), "personTypes must not be null or empty"),
+        Arguments.of(Set.of(" "), Set.of("organization"),
+            "personTypes must not contain blank entries"),
+        Arguments.of(Set.of("person"), null, "neutralTypes must not be null or empty"),
+        Arguments.of(Set.of("person"), Set.of(), "neutralTypes must not be null or empty"),
+        Arguments.of(Set.of("person"), Set.of(" "),
+            "neutralTypes must not contain blank entries"));
   }
 
   /**
@@ -365,25 +378,28 @@ public class CorefAnnotatorTest {
    */
   @ParameterizedTest
   @MethodSource("invalidTypeSets")
-  void testInvalidTypeSetsAreRejected(Set<String> personTypes, Set<String> neutralTypes) {
-    Assertions.assertThrows(IllegalArgumentException.class,
+  void testInvalidTypeSetsAreRejected(Set<String> personTypes, Set<String> neutralTypes,
+      String message) {
+    assertRejects(IllegalArgumentException.class, message,
         () -> new CorefAnnotator(personTypes, neutralTypes));
   }
 
   private static Stream<Arguments> invalidMentions() {
     return Stream.of(
-        Arguments.of(-1, CorefMention.KIND_ENTITY, 0),
-        Arguments.of(0, null, 0),
-        Arguments.of(0, "", 0),
-        Arguments.of(0, " ", 0),
-        Arguments.of(0, CorefMention.KIND_ENTITY, -2));
+        Arguments.of(-1, CorefMention.KIND_ENTITY, 0, "chain must not be negative"),
+        Arguments.of(0, null, 0, "kind must not be null or blank"),
+        Arguments.of(0, "", 0, "kind must not be null or blank"),
+        Arguments.of(0, " ", 0, "kind must not be null or blank"),
+        Arguments.of(0, CorefMention.KIND_ENTITY, -2,
+            "entity must be an index or NO_ENTITY: -2"));
   }
 
   /** A mention rejects a negative chain, an absent kind, and an entity below the marker. */
   @ParameterizedTest
   @MethodSource("invalidMentions")
-  void testInvalidMentionComponentsAreRejected(int chain, String kind, int entity) {
-    Assertions.assertThrows(IllegalArgumentException.class,
+  void testInvalidMentionComponentsAreRejected(int chain, String kind, int entity,
+      String message) {
+    assertRejects(IllegalArgumentException.class, message,
         () -> new CorefMention(chain, kind, entity));
   }
 
@@ -397,12 +413,13 @@ public class CorefAnnotatorTest {
   void testBlankChecksDoNotDependOnTheWhitespaceMode(String blank) {
     WhitespaceMode.setActive(WhitespaceMode.LEGACY);
     try {
-      Assertions.assertThrows(IllegalArgumentException.class,
+      assertRejects(IllegalArgumentException.class, "kind must not be null or blank",
           () -> new CorefMention(0, blank, 0));
-      Assertions.assertThrows(IllegalArgumentException.class,
+      assertRejects(IllegalArgumentException.class, "personTypes must not contain blank entries",
           () -> new CorefAnnotator(Set.of(blank), Set.of("organization")));
-      Assertions.assertThrows(IllegalArgumentException.class,
-          () -> CorefModel.requireLanguageCode(blank));
+      assertRejects(IllegalArgumentException.class, "languageCode must not be null or blank",
+          () -> new CorefModel(blank, new GISModel(new Context[0], new String[0],
+              new String[] {SieveResolver.LINK, SieveResolver.APART}), null));
     } finally {
       WhitespaceMode.reset();
     }
@@ -426,10 +443,9 @@ public class CorefAnnotatorTest {
       }
     }
     final Document incomplete = document;
-    final IllegalArgumentException thrown = Assertions.assertThrows(
-        IllegalArgumentException.class, () -> new CorefAnnotator().annotate(incomplete));
-    Assertions.assertTrue(thrown.getMessage().contains(missing.toString()),
-        thrown.getMessage());
+    assertRejects(IllegalArgumentException.class,
+        "document lacks the required layer " + missing,
+        () -> new CorefAnnotator().annotate(incomplete));
   }
 
   /**
@@ -995,14 +1011,17 @@ public class CorefAnnotatorTest {
         .with(Layers.ENTITIES, List.of());
     final CorefAnnotator annotator = new CorefAnnotator();
 
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class,
+        "chunk at index 0 must align with token boundaries",
         () -> annotator.annotate(base.with(ChunkerAnnotator.CHUNKS,
             List.of(new Annotation<>(new Span(0, 6), "NP")))));
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class,
+        "phrase at index 0 must align with token boundaries",
         () -> annotator.annotate(base.with(ParserAnnotator.PHRASES,
             List.of(new Annotation<>(new Span(0, 6),
                 new Phrase("NP", new Span(0, 6)))))));
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class,
+        "speaker at index 0 must cover text and have a non-blank label",
         () -> annotator.annotate(base.with(CorefAnnotator.SPEAKERS,
             List.of(new Annotation<>(new Span(0, 6), " ")))));
   }
@@ -1011,11 +1030,11 @@ public class CorefAnnotatorTest {
   void testRejectsBlankEntitySpansAndTypes() {
     final CorefAnnotator annotator = new CorefAnnotator();
 
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class, "entity at index 0 must cover non-blank text",
         () -> annotator.annotate(documentWithEntity("Ada.", new Span(0, 0), "person")));
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class, "entity at index 0 must cover non-blank text",
         () -> annotator.annotate(documentWithEntity(" Ada.", new Span(0, 1), "person")));
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class, "entity at index 0 must have a non-blank type",
         () -> annotator.annotate(documentWithEntity("Ada.", new Span(0, 3), " ")));
   }
 
@@ -1024,10 +1043,11 @@ public class CorefAnnotatorTest {
     final CorefAnnotator annotator = new CorefAnnotator();
     final Document base = twoSentenceDocument();
 
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class, "chunk at index 0 crosses a sentence boundary",
         () -> annotator.annotate(base.with(ChunkerAnnotator.CHUNKS,
             List.of(new Annotation<>(new Span(0, 15), "NP")))));
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class,
+        "chunk at index 0 must align with token boundaries",
         () -> annotator.annotate(base.with(ChunkerAnnotator.CHUNKS,
             List.of(new Annotation<>(new Span(1, 5), "NP")))));
   }
@@ -1037,11 +1057,12 @@ public class CorefAnnotatorTest {
     final CorefAnnotator annotator = new CorefAnnotator();
     final Document base = twoSentenceDocument();
 
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class, "phrase at index 0 crosses a sentence boundary",
         () -> annotator.annotate(base.with(ParserAnnotator.PHRASES,
             List.of(new Annotation<>(new Span(0, 15),
                 new Phrase("NP", new Span(0, 5)))))));
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class,
+        "phrase at index 0 must name one of its tokens as its head",
         () -> annotator.annotate(base.with(ParserAnnotator.PHRASES,
             List.of(new Annotation<>(new Span(0, 5),
                 new Phrase("NP", new Span(1, 5)))))));
@@ -1052,12 +1073,22 @@ public class CorefAnnotatorTest {
     final CorefAnnotator annotator = new CorefAnnotator();
     final Document base = twoSentenceDocument();
 
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class,
+        "speaker at index 0 must cover text and have a non-blank label",
         () -> annotator.annotate(base.with(CorefAnnotator.SPEAKERS,
             List.of(new Annotation<>(new Span(0, 11), " ")))));
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class,
+        "speaker spans overlap or are out of order at index 1",
         () -> annotator.annotate(base.with(CorefAnnotator.SPEAKERS, List.of(
             new Annotation<>(new Span(0, 15), "Alice"),
             new Annotation<>(new Span(12, 23), "Bob")))));
+  }
+
+  /** Asserts that {@code call} throws {@code type} with exactly {@code message}. */
+  private static <T extends Throwable> T assertRejects(Class<T> type, String message,
+      Executable call) {
+    final T thrown = Assertions.assertThrows(type, call);
+    Assertions.assertEquals(message, thrown.getMessage());
+    return thrown;
   }
 }

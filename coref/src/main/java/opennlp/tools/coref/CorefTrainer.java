@@ -36,6 +36,7 @@ import opennlp.tools.ml.model.Event;
 import opennlp.tools.ml.model.MaxentModel;
 import opennlp.tools.util.AbstractEventStream;
 import opennlp.tools.util.ObjectStream;
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.Span;
 import opennlp.tools.util.TrainingParameters;
 
@@ -78,8 +79,9 @@ public final class CorefTrainer {
   /** The AdaGrad smoothing term. */
   private static final double ADAGRAD_EPSILON = 1e-8;
 
-  private static final String DOCUMENTS_NULL = "documents must not be null";
-  private static final String ANNOTATOR_NULL = "annotator must not be null";
+  private static final String LANGUAGE_CODE = "languageCode";
+  private static final String DOCUMENTS = "documents";
+  private static final String ANNOTATOR = "annotator";
   private static final String MISSING_GOLD_CHAINS =
       "document lacks the required layer " + CorefAnnotator.GOLD_CHAINS;
 
@@ -199,16 +201,10 @@ public final class CorefTrainer {
    */
   public static CorefModel train(String languageCode, ObjectStream<Document> documents,
       TrainingParameters parameters, CorefAnnotator annotator) throws IOException {
-    CorefModel.requireLanguageCode(languageCode);
-    if (documents == null) {
-      throw new IllegalArgumentException(DOCUMENTS_NULL);
-    }
-    if (parameters == null) {
-      throw new IllegalArgumentException("parameters must not be null");
-    }
-    if (annotator == null) {
-      throw new IllegalArgumentException(ANNOTATOR_NULL);
-    }
+    ParamChecks.requireNonBlank(languageCode, LANGUAGE_CODE);
+    ParamChecks.requireNonNullArg(documents, DOCUMENTS);
+    ParamChecks.requireNonNullArg(parameters, "parameters");
+    ParamChecks.requireNonNullArg(annotator, ANNOTATOR);
     final Map<String, String> manifestInfoEntries = new HashMap<>();
     final EventTrainer<TrainingParameters> trainer =
         TrainerFactory.getEventTrainer(parameters, manifestInfoEntries);
@@ -266,23 +262,13 @@ public final class CorefTrainer {
   public static CorefModel trainRanking(String languageCode, ObjectStream<Document> documents,
       int epochs, double learningRate, double l2, CorefAnnotator annotator)
       throws IOException {
-    CorefModel.requireLanguageCode(languageCode);
-    if (documents == null) {
-      throw new IllegalArgumentException(DOCUMENTS_NULL);
-    }
-    if (annotator == null) {
-      throw new IllegalArgumentException(ANNOTATOR_NULL);
-    }
-    if (epochs <= 0) {
-      throw new IllegalArgumentException("epochs must be positive: " + epochs);
-    }
-    if (!Double.isFinite(learningRate) || learningRate <= 0.0) {
-      throw new IllegalArgumentException(
-          "learningRate must be positive and finite: " + learningRate);
-    }
-    if (!Double.isFinite(l2) || l2 < 0.0) {
-      throw new IllegalArgumentException("l2 must be finite and not negative: " + l2);
-    }
+    ParamChecks.requireNonBlank(languageCode, LANGUAGE_CODE);
+    ParamChecks.requireNonNullArg(documents, DOCUMENTS);
+    ParamChecks.requireNonNullArg(annotator, ANNOTATOR);
+    ParamChecks.requirePositive(epochs, "epochs");
+    ParamChecks.requirePositive(ParamChecks.requireFinite(learningRate, "learningRate"),
+        "learningRate");
+    ParamChecks.requireNonNegative(ParamChecks.requireFinite(l2, "l2"), "l2");
     final Map<String, Integer> featureIds = new HashMap<>();
     final List<RankingInstance> instances = new ArrayList<>();
     final int dimension = annotator.tokenVectorDimension();

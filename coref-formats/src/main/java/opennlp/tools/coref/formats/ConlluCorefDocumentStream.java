@@ -36,6 +36,7 @@ import opennlp.tools.formats.conllu.ConlluTagset;
 import opennlp.tools.util.InputStreamFactory;
 import opennlp.tools.util.InvalidFormatException;
 import opennlp.tools.util.ObjectStream;
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.Span;
 import opennlp.tools.util.StringUtil;
 
@@ -104,14 +105,8 @@ public class ConlluCorefDocumentStream implements ObjectStream<Document> {
    */
   public ConlluCorefDocumentStream(InputStreamFactory in, ConlluTagset tagset)
       throws IOException {
-    if (in == null) {
-      throw new IllegalArgumentException("in must not be null");
-    }
-    if (tagset == null) {
-      throw new IllegalArgumentException("tagset must not be null");
-    }
-    this.in = in;
-    this.tagset = tagset;
+    this.in = ParamChecks.requireNonNullArg(in, "in");
+    this.tagset = ParamChecks.requireNonNullArg(tagset, "tagset");
     reset();
   }
 

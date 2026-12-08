@@ -32,9 +32,12 @@ import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import opennlp.tools.chunker.ChunkerAnnotator;
 import opennlp.tools.document.Annotation;
@@ -45,6 +48,7 @@ import opennlp.tools.ml.model.AbstractModel;
 import opennlp.tools.ml.model.Context;
 import opennlp.tools.ml.model.Event;
 import opennlp.tools.util.InsufficientTrainingDataException;
+import opennlp.tools.util.InvalidFormatException;
 import opennlp.tools.util.ObjectStreamUtils;
 import opennlp.tools.util.Span;
 import opennlp.tools.util.TrainingParameters;
@@ -196,7 +200,8 @@ public class CorefTrainerTest {
         .with(Layers.TOKENS, plain.get(Layers.TOKENS))
         .with(Layers.POS_TAGS, plain.get(Layers.POS_TAGS))
         .with(Layers.ENTITIES, plain.get(Layers.ENTITIES));
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class,
+        "document lacks the required layer gold:opennlp:chains<CorefMention>",
         () -> CorefTrainer.pairs(withoutGold, new CorefAnnotator()));
   }
 
@@ -216,7 +221,7 @@ public class CorefTrainerTest {
             new Annotation<>(repeated,
                 new CorefMention(1, CorefMention.KIND_GOLD, CorefMention.NO_ENTITY))));
 
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class, "duplicate gold mention span: [0..4)",
         () -> CorefTrainer.pairs(duplicate, new CorefAnnotator()));
   }
 
@@ -443,14 +448,16 @@ public class CorefTrainerTest {
     final WordVectors empty = wordVectors(1, word -> new float[0]);
     final CorefAnnotator emptyAnnotator = new CorefAnnotator(Set.of("person"),
         Set.of("organization", "location"), null, CorefAnnotator.DEFAULT_THRESHOLD, empty);
-    Assertions.assertThrows(IllegalStateException.class,
+    assertRejects(IllegalStateException.class,
+        "word vectors returned dimension 0 for firm, expected 1",
         () -> CorefTrainer.pairs(firmDocument(), emptyAnnotator));
 
     final WordVectors nonfinite = wordVectors(1, word -> new float[] {Float.NaN});
     final CorefAnnotator nonfiniteAnnotator = new CorefAnnotator(Set.of("person"),
         Set.of("organization", "location"), null, CorefAnnotator.DEFAULT_THRESHOLD,
         nonfinite);
-    Assertions.assertThrows(IllegalStateException.class,
+    assertRejects(IllegalStateException.class,
+        "word vectors returned a non-finite value for firm at dimension 0",
         () -> CorefTrainer.pairs(firmDocument(), nonfiniteAnnotator));
 
     final WordVectors inconsistent = wordVectors(2, word -> word.equals("firm")
@@ -459,7 +466,8 @@ public class CorefTrainerTest {
     final CorefAnnotator inconsistentAnnotator = new CorefAnnotator(Set.of("person"),
         Set.of("organization", "location"), null, CorefAnnotator.DEFAULT_THRESHOLD,
         inconsistent);
-    Assertions.assertThrows(IllegalStateException.class,
+    assertRejects(IllegalStateException.class,
+        "word vectors returned dimension 1 for acme, expected 2",
         () -> CorefTrainer.pairs(firmDocument(), inconsistentAnnotator));
   }
 
@@ -528,9 +536,9 @@ public class CorefTrainerTest {
         Set.of("organization", "location"), null, CorefAnnotator.DEFAULT_THRESHOLD,
         null, tokens);
 
-    Assertions.assertThrows(IllegalStateException.class,
+    assertRejects(IllegalStateException.class, "dense feature vp0 is not finite",
         () -> CorefTrainer.pairs(firmDocument(), annotator));
-    Assertions.assertThrows(IllegalStateException.class,
+    assertRejects(IllegalStateException.class, "dense feature vp0 is not finite",
         () -> CorefTrainer.trainRanking("eng",
             ObjectStreamUtils.createObjectStream(List.of(firmDocument())),
             1, 0.05, 0.0, annotator));
@@ -651,22 +659,23 @@ public class CorefTrainerTest {
     Assertions.assertDoesNotThrow(() -> new CorefAnnotator(Set.of("person"),
         Set.of("organization"), contextual, CorefAnnotator.DEFAULT_THRESHOLD, null,
         ENCODER));
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class, "model requires a token encoder of dimension 2",
         () -> new CorefAnnotator(contextual));
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class,
+        "encoder dimension 1 does not match model dimension 2",
         () -> new CorefAnnotator(Set.of("person"), Set.of("organization"), contextual,
             CorefAnnotator.DEFAULT_THRESHOLD, null, wrongDimension));
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class, "model was trained without a token encoder",
         () -> new CorefAnnotator(Set.of("person"), Set.of("organization"), plain,
             CorefAnnotator.DEFAULT_THRESHOLD, null, ENCODER));
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class, "vectors dimension must be positive",
         () -> new CorefAnnotator(Set.of("person"), Set.of("organization"), null,
             CorefAnnotator.DEFAULT_THRESHOLD, wordVectors(0, word -> null), null));
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class, "encoder dimension must be positive",
         () -> new CorefAnnotator(Set.of("person"), Set.of("organization"), null,
             CorefAnnotator.DEFAULT_THRESHOLD, null,
             tokenVectors(0, tokens -> new float[tokens.length][0])));
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class, "tokenVectorDimension must not be negative",
         () -> new CorefModel("eng", pairModel, true, -1, Map.of()));
   }
 
@@ -675,12 +684,12 @@ public class CorefTrainerTest {
     final TokenVectors short1 = tokenVectors(1, tokens -> new float[][] {{1f}});
     final CorefAnnotator annotator = new CorefAnnotator(Set.of("person"),
         Set.of("organization", "location"), null, CorefAnnotator.DEFAULT_THRESHOLD, null, short1);
-    Assertions.assertThrows(IllegalStateException.class,
+    assertRejects(IllegalStateException.class, "token encoder returned 1 vectors for 3 tokens",
         () -> annotator.annotate(firmDocument()));
     final TokenVectors none = tokenVectors(1, tokens -> null);
     final CorefAnnotator nullAnnotator = new CorefAnnotator(Set.of("person"),
         Set.of("organization", "location"), null, CorefAnnotator.DEFAULT_THRESHOLD, null, none);
-    Assertions.assertThrows(IllegalStateException.class,
+    assertRejects(IllegalStateException.class, "token encoder returned null for 3 tokens",
         () -> nullAnnotator.annotate(firmDocument()));
   }
 
@@ -697,14 +706,16 @@ public class CorefTrainerTest {
     final CorefAnnotator missingAnnotator = new CorefAnnotator(Set.of("person"),
         Set.of("organization", "location"), null, CorefAnnotator.DEFAULT_THRESHOLD, null,
         missing);
-    Assertions.assertThrows(IllegalStateException.class,
+    assertRejects(IllegalStateException.class,
+        "token encoder returned a null or empty vector for token 1",
         () -> missingAnnotator.annotate(firmDocument()));
 
     final TokenVectors empty = tokenVectors(2, tokens -> new float[tokens.length][0]);
     final CorefAnnotator emptyAnnotator = new CorefAnnotator(Set.of("person"),
         Set.of("organization", "location"), null, CorefAnnotator.DEFAULT_THRESHOLD, null,
         empty);
-    Assertions.assertThrows(IllegalStateException.class,
+    assertRejects(IllegalStateException.class,
+        "token encoder returned a null or empty vector for token 0",
         () -> emptyAnnotator.annotate(firmDocument()));
 
     final TokenVectors ragged = tokenVectors(2, tokens -> {
@@ -718,7 +729,8 @@ public class CorefTrainerTest {
     final CorefAnnotator raggedAnnotator = new CorefAnnotator(Set.of("person"),
         Set.of("organization", "location"), null, CorefAnnotator.DEFAULT_THRESHOLD, null,
         ragged);
-    Assertions.assertThrows(IllegalStateException.class,
+    assertRejects(IllegalStateException.class,
+        "token encoder returned dimension 1 for token 1, expected 2",
         () -> raggedAnnotator.annotate(firmDocument()));
 
     final TokenVectors nonfinite = tokenVectors(2, tokens -> {
@@ -729,7 +741,8 @@ public class CorefTrainerTest {
     final CorefAnnotator nonfiniteAnnotator = new CorefAnnotator(Set.of("person"),
         Set.of("organization", "location"), null, CorefAnnotator.DEFAULT_THRESHOLD, null,
         nonfinite);
-    Assertions.assertThrows(IllegalStateException.class,
+    assertRejects(IllegalStateException.class,
+        "token encoder returned a non-finite value for token 0 at dimension 0",
         () -> nonfiniteAnnotator.annotate(firmDocument()));
   }
 
@@ -750,7 +763,8 @@ public class CorefTrainerTest {
         document("Acme", "organization", "expanded", "It", 0),
         document("Kowalczyk", "person", "arrived", "He", 0));
 
-    Assertions.assertThrows(IllegalStateException.class,
+    assertRejects(IllegalStateException.class,
+        "token encoder returned dimension 3 for token 0, expected 2",
         () -> CorefTrainer.trainRanking("eng",
             ObjectStreamUtils.createObjectStream(documents), annotator));
   }
@@ -836,84 +850,79 @@ public class CorefTrainerTest {
 
   @Test
   void testRankingRejectsBadSettings() {
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class, "epochs must be positive",
         () -> CorefTrainer.trainRanking("eng", ObjectStreamUtils.createObjectStream(corpus()),
             0, 0.1, 0.0, new CorefAnnotator()));
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class, "learningRate must be positive",
         () -> CorefTrainer.trainRanking("eng", ObjectStreamUtils.createObjectStream(corpus()),
             1, 0.0, 0.0, new CorefAnnotator()));
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class, "l2 must not be negative",
         () -> CorefTrainer.trainRanking("eng", ObjectStreamUtils.createObjectStream(corpus()),
             1, 0.1, -1.0, new CorefAnnotator()));
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class, "learningRate must be finite",
         () -> CorefTrainer.trainRanking("eng", ObjectStreamUtils.createObjectStream(corpus()),
             1, Double.POSITIVE_INFINITY, 0.0, new CorefAnnotator()));
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class, "l2 must be finite",
         () -> CorefTrainer.trainRanking("eng", ObjectStreamUtils.createObjectStream(corpus()),
             1, 0.1, Double.POSITIVE_INFINITY, new CorefAnnotator()));
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class, "documents must not be null",
         () -> CorefTrainer.trainRanking("eng", null, new CorefAnnotator()));
   }
 
   @Test
   void testRankingRequiresTrainingInstances() {
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class, "training data produced no ranking instances",
         () -> CorefTrainer.trainRanking("eng",
             ObjectStreamUtils.createObjectStream(List.of()), new CorefAnnotator()));
   }
 
   @Test
   void testPairwiseRequiresTrainingEvents() {
-    Assertions.assertThrows(InsufficientTrainingDataException.class,
+    assertRejects(InsufficientTrainingDataException.class,
+        "Insufficient training data to create model.",
         () -> CorefTrainer.train("eng",
             ObjectStreamUtils.createObjectStream(List.of()), parameters()));
   }
 
   @Test
   void testTrainRejectsNullArguments() {
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class, "documents must not be null",
         () -> CorefTrainer.train("eng", null, parameters()));
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class, "parameters must not be null",
         () -> CorefTrainer.train("eng", ObjectStreamUtils.createObjectStream(corpus()), null));
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class, "annotator must not be null",
         () -> CorefTrainer.train("eng", ObjectStreamUtils.createObjectStream(corpus()),
             parameters(), null));
   }
 
   /** Model construction and both trainers reject a missing language code. */
-  @Test
-  void testModelAndTrainingRejectMissingLanguageCode() {
+  @ParameterizedTest
+  @NullAndEmptySource
+  @ValueSource(strings = {" ", "\u00A0\t"})
+  void testModelAndTrainingRejectMissingLanguageCode(String languageCode) {
     final GISModel pairModel = new GISModel(new Context[0], new String[0],
         new String[] {SieveResolver.LINK, SieveResolver.APART});
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> new CorefModel(null, pairModel, null));
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> CorefModel.requireLanguageCode(" "));
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> new CorefModel(" ", pairModel, null));
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> CorefTrainer.train(null,
-            ObjectStreamUtils.createObjectStream(corpus()), parameters()));
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> CorefTrainer.train(" ",
-            ObjectStreamUtils.createObjectStream(corpus()), parameters()));
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> CorefTrainer.trainRanking(null,
+    final List<Executable> calls = List.of(
+        () -> new CorefModel(languageCode, pairModel, null),
+        () -> CorefTrainer.train(languageCode,
+            ObjectStreamUtils.createObjectStream(corpus()), parameters()),
+        () -> CorefTrainer.trainRanking(languageCode,
             ObjectStreamUtils.createObjectStream(corpus()), new CorefAnnotator()));
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> CorefTrainer.trainRanking(" ",
-            ObjectStreamUtils.createObjectStream(corpus()), new CorefAnnotator()));
+    for (final Executable call : calls) {
+      assertRejects(IllegalArgumentException.class, "languageCode must not be null or blank",
+          call);
+    }
   }
 
   @Test
   void testAnnotatorRejectsNullModelAndBadThreshold() throws IOException {
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class, "model must not be null",
         () -> new CorefAnnotator((CorefModel) null));
     final CorefModel model = CorefTrainer.train("eng",
         ObjectStreamUtils.createObjectStream(corpus()), parameters());
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class, "threshold must lie in [0, 1]: 1.5",
         () -> new CorefAnnotator(Set.of("person"), Set.of("organization"), model, 1.5));
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class, "pairModel must not be null",
         () -> new CorefModel("eng", null, null));
   }
 
@@ -921,22 +930,24 @@ public class CorefTrainerTest {
   void testModelRequiresExactlyTheCoreferenceOutcomes() {
     final Context[] parameters = new Context[0];
     final String[] predicates = new String[0];
-    Assertions.assertThrows(IllegalArgumentException.class,
+    final String wrongOutcomes = InvalidFormatException.class.getName()
+        + ": Coreference model requires exactly the link and apart outcomes";
+    assertRejects(IllegalArgumentException.class, wrongOutcomes,
         () -> new CorefModel("eng",
             new GISModel(parameters, predicates, new String[] {SieveResolver.LINK, "other"}),
             null));
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class, wrongOutcomes,
         () -> new CorefModel("eng", new GISModel(parameters, predicates,
             new String[] {SieveResolver.LINK, SieveResolver.APART, "other"}), null));
   }
 
   @Test
   void testModelReadersRejectNullSources() {
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class, "in must not be null",
         () -> new CorefModel((InputStream) null));
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class, "modelFile must not be null",
         () -> new CorefModel((File) null));
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class, "modelPath must not be null",
         () -> new CorefModel((Path) null));
   }
 
@@ -973,5 +984,13 @@ public class CorefTrainerTest {
         return encoder.apply(tokens);
       }
     };
+  }
+
+  /** Asserts that {@code call} throws {@code type} with exactly {@code message}. */
+  private static <T extends Throwable> T assertRejects(Class<T> type, String message,
+      Executable call) {
+    final T thrown = Assertions.assertThrows(type, call);
+    Assertions.assertEquals(message, thrown.getMessage());
+    return thrown;
   }
 }

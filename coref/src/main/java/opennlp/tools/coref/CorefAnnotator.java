@@ -32,6 +32,7 @@ import opennlp.tools.document.LayerKey;
 import opennlp.tools.document.Layers;
 import opennlp.tools.parser.ParserAnnotator;
 import opennlp.tools.parser.ParserAnnotator.Phrase;
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.Span;
 import opennlp.tools.util.StringUtil;
 
@@ -138,8 +139,8 @@ public class CorefAnnotator implements DocumentAnnotator {
    * @throws IllegalArgumentException Thrown if {@code model} is {@code null}.
    */
   public CorefAnnotator(CorefModel model) {
-    this(Set.of("person"), Set.of("organization", "location"), requireModel(model),
-        DEFAULT_THRESHOLD);
+    this(Set.of("person"), Set.of("organization", "location"),
+        ParamChecks.requireNonNullArg(model, "model"), DEFAULT_THRESHOLD);
   }
 
   /**
@@ -220,13 +221,11 @@ public class CorefAnnotator implements DocumentAnnotator {
    *         encoder does not match the model.
    */
   private void validateVectorDimensions() {
-    if (vectors != null && vectors.dimension() <= 0) {
-      throw new IllegalArgumentException(
-          "vectors dimension must be positive: " + vectors.dimension());
+    if (vectors != null) {
+      ParamChecks.requirePositive(vectors.dimension(), "vectors dimension");
     }
-    if (encoder != null && encoder.dimension() <= 0) {
-      throw new IllegalArgumentException(
-          "encoder dimension must be positive: " + encoder.dimension());
+    if (encoder != null) {
+      ParamChecks.requirePositive(encoder.dimension(), "encoder dimension");
     }
     if (model == null) {
       return;
@@ -246,20 +245,6 @@ public class CorefAnnotator implements DocumentAnnotator {
   }
 
   /**
-   * Validates the model-only constructor argument.
-   *
-   * @param model The model.
-   * @return The validated model.
-   * @throws IllegalArgumentException Thrown if {@code model} is {@code null}.
-   */
-  private static CorefModel requireModel(CorefModel model) {
-    if (model == null) {
-      throw new IllegalArgumentException("model must not be null");
-    }
-    return model;
-  }
-
-  /**
    * Validates and lowercases one type set.
    *
    * @param types The type labels.
@@ -269,9 +254,7 @@ public class CorefAnnotator implements DocumentAnnotator {
    *         contains a {@code null} or blank entry.
    */
   private Set<String> lowered(Set<String> types, String name) {
-    if (types == null || types.isEmpty()) {
-      throw new IllegalArgumentException(name + " must not be null or empty");
-    }
+    ParamChecks.requireNonEmpty(types, name);
     final Set<String> lowered = new HashSet<>(types.size());
     for (final String type : types) {
       if (StringUtil.isUnicodeBlank(type)) {
@@ -347,9 +330,7 @@ public class CorefAnnotator implements DocumentAnnotator {
    *         {@link TokenVectors} return contract.
    */
   SieveResolver resolver(Document document) {
-    if (document == null) {
-      throw new IllegalArgumentException("document must not be null");
-    }
+    ParamChecks.requireNonNullArg(document, "document");
     final Set<LayerKey<?>> present = document.layers();
     if (!present.contains(Layers.SENTENCES)) {
       throw new IllegalArgumentException(MISSING_LAYER + Layers.SENTENCES);

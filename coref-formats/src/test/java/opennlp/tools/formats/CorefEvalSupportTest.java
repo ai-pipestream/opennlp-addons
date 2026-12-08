@@ -19,6 +19,7 @@ package opennlp.tools.formats;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 
 public class CorefEvalSupportTest {
 
@@ -26,7 +27,15 @@ public class CorefEvalSupportTest {
   void testSplitOnPreservesEmptyFields() {
     Assertions.assertArrayEquals(new String[] {"a", "", "c", ""},
         CorefEvalSupport.splitOn("a,,c,", ','));
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejects(IllegalArgumentException.class, "value must not be null",
         () -> CorefEvalSupport.splitOn(null, ','));
+  }
+
+  /** Asserts that {@code call} throws {@code type} with exactly {@code message}. */
+  private static <T extends Throwable> T assertRejects(Class<T> type, String message,
+      Executable call) {
+    final T thrown = Assertions.assertThrows(type, call);
+    Assertions.assertEquals(message, thrown.getMessage());
+    return thrown;
   }
 }

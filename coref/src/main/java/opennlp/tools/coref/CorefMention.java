@@ -17,7 +17,7 @@
 
 package opennlp.tools.coref;
 
-import opennlp.tools.util.StringUtil;
+import opennlp.tools.util.ParamChecks;
 
 /**
  * One mention in a coreference chain, including its kind and optional source entity.
@@ -64,12 +64,8 @@ public record CorefMention(int chain, String kind, int entity) {
    *         is {@code null} or blank, or {@code entity} is below {@link #NO_ENTITY}.
    */
   public CorefMention {
-    if (chain < 0) {
-      throw new IllegalArgumentException("chain must not be negative: " + chain);
-    }
-    if (StringUtil.isUnicodeBlank(kind)) {
-      throw new IllegalArgumentException("kind must not be null or blank");
-    }
+    ParamChecks.requireNonNegative(chain, "chain");
+    ParamChecks.requireNonBlank(kind, "kind");
     if (entity < NO_ENTITY) {
       throw new IllegalArgumentException("entity must be an index or NO_ENTITY: " + entity);
     }
