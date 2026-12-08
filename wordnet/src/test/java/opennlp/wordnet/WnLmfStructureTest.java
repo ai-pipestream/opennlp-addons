@@ -353,15 +353,19 @@ class WnLmfStructureTest {
   }
 
   /**
-   * Checks that a document fails with the resource name and source line.
+   * Checks that a document fails with a message that names the resource and then the source
+   * line before the detail.
    *
    * @param document The invalid document.
    */
   private void assertMalformed(String document) {
-    final InvalidFormatException error = assertThrows(InvalidFormatException.class,
-        () -> read(document));
-    assertTrue(error.getMessage().contains(RESOURCE_NAME), error::getMessage);
-    assertTrue(error.getMessage().contains("line"), error::getMessage);
+    final String message = assertThrows(InvalidFormatException.class,
+        () -> read(document)).getMessage();
+    final String prefix = "Malformed WN-LMF document " + RESOURCE_NAME + " at line ";
+    assertTrue(message.startsWith(prefix), message);
+    final int colon = message.indexOf(": ", prefix.length());
+    assertTrue(colon > prefix.length(), message);
+    assertTrue(Integer.parseInt(message, prefix.length(), colon, 10) > 0, message);
   }
 
   /**

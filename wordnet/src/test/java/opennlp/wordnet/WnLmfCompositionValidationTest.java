@@ -540,15 +540,19 @@ class WnLmfCompositionValidationTest {
   }
 
   /**
-   * Checks the diagnostic resource, reference and line.
+   * Checks that the message names the source document and a line before the detail, and that
+   * the detail names the invalid reference.
    *
    * @param error The format error.
    * @param source The source document name.
    * @param reference The invalid reference.
    */
   private void assertFailure(InvalidFormatException error, String source, String reference) {
-    assertTrue(error.getMessage().contains(source), error::getMessage);
-    assertTrue(error.getMessage().contains(reference), error::getMessage);
-    assertTrue(error.getMessage().contains(" at line "), error::getMessage);
+    final String message = error.getMessage();
+    final String prefix = "Malformed WN-LMF document " + source + " at line ";
+    assertTrue(message.startsWith(prefix), message);
+    final int colon = message.indexOf(": ", prefix.length());
+    assertTrue(colon > prefix.length(), message);
+    assertTrue(message.indexOf(reference, colon) > colon, message);
   }
 }
