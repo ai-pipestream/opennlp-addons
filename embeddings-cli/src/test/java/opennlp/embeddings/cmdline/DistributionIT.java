@@ -19,6 +19,9 @@ package opennlp.embeddings.cmdline;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
@@ -37,6 +40,43 @@ class DistributionIT {
 
   @Test
   void launchesFromDirectoryWithSpaces(@TempDir Path temp) throws Exception {
+    final Path home = install(temp);
+    assertTrue(Files.isRegularFile(home.resolve("bin/embeddings.bat")));
+    assertTrue(Files.isRegularFile(home.resolve("bin/opennlp-embeddings.bat")));
+    assertTrue(Files.isRegularFile(home.resolve("LICENSE")));
+    assertTrue(Files.isRegularFile(home.resolve("NOTICE")));
+    final String listing = run(home, temp, Map.of(), "opennlp-embeddings", 0);
+    assertTrue(listing.contains("AssembleModel"), listing);
+    assertTrue(listing.contains("DistillModel"), listing);
+    final String help = run(home, temp, Map.of(), "embeddings", 0, "DistillModel", "help");
+    assertTrue(help.contains("-teacher"), help);
+    assertTrue(help.contains("-pcaDims"), help);
+    final String error = run(home, temp, Map.of(), "opennlp-embeddings", 1, "UnknownCommand");
+    assertTrue(error.contains("UnknownCommand"), error);
+  }
+
+  /**
+   * JAVA_HEAP sets the maximum heap of the JVM the launcher starts, as it does for the core
+   * opennlp launcher. A value the JVM rejects shows that it arrives as {@code -Xmx}.
+   */
+  @Test
+  void passesJavaHeapToTheJvm(@TempDir Path temp) throws Exception {
+    final Path home = install(temp);
+
+    final String output =
+        run(home, temp, Map.of("JAVA_HEAP", "lots"), "opennlp-embeddings", 1);
+
+    assertTrue(output.contains("-Xmxlots"), output);
+  }
+
+  /**
+   * Extracts the CLI binary archive into a directory whose path contains spaces.
+   *
+   * @param temp The test directory.
+   * @return The installation directory, the top directory of the archive.
+   * @throws IOException Thrown if the archive cannot be found or extracted.
+   */
+  private Path install(Path temp) throws IOException {
     final Path archive;
     try (var files = Files.list(Path.of("target"))) {
       archive = files.filter(file -> file.getFileName().toString().endsWith("-bin.zip"))
@@ -44,22 +84,9 @@ class DistributionIT {
     }
     final Path install = Files.createDirectories(temp.resolve("installation with spaces"));
     unpack(archive, install);
-    final Path home;
     try (var files = Files.list(install)) {
-      home = files.filter(Files::isDirectory).findFirst().orElseThrow();
+      return files.filter(Files::isDirectory).findFirst().orElseThrow();
     }
-    assertTrue(Files.isRegularFile(home.resolve("bin/embeddings.bat")));
-    assertTrue(Files.isRegularFile(home.resolve("bin/opennlp-embeddings.bat")));
-    assertTrue(Files.isRegularFile(home.resolve("LICENSE")));
-    assertTrue(Files.isRegularFile(home.resolve("NOTICE")));
-    final String listing = run(home, temp, "opennlp-embeddings", 0);
-    assertTrue(listing.contains("AssembleModel"), listing);
-    assertTrue(listing.contains("DistillModel"), listing);
-    final String help = run(home, temp, "embeddings", 0, "DistillModel", "help");
-    assertTrue(help.contains("-teacher"), help);
-    assertTrue(help.contains("-pcaDims"), help);
-    final String error = run(home, temp, "opennlp-embeddings", 1, "UnknownCommand");
-    assertTrue(error.contains("UnknownCommand"), error);
   }
 
   /** Extracts the locally built archive, rejecting entries outside the installation. */
@@ -79,20 +106,33 @@ class DistributionIT {
     }
   }
 
-  /** Runs a launcher outside the build tree and returns its combined console output. */
-  private String run(Path home, Path temp, String launcher, int exitCode, String... arguments)
-      throws Exception {
-    final var command = new java.util.ArrayList<String>();
+  /**
+   * Runs a launcher outside the build tree and returns its combined console output.
+   *
+   * @param home        The installation directory.
+   * @param temp        The working directory.
+   * @param environment Variables to set for the launcher.
+   * @param launcher    The launcher name in {@code bin}.
+   * @param exitCode    The exit code the launcher must end with.
+   * @param arguments   The launcher arguments.
+   * @return The standard output and standard error of the launcher.
+   * @throws Exception Thrown if the launcher cannot run or does not end in time.
+   */
+  private String run(Path home, Path temp, Map<String, String> environment, String launcher,
+                     int exitCode, String... arguments) throws Exception {
+    final List<String> command = new ArrayList<>();
     command.add("sh");
     command.add(home.resolve("bin").resolve(launcher).toString());
-    command.addAll(java.util.List.of(arguments));
+    command.addAll(List.of(arguments));
     final Path output = Files.createTempFile(temp, "cli-", ".log");
     final var builder = new ProcessBuilder(command).directory(temp.toFile())
         .redirectErrorStream(true).redirectOutput(output.toFile());
     builder.environment().remove("CLASSPATH");
     builder.environment().remove("JAVACMD");
     builder.environment().remove("OPENNLP_HOME");
+    builder.environment().remove("JAVA_HEAP");
     builder.environment().put("JAVA_HOME", System.getProperty("java.home"));
+    builder.environment().putAll(environment);
     final Process process = builder.start();
     try {
       assertTrue(process.waitFor(30, TimeUnit.SECONDS), "CLI process timed out");
