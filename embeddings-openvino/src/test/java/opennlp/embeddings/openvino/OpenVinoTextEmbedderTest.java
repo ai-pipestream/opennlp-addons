@@ -31,6 +31,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -168,12 +169,15 @@ class OpenVinoTextEmbedderTest {
     fake.verifyAndClose();
   }
 
-  @Test
-  void aSentenceEmbeddingOutputIsReadAsItIs() throws IOException {
+  @ParameterizedTest
+  @EnumSource(Pooling.class)
+  void aSentenceEmbeddingOutputIsReadAsItIsWhateverThePooling(final Pooling pooling)
+      throws IOException {
     final FakeOpenVino fake = new FakeOpenVino(FakeOpenVino.bertInputs(FakeOpenVino.I64),
         List.of(port("last_hidden_state", FakeOpenVino.F32, DYNAMIC, DYNAMIC, 4),
             port("sentence_embedding", FakeOpenVino.F32, DYNAMIC, 4)));
-    try (OpenVinoTextEmbedder embedder = fake.open(meanOf(PaddingStrategy.AUTO))) {
+    try (OpenVinoTextEmbedder embedder =
+             fake.open(settings(pooling, false, 512, PaddingStrategy.AUTO))) {
       // Four attended tokens whose ids sum to 2 + 4 + 5 + 3 = 14.
       assertArrayEquals(new float[] {4f, 14f, 2f, 3f}, embedder.embed("hello world"));
       // A pooled output may ignore the attention mask, so auto does not pad.

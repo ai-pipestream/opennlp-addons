@@ -183,7 +183,8 @@ try (TextEmbedder embedder = provider.create(spec)) {
             <entry><code>pooling</code></entry>
             <entry><code>mean</code></entry>
             <entry><code>mean</code> averages the token vectors whose attention mask is set, summing in
-                   double precision; <code>cls</code> takes the first token vector.</entry>
+                   double precision; <code>cls</code> takes the first token vector. A
+                   <code>sentence_embedding</code> output is used as it is with either value.</entry>
           </row>
           <row>
             <entry><code>normalize</code></entry>
