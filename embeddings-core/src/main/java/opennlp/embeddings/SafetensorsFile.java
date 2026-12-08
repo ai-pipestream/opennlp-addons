@@ -46,19 +46,29 @@ import opennlp.tools.util.java.Experimental;
 /**
  * Reads a <a href="https://github.com/huggingface/safetensors">safetensors</a> file: an 8-byte
  * little-endian header length, a JSON header describing each tensor's dtype, shape, and byte
- * range, followed by the raw tensor bytes. The decode path {@link #readFloats(String)} supports
- * the {@code F32}, {@code F16} (IEEE half), {@code BF16} (bfloat16), {@code F64} and {@code I8}
- * dtypes, converting each value to {@code float}.
+ * range, followed by the raw tensor bytes. {@link #readFloats(String)} decodes the {@code F32},
+ * {@code F16} (IEEE half), {@code BF16} (bfloat16), {@code F64} and {@code I8} dtypes to
+ * {@code float}, and {@link #readInts(String)} decodes {@code I32} and {@code I64} to
+ * {@code int}. A tensor of another dtype is listed but not decoded.
+ *
+ * <p>{@link #read(Path)} validates the whole layout the way the reference reader does: the
+ * header length and encoding, the header's JSON structure, unique tensor names, byte ranges that
+ * cover the data section without gaps or overlaps, and, for every dtype the format defines, a
+ * byte range that holds exactly the bytes the tensor's shape needs. The header may be padded
+ * with trailing spaces, unknown fields of a tensor record are skipped, and the data section
+ * does not have to be aligned.</p>
  *
  * <p>Only the header is read eagerly; tensor data is streamed into a fresh array with positional
- * reads on request, so a decoded {@code float[]} is capped at {@link Integer#MAX_VALUE} - 8
- * elements. The file must stay in place and unchanged between {@link #read(Path)} and a later
- * {@link #readFloats(String)} call. A file truncated between those operations is rejected.</p>
+ * reads on request, so a decoded array is capped at {@link Integer#MAX_VALUE} - 8 elements.
+ * The file must stay in place and unchanged between {@link #read(Path)} and a later decode. A
+ * file truncated between those operations is rejected.</p>
  *
- * <p>Instances are immutable and safe for concurrent use: every {@link #readFloats(String)}
- * call opens its own channel and decodes into a fresh array the caller owns.</p>
+ * <p>Instances are immutable and safe for concurrent use: every decode opens its own channel and
+ * fills a fresh array the caller owns.</p>
  *
  * <p>Warning: Experimental new feature; the API might change in a later release.</p>
+ *
+ * @since 3.0.0
  */
 @Experimental
 @ThreadSafe
@@ -279,7 +289,10 @@ public final class SafetensorsFile {
     };
   }
 
-  /** {@return the names of every tensor declared in the header, in header order} */
+  /**
+   * {@return the names of every tensor declared in the header, in header order, as a set that
+   * cannot be modified}
+   */
   public Set<String> tensorNames() {
     return tensorsByName.keySet();
   }
