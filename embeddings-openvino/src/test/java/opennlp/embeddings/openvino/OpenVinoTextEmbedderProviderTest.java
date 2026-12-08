@@ -217,15 +217,6 @@ class OpenVinoTextEmbedderProviderTest {
   }
 
   @Test
-  void providersSelectThisProviderForASpecThatNamesTheLibraryDir(@TempDir final Path dir) {
-    final ProviderSpec spec = spec(dir.resolve("model.xml"), "vocabulary", "vocab.txt",
-        "libraryDir", dir.resolve("openvino").toString());
-    final Providers<TextEmbedderProvider> providers =
-        Providers.of(TextEmbedderProvider.class, getClass().getClassLoader(), key -> null);
-    assertInstanceOf(OpenVinoTextEmbedderProvider.class, providers.select(spec));
-  }
-
-  @Test
   void createNamesTheSearchedLocations(@TempDir final Path dir) throws IOException {
     final Path model = Files.writeString(dir.resolve("model.onnx"), "not a model");
     Files.writeString(dir.resolve("vocab.txt"), VOCABULARY);

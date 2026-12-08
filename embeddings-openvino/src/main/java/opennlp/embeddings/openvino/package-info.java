@@ -16,8 +16,8 @@
  */
 
 /**
- * Sentence embeddings computed in the JVM process by OpenVINO, called through its C API with the
- * Java Foreign Function and Memory API. The entry point is the
+ * Sentence embeddings computed in the JVM process by OpenVINO 2025.1 or later, called through its
+ * C API with the Java Foreign Function and Memory API. The entry point is the
  * {@link opennlp.embeddings.openvino.OpenVinoTextEmbedderProvider}, resolved through
  * {@link opennlp.tools.util.ext.Providers}.
  */

@@ -35,8 +35,8 @@ import opennlp.tools.util.java.Experimental;
  * Provides a {@link TextEmbedder} that runs a sentence-transformers model with
  * <a href="https://docs.openvino.ai/">OpenVINO</a> in the JVM process, under the name
  * {@value #NAME}. OpenVINO is called through its C API with the Java Foreign Function and Memory
- * API, so the module needs Java 22 or later, an installed OpenVINO runtime and native access,
- * granted with {@code --enable-native-access=ALL-UNNAMED}.
+ * API, so the module needs Java 22 or later, an installed OpenVINO runtime of version 2025.1 or
+ * later and native access, granted with {@code --enable-native-access=ALL-UNNAMED}.
  *
  * <p>The provider supports a spec whose location is a local file named {@code *.onnx} or an
  * OpenVINO IR file named {@code *.xml}, in any letter case, and whose only options are those of
@@ -112,7 +112,9 @@ public final class OpenVinoTextEmbedderProvider implements TextEmbedderProvider 
    * {@code exact_length}, {@code longest} or {@code max_length}, in any letter case.
    * {@code auto} pads a batch to its longest input if the model has an {@code attention_mask}
    * input and a token output and the vocabulary has a padding token, and runs inputs of equal
-   * length together otherwise.
+   * length together otherwise. Padding needs a padding token and changes the vectors of a model
+   * that has no {@code attention_mask} input or whose {@code sentence_embedding} output ignores
+   * the mask.
    */
   public static final String PADDING_OPTION = "padding";
 
@@ -133,8 +135,10 @@ public final class OpenVinoTextEmbedderProvider implements TextEmbedderProvider 
   public static final String INFERENCE_PRECISION_OPTION = "inferencePrecision";
 
   /**
-   * The option that names the directory of the OpenVINO C library. If it is set, no other
-   * directory is searched.
+   * The option that names the directory of the OpenVINO C library, resolved against the working
+   * directory if it is relative. If it is set, no other directory is searched, and
+   * {@link #supports(ProviderSpec)} accepts the spec without an installation in a default
+   * location.
    */
   public static final String LIBRARY_DIR_OPTION = "libraryDir";
 

@@ -20,7 +20,15 @@ limitations under the License.
 This module provides the `openvino` provider of OpenNLP's `TextEmbedderProvider`
 API. It runs sentence-transformers models in ONNX or OpenVINO IR format with an
 installed OpenVINO runtime, called in process through the Java Foreign Function
-and Memory API. It needs Java 22 or later and `--enable-native-access=ALL-UNNAMED`,
-and the add-ons build skips it on JDK 21. See the
+and Memory API. It needs Java 22 or later, `--enable-native-access=ALL-UNNAMED`
+and OpenVINO 2025.1 or later; the add-ons build skips it on JDK 21. OpenVINO is
+found through the `libraryDir` option of a spec, the `OPENVINO_LIB_DIR` or
+`INTEL_OPENVINO_DIR` environment variables, or `java.library.path`; it is tested
+on Linux on x86-64.
+
+The unit tests run without OpenVINO against an in-JVM stand-in for its C library;
+the integration tests compare the vectors with the `onnx` provider of OpenNLP
+core when OpenVINO and a model are present. See the
 [OpenVINO embeddings manual](../opennlp-addons-docs/src/docbkx/embeddings-openvino.xml)
-for requirements, provider selection, options, and thread safety.
+for requirements, provider selection, options, thread safety, and how to run the
+integration tests.

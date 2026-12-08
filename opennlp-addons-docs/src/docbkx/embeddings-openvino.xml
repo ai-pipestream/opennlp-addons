@@ -52,8 +52,12 @@
               denied.</para>
       </listitem>
       <listitem>
-        <para>An OpenVINO runtime on a 64-bit platform, for example the archive from the OpenVINO download
-              page. The provider loads <code>libopenvino_c.so</code> on Linux. Before it, the provider loads
+        <para>OpenVINO 2025.1 or later on a 64-bit platform, for example the archive from the OpenVINO
+              download page. OpenVINO 2025.0 and earlier number the element types of tensors differently, so
+              <code>create</code> refuses such a library with an <code>IOException</code> that names the
+              first type whose size differs, as
+              <code>OpenVinoLibraryTest.aLibraryThatNumbersElementTypesAsOpenVino2025Point0IsRefused</code>
+              shows. The provider loads <code>libopenvino_c.so</code> on Linux. Before it, the provider loads
               the OpenVINO core library from the same directory and the threading library from
               <code>../../3rdparty/tbb/lib</code> relative to it, if they exist, so the archive layout works
               without <code>LD_LIBRARY_PATH</code>. The module is tested on Linux on x86-64.</para>
@@ -71,31 +75,53 @@
       <listitem>
         <para><code>runtime/lib/intel64</code> (or the JVM architecture name on other processors) below the
               directory named by <code>INTEL_OPENVINO_DIR</code>, which the OpenVINO
-              <code>setupvars.sh</code> script sets;</para>
+              <code>setupvars.sh</code> script sets, as in the Linux archive;</para>
       </listitem>
       <listitem>
         <para>the directories of the <code>java.library.path</code> system property, which on Linux include
               those of <code>LD_LIBRARY_PATH</code>.</para>
       </listitem>
     </orderedlist>
-    <para><code>isAvailable()</code> checks the default locations without loading the library and without
-          logging. <code>create</code> loads the library once per process and keeps it loaded. A process
-          loads one OpenVINO installation, so <code>create</code> fails for a library in another directory.
-          If the library cannot be found, <code>create</code> throws an <code>IOException</code> that lists
-          every searched location.</para>
+    <para><code>NativeLibraryLocatorTest</code> checks this order. A relative <code>libraryDir</code> is
+          resolved against the working directory. The search and the loading of the core and threading
+          libraries follow the layout of the Linux archive. On Windows and macOS, which are not tested, name
+          the directory that holds <code>openvino_c.dll</code> or <code>libopenvino_c.dylib</code> with
+          <code>libraryDir</code> or <code>OPENVINO_LIB_DIR</code>, and make sure that the system loader
+          finds the libraries it depends on.</para>
+    <para><code>create</code> loads the library once per process and keeps it loaded. A process loads one
+          OpenVINO installation, so <code>create</code> fails for a library at another path, even a link to
+          the same files. If the library cannot be found, <code>create</code> throws an
+          <code>IOException</code> that lists every searched location.</para>
   </section>
   <section xml:id="addons.embeddings-openvino.selection">
     <title>Provider selection</title>
-    <para>The provider supports a local model file named <code>*.onnx</code> or an OpenVINO IR file named
-          <code>*.xml</code>, with its weights in the <code>.bin</code> file next to it. The <code>onnx</code>
-          provider of OpenNLP core also supports <code>*.onnx</code> files. The <code>openvino</code> provider
-          has the priority <code>-10</code>, below the default <code>0</code> of the <code>onnx</code>
-          provider, so adding this module to the class path does not change which provider embeds an ONNX
-          file. The <code>openvino</code> provider is selected for an <code>*.onnx</code> file when it is
-          pinned by name, through <code>Providers.byName("openvino")</code> or the system property
+    <para>The provider supports a spec for a local model file named <code>*.onnx</code> or an OpenVINO IR
+          file named <code>*.xml</code>, with its weights in the <code>.bin</code> file next to it, whose
+          options are among those listed under Options, if OpenVINO can be found for it: a spec with the
+          <code>libraryDir</code> option is supported whatever that directory holds, and a spec without it
+          only if the library file exists in one of the default locations. <code>isAvailable()</code> is
+          true on a JVM with 64-bit addresses. Neither method loads the library.</para>
+    <para>The <code>onnx</code> provider of OpenNLP core also supports <code>*.onnx</code> files. The
+          <code>openvino</code> provider has the priority <code>-10</code>, below the default <code>0</code>
+          of the <code>onnx</code> provider, so adding this module to the class path does not change which
+          provider embeds an ONNX file. The <code>openvino</code> provider is selected for an
+          <code>*.onnx</code> file when it is pinned by name, through
+          <code>Providers.byName("openvino")</code> or the system property
           <code>opennlp.provider.opennlp.tools.embeddings.TextEmbedderProvider=openvino</code>, or when no
-          <code>onnx</code> provider is available. An IR <code>*.xml</code> file is selected for the
+          <code>onnx</code> provider supports the spec. The <code>onnx</code> provider does not support a
+          spec with an option it does not know, so a spec with <code>device</code>,
+          <code>inferencePrecision</code> or <code>libraryDir</code> goes to the <code>openvino</code>
+          provider without pinning. An IR <code>*.xml</code> file is selected for the
           <code>openvino</code> provider without pinning.</para>
+    <programlisting language="java"><![CDATA[Providers<TextEmbedderProvider> providers = Providers.of(TextEmbedderProvider.class);
+ProviderSpec spec = ProviderSpec.of(Path.of("all-MiniLM-L6-v2/model.onnx"),
+    Map.of("vocabulary", "vocab.txt",
+        "libraryDir", "/opt/intel/openvino/runtime/lib/intel64"));
+TextEmbedderProvider provider = providers.select(spec); // the openvino provider]]></programlisting>
+    <para><code>OpenVinoProviderSelectionExampleTest</code> runs this example with temporary directories,
+          checks that the spec without <code>libraryDir</code> stays with the <code>onnx</code> provider, and
+          that <code>providers.select(spec).create(spec)</code> throws an <code>IOException</code> that
+          names the searched file when the directory does not hold the library.</para>
   </section>
   <section xml:id="addons.embeddings-openvino.usage">
     <title>Usage</title>
@@ -105,20 +131,30 @@
 ProviderSpec spec = ProviderSpec.of(Path.of("all-MiniLM-L6-v2/model.onnx"),
     Map.of("vocabulary", "vocab.txt", "device", "CPU"));
 TextEmbedderProvider provider = providers.byName("openvino")
-    .orElseThrow(() -> new IllegalStateException("OpenVINO is not installed"));
+    .orElseThrow(() -> new IllegalStateException("embeddings-openvino is not on the class path"));
 
 try (TextEmbedder embedder = provider.create(spec)) {
   float[] vector = embedder.embed("OpenVINO runs the encoder in the JVM process.");
   float[][] vectors = embedder.embedAll(List.of("first text", "second text"));
 }]]></programlisting>
-    <para><code>OpenVinoTextEmbedderIT</code> runs this example. With the system property pinning the
-          provider, <code>providers.select(spec).create(spec)</code> gives the same embedder, and code that
-          already selects the <code>onnx</code> provider needs no other change. Text is encoded on the host
-          with the WordPiece encoder of OpenNLP core. The model inputs <code>input_ids</code>,
-          <code>attention_mask</code> and <code>token_type_ids</code> are passed as the model declares them,
-          and the sentence vector is read and pooled as the <code>onnx</code> provider does: from a
-          <code>sentence_embedding</code> output if the model has one, otherwise from the first token
-          output.</para>
+    <para><code>OpenVinoTextEmbedderIT.theManualExampleRuns</code> runs this example against an installed
+          OpenVINO and is skipped without one, see Verification. If OpenVINO is not found, <code>create</code>
+          throws an <code>IOException</code> that lists the searched locations. With the system property
+          pinning the provider, <code>providers.select(spec).create(spec)</code> gives the same embedder,
+          and code that already selects the <code>onnx</code> provider needs no other change.</para>
+    <para>Text is encoded on the host with the WordPiece encoder of OpenNLP core and wrapped in the
+          classification and separator tokens; empty text runs as those two tokens. The model inputs
+          <code>input_ids</code>, <code>attention_mask</code> and <code>token_type_ids</code> are passed
+          in <code>I64</code> or <code>I32</code>, as the model declares them and in any order; a model
+          needs <code>input_ids</code> and may leave out the other two. The sentence vector is read and
+          pooled as the <code>onnx</code> provider does: from a <code>sentence_embedding</code> output of
+          shape <code>[batch, hidden]</code> if the model has one, otherwise from the first
+          <code>[batch, tokens, hidden]</code> output, which may be <code>F32</code>, <code>F16</code> or
+          <code>BF16</code>. <code>dimension()</code> is the declared hidden size, or, if the model declares
+          it dynamically, the length of a vector computed for empty text when the embedder is created.
+          <code>OpenVinoTextEmbedderTest</code> checks the inputs, the pooling and the dimension on a
+          stand-in library, for example in <code>meanPoolingAveragesTheTokenVectors</code> and
+          <code>int32InputsAreFilledAndMatchedByName</code>.</para>
   </section>
   <section xml:id="addons.embeddings-openvino.options">
     <title>Options</title>
@@ -158,7 +194,8 @@ try (TextEmbedder embedder = provider.create(spec)) {
             <entry><code>maxLength</code></entry>
             <entry><code>512</code></entry>
             <entry>The maximum number of tokens per text, at least 2. Longer text is truncated, keeping the
-                   final separator token.</entry>
+                   final separator token. With <code>max_length</code> padding, single calls are padded to it
+                   as well.</entry>
           </row>
           <row>
             <entry><code>padding</code></entry>
@@ -168,7 +205,10 @@ try (TextEmbedder embedder = provider.create(spec)) {
                    <code>max_length</code> pads every text to <code>maxLength</code>. <code>auto</code> is
                    <code>longest</code> if the model has an <code>attention_mask</code> input and a token
                    output and the vocabulary has a padding token, and <code>exact_length</code> otherwise. No
-                   batch exceeds 16384 token positions.</entry>
+                   batch exceeds 16384 token positions, except a single text that is longer. Padding needs
+                   the padding token of the vocabulary, <code>[PAD]</code> or <code>&lt;pad&gt;</code>, and
+                   changes the vectors of a model that has no <code>attention_mask</code> input or whose
+                   <code>sentence_embedding</code> output ignores the mask.</entry>
           </row>
           <row>
             <entry><code>device</code></entry>
@@ -187,8 +227,9 @@ try (TextEmbedder embedder = provider.create(spec)) {
           <row>
             <entry><code>libraryDir</code></entry>
             <entry>not set</entry>
-            <entry>The directory of the OpenVINO C library. If it is set, no other location is
-                   searched.</entry>
+            <entry>The directory of the OpenVINO C library, resolved against the working directory if it is
+                   relative. If it is set, no other location is searched, and the spec is supported without
+                   an installation in a default location.</entry>
           </row>
         </tbody>
       </tgroup>
@@ -197,23 +238,38 @@ try (TextEmbedder embedder = provider.create(spec)) {
           the vocabulary must be a plain text file, and <code>auto</code> padding pads a batch to its longest
           text whenever the model masks padding out, where the <code>onnx</code> provider on the CPU runs texts
           of one length together. Both give the same vectors up to rounding. <code>create</code> rejects an
-          invalid value with an <code>IllegalArgumentException</code> that names the option.</para>
+          invalid value with an <code>IllegalArgumentException</code> that names the option, as
+          <code>OpenVinoTextEmbedderProviderTest.invalidOptionValuesAreRejected</code> shows, and
+          <code>OpenVinoTextEmbedderTest</code> checks how each padding forms its inferences.</para>
   </section>
   <section xml:id="addons.embeddings-openvino.threads">
     <title>Thread safety and resources</title>
     <para>An embedder compiles its model once and is safe for concurrent use until it is closed. Every
-          concurrent call takes an OpenVINO infer request of its own from a pool; the pool creates a request
-          when none is idle, so it grows to the highest number of concurrent calls and keeps that size until
-          the embedder is closed. The Java memory segments of a call are released before it returns; the tensors
-          are owned by OpenVINO, and an infer request keeps its last inputs until its next call.
-          <code>close()</code> frees the infer requests, the compiled model and the OpenVINO core;
+          concurrent call takes an OpenVINO infer request of its own from a pool, so no request is used by
+          two threads at once; the pool creates a request when none is idle, so it grows to the highest
+          number of concurrent calls and keeps that size until the embedder is closed.
+          <code>OpenVinoTextEmbedderTest.concurrentCallsUseAnInferRequestEach</code> checks this on a
+          stand-in library that reports a request entered by two threads. The Java memory segments of a call
+          are released before it returns, and no segment reaches past the size OpenVINO reports for a
+          tensor; the tensors are owned by OpenVINO, and an infer request keeps its last inputs until its
+          next call. <code>close()</code> frees the infer requests, the compiled model and the OpenVINO core;
           calling it again has no effect, and an embedding call after it throws an
-          <code>IllegalStateException</code>. Do not close an embedder while another thread is embedding
-          with it.</para>
-    <para>A failed OpenVINO call becomes an exception that names the C function, its status and the
-          OpenVINO error message. Failures while loading the model surface from <code>create</code> as an
-          <code>IOException</code>; failures during inference surface as an
-          <code>EmbeddingException</code>.</para>
+          <code>IllegalStateException</code>, as
+          <code>OpenVinoTextEmbedderTest.closeFreesEveryNativeObjectOnceAndEndsUse</code> shows. Do not
+          close an embedder while another thread is embedding with it: the native objects would be freed
+          under the running call.</para>
+    <para>A failed OpenVINO call becomes an exception that names the C function and its status. For the
+          statuses that OpenVINO returns for a C++ exception, <code>GENERAL_ERROR</code>,
+          <code>NOT_IMPLEMENTED</code>, <code>REQUEST_BUSY</code>, <code>INFER_CANCELLED</code> and
+          <code>UNKNOW_EXCEPTION</code>, the OpenVINO error message is added; OpenVINO sets no message for
+          the other statuses. It keeps the message once per process, not per thread, so when several
+          threads fail at once a message can belong to another call. Failures while loading the model
+          surface from <code>create</code> as an <code>IOException</code> that names the model and the
+          device, and a model without the inputs and outputs of a sentence encoder as an
+          <code>InvalidFormatException</code>; failures during inference surface as an
+          <code>EmbeddingException</code> whose cause names the call. A failed <code>create</code> frees
+          what it created. <code>OpenVinoLibraryTest</code> and <code>OpenVinoTextEmbedderTest</code> check
+          these messages.</para>
   </section>
   <section xml:id="addons.embeddings-openvino.gpu">
     <title>Devices other than the CPU</title>
@@ -226,7 +282,13 @@ try (TextEmbedder embedder = provider.create(spec)) {
   </section>
   <section xml:id="addons.embeddings-openvino.verification">
     <title>Verification</title>
-    <para>The unit tests need no OpenVINO runtime. The integration tests in
+    <para>The module needs JDK 22 or later to build. The unit tests need no OpenVINO runtime: they bind the
+          add-on to <code>FakeOpenVino</code>, a stand-in for the OpenVINO C library made of upcall stubs,
+          whose model computes outputs that a test can predict. They check the inputs, pooling, padding,
+          batching, error messages and the infer request pool, and that every native object is freed. The
+          stand-in reads the variadic arguments of <code>ov_core_compile_model_from_file</code> as named
+          ones, so the test of <code>inferencePrecision</code> is skipped on macOS on Apple silicon, where
+          they are passed differently. The integration tests in
           <code>OpenVinoTextEmbedderIT</code> run when the OpenVINO C library is found and the system property
           <code>openvino.test.modelDir</code> names a directory with <code>model.onnx</code> and
           <code>vocab.txt</code> of a mean-pooled uncased model, such as all-MiniLM-L6-v2, and optionally an

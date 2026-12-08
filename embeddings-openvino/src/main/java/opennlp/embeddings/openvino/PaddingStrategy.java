@@ -19,7 +19,10 @@ package opennlp.embeddings.openvino;
 /**
  * How {@link OpenVinoTextEmbedder#embedAll(java.util.List)} forms the batches of one call. The
  * names and their meaning are those of the {@code padding} option of the {@code onnx} provider of
- * OpenNLP core.
+ * OpenNLP core. A padded position has the padding token id and an attention mask of {@code 0}, and
+ * pooling reads only the positions whose mask is set, so the strategies give the same vectors up
+ * to floating-point rounding, provided the model has an {@code attention_mask} input and honors
+ * it.
  */
 enum PaddingStrategy {
 
@@ -35,6 +38,9 @@ enum PaddingStrategy {
   /** Inputs are ordered by length and each batch is padded to its longest input. */
   LONGEST,
 
-  /** Every input is padded to the maximum length. */
+  /**
+   * Every input is padded to the maximum length, in single calls such as
+   * {@link OpenVinoTextEmbedder#embed(CharSequence)} as well.
+   */
   MAX_LENGTH
 }

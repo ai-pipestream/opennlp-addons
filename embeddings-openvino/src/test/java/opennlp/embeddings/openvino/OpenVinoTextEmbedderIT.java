@@ -246,7 +246,7 @@ class OpenVinoTextEmbedderIT {
     final ProviderSpec spec = ProviderSpec.of(modelDir.resolve(ONNX_MODEL),
         Map.of("vocabulary", "vocab.txt", "device", "CPU"));
     final TextEmbedderProvider provider = providers.byName("openvino")
-        .orElseThrow(() -> new IllegalStateException("OpenVINO is not installed"));
+        .orElseThrow(() -> new IllegalStateException("embeddings-openvino is not on the class path"));
 
     try (TextEmbedder embedder = provider.create(spec)) {
       final float[] vector = embedder.embed("OpenVINO runs the encoder in the JVM process.");
