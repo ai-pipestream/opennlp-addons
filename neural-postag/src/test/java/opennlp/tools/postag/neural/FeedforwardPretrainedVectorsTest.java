@@ -251,7 +251,7 @@ public class FeedforwardPretrainedVectorsTest {
     final FeedforwardPOSModel vectored = FeedforwardPOSTrainer.train(
         ObjectStreamUtils.createObjectStream(corpus()), settings(), VECTORS);
     final int[] features = plain.featureIds(
-        FeedforwardPOSContext.extract(new String[] {"aazqx"}, 0, null, null));
+        new FeedforwardPOSContext(new String[] {"aazqx"}).extract(0, null, null));
     assertEquals("this model was trained without word vectors and cannot score vector rows",
         assertThrows(IllegalArgumentException.class, () -> plain.score(features, new int[3]))
         .getMessage());

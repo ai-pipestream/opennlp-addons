@@ -128,10 +128,10 @@ public final class FeedforwardPOSTagger implements POSTagger {
         throw new IllegalArgumentException("sentence[" + i + "] must not be null");
       }
     }
+    final FeedforwardPOSContext context = new FeedforwardPOSContext(sentence);
     final String[] assigned = new String[sentence.length];
     for (int i = 0; i < sentence.length; i++) {
-      final double[] scores = model.score(model.featureIds(
-          FeedforwardPOSContext.extract(sentence, i,
+      final double[] scores = model.score(model.featureIds(context.extract(i,
               i > 0 ? assigned[i - 1] : null, i > 1 ? assigned[i - 2] : null)),
           model.pretrainedRows(sentence, i));
       int best = 0;

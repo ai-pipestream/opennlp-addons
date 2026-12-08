@@ -109,7 +109,7 @@ class FeedforwardPOSScoringTest {
     final double hidden = negative ? -calculation.hidden() : calculation.hidden();
     final double score = hidden * hidden * hidden * calculation.outputScale();
     final double[] expected = {-score, score};
-    final int[] features = model.featureIds(FeedforwardPOSContext.extract(SENTENCE, 0, null, null));
+    final int[] features = model.featureIds(new FeedforwardPOSContext(SENTENCE).extract(0, null, null));
     final int[] vectors = model.pretrainedRows(SENTENCE, 0);
     assertArrayEquals(expected, model.score(features, vectors), name + " direct");
     final byte[] serialized = serialize(model);

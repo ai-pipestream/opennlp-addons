@@ -387,7 +387,7 @@ public final class FeedforwardPOSModel {
    * Maps the symbolic features of the tagger template onto embedding rows.
    *
    * @param symbols The symbolic features, as produced by
-   *                {@link FeedforwardPOSContext#extract(String[], int, String, String)}.
+   *                {@link FeedforwardPOSContext#extract(int, String, String)}.
    *                Must not be {@code null}.
    * @return The embedding row per feature. Never {@code null}.
    * @throws IllegalArgumentException Thrown if {@code symbols} is {@code null} or does

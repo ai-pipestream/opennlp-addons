@@ -222,11 +222,11 @@ public class FeedforwardPOSTaggerTest {
   void testFeatureTemplate() {
     assertArrayEquals(new String[] {null, null, "*ABCD", "Mr.", null, "cd", "bcd",
         null, "*allcaps*", "*cap*", null, null},
-        FeedforwardPOSContext.extract(new String[] {"*ABCD", "Mr."}, 0, null, null));
+        new FeedforwardPOSContext(new String[] {"*ABCD", "Mr."}).extract(0, null, null));
     assertArrayEquals(new String[] {"The", "Dog", "barks", "at", "cats", "ks", "rks",
         "*cap*", "*lower*", "*lower*", "NN", "DT"},
-        FeedforwardPOSContext.extract(new String[] {"The", "Dog", "barks", "at", "cats"}, 2,
-            "NN", "DT"));
+        new FeedforwardPOSContext(new String[] {"The", "Dog", "barks", "at", "cats"})
+            .extract(2, "NN", "DT"));
   }
 
   /**
@@ -262,7 +262,7 @@ public class FeedforwardPOSTaggerTest {
         FeedforwardPOSModel.load(new ByteArrayInputStream(out.toByteArray()));
     final String[] sentence = {"the", "dog", "barks"};
     final int[] features = model.featureIds(
-        FeedforwardPOSContext.extract(sentence, 1, "DT", null));
+        new FeedforwardPOSContext(sentence).extract(1, "DT", null));
 
     for (int round = 0; round < 3; round++) {
       final double[] cached = model.score(features);

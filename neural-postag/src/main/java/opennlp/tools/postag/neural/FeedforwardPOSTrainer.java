@@ -270,8 +270,9 @@ public final class FeedforwardPOSTrainer {
     for (final POSSample s : corpus) {
       final String[] sentence = s.getSentence();
       final String[] gold = s.getTags();
+      final FeedforwardPOSContext context = new FeedforwardPOSContext(sentence);
       for (int i = 0; i < sentence.length; i++) {
-        featureList.add(model.featureIds(FeedforwardPOSContext.extract(sentence, i,
+        featureList.add(model.featureIds(context.extract(i,
             i > 0 ? gold[i - 1] : null, i > 1 ? gold[i - 2] : null)));
         if (pretrainedList != null) {
           pretrainedList.add(model.pretrainedRows(sentence, i));
