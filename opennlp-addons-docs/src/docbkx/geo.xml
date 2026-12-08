@@ -1027,60 +1027,87 @@ List<Annotation<ContainmentChain>> chains =
 	<section xml:id="tools.geo.place-profiles">
 		<title>Place profiles</title>
 		<para>
-			<code>PlaceProfiles</code> loads a tab-separated metric table and answers
-			pairwise cosine similarities after standardizing each column to mean zero
-			and unit population variance. Constant columns contribute zero. These are
-			comparisons of numeric measurements, not geographic distances or text embeddings.
-			No metric data is bundled; check the licenses of the sources used for a table.
+			<code>PlaceProfiles</code> compares places by numeric measurements, such as
+			population density, median income or a transit score, instead of by their names or
+			coordinates. It loads a table with one line of measurements per place, standardizes
+			each metric column to mean zero and unit population variance, and scores two places
+			by the cosine of their standardized profiles. Standardizing gives every metric the
+			same weight whatever its unit, so incomes in the tens of thousands do not drown out a
+			transit score from one to ten. No metric data is bundled; check the licenses of the
+			sources a table is built from.
 		</para>
 		<para>
-			The first column must be named <code>id</code>, followed by at least one metric.
-			Metric names and place identifiers must be unique and non-empty after surrounding
-			whitespace is removed. Data lines must have a finite decimal value for each metric;
-			exponent notation is accepted. UTF-8 text may use LF, CRLF, or CR line endings
-			and may start with a byte order mark. Blank lines and comments beginning with
-			<code>#</code>, optionally indented, are ignored. An empty cell, repeated identifier or metric name, invalid UTF-8, or
-			malformed data produces <code>InvalidFormatException</code>. Other read failures
-			produce <code>IOException</code>. The stream overload does not close the supplied
-			stream, including on failure.
+			Save this project-authored table of five fictional places as
+			<code>profiles.tsv</code>, with tabs between the cells:
 		</para>
-		<para>
-			Save this project-authored example as <code>profiles.tsv</code>, using tabs between
-			cells. It contains density, income, and transit measurements for fictional places:
-		</para>
-		<programlisting><![CDATA[id	density	income	transit
+		<programlisting><![CDATA[# fictional places: people per square km, median income, transit score
+id	density	income	transit
 metroville	12000	72000	8
 harborview	11000	68000	9
 suburb-glen	1800	85000	3
 farmdale	120	46000	1
 mill-city	9500	52000	7]]></programlisting>
-		<programlisting language="java"><![CDATA[import java.nio.file.Path;
-import java.util.List;
-
-import opennlp.geo.PlaceProfiles;
-
-PlaceProfiles profiles = PlaceProfiles.load(Path.of("profiles.tsv"));
+		<para>
+			The example loads the file, scores one pair of places and ranks the places most
+			similar to Metroville. It is checked by <code>PlaceProfilesUsageExampleTest</code>.
+		</para>
+		<programlisting language="java"><![CDATA[PlaceProfiles profiles = PlaceProfiles.load(Path.of("profiles.tsv"));
 
 double score = profiles.similarity("metroville", "harborview");
 // approximately 0.94217
 List<PlaceProfiles.Neighbor> neighbors = profiles.mostSimilar("metroville", 4);
-// harborview, mill-city, suburb-glen, farmdale]]></programlisting>
+// harborview 0.94217, mill-city 0.27243, suburb-glen -0.34971, farmdale -0.96847]]></programlisting>
 		<para>
-			Neighbor queries exclude the query place and sort by decreasing score, then by
-			ascending identifier for equal scores. Results and metric-name lists are immutable.
-			Scores are in <code>[-1, 1]</code>. A place at the column means has a zero profile
-			and scores zero, including against itself. A table with one place therefore has
-			zero self-similarity and no neighbors. <code>PlaceProfilesUsageTest</code> checks
-			the example's scores and rankings.
+			Scores are in <code>[-1, 1]</code>. A place scores exactly one against itself and
+			against a place with the same measurements. A place at the column means of every
+			metric has a zero profile and scores zero, even against itself, so a table with one
+			place has no variation and no neighbors. A column with one value for every place contributes
+			nothing. <code>mostSimilar</code> excludes the query place and sorts by descending
+			score, then by identifier in code point order, also at the result limit. Results and
+			the metric name list are immutable, and a loaded instance can be shared between
+			threads. Standardization depends on the whole table, so adding or removing places
+			changes the scores of the others.
 		</para>
 		<para>
-			Numeric cells are parsed as doubles before statistics are calculated. Decimal
-			input can therefore be rounded. Centering uses the exact values of those doubles;
-			a value that looks like a decimal midpoint may not be the exact column mean.
-			Cosine measures direction, so a profile very close to the mean can have a nonzero
-			score despite a small absolute difference. Load-time arithmetic supports the finite
-			double range; query-time calculations use rescaled double vectors. Standardization
-			depends on the complete table, so adding or removing places can change existing scores.
+			The table is UTF-8 text with tab-separated cells. Lines may end with LF, CRLF or CR,
+			and a byte order mark at the start is ignored. Blank lines are ignored, and so are
+			comments: lines whose first character after leading whitespace is <code>#</code>,
+			anywhere in the table. The first other line is the header: <code>id</code>, then one
+			name per metric. Every following line holds a place identifier and one value per
+			metric. Cells are stripped of surrounding Unicode whitespace, whatever the active
+			<code>WhitespaceMode</code>. Identifiers and metric names must be non-empty and
+			unique, in any script, and are otherwise kept exactly as written: there is no case
+			mapping or Unicode normalization, so a composed and a decomposed
+			<code>S&#227;o Paulo</code> are two places, and a query must use an identifier as the
+			table writes it. A value is a finite decimal number written with ASCII digits and an
+			optional sign, decimal point and exponent, such as <code>-2.5e3</code>; thousands
+			separators, other digits, the minus sign U+2212, hexadecimal numbers and Java type
+			suffixes are rejected. <code>PlaceProfilesValidationTest</code> checks these rules.
+		</para>
+		<para>
+			Malformed content throws <code>InvalidFormatException</code>. The message names the
+			line, counting every line of the file, comments included, and for a value also its
+			column and metric. Invalid UTF-8, a missing header and a table without places are
+			reported for the whole table. Other read failures throw <code>IOException</code>.
+			The stream overload does not close the supplied stream, also on failure. In this
+			example, checked by <code>PlaceProfilesUsageExampleTest</code>, the income of
+			mill-city in <code>profiles.tsv</code> is written as <code>52,000</code>:
+		</para>
+		<programlisting language="java"><![CDATA[try {
+  PlaceProfiles.load(Path.of("profiles.tsv"));
+} catch (InvalidFormatException e) {
+  // e.getMessage(): line 7: malformed value in column 3 (income): 52,000
+}]]></programlisting>
+		<para>
+			Values are parsed as doubles before the column statistics are calculated, so decimal
+			input can be rounded, and a value that looks like a decimal midpoint may not be the
+			exact column mean. Cosine measures direction, so a profile very close to the means can
+			score far from zero despite a small absolute difference. The statistics are calculated
+			in decimal arithmetic over the exact double values, with exact centering and 34-digit
+			division and square roots, so a column may span the whole finite double range; each
+			profile is then rescaled to a largest absolute component of one before it is
+			converted to doubles for queries. <code>PlaceProfilesEdgeCaseTest</code> and
+			<code>PlaceProfilesNumericalTest</code> check scores at the edges of that range.
 		</para>
 	</section>
 </chapter>

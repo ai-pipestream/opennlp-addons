@@ -87,8 +87,8 @@ public final class PlaceProfiles {
   /** The ASCII tab the table format defines between the cells of one line. */
   private static final char FIELD_SEPARATOR = '\t';
 
-  /** The prefix of the failure naming a cell that is not usable table data. */
-  private static final String MALFORMED_VALUE = "malformed value in row ";
+  /** The problem reported for a cell that is not a decimal number. */
+  private static final String MALFORMED_VALUE = "malformed value";
 
   /** Precision for load-time division and square roots. */
   private static final MathContext STATISTICS_PRECISION = MathContext.DECIMAL128;
@@ -108,10 +108,10 @@ public final class PlaceProfiles {
   }
 
   /**
-   * Loads a profile table.
+   * Loads a profile table from a file.
    *
-   * @param table The tab-separated table, UTF-8: a header with {@code id} and metric
-   *              names, then one place per line. Must not be {@code null}.
+   * @param table The tab-separated UTF-8 table file, in the format described by
+   *              {@link #load(InputStream)}. Must not be {@code null}.
    * @return The loaded profiles.
    * @throws IOException Thrown if reading fails.
    * @throws InvalidFormatException Thrown if the content is not a valid profile table
@@ -127,21 +127,26 @@ public final class PlaceProfiles {
 
   /**
    * Loads a UTF-8 table from a stream. Lines may end with LF, CRLF, or CR, and a byte order
-   * mark at the start of the content is ignored. Blank lines and lines starting with
-   * {@code #} after surrounding whitespace is removed are ignored, including before the
-   * header. The first data line must contain {@code id} and at least one metric name,
-   * separated by tabs.
+   * mark at the start of the content is ignored. A line that is blank, or whose first
+   * character after leading whitespace is {@code #}, is ignored, also before the header.
+   * The first other line is the header: {@code id} and at least one metric name, separated
+   * by tabs. Every following line describes one place: its identifier and one value per
+   * metric.
    *
-   * <p>Cells are stripped of surrounding toolkit-defined whitespace. Place identifiers
-   * and metric names must be non-empty and unique. Data lines must contain one finite
-   * decimal value per metric; exponent notation is accepted, but hexadecimal numbers
-   * and Java type suffixes are not.</p>
+   * <p>Cells are stripped of surrounding Unicode {@code White_Space}, whatever the active
+   * {@link opennlp.tools.util.WhitespaceMode}. Place identifiers and metric names must be
+   * non-empty and unique; they are kept exactly as written otherwise, without case mapping
+   * or Unicode normalization. Each value must be a finite decimal number written with
+   * ASCII digits, an optional sign, decimal point and exponent, such as {@code -2.5e3};
+   * any other character, including a hexadecimal marker or a Java type suffix, is
+   * rejected.</p>
    *
    * @param tableStream The table content. Must not be {@code null}. Not closed.
    * @return The loaded profiles.
    * @throws IOException Thrown if reading fails.
    * @throws InvalidFormatException Thrown if UTF-8 decoding fails, the header or a data
-   *         line is invalid, or the table has no places.
+   *         line is invalid, or the table has no places. The message of an invalid line
+   *         starts with its one-based line number.
    * @throws IllegalArgumentException Thrown if {@code tableStream} is {@code null}.
    */
   public static PlaceProfiles load(InputStream tableStream) throws IOException {
@@ -154,15 +159,17 @@ public final class PlaceProfiles {
   }
 
   /**
-   * Reads one profile table from a reader it does not close, keeping the current row
+   * Reads one profile table from a reader it does not close, keeping the current line
    * number for failure messages.
    */
   private static final class TableReader {
 
     private final BufferedReader reader;
-    private int row;
+    private int lineNumber;
 
     /**
+     * Creates a reader for one table.
+     *
      * @param reader The UTF-8 reader positioned at the start of the table.
      */
     TableReader(BufferedReader reader) {
@@ -177,110 +184,159 @@ public final class PlaceProfiles {
      * @throws InvalidFormatException Thrown if the table is malformed.
      */
     PlaceProfiles read() throws IOException {
-      String line;
-      do {
-        line = reader.readLine();
-        row++;
-        if (line == null) {
-          throw new InvalidFormatException("the profile table has no header");
-        }
-        if (row == 1) {
-          line = StringUtil.stripByteOrderMark(line);
-        }
-      } while (isIgnored(line));
-      final String[] header = StringUtil.split(line, FIELD_SEPARATOR, GazetteerIndex.KEEP_EMPTY_FIELDS);
-      if (header.length < 2 || !ID_COLUMN.equals(StringUtil.trimUnicodeWhitespace(header[0]))) {
-        throw new InvalidFormatException("the header must be: id, then at least one metric");
+      final TableRow header = nextRow();
+      if (header == null) {
+        throw new InvalidFormatException("the profile table has no header");
       }
-      final int width = header.length - 1;
-      final List<String> strippedNames = new ArrayList<>(width);
-      final Set<String> uniqueNames = new HashSet<>();
-      for (int m = 1; m < header.length; m++) {
-        final String name = StringUtil.trimUnicodeWhitespace(header[m]);
-        if (name.isEmpty()) {
-          throw new InvalidFormatException("empty metric name in header column " + (m + 1));
-        }
-        if (!uniqueNames.add(name)) {
-          throw new InvalidFormatException(
-              "duplicate metric name in header column " + (m + 1) + ": " + name);
-        }
-        strippedNames.add(name);
-      }
-      final List<String> metricNames = List.copyOf(strippedNames);
+      final List<String> metricNames = metricNames(header);
       final Map<String, double[]> raw = new HashMap<>();
-      while ((line = reader.readLine()) != null) {
-        row++;
-        if (isIgnored(line)) {
-          continue;
+      TableRow row;
+      while ((row = nextRow()) != null) {
+        if (row.columns() != header.columns()) {
+          throw new InvalidFormatException("line " + lineNumber + " has " + row.columns()
+              + " columns, expected " + header.columns());
         }
-        final String[] fields = StringUtil.split(line, FIELD_SEPARATOR, GazetteerIndex.KEEP_EMPTY_FIELDS);
-        if (fields.length != header.length) {
-          throw new InvalidFormatException("row " + row + " has " + fields.length
-              + " fields, expected " + header.length);
-        }
-        final String id = StringUtil.trimUnicodeWhitespace(fields[0]);
+        final String id = row.text(0);
         if (id.isEmpty()) {
-          throw new InvalidFormatException("empty id in row " + row);
+          throw failure("empty id");
         }
         if (raw.containsKey(id)) {
-          throw new InvalidFormatException("duplicate id in row " + row + ": " + id);
+          throw failure("duplicate id: " + id);
         }
-        final double[] profile = new double[width];
-        for (int m = 0; m < width; m++) {
-          final String value = StringUtil.trimUnicodeWhitespace(fields[m + 1]);
-          if (value.isEmpty()) {
-            throw new InvalidFormatException("empty value in row " + row + ", column "
-                + (m + 2) + " (" + metricNames.get(m) + ")");
-          }
-          profile[m] = metricValue(value);
+        final double[] profile = new double[metricNames.size()];
+        for (int m = 0; m < profile.length; m++) {
+          profile[m] = metricValue(row.text(m + 1), m + 2, metricNames.get(m));
         }
         raw.put(id, profile);
       }
       if (raw.isEmpty()) {
         throw new InvalidFormatException("the profile table lists no places");
       }
-      standardize(raw, width);
+      standardize(raw, metricNames.size());
       return new PlaceProfiles(Map.copyOf(raw), metricNames);
     }
 
     /**
-     * Parses one metric cell, accepting only finite numbers. A Java float or double type
-     * suffix and a hexadecimal marker are rejected before parsing, since
-     * {@link Double#parseDouble(String)} would accept them.
+     * Reads up to the next line that is neither blank nor a comment.
      *
-     * @param text The cell content, already stripped of surrounding whitespace and not empty.
-     * @return The parsed value, always finite.
-     * @throws InvalidFormatException Thrown if the cell is not a number, has a Java literal
-     *         suffix, or is not finite.
+     * @return The line's cells, or {@code null} at the end of the table.
+     * @throws IOException Thrown if reading fails.
      */
-    private double metricValue(String text) throws InvalidFormatException {
-      final char last = text.charAt(text.length() - 1);
-      if (last == 'f' || last == 'F' || last == 'd' || last == 'D'
-          || text.indexOf('x') >= 0 || text.indexOf('X') >= 0) {
-        throw new InvalidFormatException(MALFORMED_VALUE + row + ": " + text);
+    private TableRow nextRow() throws IOException {
+      String line;
+      while ((line = reader.readLine()) != null) {
+        lineNumber++;
+        final String stripped = StringUtil.trimUnicodeWhitespace(line);
+        if (!stripped.isEmpty() && stripped.charAt(0) != '#') {
+          return new TableRow(line, FIELD_SEPARATOR);
+        }
+      }
+      return null;
+    }
+
+    /**
+     * Validates the header and lists its metric names.
+     *
+     * @param header The header cells.
+     * @return The stripped metric names in column order, as an immutable list.
+     * @throws InvalidFormatException Thrown if the header does not start with {@code id},
+     *         has no metric, or has an empty or repeated metric name.
+     */
+    private List<String> metricNames(TableRow header) throws InvalidFormatException {
+      if (header.columns() < 2 || !ID_COLUMN.equals(header.text(0))) {
+        throw failure("the header must be id, then at least one metric");
+      }
+      final List<String> names = new ArrayList<>(header.columns() - 1);
+      final Set<String> unique = new HashSet<>();
+      for (int column = 1; column < header.columns(); column++) {
+        final String name = header.text(column);
+        if (name.isEmpty()) {
+          throw failure("empty metric name in column " + (column + 1));
+        }
+        if (!unique.add(name)) {
+          throw failure("duplicate metric name in column " + (column + 1) + ": " + name);
+        }
+        names.add(name);
+      }
+      return List.copyOf(names);
+    }
+
+    /**
+     * Parses one metric cell, accepting only finite numbers in decimal notation.
+     *
+     * @param text The cell content, stripped of surrounding whitespace.
+     * @param column The one-based column of the cell.
+     * @param metric The metric name of the column.
+     * @return The parsed value, always finite.
+     * @throws InvalidFormatException Thrown if the cell is empty, not a decimal number, or
+     *         not finite.
+     */
+    private double metricValue(String text, int column, String metric)
+        throws InvalidFormatException {
+      if (text.isEmpty()) {
+        throw cellFailure("empty value", column, metric, text);
       }
       final double value;
       try {
         value = Double.parseDouble(text);
       } catch (NumberFormatException e) {
-        throw new InvalidFormatException(MALFORMED_VALUE + row + ": " + text, e);
+        final InvalidFormatException failure = cellFailure(MALFORMED_VALUE, column, metric, text);
+        failure.initCause(e);
+        throw failure;
       }
       if (!Double.isFinite(value)) {
-        throw new InvalidFormatException("non-finite value in row " + row + ": " + text);
+        throw cellFailure("non-finite value", column, metric, text);
+      }
+      if (!isDecimalNotation(text)) {
+        throw cellFailure(MALFORMED_VALUE, column, metric, text);
       }
       return value;
     }
 
     /**
-     * Checks for a blank line or comment. Whitespace is the Unicode White_Space property,
-     * whatever the active whitespace mode.
+     * Checks that a cell uses only the characters of decimal notation. This rejects what
+     * {@link Double#parseDouble(String)} reads beyond it: hexadecimal numbers, Java type
+     * suffixes, and control characters around the number, which it drops.
      *
-     * @param line The raw line, without its line ending.
-     * @return {@code true} if the line must be skipped.
+     * @param text The cell content.
+     * @return {@code true} if every character is an ASCII digit, a point, a sign, or an
+     *         exponent marker.
      */
-    private boolean isIgnored(String line) {
-      final String stripped = StringUtil.trimUnicodeWhitespace(line);
-      return stripped.isEmpty() || stripped.charAt(0) == '#';
+    private boolean isDecimalNotation(String text) {
+      // ASCII only: the decimal notation of Double.parseDouble defines these characters
+      for (int i = 0; i < text.length(); i++) {
+        final char c = text.charAt(i);
+        if (!StringUtil.isAsciiDigit(c) && c != '.' && c != '+' && c != '-'
+            && c != 'e' && c != 'E') {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    /**
+     * Creates the failure for the current line.
+     *
+     * @param problem What is wrong with the line.
+     * @return The exception, its message starting with the line number.
+     */
+    private InvalidFormatException failure(String problem) {
+      return new InvalidFormatException("line " + lineNumber + ": " + problem);
+    }
+
+    /**
+     * Creates the failure for one metric cell of the current line.
+     *
+     * @param problem What is wrong with the cell.
+     * @param column The one-based column of the cell.
+     * @param metric The metric name of the column.
+     * @param text The stripped cell content, quoted at the end of the message unless empty.
+     * @return The exception, its message starting with the line number.
+     */
+    private InvalidFormatException cellFailure(String problem, int column, String metric,
+                                               String text) {
+      return failure(problem + " in column " + column + " (" + metric + ")"
+          + (text.isEmpty() ? "" : ": " + text));
     }
 
     /**
@@ -336,7 +392,8 @@ public final class PlaceProfiles {
   }
 
   /**
-   * Checks whether a place is profiled.
+   * Checks whether a place is profiled. Identifiers are compared exactly as loaded, without
+   * trimming, case mapping or Unicode normalization; the same holds for every query.
    *
    * @param id The place identifier. Must not be {@code null}.
    * @return {@code true} if the table lists the place.
@@ -354,7 +411,8 @@ public final class PlaceProfiles {
    * @param otherId The second place identifier. Must not be {@code null} and must be
    *                listed.
    * @return The finite cosine similarity in {@code [-1, 1]}, or zero when either
-   *         profile equals the column means for all metrics.
+   *         profile equals the column means for all metrics. Otherwise a place scores
+   *         exactly one against itself and against a place with the same measurements.
    * @throws IllegalArgumentException Thrown if an identifier is {@code null} or not
    *         listed.
    */
@@ -367,12 +425,14 @@ public final class PlaceProfiles {
   /**
    * Finds the places most similar to one place.
    *
-   * <p>Equal scores are ordered by ascending identifier, including at the result limit.</p>
+   * <p>Equal scores are ordered by identifier in ascending code point order, including at
+   * the result limit.</p>
    *
    * @param id The query place identifier. Must not be {@code null} and must be listed.
    * @param count The maximum number of neighbors. Must be positive.
    * @return At most {@code count} results, excluding the query place, ordered by
-   *         descending similarity and then ascending identifier. The list is immutable.
+   *         descending similarity and then by identifier in code point order. The list is
+   *         immutable.
    * @throws IllegalArgumentException Thrown if {@code id} is {@code null} or not
    *         listed, or {@code count} is not positive.
    */
@@ -388,8 +448,30 @@ public final class PlaceProfiles {
       }
     }
     neighbors.sort(Comparator.comparingDouble(Neighbor::similarity).reversed()
-        .thenComparing(Neighbor::id));
+        .thenComparing(Neighbor::id, this::compareCodePoints));
     return List.copyOf(neighbors.subList(0, Math.min(count, neighbors.size())));
+  }
+
+  /**
+   * Compares two identifiers by code point, so a supplementary character sorts after every
+   * character of the Basic Multilingual Plane, unlike in {@link String#compareTo(String)}.
+   *
+   * @param first The first identifier.
+   * @param second The second identifier.
+   * @return A negative number, zero, or a positive number as {@code first} sorts before,
+   *         equal to, or after {@code second}.
+   */
+  private int compareCodePoints(String first, String second) {
+    int i = 0;
+    while (i < first.length() && i < second.length()) {
+      final int a = first.codePointAt(i);
+      final int b = second.codePointAt(i);
+      if (a != b) {
+        return Integer.compare(a, b);
+      }
+      i += Character.charCount(a);
+    }
+    return Integer.compare(first.length(), second.length());
   }
 
   /**
@@ -408,8 +490,12 @@ public final class PlaceProfiles {
   }
 
   /**
-   * Computes cosine for profiles rescaled to a largest absolute component of one.
-   * Zero profiles return zero. Rounding at either endpoint is limited to [-1, 1].
+   * Computes cosine for profiles rescaled to a largest absolute component of one, so both
+   * squared norms lie between one and the number of metrics. Identical profiles score
+   * exactly one, and profiles that are exact negatives exactly minus one: their dot product
+   * and squared norms are equal in magnitude, and the square root of a correctly rounded
+   * binary square is the value itself. Zero profiles return zero. Rounding at either
+   * endpoint is limited to [-1, 1].
    *
    * @param a The first vector.
    * @param b The second vector, of the same length as {@code a}.
@@ -427,6 +513,6 @@ public final class PlaceProfiles {
     if (normA == 0.0 || normB == 0.0) {
       return 0.0;
     }
-    return Math.max(-1.0, Math.min(1.0, dot / (Math.sqrt(normA) * Math.sqrt(normB))));
+    return Math.max(-1.0, Math.min(1.0, dot / Math.sqrt(normA * normB)));
   }
 }
