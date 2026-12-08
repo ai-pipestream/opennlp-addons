@@ -417,7 +417,8 @@ public final class FeedforwardPOSModel {
   }
 
   /**
-   * @return The tag inventory by output index. Never {@code null}.
+   * {@return a copy of the tag inventory, in the order of the output layer} These are
+   * the tags the model can assign.
    */
   public String[] tags() {
     return tags.clone();

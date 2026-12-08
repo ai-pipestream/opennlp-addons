@@ -41,7 +41,10 @@ public final class FeedforwardPOSTagger implements POSTagger {
   private final String[] tags;
 
   /**
-   * Initializes a {@link FeedforwardPOSTagger}.
+   * Initializes a {@link FeedforwardPOSTagger}. The first tagger created for a model
+   * enables the model's scoring cache, which all taggers of the model share; it holds
+   * the hidden-layer contributions of at most 32,768 feature slot and embedding row
+   * pairs.
    *
    * @param model The model to tag with. Must not be {@code null}.
    * @throws IllegalArgumentException Thrown if {@code model} is {@code null}.

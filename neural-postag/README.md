@@ -17,22 +17,43 @@ limitations under the License.
 
 # neural-postag
 
-Optional OpenNLP components, published as `org.apache.opennlp.addons:neural-postag`.
+Neural part-of-speech taggers for Apache OpenNLP, published as
+`org.apache.opennlp.addons:neural-postag`.
 
-Build and run the module tests from the repository root:
+The feedforward tagger is a small neural network over word, suffix, word shape and
+previous-tag features. It implements the core `POSTagger` interface, trains and tags
+with plain array arithmetic inside the JVM, and needs no native runtime.
+
+```java
+FeedforwardPOSModel model = FeedforwardPOSTrainer.train(
+    sampleStream, FeedforwardPOSTrainer.Settings.defaults());
+FeedforwardPOSTagger tagger = new FeedforwardPOSTagger(model);
+String[] tags = tagger.tag(new String[] {"the", "cat", "barks"});
+
+try (OutputStream out = Files.newOutputStream(Path.of("pos-feedforward.bin"))) {
+  model.serialize(out);
+}
+FeedforwardPOSModel loaded = FeedforwardPOSModel.load(Path.of("pos-feedforward.bin"));
+```
+
+| Class | Purpose |
+| --- | --- |
+| `FeedforwardPOSTrainer` | Trains a model from `POSSample`s; `Settings` holds the hyperparameters and their defaults. |
+| `FeedforwardPOSModel` | The trained weights; saves and loads the versioned `ONLP-FFPT` binary format. |
+| `FeedforwardPOSTagger` | Tags sentences greedily from left to right; `topKSequences` reports the tag probabilities. |
+
+Training can also store pretrained word vectors in the model. The chapter
+"Neural part-of-speech taggers" of the add-ons manual
+(`opennlp-addons-docs/src/docbkx/neural-postag.xml`) describes the features, the
+settings and their defaults, word vectors, the model format, and thread safety. Each
+code listing there is run by a test named next to it, mostly in
+`FeedforwardPOSTaggerUsageTest`.
+
+## Build
+
+The module builds against the OpenNLP core version set by the `opennlp.version`
+property of the root POM. Build and test it from the repository root:
 
 ```sh
 mvn -pl neural-postag -am verify -Dopennlp.forkCount=1
 ```
-
-This research module pins core `3.0.0-SNAPSHOT`. Use exact versions when consuming
-snapshots; Maven version ranges may select branch snapshots ahead of releases.
-
-## Source
-
-Migrated from [ai-pipestream/opennlp OPENNLP-XXXX-ff-postagger](https://github.com/ai-pipestream/opennlp/tree/ebfb2ec886c37007a9a2b769f52911e3470c4deb).
-The original feature source and tests remain in that commit. Family contracts
-live in this module; shared document and normalization contracts come from core.
-
-The parser constructors accepting a supplied POSTagger are retained in core.
-Training and direct tagging through this module use the current core API.
