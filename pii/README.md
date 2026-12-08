@@ -17,7 +17,29 @@ limitations under the License.
 
 # pii
 
-Optional OpenNLP components, published as `org.apache.opennlp.addons:pii`.
+Detection, masking and pseudonymization of personally identifiable information for
+OpenNLP, published as `org.apache.opennlp.addons:pii`. Detectors are hand-written
+scanners without regular expressions or models, and report exact UTF-16 spans over the
+original text.
+
+The module offers:
+
+- `CursorPiiExtractor` for email addresses, phone numbers, IBANs and payment cards,
+  validated by IANA top-level domains, calling-code lengths, the ISO 13616 registry and
+  the Luhn check.
+- Opt-in detectors, grouped by `PiiPacks`: network addresses, credentials (AWS keys,
+  GitHub tokens, JWTs, URL credentials), Bitcoin and Ethereum addresses, ABA routing
+  numbers, United States, United Kingdom, German and Canadian identifiers, and IMEIs.
+- `CompositePiiExtractor` to combine detectors, `AllowListPiiExtractor` and
+  `PiiAllowList` to drop known values, `DenyListPiiExtractor` and `PiiTermList` to
+  report caller-supplied terms, and `PiiLabelWindow` for label-gated identifiers.
+- `PiiAnnotator`, which writes the `opennlp:pii` layer of a `Document`.
+- `Masker` with `MaskPolicy` and `MaskPolicies` for length-preserving redaction,
+  `Pseudonymizer` and `HmacTokenizer` for labels and keyed tokens with offset mapping
+  through `PiiRewrite`, and `PiiAuditReport` for counts without values.
+
+The manual chapter `opennlp-addons-docs/src/docbkx/pii.xml` describes each feature;
+every Java listing in it runs as a method of `PiiManualExampleTest`.
 
 Build and run the module tests from the repository root:
 

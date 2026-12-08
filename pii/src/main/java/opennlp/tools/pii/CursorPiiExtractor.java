@@ -50,15 +50,19 @@ import opennlp.tools.util.StringUtil;
  *   {@code 001-555-123-4567} therefore hides the national number that follows it, while
  *   {@code +1 555-123-4567} is reported. A domestic candidate with 4 or more groups that
  *   ends in a single digit, the layout of a hyphenated ISBN-10, is rejected; an extension
- *   digit after at most 3 groups, as in {@code 0221 12345-6}, is accepted.</li>
+ *   digit after at most 3 groups, as in {@code 0221 12345-6}, is accepted. A
+ *   single-digit group between the first and the last group, as in a list of small
+ *   numbers, is rejected. So is a number grouped in thousands by spaces, a first group of
+ *   1 to 3 digits without a leading zero followed by groups of 3, as in
+ *   {@code 1 234 567 890}.</li>
  *   <li>IBAN: 2 uppercase letters, 2 check digits, and more uppercase letters or
  *   digits, optionally in space-separated groups, validated with the
  *   <a href="https://en.wikipedia.org/wiki/International_Bank_Account_Number">ISO 13616</a>
  *   mod-97 check. The country code must be in the ISO 13616 registry and the candidate
  *   must match the length assigned by that registry entry, so a checksum-passing run
  *   with an unregistered country or invalid length is rejected.</li>
- *   <li>Card: 13 to 19 digits, optionally separated by single spaces or hyphens
- *   (any Unicode space separator counts as a space),
+ *   <li>Card: 13 to 19 digits, optionally separated by single spaces or by single
+ *   hyphens, one kind per number (any Unicode space separator counts as a space),
  *   validated with the <a href="https://en.wikipedia.org/wiki/Luhn_algorithm">Luhn</a>
  *   check and required to start with a digit between 2 and 6 or with
  *   <a href="https://www.unionpayintl.com/en/mediaCenter/brandCenter/brandEmbodiment/">
@@ -66,7 +70,9 @@ import opennlp.tools.util.StringUtil;
  *   When the full run fails the check,
  *   shorter separator-delimited prefixes are tried longest first, so a trailing
  *   separated digit group, such as an expiry date, does not hide the card before
- *   it.</li>
+ *   it. A run that switches between spaces and hyphens ends at the switch, so adjacent
+ *   ISO dates are not one card, and a number grouped in thousands by spaces is not a
+ *   card.</li>
  * </ul>
  *
  * <p>Overlapping candidates are retained in start-offset order, with longer spans first

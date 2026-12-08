@@ -21,46 +21,43 @@
 		<title>Introduction</title>
 		<para>
 			The package <code>opennlp.tools.pii</code> finds personally identifiable
-			mentions as exact spans over the original text. A
-			<code>PiiAnnotator</code> writes the <code>opennlp:pii</code> layer from a
-			<code>PiiExtractor</code>; the built-in <code>CursorPiiExtractor</code>
-			recognizes email addresses, phone numbers, IBANs, and payment card
-			numbers, each with a type constant and a normalized form. IBANs and card
-			numbers are checksum validated. Phone candidates use formatting and
-			length checks. An IBAN candidate must also match the
-			ISO 13616 registry: a registered country code and exactly the length that
-			country assigns, so a checksum-passing run with an unknown country or a
-			wrong length is not reported. Email domains must end in an
-			IANA-registered top-level domain (including punycode forms) and stay
-			within the RFC 1035 presentation-length limit, so private-use suffixes
-			such as <code>.internal</code> or <code>.local</code> are not reported.
-			The ASCII local part is capped at 64 characters and the complete
-			mailbox at 254 characters. Local-part case is preserved in the normalized
-			form, while the case-insensitive domain is lowercased. The baked IANA
-			snapshot is refreshed with
-			<code>dev/fetch-iana-tlds.sh</code>; pass <code>--check</code> in an
-			automated drift check without changing the source tree. The calling-code
-			and IBAN length tables are regenerated from libphonenumber and the SWIFT
-			registry with <code>dev/fetch-phone-number-lengths.sh</code> and
-			<code>dev/fetch-iban-lengths.sh</code>, respectively. See
-			<link linkend="tools.pii.reference-data">Reference data</link> for
-			offline phone-table generation and validation.
-			An extractor limited to a subset of the types, for a caller that wants
-			only payment data found, is built with
-			<code>new CursorPiiExtractor(Set.of(PiiMention.TYPE_CARD))</code>.
-			A type set must be non-null and non-empty, with no null or unrecognized
-			entries; invalid selections raise <code>IllegalArgumentException</code>.
-			Each configurable detector copies the selection, so changing the supplied
-			set after construction does not change its enabled types.
+			mentions as exact spans over the original text. Spans are UTF-16 offsets
+			of the text that was scanned. A <code>PiiExtractor</code> returns
+			<code>PiiMention</code> records, each with a span, a type constant and a
+			normalized form, and a <code>PiiAnnotator</code> writes them to the
+			<code>opennlp:pii</code> layer of a <code>Document</code>. Every detector
+			works without regular expressions and without a model: hand-written
+			scanners find candidates, and checksums, registries and formatting rules
+			decide which candidates are reported.
 		</para>
 		<para>
-			Further detectors, for network addresses, credentials, cryptocurrency
-			addresses, bank routing numbers, national identifiers, and device
-			identifiers, are opt-in and
+			The built-in <code>CursorPiiExtractor</code> recognizes email addresses,
+			phone numbers, IBANs and payment card numbers. Further detectors, for
+			network addresses, credentials, cryptocurrency addresses, bank routing
+			numbers, national identifiers and device identifiers, are opt-in and
 			described under
 			<link linkend="tools.pii.packs">Opt-in detectors and packs</link>. None of
 			them is part of <code>CursorPiiExtractor</code>, so what a caller already
-			redacts never changes when a detector is added.
+			redacts does not change when a detector is added.
+		</para>
+		<para>
+			An extractor limited to a subset of the types, for a caller that wants
+			only payment data, is built with a type set. A type set must be non-null
+			and non-empty, with no null or unrecognized entries; an invalid selection
+			raises <code>IllegalArgumentException</code>. Each configurable detector
+			copies the selection, so changing the set after construction does not
+			change the enabled types. This example runs as
+			<code>PiiManualExampleTest.testIntroduction</code>.
+			<programlisting language="java"><![CDATA[
+final PiiExtractor everything = new CursorPiiExtractor();
+final PiiExtractor cardsOnly = new CursorPiiExtractor(Set.of(PiiMention.TYPE_CARD));
+final String text = "Mail jane@example.com or charge 4111 1111 1111 1111.";
+
+Assertions.assertEquals(List.of(PiiMention.TYPE_EMAIL, PiiMention.TYPE_CARD),
+    everything.extract(text).stream().map(PiiMention::type).toList());
+Assertions.assertEquals(List.of(new PiiMention(new Span(32, 51), PiiMention.TYPE_CARD,
+    "4111111111111111")), cardsOnly.extract(text));]]>
+			</programlisting>
 		</para>
 	</section>
 
@@ -68,641 +65,948 @@
 		<title>Annotating and masking</title>
 		<para>
 			Annotate a document, read the layer, then produce a redacted copy in which
-			only detected spans are replaced. Length is preserved: every character
-			inside a mention becomes the mask character, and everything outside stays
-			unchanged. <code>PiiUsageExampleTest</code> asserts the behavior shown
-			here.
+			only detected spans are replaced. The length in UTF-16 code units is
+			preserved: every character inside a mention becomes the mask character,
+			and everything outside stays unchanged. This example runs as
+			<code>PiiManualExampleTest.testAnnotatingAndMasking</code>.
 			<programlisting language="java"><![CDATA[
-String text =
+final String text =
     "Contact jane@example.com, call (555) 123-4567, or charge card 4111 1111 1111 1111.";
-
-Document document = new PiiAnnotator(new CursorPiiExtractor())
+final Document document = new PiiAnnotator(new CursorPiiExtractor())
     .annotate(Document.of(text));
+final List<Annotation<PiiMention>> mentions = document.get(PiiAnnotator.PII);
+final String masked = new Masker('*').mask(document, PiiAnnotator.PII);
 
-List<Annotation<PiiMention>> mentions = document.get(PiiAnnotator.PII);
-// email, phone, card: exact spans, types, and normalized forms
+Assertions.assertEquals(List.of("jane@example.com", "5551234567", "4111111111111111"),
+    mentions.stream().map(annotation -> annotation.value().normalized()).toList());
+Assertions.assertEquals(new Span(31, 45), mentions.get(1).span());
+Assertions.assertEquals(
+    "Contact ****************, call **************, or charge card *******************.",
+    masked);]]>
+			</programlisting>
+		</para>
 
-String masked = new Masker('*').mask(document, PiiAnnotator.PII);
-// "Contact ****************, call **************, or charge card *******************."]]>
-			</programlisting>
-		</para>
-		<para>
-			An ASCII email candidate is rejected if the domain continues into a
-			Unicode letter or digit, including after dots or hyphens. A terminal dot
-			or hyphen is excluded from the span. The scanner does not convert Unicode
-			domain names to punycode. <code>EmailSpanTest</code> checks this example:
-			<programlisting language="java"><![CDATA[
-String emailText = "Skip user@example.com.é; contact User+tag@Example.COM.";
-Document emailDocument = new PiiAnnotator(PiiPacks.contact())
-    .annotate(Document.of(emailText));
-String emailMasked = new Masker('*').mask(emailDocument, PiiAnnotator.PII);
-// "Skip user@example.com.é; contact " + "*".repeat("User+tag@Example.COM".length()) + "."
-String emailReplaced = new Pseudonymizer().rewrite(emailDocument).text();
-// "Skip user@example.com.é; contact EMAIL-1."]]>
-			</programlisting>
-		</para>
-		<para>
-			A phone span includes its formatting, including a closing parenthesis
-			paired with an opening parenthesis inside the number. Normalization
-			removes that formatting. The following period is outside the span, so
-			masking and label replacement leave it in place.
-			<code>PhoneSpanTest</code> checks this example:
-			<programlisting language="java"><![CDATA[
-String phone = "+1 (4155550123)";
-Document phoneDocument = new PiiAnnotator(PiiPacks.contact())
-    .annotate(Document.of("Call " + phone + "."));
-String phoneMasked = new Masker('*').mask(phoneDocument, PiiAnnotator.PII);
-// "Call " + "*".repeat(phone.length()) + "."
-String phoneReplaced = new Pseudonymizer().rewrite(phoneDocument).text();
-// "Call PHONE-1."]]>
-			</programlisting>
-		</para>
-		<para>
-			An international candidate starts with <code>+</code> and an assigned
-			calling code without leading zeros. For example, <code>+01</code> is
-			not treated as <code>+1</code>. Zeros within the national number are
-			preserved. <code>InternationalPhonePrefixTest</code> checks this example:
-			<programlisting language="java"><![CDATA[
-Document internationalPhones = new PiiAnnotator(PiiPacks.contact())
-    .annotate(Document.of("Invalid +014155550123; call +14155550123."));
-String internationalMasked = new Masker('*').mask(internationalPhones, PiiAnnotator.PII);
-// "Invalid +014155550123; call ************."]]>
-			</programlisting>
-		</para>
-		<para>
-			A number does not start directly after a digit and a hyphen, so no group
-			of a hyphenated identifier such as <code>ISBN 978-0-306-40615-7</code> is
-			a phone candidate of its own. The trade-off is a number written with a
-			dialing prefix: in <code>001-555-123-4567</code> the national part is
-			not a candidate either, while <code>+1 555-123-4567</code> is reported.
-			A domestic candidate with four or more groups that ends in a single
-			digit, the layout of a hyphenated ISBN-10 such as
-			<code>0-306-40615-2</code>, is rejected; an extension digit after at
-			most three groups, as in <code>0221 12345-6</code>, is accepted. The
-			golden false positive corpus and <code>PhoneSpanTest</code> pin these
-			cases.
-		</para>
-		<para>
-			Digit groups of phone numbers, cards, IBANs and the national identifiers
-			may be separated by any Unicode space separator, such as a no-break space
-			or a narrow no-break space, which counts as the ASCII space; tabs and
-			line breaks end a candidate. Digits are ASCII digits, since E.164,
-			ISO/IEC 7812, ISO 13616 and the national formats are defined over them,
-			so fullwidth or Arabic-Indic digits are not values. Characters of the
-			Unicode Format category, such as a zero width space or a bidirectional
-			mark, and the soft hyphen are neither digits nor separators: a value
-			split by one is not reported, while such a character next to a value
-			leaves it detected with exact offsets.
-			<code>UnicodeSpaceSeparatorTest</code> and
-			<code>AdversarialInputTest</code> pin these cases.
-		</para>
-		<para>
-			A <code>MaskPolicy</code> controls how the covered characters are
-			replaced while staying length preserving. <code>keepingFormat()</code>
-			leaves separators visible so the kind of value stays recognizable, and
-			<code>keepingTrailing(4)</code> leaves the last four letters or digits of
-			each span readable, the customary receipt style.
-			<code>PiiUsageExampleTest</code> asserts the exact output shown here.
-			<programlisting language="java"><![CDATA[
-String receipt = new Masker(MaskPolicy.of('*').keepingFormat().keepingTrailing(4))
-    .mask(document, PiiAnnotator.PII);
-// "Contact ****@******e.com, call (***) ***-4567, or charge card **** **** **** 1111."]]>
-			</programlisting>
-		</para>
-		<para>
-			What is customary differs by type, and <code>MaskPolicies</code> collects
-			those defaults: a card keeps its last four digits, an address or an IP
-			address keeps only its separators, and a credential is masked whole,
-			formatting included, since even its shape says which system it opens.
-			A <code>Masker</code> built from the defaults chooses a policy per mention,
-			so one pass redacts a mixed document correctly.
-			<programlisting language="java"><![CDATA[
-String masked = new Masker(MaskPolicies.byType()).mask(document, PiiAnnotator.PII);
-// "Contact ****@*******.***, call (***) ***-****, or charge card **** **** **** 1111."]]>
-			</programlisting>
-		</para>
-		<para>
-			Card candidates have 13 to 19 digits and pass the Luhn checksum. Their
-			accepted prefixes are 2 through 6 and
-			<ulink url="https://www.unionpayintl.com/en/mediaCenter/brandCenter/brandEmbodiment/">UnionPay's
-			81 prefix</ulink>. Single spaces or hyphens may separate digits,
-			including the prefix digits. <code>CardPrefixTest</code> checks this
-			synthetic number and the receipt-style output:
-			<programlisting language="java"><![CDATA[
-Document cards = new PiiAnnotator(PiiPacks.payment())
+		<section xml:id="tools.pii.email">
+			<title>Email addresses</title>
+			<para>
+				An email address has an ASCII local part and a dotted domain that ends
+				in an IANA-registered top-level domain, including punycode forms, within
+				the RFC 1035 presentation-length limit. Private-use suffixes such as
+				<code>.internal</code> or <code>.local</code> are not reported. The local
+				part is capped at 64 characters and the complete mailbox at 254
+				characters. The normalized form keeps the case of the local part and
+				lowercases the domain.
+			</para>
+			<para>
+				A candidate is rejected if the domain continues into a Unicode letter or
+				digit, including after dots or hyphens. A terminal dot or hyphen is
+				excluded from the span. The scanner does not convert Unicode domain names
+				to punycode. This example runs as
+				<code>PiiManualExampleTest.testEmailAddresses</code>.
+				<programlisting language="java"><![CDATA[
+final String text = "Skip user@example.com.é; contact User+tag@Example.COM.";
+final Document document = new PiiAnnotator(PiiPacks.contact()).annotate(Document.of(text));
+
+Assertions.assertEquals("User+tag@example.com",
+    document.get(PiiAnnotator.PII).getFirst().value().normalized());
+Assertions.assertEquals("Skip user@example.com.é; contact ********************.",
+    new Masker('*').mask(document, PiiAnnotator.PII));
+Assertions.assertEquals("Skip user@example.com.é; contact EMAIL-1.",
+    new Pseudonymizer().rewrite(document).text());]]>
+				</programlisting>
+			</para>
+		</section>
+
+		<section xml:id="tools.pii.phone">
+			<title>Phone numbers</title>
+			<para>
+				An international candidate starts with <code>+</code> and an assigned
+				calling code without leading zeros, followed by a national number of a
+				length used by a territory under that code. <code>+01</code> is not
+				read as <code>+1</code>. A domestic candidate has 10 or 11 digits with at
+				least one space, hyphen or parenthesis between digits; an unformatted
+				digit run is not a phone number. Dots are not separators, so decimal
+				numbers are not candidates, and a candidate that continues into a decimal
+				fraction or a clock time, such as <code>12:30</code>, is rejected. A
+				phone span includes a closing parenthesis paired with an opening one
+				inside the number; normalization keeps the digits and a leading
+				<code>+</code>.
+			</para>
+			<para>
+				Several layouts of ordinary numbers are not domestic phones:
+			</para>
+			<itemizedlist>
+				<listitem>
+					<para>
+						A number that starts directly after a digit and a hyphen, so no
+						group of an identifier such as <code>ISBN 978-0-306-40615-7</code>
+						is a candidate. A dialing prefix hides the number after it:
+						<code>001-555-123-4567</code> is not reported, while
+						<code>+1 555-123-4567</code> is.
+					</para>
+				</listitem>
+				<listitem>
+					<para>
+						4 or more groups that end in a single digit, the layout of a
+						hyphenated ISBN-10 such as <code>0-306-40615-2</code>. An
+						extension digit after at most 3 groups, as in
+						<code>0221 12345-6</code>, is accepted.
+					</para>
+				</listitem>
+				<listitem>
+					<para>
+						A single-digit group between the first and the last group, as in
+						a list of small numbers. A single first group, such as the
+						<code>1</code> of <code>1 800 555 0199</code>, is accepted.
+					</para>
+				</listitem>
+				<listitem>
+					<para>
+						A number grouped in thousands by spaces, as French, Polish or
+						Russian text writes amounts and counts: a first group of 1 to 3
+						digits without a leading zero, followed by groups of 3 digits, as
+						in <code>1 234 567 890</code>. A group of 4 digits, a leading
+						zero, a hyphen, parentheses or a <code>+</code> keeps a candidate
+						a phone. The trade-off is a national number written with a
+						country code but without <code>+</code>, such as
+						<code>48 123 456 789</code>, which is not reported.
+					</para>
+				</listitem>
+			</itemizedlist>
+			<para>
+				This example runs as <code>PiiManualExampleTest.testPhoneNumbers</code>.
+				<programlisting language="java"><![CDATA[
+final PiiExtractor phones = PiiPacks.contact();
+final String text = "Call +1 (4155550123), (555) 123-4567 or 0221 12345-6. Not phones: "
+    + "+014155550123, ISBN 0-306-40615-2, 001-555-123-4567, 1 234 567 890 people, "
+    + "rows 1 2 3 4 5 6 7 8 9 10.";
+
+Assertions.assertEquals(List.of("+14155550123", "5551234567", "0221123456"),
+    phones.extract(text).stream().map(PiiMention::normalized).toList());
+Assertions.assertEquals(new Span(5, 20), phones.extract(text).getFirst().span());]]>
+				</programlisting>
+			</para>
+		</section>
+
+		<section xml:id="tools.pii.cards">
+			<title>Payment cards</title>
+			<para>
+				Card candidates have 13 to 19 digits and pass the Luhn checksum. Their
+				accepted prefixes are 2 through 6 and
+				<ulink url="https://www.unionpayintl.com/en/mediaCenter/brandCenter/brandEmbodiment/">UnionPay's
+				81 prefix</ulink>. Single spaces or single hyphens may separate digits,
+				including the prefix digits, but one number uses one kind of separator: a
+				run that switches between spaces and hyphens ends at the switch, so
+				adjacent ISO dates such as <code>2024-01-03 2024-02-03</code> do not
+				join into one card. A number grouped in thousands by spaces, such as
+				<code>4 222 222 222 222</code>, is not a card either. When the full run
+				fails, shorter separator-delimited prefixes are tried longest first, so a
+				trailing group such as an expiry date does not hide the card before it.
+				This example runs as <code>PiiManualExampleTest.testPaymentCards</code>.
+				<programlisting language="java"><![CDATA[
+final PiiExtractor payment = PiiPacks.payment();
+final Document document = new PiiAnnotator(payment)
     .annotate(Document.of("Card 8100 0000 0000 0028."));
-String cardReceipt = new Masker(MaskPolicies.byType()).mask(cards, PiiAnnotator.PII);
-// "Card **** **** **** 0028."]]>
-			</programlisting>
-		</para>
-		<para>
-			IBANs are recognized in compact form or with spaces between groups
-			after the 4-character country/check-digit header. Normalization removes
-			those spaces; masking covers the complete original span. Country, length
-			and checksum checks do not establish whether an account exists.
-			<code>IbanValidationTest</code> checks this example:
-			<programlisting language="java"><![CDATA[
-String account = "DE89 3704 0044 0532 0130 00";
-Document transfer = new PiiAnnotator(PiiPacks.payment())
+
+Assertions.assertEquals("Card **** **** **** 0028.",
+    new Masker(MaskPolicies.byType()).mask(document, PiiAnnotator.PII));
+Assertions.assertTrue(payment.extract("Valid 2024-01-03 2024-02-03.").isEmpty());
+Assertions.assertTrue(payment.extract("Total 4 222 222 222 222 EUR.").isEmpty());]]>
+				</programlisting>
+			</para>
+		</section>
+
+		<section xml:id="tools.pii.iban">
+			<title>IBANs</title>
+			<para>
+				IBANs are recognized in compact form or with spaces between groups after
+				the 4-character country and check-digit header, and are validated with
+				the ISO 13616 mod-97 check. The country code must be in the ISO 13616
+				registry and the candidate must have the length that country is assigned,
+				so a checksum-passing run with an unknown country or a wrong length is
+				not reported. Normalization removes the spaces; masking covers the
+				complete original span. Country, length and checksum checks do not
+				establish whether an account exists. This example runs as
+				<code>PiiManualExampleTest.testIbans</code>.
+				<programlisting language="java"><![CDATA[
+final String account = "DE89 3704 0044 0532 0130 00";
+final Document document = new PiiAnnotator(PiiPacks.payment())
     .annotate(Document.of("Wire " + account + "; reference 1234."));
-String maskedTransfer = new Masker('*').mask(transfer, PiiAnnotator.PII);
-// "Wire " + "*".repeat(account.length()) + "; reference 1234."
-String replacedTransfer = new Pseudonymizer().rewrite(transfer).text();
-// "Wire IBAN-1; reference 1234."]]>
+
+Assertions.assertEquals("DE89370400440532013000",
+    document.get(PiiAnnotator.PII).getFirst().value().normalized());
+Assertions.assertEquals("Wire " + "*".repeat(account.length()) + "; reference 1234.",
+    new Masker('*').mask(document, PiiAnnotator.PII));
+Assertions.assertEquals("Wire IBAN-1; reference 1234.",
+    new Pseudonymizer().rewrite(document).text());]]>
+				</programlisting>
+			</para>
+		</section>
+
+		<section xml:id="tools.pii.separators">
+			<title>Separators and digits</title>
+			<para>
+				Digit groups of phone numbers, cards, IBANs and the national identifiers
+				may be separated by any Unicode space separator, such as a no-break space
+				or a narrow no-break space, which counts as the ASCII space; tabs and
+				line breaks end a candidate. Digits are ASCII digits, since E.164,
+				ISO/IEC 7812, ISO 13616 and the national formats are defined over them,
+				so fullwidth or Arabic-Indic digits are not values. Characters of the
+				Unicode Format category, such as a zero width space or a bidirectional
+				mark, and the soft hyphen are not digits or separators: a value
+				split by one is not reported, while such a character next to a value
+				leaves it detected with exact offsets. This example runs as
+				<code>PiiManualExampleTest.testSeparatorsAndDigits</code>.
+				<programlisting language="java"><![CDATA[
+final PiiExtractor cards = PiiPacks.payment();
+
+Assertions.assertEquals(new Span(5, 24),
+    cards.extract("Card 4111\u00A01111\u00A01111\u00A01111.").getFirst().span());
+Assertions.assertTrue(cards.extract("Card 4111\u200B1111\u200B1111\u200B1111.").isEmpty());
+Assertions.assertTrue(cards.extract("Card ４１１１１１１１１１１１１１１１.").isEmpty());]]>
+				</programlisting>
+			</para>
+		</section>
+	</section>
+
+	<section xml:id="tools.pii.masking">
+		<title>Mask policies</title>
+		<para>
+			A <code>MaskPolicy</code> controls how the covered characters are replaced
+			while staying length preserving. <code>keepingFormat()</code> leaves
+			separators visible so the kind of value stays recognizable, and
+			<code>keepingTrailing(4)</code> leaves the last 4 letters or digits of each
+			span readable, the customary receipt style. What is customary differs by
+			type, and <code>MaskPolicies</code> collects those defaults: a card keeps
+			its last 4 digits, an address or an IP address keeps only its separators,
+			and a credential is masked completely, formatting included, since even
+			the shape tells which system it opens. A <code>Masker</code> built from the
+			defaults chooses a policy per mention, so one pass redacts a mixed
+			document. This example runs as
+			<code>PiiManualExampleTest.testMaskPolicies</code>.
+			<programlisting language="java"><![CDATA[
+final String text =
+    "Contact jane@example.com, call (555) 123-4567, or charge card 4111 1111 1111 1111.";
+final Document document = new PiiAnnotator(new CursorPiiExtractor())
+    .annotate(Document.of(text));
+final MaskPolicy receipt = MaskPolicy.of('*').keepingFormat().keepingTrailing(4);
+
+Assertions.assertEquals(
+    "Contact ****@******e.com, call (***) ***-4567, or charge card **** **** **** 1111.",
+    new Masker(receipt).mask(document, PiiAnnotator.PII));
+Assertions.assertEquals(
+    "Contact ****@*******.***, call (***) ***-****, or charge card **** **** **** 1111.",
+    new Masker(MaskPolicies.byType()).mask(document, PiiAnnotator.PII));]]>
 			</programlisting>
 		</para>
-		<para>
-			Masking accepts positional layers only. A document-scoped layer, such as
-			a language identifier, has no spans and is rejected with
-			<code>IllegalArgumentException</code>. Each policy reads the original
-			text. When spans overlap, a character remains masked if either span
-			redacts it. Layer order does not affect the result when using one policy:
-			<programlisting language="java"><![CDATA[
-LayerKey<String> left = LayerKey.of("left", String.class);
-LayerKey<String> right = LayerKey.of("right", String.class);
-Document overlaps = Document.of("123456")
+
+		<section xml:id="tools.pii.masking.layers">
+			<title>Masking layers</title>
+			<para>
+				Masking accepts positional layers only. A document-scoped
+				layer, such as a language identifier, has no spans and is rejected with
+				<code>IllegalArgumentException</code>. Each policy reads the original
+				text. When spans overlap, a character stays masked if either span
+				redacts it, and with one policy the layer order does not change the
+				result. This example runs as
+				<code>PiiManualExampleTest.testMaskingLayers</code>.
+				<programlisting language="java"><![CDATA[
+final LayerKey<String> left = LayerKey.of("left", String.class);
+final LayerKey<String> right = LayerKey.of("right", String.class);
+final Document document = Document.of("123456")
     .with(left, List.of(new Annotation<>(new Span(0, 4), "1234")))
     .with(right, List.of(new Annotation<>(new Span(2, 6), "3456")));
+final Masker masker = new Masker(MaskPolicy.of('*').keepingTrailing(2));
 
-String masked = new Masker(MaskPolicy.of('*').keepingTrailing(2))
-    .mask(overlaps, List.of(right, left));
-// "****56" with either layer order]]>
-			</programlisting>
-		</para>
+Assertions.assertEquals("****56", masker.mask(document, List.of(right, left)));
+Assertions.assertEquals("****56", masker.mask(document, List.of(left, right)));]]>
+				</programlisting>
+			</para>
+		</section>
+
+		<section xml:id="tools.pii.masking.supplementary">
+			<title>Supplementary characters</title>
+			<para>
+				The built-in detectors report spans on character boundaries. A custom
+				extractor may return a span that starts or ends between the surrogates
+				of a supplementary character, such as an emoji. <code>Masker</code>,
+				<code>Pseudonymizer</code> and <code>HmacTokenizer</code> then treat the
+				span as covering the complete character, so no lone surrogate is left in
+				the output. This example runs as
+				<code>PiiManualExampleTest.testSupplementaryCharacters</code>.
+				<programlisting language="java"><![CDATA[
+final String text = "Code 😀42 sent";
+final PiiExtractor custom = value -> List.of(new PiiMention(new Span(6, 9), "code", "42"));
+final Document document = new PiiAnnotator(custom).annotate(Document.of(text));
+
+Assertions.assertEquals("Code **** sent", new Masker('*').mask(document, PiiAnnotator.PII));
+Assertions.assertEquals("Code CODE-1 sent", new Pseudonymizer().rewrite(document).text());]]>
+				</programlisting>
+			</para>
+		</section>
 	</section>
 
 	<section xml:id="tools.pii.packs">
 		<title>Opt-in detectors and packs</title>
 		<para>
 			<code>CursorPiiExtractor</code> reports email addresses, phone numbers,
-			IBANs, and payment card numbers, and it always will: adding a type to it
-			would silently change what every existing caller redacts. Everything else
-			is opt-in, in extractors that each validate against the standard they
-			implement rather than against a shape.
-		</para>
-		<itemizedlist>
-			<listitem>
-				<para>
-					<code>NetworkPiiExtractor</code>: IPv4, IPv6, and MAC addresses.
-					It rejects matches inside longer dotted names and numeric values,
-					including Unicode continuations. Trailing IPv6 <code>::</code>
-					is retained before brackets, whitespace and sentence punctuation.
-					The unspecified IPv4/IPv6 addresses, limited IPv4 broadcast address,
-					and all-zero or broadcast MAC addresses are excluded.
-					IPv6 without an embedded IPv4 part must spell out at least two groups
-					and either spell out all eight groups or include a group of at least
-					three digits. This false-positive filter omits some valid short forms,
-					including <code>::1</code> and <code>2001::</code>.
-					Normalization uses lowercase hexadecimal IPv6 with the first longest
-					run of at least two zero groups compressed, and lowercase
-					colon-separated MAC pairs.
-					Matching does not check assignment or reachability.
-					<programlisting language="java"><![CDATA[
-Document addresses = new PiiAnnotator(PiiPacks.network()).annotate(Document.of(
-    "Peer [2001:db8::], host 192.0.2.1, MAC 02-1B-44-11-3A-B7."));
-String masked = new Masker('*').mask(addresses, PiiAnnotator.PII);
-// "Peer [**********], host *********, MAC *****************."]]>
-					</programlisting>
-				</para>
-			</listitem>
-			<listitem>
-				<para>
-					<code>SecretsPiiExtractor</code>: AWS access key identifiers,
-					GitHub tokens, JWT candidates, and URL credentials.
-					Token boundaries use Unicode letters and digits, and exclude
-					adjoining underscores. URL schemes start with an ASCII letter and
-					may include digits, plus signs, hyphens and dots. Usernames and
-					passwords must be non-empty; percent escapes require two hexadecimal
-					digits and remain encoded in the normalized value. Host validity and
-					scheme-specific rules are not checked.
-					<programlisting language="java"><![CDATA[
-Document credentials = new PiiAnnotator(PiiPacks.secrets()).annotate(Document.of(
-    "Fetch s3://user:demo%40pass@example.invalid/model.bin"));
-String masked = new Masker('*').mask(credentials, PiiAnnotator.PII);
-// "Fetch s3://****************@example.invalid/model.bin"]]>
-					</programlisting>
-					GitHub installation tokens start with <code>ghs_</code> and have
-					at least 36 body characters: ASCII letters, digits, underscores,
-					hyphens and dots. The scanner reads the complete token without a
-					fixed maximum length, following
-					<ulink url="https://github.blog/changelog/2026-05-15-github-app-installation-tokens-per-request-override-header/">GitHub's matching guidance</ulink>.
-					Terminal dots are excluded as sentence punctuation. Token contents,
-					checksums and active status are not verified. Other supported GitHub
-					prefixes accept ASCII letters, digits and underscores, with a
-					255-character scanner limit. Their body minimum is 36 characters,
-					or 82 for <code>github_pat_</code>.
-					This installation-token example uses synthetic signature bytes:
-					<programlisting language="java"><![CDATA[
-String installationToken = "ghs_12345_eyJhbGciOiJIUzI1NiJ9.e30." + "A-_".repeat(160);
-Document credentials = new PiiAnnotator(PiiPacks.secrets()).annotate(
-    Document.of("Bearer " + installationToken));
-String masked = new Masker('*').mask(credentials, PiiAnnotator.PII);
-// "Bearer " + "*".repeat(installationToken.length())]]>
-					</programlisting>
-					JWT detection requires three non-empty, unpadded base64url segments
-					with valid lengths and zero unused bits. The complete UTF-8 header
-					must be a JSON object with one top-level <code>alg</code> member
-					containing a non-empty ASCII string. Member order, JSON whitespace,
-					escaped names and nested values are supported. Detection does not
-					verify signatures, claims or other JOSE parameter semantics. Unsigned
-					tokens with empty signatures and five-part encrypted tokens are excluded.
-					This example uses synthetic signature bytes, not a signed credential:
-					<programlisting language="java"><![CDATA[
-String token = "eyAiYWxnIjogIkhTMjU2IiB9.e30.dGVzdA";
-Document bearer = new PiiAnnotator(PiiPacks.secrets()).annotate(Document.of("Bearer " + token));
-String masked = new Masker('*').mask(bearer, PiiAnnotator.PII);
-// "Bearer " + "*".repeat(token.length())]]>
-					</programlisting>
-				</para>
-			</listitem>
-			<listitem>
-				<para>
-					<code>CryptoPiiExtractor</code>: Bitcoin addresses, legacy
-					Base58Check and segwit bech32 or bech32m, and Ethereum addresses.
-					Bitcoin candidates require a valid checksum and mainnet encoding;
-					testnet and regtest forms are excluded. Segwit versions 0 through 16
-					are supported, including program-length and padding checks.
-					Ethereum candidates require <code>0x</code> or <code>0X</code> and
-					40 ASCII hexadecimal digits. Mixed-case values require the
-					<ulink url="https://eips.ethereum.org/EIPS/eip-55">EIP-55 checksum</ulink>;
-					single-case values are accepted without that check. The zero address
-					is excluded. An Ethereum address does not identify its network.
-					Detection does not verify ownership, use or balances, and single-case
-					hexadecimal identifiers may be false positives.
-					Word boundaries use Unicode letters and digits; punctuation, including
-					underscores, separates candidates. Normalization preserves Base58 case,
-					lowercases segwit text and applies EIP-55 capitalization to Ethereum.
-					Masking uses the original text and offsets:
-					<programlisting language="java"><![CDATA[
-String address = "0X5AAEB6053F3E94C9B9A09F33669435E7EF1BEAED";
-Document result = new PiiAnnotator(PiiPacks.crypto()).annotate(
-    Document.of("Address: " + address + "."));
-String normalized = result.get(PiiAnnotator.PII).getFirst().value().normalized();
-// "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed"
-String masked = new Masker('*').mask(result, PiiAnnotator.PII);
-// "Address: " + "*".repeat(address.length()) + "."]]>
-					</programlisting>
-				</para>
-			</listitem>
-			<listitem>
-				<para>
-					<code>BankingPiiExtractor</code>: 9 contiguous ASCII digits with
-					a valid checksum and a prefix in <code>00-12</code>, <code>21-32</code>,
-					<code>61-72</code> or <code>80</code>, as allocated by the
-					<ulink url="https://www.aba.com/news-research/analysis-guides/routing-number-policy-procedures">ABA routing policy</ulink>.
-					The <code>00</code> range includes U.S. government checks. All-zero
-					values and digits separated by spaces or hyphens are rejected.
-					A match does not verify that a number is assigned to an institution.
-				</para>
-			</listitem>
-			<listitem>
-				<para>
-					<code>UsIdentityPiiExtractor</code>: United States Social Security
-					and taxpayer number candidates in <code>3-2-4</code> digit groups.
-					The detector checks number ranges. Social Security numbers require a
-					final group from <code>0001</code> to <code>9999</code>; ITINs permit
-					<code>0000</code> to <code>9999</code>, as specified in
-					<ulink url="https://www.irs.gov/pub/irs-pdf/p4164.pdf#page=253">IRS Publication 4164, table 13-16</ulink>.
-					It requires matching single spaces or hyphens; compact digits
-					and other separators are rejected. This example masks a grouped ITIN:
-					<programlisting language="java"><![CDATA[
-Document taxpayer = new PiiAnnotator(PiiPacks.usIdentity())
-    .annotate(Document.of("Tax ID 900-50-0000."));
-String masked = new Masker('*').mask(taxpayer, PiiAnnotator.PII);
-// "Tax ID ***********."]]>
-					</programlisting>
-				</para>
-			</listitem>
-			<listitem>
-				<para>
-					<code>EuIdentityPiiExtractor</code>: United Kingdom NHS numbers and
-					German tax identifiers. It accepts compact ASCII digits or the
-					<code>3-3-4</code> NHS and <code>2-3-3-3</code> tax identifier groupings.
-					Groups require matching single spaces or hyphens. Control
-					characters, mixed delimiters and other separators are rejected.
-					Both types require valid check digits; German identifiers also have
-					digit-repetition checks. Uniform NHS digit runs are rejected.
-				</para>
-			</listitem>
-			<listitem>
-				<para>
-					<code>CaIdentityPiiExtractor</code>: labeled Canadian Social Insurance
-					Number candidates.
-					Canadian SINs require <code>SIN</code>, <code>Social Insurance Number</code>
-					or <code>Social Insurance No.</code> immediately before the value.
-					They accept 9 ASCII digits, compact or in three groups of three
-					with matching single spaces or hyphens. Partial groupings and the
-					zero-only value are rejected.
-				</para>
-			</listitem>
-			<listitem>
-				<para>
-					<code>DevicePiiExtractor</code>: 15-digit, Luhn-valid IMEIs that
-					directly follow an <code>IMEI</code> label. Variable-length digit groups
-					may use single spaces or hyphens, but not a mixture of both. The
-					all-zero placeholder of a device without an IMEI is rejected.
-				</para>
-			</listitem>
-		</itemizedlist>
-		<para>
-			National identity detectors are opt-in. A match checks format and number
-			rules, not assignment to a person. This example selects the European
-			identity pack and masks the original grouped spans:
-			<programlisting language="java"><![CDATA[
-Document identifiers = new PiiAnnotator(PiiPacks.euIdentity())
-    .annotate(Document.of("NHS: 943 476 5919; IdNr: 65-929-970-489."));
-String masked = new Masker('*').mask(identifiers, PiiAnnotator.PII);
-// "NHS: ************; IdNr: **************."]]>
-			</programlisting>
-		</para>
-		<para>
-			SIN and IMEI labels are ASCII case-insensitive and must not continue a
-			Unicode letter or digit. Whitespace and <code>:</code>, <code>#</code> or
-			<code>=</code> may separate labels from values; SIN also permits
-			<code>.</code>. Both detectors check format and checksum, not assignment
-			to a person or device. This example masks only the numeric spans:
-			<programlisting language="java"><![CDATA[
-PiiExtractor labeled = new CompositePiiExtractor(PiiPacks.caIdentity(), PiiPacks.device());
-Document identifiers = new PiiAnnotator(labeled)
-    .annotate(Document.of("SIN: 046 454 286; IMEI: 490154203237518."));
-String masked = new Masker('*').mask(identifiers, PiiAnnotator.PII);
-// "SIN: ***********; IMEI: ***************."]]>
-			</programlisting>
-		</para>
-		<para>
-			Passing a <code>PiiLabelWindow</code> to either constructor relaxes the
-			label rule: the label may appear within a number of words before or after
-			the value, and the window can add labels such as <code>NAS</code>. Words
-			are runs of Unicode letters and digits, compared ignoring case. The window
-			measures distance only, so a smaller window keeps labels of nearby numbers
-			from counting:
-			<programlisting language="java"><![CDATA[
-PiiExtractor sins = new CaIdentityPiiExtractor(PiiLabelWindow.of(3).withLabels("NAS"));
-List<PiiMention> found = sins.extract("My SIN is 046 454 286, the NAS 130 692 544.");
-// ca-sin "046 454 286", ca-sin "130 692 544"]]>
-			</programlisting>
-		</para>
-		<para>
-			This synthetic routing number illustrates extraction and masking without
-			using a bank-directory entry:
-			<programlisting language="java"><![CDATA[
-Document payment = new PiiAnnotator(PiiPacks.payment())
-    .annotate(Document.of("Routing 001234561."));
-String masked = new Masker('*').mask(payment, PiiAnnotator.PII);
-// "Routing *********."]]>
-			</programlisting>
+			IBANs and payment card numbers, and adding a type to it would silently
+			change what existing callers redact. Everything else is opt-in, in
+			extractors that each validate against the standard they implement rather
+			than against a shape. <code>PiiPacks</code> provides
+			<code>payment()</code>, <code>contact()</code>, <code>network()</code>,
+			<code>secrets()</code>, <code>crypto()</code>, <code>usIdentity()</code>,
+			<code>euIdentity()</code>, <code>caIdentity()</code>,
+			<code>device()</code> and <code>allStructured()</code> for all supported
+			structured types.
 		</para>
 		<para>
 			<code>CompositePiiExtractor</code> runs several extractors over one text
-			and merges the result. <code>PiiPacks</code> provides
-			<code>payment()</code>, <code>contact()</code>,
-			<code>network()</code>, <code>secrets()</code>, <code>crypto()</code>,
-			<code>usIdentity()</code>, <code>euIdentity()</code>,
-			<code>caIdentity()</code>, <code>device()</code>, and
-			<code>allStructured()</code> for all supported structured types.
-			Overlapping mentions retain their original types, normalized values and
-			offsets. Results are ordered by start offset, descending span length,
-			<code>PiiTypePriority</code> rank, then delegate order. Equal mentions,
-			as defined by <code>PiiMention.equals</code>, are combined using the
-			first original object. Nested composites contribute their individual
-			extractors in depth-first, left-to-right order.
+			and merges the results. Overlapping mentions keep their original types,
+			normalized values and offsets. Results are ordered by start offset, then
+			longer spans first, then <code>PiiTypePriority</code> rank, then delegate
+			order. Equal mentions, as defined by <code>PiiMention.equals</code>, are
+			combined into the first one. Nested composites contribute their extractors
+			in depth-first, left-to-right order. Custom extractors must return a
+			non-null list of non-null mentions inside the input text;
+			<code>CompositePiiExtractor</code> and <code>PiiAnnotator</code> reject an
+			invalid result with <code>IllegalArgumentException</code>, and exceptions
+			raised by an extractor propagate unchanged. This example runs as
+			<code>PiiManualExampleTest.testOptInDetectorsAndPacks</code>.
 			<programlisting language="java"><![CDATA[
-String text = "Deploy from 10.0.0.7 using AKIAIOSFODNN7EXAMPLE, ask jane@example.com.";
+final String text = "Deploy from 10.0.0.7 using AKIAIOSFODNN7EXAMPLE, ask jane@example.com.";
+final PiiExtractor custom = new CompositePiiExtractor(
+    new CursorPiiExtractor(), new NetworkPiiExtractor());
 
-List<PiiMention> mentions = PiiPacks.allStructured().extract(text);
-// ipv4, aws-access-key, email
-
-PiiExtractor keysOnly = PiiPacks.secrets();
-PiiExtractor custom = new CompositePiiExtractor(
-    new CursorPiiExtractor(), new NetworkPiiExtractor());]]>
+Assertions.assertEquals(
+    List.of(PiiMention.TYPE_IPV4, PiiMention.TYPE_AWS_ACCESS_KEY, PiiMention.TYPE_EMAIL),
+    PiiPacks.allStructured().extract(text).stream().map(PiiMention::type).toList());
+Assertions.assertEquals(List.of(PiiMention.TYPE_IPV4, PiiMention.TYPE_EMAIL),
+    custom.extract(text).stream().map(PiiMention::type).toList());]]>
 			</programlisting>
 		</para>
-		<para>
-			A context-labeled IMEI can also match the payment-card detector.
-			Both detections are retained. IMEI sorts before card regardless of pack order.
-			<code>PiiPacksTest</code> checks this example:
-			<programlisting language="java"><![CDATA[
-PiiExtractor deviceAndPayment =
+
+		<section xml:id="tools.pii.packs.network">
+			<title>Network addresses</title>
+			<para>
+				<code>NetworkPiiExtractor</code> finds IPv4, IPv6 and MAC addresses. It
+				rejects matches inside longer dotted names and numeric values, including
+				Unicode continuations. A trailing IPv6 <code>::</code> is kept before
+				brackets, whitespace and sentence punctuation. The unspecified IPv4 and
+				IPv6 addresses, the limited IPv4 broadcast address and all-zero or
+				broadcast MAC addresses are excluded. IPv6 without an embedded IPv4 part
+				must spell out at least 2 groups and either spell out all 8 groups or
+				include a group of at least 3 digits. This false-positive filter omits
+				some valid short forms, including <code>::1</code> and
+				<code>2001::</code>. Normalization uses lowercase hexadecimal IPv6 with
+				the first longest run of at least 2 zero groups compressed, and
+				lowercase colon-separated MAC pairs. Matching does not check assignment
+				or reachability. This example runs as
+				<code>PiiManualExampleTest.testNetworkAddresses</code>.
+				<programlisting language="java"><![CDATA[
+final Document document = new PiiAnnotator(PiiPacks.network()).annotate(Document.of(
+    "Peer [2001:db8::], host 192.0.2.1, MAC 02-1B-44-11-3A-B7."));
+
+Assertions.assertEquals(List.of("2001:db8::", "192.0.2.1", "02:1b:44:11:3a:b7"),
+    document.get(PiiAnnotator.PII).stream()
+        .map(annotation -> annotation.value().normalized()).toList());
+Assertions.assertEquals("Peer [**********], host *********, MAC *****************.",
+    new Masker('*').mask(document, PiiAnnotator.PII));]]>
+				</programlisting>
+			</para>
+		</section>
+
+		<section xml:id="tools.pii.packs.credentials">
+			<title>Credentials</title>
+			<para>
+				<code>SecretsPiiExtractor</code> finds AWS access key identifiers, GitHub
+				tokens, JWT candidates and URL credentials. Token boundaries use Unicode
+				letters and digits, and exclude adjoining underscores. URL schemes start
+				with an ASCII letter and may include digits, plus signs, hyphens and
+				dots. Usernames and passwords must be non-empty; percent escapes require
+				2 hexadecimal digits and remain encoded in the normalized value. Host
+				validity and scheme-specific rules are not checked.
+			</para>
+			<para>
+				GitHub installation tokens start with <code>ghs_</code> and have at least
+				36 body characters: ASCII letters, digits, underscores, hyphens and dots.
+				The scanner reads the complete token without a fixed maximum length,
+				following
+				<ulink url="https://github.blog/changelog/2026-05-15-github-app-installation-tokens-per-request-override-header/">GitHub's matching guidance</ulink>.
+				Terminal dots are excluded as sentence punctuation. Token contents,
+				checksums and active status are not verified. Other supported GitHub
+				prefixes accept ASCII letters, digits and underscores, with a
+				255-character scanner limit. Their body minimum is 36 characters, or 82
+				for <code>github_pat_</code>.
+			</para>
+			<para>
+				JWT detection requires 3 non-empty, unpadded base64url segments with
+				valid lengths and zero unused bits. The complete UTF-8 header must be a
+				JSON object with one top-level <code>alg</code> member holding a
+				non-empty ASCII string. Member order, JSON whitespace, escaped names and
+				nested values are supported. Detection does not verify signatures,
+				claims or other JOSE parameter semantics. Unsigned tokens with empty
+				signatures and 5-part encrypted tokens are excluded. The tokens below use
+				synthetic signature bytes. This example runs as
+				<code>PiiManualExampleTest.testCredentials</code>.
+				<programlisting language="java"><![CDATA[
+final PiiExtractor secrets = PiiPacks.secrets();
+final String jwt = "eyAiYWxnIjogIkhTMjU2IiB9.e30.dGVzdA";
+final String installationToken = "ghs_12345_eyJhbGciOiJIUzI1NiJ9.e30." + "A-_".repeat(160);
+final Document document = new PiiAnnotator(secrets)
+    .annotate(Document.of("Fetch s3://user:demo%40pass@example.invalid/model.bin"));
+
+Assertions.assertEquals("Fetch s3://****************@example.invalid/model.bin",
+    new Masker('*').mask(document, PiiAnnotator.PII));
+Assertions.assertEquals(PiiMention.TYPE_JWT,
+    secrets.extract("Bearer " + jwt).getFirst().type());
+Assertions.assertEquals(new PiiMention(new Span(7, 7 + installationToken.length()),
+    PiiMention.TYPE_GITHUB_TOKEN, installationToken),
+    secrets.extract("Bearer " + installationToken).getFirst());]]>
+				</programlisting>
+			</para>
+		</section>
+
+		<section xml:id="tools.pii.packs.crypto">
+			<title>Cryptocurrency addresses</title>
+			<para>
+				<code>CryptoPiiExtractor</code> finds Bitcoin addresses, legacy
+				Base58Check and segwit bech32 or bech32m, and Ethereum addresses. Bitcoin
+				candidates require a valid checksum and mainnet encoding; testnet and
+				regtest forms are excluded. Segwit versions 0 through 16 are supported,
+				with program-length and padding checks. Ethereum candidates require
+				<code>0x</code> or <code>0X</code> and 40 ASCII hexadecimal digits.
+				Mixed-case values require the
+				<ulink url="https://eips.ethereum.org/EIPS/eip-55">EIP-55 checksum</ulink>;
+				single-case values are accepted without that check. The zero address is
+				excluded. An Ethereum address does not identify its network. Detection
+				does not verify ownership, use or balances, and single-case hexadecimal
+				identifiers may be false positives. Word boundaries use Unicode letters
+				and digits; punctuation, including underscores, separates candidates.
+				Normalization preserves Base58 case, lowercases segwit text and applies
+				EIP-55 capitalization to Ethereum. This example runs as
+				<code>PiiManualExampleTest.testCryptocurrencyAddresses</code>.
+				<programlisting language="java"><![CDATA[
+final String address = "0X5AAEB6053F3E94C9B9A09F33669435E7EF1BEAED";
+final Document document = new PiiAnnotator(PiiPacks.crypto())
+    .annotate(Document.of("Address: " + address + "."));
+
+Assertions.assertEquals("0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed",
+    document.get(PiiAnnotator.PII).getFirst().value().normalized());
+Assertions.assertEquals("Address: " + "*".repeat(address.length()) + ".",
+    new Masker('*').mask(document, PiiAnnotator.PII));]]>
+				</programlisting>
+			</para>
+		</section>
+
+		<section xml:id="tools.pii.packs.banking">
+			<title>Bank routing numbers</title>
+			<para>
+				<code>BankingPiiExtractor</code>, part of <code>payment()</code>, finds 9
+				contiguous ASCII digits with a valid checksum and a prefix in
+				<code>00-12</code>, <code>21-32</code>, <code>61-72</code> or
+				<code>80</code>, as allocated by the
+				<ulink url="https://www.aba.com/news-research/analysis-guides/routing-number-policy-procedures">ABA routing policy</ulink>.
+				The <code>00</code> range includes U.S. government checks. All-zero
+				values and digits separated by spaces or hyphens are rejected. A match
+				does not verify that a number is assigned to an institution. The number
+				below is synthetic, not a bank-directory entry. This example runs as
+				<code>PiiManualExampleTest.testBankRoutingNumbers</code>.
+				<programlisting language="java"><![CDATA[
+final Document document = new PiiAnnotator(PiiPacks.payment())
+    .annotate(Document.of("Routing 001234561."));
+
+Assertions.assertEquals(PiiMention.TYPE_ABA_ROUTING,
+    document.get(PiiAnnotator.PII).getFirst().value().type());
+Assertions.assertEquals("Routing *********.", new Masker('*').mask(document, PiiAnnotator.PII));]]>
+				</programlisting>
+			</para>
+		</section>
+
+		<section xml:id="tools.pii.packs.us-identity">
+			<title>United States identifiers</title>
+			<para>
+				<code>UsIdentityPiiExtractor</code> finds United States Social Security
+				and taxpayer number candidates in <code>3-2-4</code> digit groups. The
+				detector checks number ranges. Social Security numbers require a final
+				group from <code>0001</code> to <code>9999</code>; ITINs permit
+				<code>0000</code> to <code>9999</code>, as specified in
+				<ulink url="https://www.irs.gov/pub/irs-pdf/p4164.pdf#page=253">IRS Publication 4164, table 13-16</ulink>.
+				Groups require matching single spaces or hyphens; compact digits and
+				other separators are rejected. This example runs as
+				<code>PiiManualExampleTest.testUnitedStatesIdentifiers</code>.
+				<programlisting language="java"><![CDATA[
+final Document document = new PiiAnnotator(PiiPacks.usIdentity())
+    .annotate(Document.of("Tax ID 900-50-0000."));
+
+Assertions.assertEquals(PiiMention.TYPE_US_ITIN,
+    document.get(PiiAnnotator.PII).getFirst().value().type());
+Assertions.assertEquals("Tax ID ***********.", new Masker('*').mask(document, PiiAnnotator.PII));]]>
+				</programlisting>
+			</para>
+		</section>
+
+		<section xml:id="tools.pii.packs.eu-identity">
+			<title>European identifiers</title>
+			<para>
+				<code>EuIdentityPiiExtractor</code> finds United Kingdom NHS numbers and
+				German tax identifiers. It accepts compact ASCII digits or the
+				<code>3-3-4</code> NHS and <code>2-3-3-3</code> tax identifier groupings.
+				Groups require matching single spaces or hyphens; control characters,
+				mixed delimiters and other separators are rejected. Both types require
+				valid check digits, and German identifiers also have digit-repetition
+				checks. Uniform NHS digit runs are rejected. A match checks format and
+				number rules, not assignment to a person, and an unrelated 10-digit
+				number passes the NHS check about once in 11. This example runs as
+				<code>PiiManualExampleTest.testEuropeanIdentifiers</code>.
+				<programlisting language="java"><![CDATA[
+final Document document = new PiiAnnotator(PiiPacks.euIdentity())
+    .annotate(Document.of("NHS: 943 476 5919; IdNr: 65-929-970-489."));
+
+Assertions.assertEquals(List.of("9434765919", "65929970489"),
+    document.get(PiiAnnotator.PII).stream()
+        .map(annotation -> annotation.value().normalized()).toList());
+Assertions.assertEquals("NHS: ************; IdNr: **************.",
+    new Masker('*').mask(document, PiiAnnotator.PII));]]>
+				</programlisting>
+			</para>
+		</section>
+
+		<section xml:id="tools.pii.packs.labeled">
+			<title>Labeled identifiers</title>
+			<para>
+				<code>CaIdentityPiiExtractor</code> finds Canadian Social Insurance
+				Numbers that directly follow <code>SIN</code>,
+				<code>Social Insurance Number</code> or <code>Social Insurance No.</code>.
+				They have 9 ASCII digits, compact or in 3 groups of 3 with matching
+				single spaces or hyphens, and pass the Luhn check. Partial groupings and
+				the zero-only value are rejected. <code>DevicePiiExtractor</code> finds
+				15-digit, Luhn-valid IMEIs that directly follow an <code>IMEI</code>
+				label. Variable-length digit groups may use single spaces or hyphens,
+				but not a mixture of both, and the all-zero placeholder of a device
+				without an IMEI is rejected.
+			</para>
+			<para>
+				Labels are ASCII case-insensitive and must not continue a Unicode letter
+				or digit. Whitespace and <code>:</code>, <code>#</code> or
+				<code>=</code> may separate a label from the value; SIN also permits
+				<code>.</code>. Both detectors check format and checksum, not assignment
+				to a person or device. This example runs as
+				<code>PiiManualExampleTest.testLabeledIdentifiers</code>.
+				<programlisting language="java"><![CDATA[
+final PiiExtractor labeled = new CompositePiiExtractor(PiiPacks.caIdentity(), PiiPacks.device());
+final Document document = new PiiAnnotator(labeled)
+    .annotate(Document.of("SIN: 046 454 286; IMEI: 490154203237518."));
+
+Assertions.assertEquals("SIN: ***********; IMEI: ***************.",
+    new Masker('*').mask(document, PiiAnnotator.PII));
+Assertions.assertTrue(labeled.extract("Order 046 454 286.").isEmpty());]]>
+				</programlisting>
+			</para>
+		</section>
+
+		<section xml:id="tools.pii.packs.label-window">
+			<title>Label windows</title>
+			<para>
+				Passing a <code>PiiLabelWindow</code> to either labeled detector relaxes
+				the label rule: a label phrase may appear within a number of words before
+				or after the value, and the window can add labels such as
+				<code>NAS</code>. Words are runs of Unicode letters, digits and combining
+				marks; a combining mark belongs to the character before it, and a Han
+				ideograph or a Hiragana character is a word of its own, as in the default
+				word boundaries of
+				<ulink url="https://www.unicode.org/reports/tr29/">Unicode Standard Annex #29</ulink>.
+				A Chinese label of 5 ideographs therefore needs a window of at least 5
+				words. Words compare after lower-casing that does not depend on the
+				locale. The window measures distance only, so a smaller window keeps
+				labels of nearby numbers from counting. The value itself still has to
+				start on a number boundary: a digit directly after a letter, including an
+				ideograph, does not start a value. This example runs as
+				<code>PiiManualExampleTest.testLabelWindows</code>.
+				<programlisting language="java"><![CDATA[
+final PiiExtractor sins = new CaIdentityPiiExtractor(PiiLabelWindow.of(3).withLabels("NAS"));
+final PiiExtractor chinese = new CaIdentityPiiExtractor(
+    PiiLabelWindow.of(5).withLabels("社会保险号"));
+
+Assertions.assertEquals(List.of("046454286", "130692544"),
+    sins.extract("My SIN is 046 454 286, the NAS 130 692 544.").stream()
+        .map(PiiMention::normalized).toList());
+Assertions.assertEquals(1, chinese.extract("我的社会保险号：046 454 286").size());]]>
+				</programlisting>
+			</para>
+		</section>
+
+		<section xml:id="tools.pii.packs.priority">
+			<title>Type priority</title>
+			<para>
+				Mentions with the same span are ordered by
+				<code>PiiTypePriority</code>, not by the order of the packs, so a labeled
+				IMEI that also passes as a card is listed as an IMEI first. The ranks run
+				from credentials through email, IBAN, IMEI and card, cryptocurrency and
+				network addresses, and national identifiers, to routing numbers and
+				phone. Every other type shares <code>UNRANKED</code>, after all named
+				types. The same ranks decide which of 2 equal-length overlapping
+				mentions <code>Pseudonymizer</code> and <code>HmacTokenizer</code>
+				replace. This example runs as
+				<code>PiiManualExampleTest.testTypePriority</code>.
+				<programlisting language="java"><![CDATA[
+final PiiExtractor deviceAndPayment =
     new CompositePiiExtractor(PiiPacks.payment(), PiiPacks.device());
-Document deviceDocument = new PiiAnnotator(deviceAndPayment)
+final Document document = new PiiAnnotator(deviceAndPayment)
     .annotate(Document.of("IMEI: 490154203237518."));
-List<String> types = deviceDocument.get(PiiAnnotator.PII).stream()
-    .map(annotation -> annotation.value().type()).toList();
-// List.of("imei", "card")
-String deviceMasked = new Masker('*').mask(deviceDocument, PiiAnnotator.PII);
-// "IMEI: ***************."]]>
-			</programlisting>
-		</para>
-		<para>
-			Grouping the same ordered extractors into nested composites does not
-			change their result. This example retains all 3 mentions and masks their
-			combined spans, including the space:
-			<programlisting language="java"><![CDATA[
-PiiExtractor first = text -> List.of(new PiiMention(new Span(0, 3), "person", "Amy"));
-PiiExtractor middle = text -> List.of(new PiiMention(new Span(1, 5), "custom", "my B"));
-PiiExtractor last = text -> List.of(new PiiMention(new Span(4, 7), "person", "Bob"));
-PiiExtractor combined = new CompositePiiExtractor(first,
+
+Assertions.assertEquals(List.of(PiiMention.TYPE_IMEI, PiiMention.TYPE_CARD),
+    document.get(PiiAnnotator.PII).stream()
+        .map(annotation -> annotation.value().type()).toList());
+Assertions.assertTrue(
+    PiiTypePriority.rank(PiiMention.TYPE_IMEI) < PiiTypePriority.rank(PiiMention.TYPE_CARD));
+Assertions.assertEquals(PiiTypePriority.UNRANKED, PiiTypePriority.rank("codename"));
+Assertions.assertEquals("IMEI: IMEI-1.", new Pseudonymizer().rewrite(document).text());]]>
+				</programlisting>
+			</para>
+		</section>
+
+		<section xml:id="tools.pii.packs.nested">
+			<title>Nested composites</title>
+			<para>
+				Grouping the same ordered extractors into nested composites does not
+				change the result. All 3 overlapping mentions are kept, and masking
+				covers their combined spans, including the space. This example runs as
+				<code>PiiManualExampleTest.testNestedComposites</code>.
+				<programlisting language="java"><![CDATA[
+final PiiExtractor first = text -> List.of(new PiiMention(new Span(0, 3), "person", "Amy"));
+final PiiExtractor middle = text -> List.of(new PiiMention(new Span(1, 5), "custom", "my B"));
+final PiiExtractor last = text -> List.of(new PiiMention(new Span(4, 7), "person", "Bob"));
+final PiiExtractor combined = new CompositePiiExtractor(first,
     new CompositePiiExtractor(middle, last));
-Document people = new PiiAnnotator(combined).annotate(Document.of("Amy Bob"));
-String masked = new Masker('*').mask(people, PiiAnnotator.PII);
-// "*******"]]>
-			</programlisting>
-		</para>
-		<para>
-			Custom extractors must return a non-null list with non-null mentions
-			inside the input text. <code>CompositePiiExtractor</code> and
-			<code>PiiAnnotator</code> reject invalid results with
-			<code>IllegalArgumentException</code>. Overlapping results are accepted.
-			Exceptions raised by an extractor propagate unchanged.
-		</para>
-		<para>
-			Adding detectors preserves the coverage of existing detections. In this
-			URL, the credentials and email overlap. Both remain available, so full
-			masking covers the credentials and the email domain:
-			<programlisting language="java"><![CDATA[
-String address = "https://john:pass@example.com/path";
-Document link = new PiiAnnotator(PiiPacks.allStructured()).annotate(Document.of(address));
-List<PiiMention> matches = link.get(PiiAnnotator.PII).stream()
-    .map(annotation -> annotation.value()).toList();
-// url-credential [8, 17), email [13, 29)
-String maskedLink = new Masker('*').mask(link, PiiAnnotator.PII);
-// "https://*********************/path"]]>
-			</programlisting>
-		</para>
+final Document document = new PiiAnnotator(combined).annotate(Document.of("Amy Bob"));
+
+Assertions.assertEquals(3, document.get(PiiAnnotator.PII).size());
+Assertions.assertEquals("*******", new Masker('*').mask(document, PiiAnnotator.PII));]]>
+				</programlisting>
+			</para>
+		</section>
+
+		<section xml:id="tools.pii.packs.overlaps">
+			<title>Overlapping detections</title>
+			<para>
+				Adding detectors does not remove existing detections. In this URL the
+				credentials and an email candidate overlap. Both are kept, so masking
+				covers the credentials and the email domain. This example runs as
+				<code>PiiManualExampleTest.testOverlappingDetections</code>.
+				<programlisting language="java"><![CDATA[
+final String address = "https://john:pass@example.com/path";
+final Document document = new PiiAnnotator(PiiPacks.allStructured())
+    .annotate(Document.of(address));
+
+Assertions.assertEquals(List.of(
+    new PiiMention(new Span(8, 17), PiiMention.TYPE_URL_CREDENTIAL, "john:pass"),
+    new PiiMention(new Span(13, 29), PiiMention.TYPE_EMAIL, "pass@example.com")),
+    document.get(PiiAnnotator.PII).stream().map(Annotation::value).toList());
+Assertions.assertEquals("https://*********************/path",
+    new Masker('*').mask(document, PiiAnnotator.PII));]]>
+				</programlisting>
+			</para>
+		</section>
 	</section>
 
 	<section xml:id="tools.pii.lists">
 		<title>Allow and deny lists</title>
 		<para>
-			<code>AllowListPiiExtractor</code> wraps any extractor and drops the mentions
-			that a <code>PiiAllowList</code> permits, such as test card numbers, a
-			published support line or a company's own addresses. A mention is allowed
-			when the text it covers, or its normalized value, equals a term or matches a
-			whole-value pattern. A glob knows <code>*</code> for any run of characters,
-			<code>?</code> for one code point and <code>\x</code> for a literal
-			<code>x</code>. A shape also knows <code>d</code> for a Unicode digit,
-			<code>a</code> for a Unicode letter and <code>w</code> for either. Lists are
-			case-sensitive unless <code>ignoringCase()</code> is used, and apply to every
-			type unless <code>forTypes</code> limits them. No regular expressions are
-			involved.
-		</para>
-		<para>
+			<code>AllowListPiiExtractor</code> wraps any extractor and drops the
+			mentions that a <code>PiiAllowList</code> permits, such as test card
+			numbers, a published support line or a company's own addresses.
 			<code>DenyListPiiExtractor</code> reports caller-supplied terms, such as
-			project code names or customer names, as mentions of one chosen type. Terms
-			match on word boundaries, leftmost first and then longest, and each mention
-			keeps the configured term as its normalized value. Compose it with other
-			extractors in a <code>CompositePiiExtractor</code>.
+			project code names or customer names, as mentions of one chosen type, and
+			each mention keeps the configured term as the normalized value. Compose it
+			with other extractors in a <code>CompositePiiExtractor</code>. The wrapper
+			rejects a delegate result that is null, or contains a null mention or a mention
+			outside the text, with <code>IllegalArgumentException</code>. This example
+			runs as <code>PiiManualExampleTest.testAllowAndDenyLists</code>.
 			<programlisting language="java"><![CDATA[
-String text = "Mail help@example.com or jane@corp.org about Bluebird, card 4111 1111 1111 1111.";
-PiiAllowList allowed = PiiAllowList.of("4111 1111 1111 1111")
+final String text = "Mail help@example.com or jane@corp.org about Bluebird, card 4111 1111 1111 1111.";
+final PiiAllowList allowed = PiiAllowList.of("4111 1111 1111 1111")
     .withGlob("*@example.com");
-PiiExtractor extractor = new AllowListPiiExtractor(new CompositePiiExtractor(
+final PiiExtractor extractor = new AllowListPiiExtractor(new CompositePiiExtractor(
     new CursorPiiExtractor(),
     new DenyListPiiExtractor("codename", List.of("Bluebird"))), allowed);
-List<PiiMention> mentions = extractor.extract(text);
-// email "jane@corp.org", codename "Bluebird"]]>
+
+Assertions.assertEquals(List.of(
+    new PiiMention(new Span(25, 38), PiiMention.TYPE_EMAIL, "jane@corp.org"),
+    new PiiMention(new Span(45, 53), "codename", "Bluebird")), extractor.extract(text));]]>
 			</programlisting>
 		</para>
-		<para>
-			<code>PiiTermList.read</code> reads a list with one term per line. It removes
-			a leading byte order mark, trims Unicode whitespace and skips blank lines and
-			lines starting with <code>#</code>. Lists come from the caller; none are
-			bundled.
-		</para>
+
+		<section xml:id="tools.pii.lists.allow">
+			<title>Allow list patterns</title>
+			<para>
+				A mention is allowed when the text it covers, or the normalized value,
+				equals a term or matches a whole-value pattern. A glob knows
+				<code>*</code> for any run of characters, <code>?</code> for one code
+				point and <code>\x</code> for a literal <code>x</code>. A shape also knows
+				<code>d</code> for a Unicode digit, <code>a</code> for a Unicode letter and
+				<code>w</code> for either. Lists are case-sensitive unless
+				<code>ignoringCase()</code> is used, and apply to every type unless
+				<code>forTypes</code> limits them; a repeated type counts once. No regular
+				expressions are involved. This example runs as
+				<code>PiiManualExampleTest.testAllowListPatterns</code>.
+				<programlisting language="java"><![CDATA[
+final String text = "Mail help@example.com or jane@corp.org, call (555) 123-4567 "
+    + "or (212) 555-0199, card 4111 1111 1111 1111.";
+final PiiAllowList fictional = PiiAllowList.of("HELP@EXAMPLE.COM").ignoringCase()
+    .withShape("(555) ddd-dddd");
+final PiiAllowList testCards = PiiAllowList.of("4111111111111111")
+    .forTypes(PiiMention.TYPE_CARD);
+final PiiExtractor extractor = new AllowListPiiExtractor(new CursorPiiExtractor(),
+    fictional, testCards);
+
+Assertions.assertEquals(List.of("jane@corp.org", "2125550199"),
+    extractor.extract(text).stream().map(PiiMention::normalized).toList());
+Assertions.assertFalse(testCards.allows(
+    new PiiMention(new Span(0, 16), PiiMention.TYPE_PHONE, "4111111111111111"),
+    "4111111111111111"));]]>
+				</programlisting>
+			</para>
+		</section>
+
+		<section xml:id="tools.pii.lists.deny">
+			<title>Deny list word boundaries</title>
+			<para>
+				Terms match leftmost first and then longest, and only where they do not
+				split a word of the text. Letters, digits and combining marks form words;
+				a combining mark belongs to the character before it, and a Han ideograph
+				or a Hiragana character is a word of its own, as in the default word
+				boundaries of
+				<ulink url="https://www.unicode.org/reports/tr29/">Unicode Standard Annex #29</ulink>.
+				So <code>Bluebird</code> is not found in <code>Bluebirds</code>, a
+				Devanagari term is not found at the start of a longer word, and a name is
+				found in Chinese or Japanese text written without spaces. A Katakana or
+				Hangul term still has to match a complete run. A term that starts or ends
+				with punctuation, such as <code>@example.com</code>, matches next to a word
+				at that edge. Thai and other scripts that need a dictionary to find words
+				are matched only where the term is delimited. With
+				<code>ignoreCase</code>, text and terms compare after lower-casing that
+				does not depend on the locale. This example runs as
+				<code>PiiManualExampleTest.testDenyListWordBoundaries</code>.
+				<programlisting language="java"><![CDATA[
+final PiiExtractor names = new DenyListPiiExtractor("person", List.of("王伟", "Jose", "राम"));
+final PiiExtractor codeNames = new DenyListPiiExtractor("codename", List.of("Bluebird"), true);
+
+Assertions.assertEquals(List.of("王伟", "Jose"),
+    names.extract("我叫王伟。Ask Jose, not Jose\u0301 or the रामायण.").stream()
+        .map(PiiMention::normalized).toList());
+Assertions.assertEquals(List.of(new PiiMention(new Span(4, 12), "codename", "Bluebird")),
+    codeNames.extract("Did BLUEBIRD ship? Bluebirds did."));]]>
+				</programlisting>
+			</para>
+		</section>
+
+		<section xml:id="tools.pii.lists.terms">
+			<title>Term lists</title>
+			<para>
+				<code>PiiTermList.read</code> reads a list with one term per line. It
+				removes a leading byte order mark, trims Unicode whitespace and skips
+				blank lines and lines starting with <code>#</code>. Lists come from the
+				caller; none are bundled. This example runs as
+				<code>PiiManualExampleTest.testTermLists</code>.
+				<programlisting language="java"><![CDATA[
+final List<String> terms = PiiTermList.read(
+    new StringReader("\uFEFF# code names\nBluebird\n\n  Atlas  \n"));
+final PiiExtractor codeNames = new DenyListPiiExtractor("codename", terms);
+
+Assertions.assertEquals(List.of("Bluebird", "Atlas"), terms);
+Assertions.assertEquals(2, codeNames.extract("Atlas and Bluebird").size());]]>
+				</programlisting>
+			</para>
+		</section>
 	</section>
 
 	<section xml:id="tools.pii.transforms">
-		<title>Pseudonymizing, tokenizing, and auditing</title>
-		<para>
-			Text replacement resolves overlapping mentions before rewriting.
-			<code>Pseudonymizer</code> and <code>HmacTokenizer.rewrite</code> keep the
-			longer span and decide identical spans by <code>PiiTypePriority</code>, so a
-			grouped IBAN is replaced once although its last groups also form a phone
-			candidate. Use <code>Masker</code> to redact combined spans without selecting a
-			subset. <code>HmacTokenizer.token</code> can tokenize retained mentions
-			individually, and audit reports accept overlapping detections.
-		</para>
+		<title>Pseudonymizing</title>
 		<para>
 			<code>Pseudonymizer</code> replaces mentions with numbered labels. Mentions
-			with the same type and normalized value use the same label within a text.
-			<code>PiiRewrite</code> provides the rewritten text, label locations and
-			offset mapping.
-			<programlisting language="java"><![CDATA[
-String text = "Contact jane@example.com; jane@example.com replied to bob@example.com.";
-
-PiiRewrite rewrite = new Pseudonymizer()
-    .rewrite(text, new CursorPiiExtractor().extract(text));
-// "Contact EMAIL-1; EMAIL-1 replied to EMAIL-2."
-
-int moved = rewrite.mapOffset(text.indexOf("bob@example.com"));
-
-Document labelled = Document.of(rewrite.text()).with(PiiAnnotator.PII,
-    rewrite.mentions().stream()
-        .map(mention -> new Annotation<>(mention.span(), mention)).toList());]]>
-			</programlisting>
+			with the same type and normalized value get the same label within a text.
+			<code>PiiRewrite</code> provides the rewritten text, the label locations
+			and the offset mapping. Overlapping mentions are resolved first: the
+			longer span is kept, and equal lengths are decided by
+			<code>PiiTypePriority</code> and then by the earlier start, so a grouped
+			IBAN is replaced once although the last groups also form a phone
+			candidate. Use <code>Masker</code> to redact combined spans without
+			selecting a subset.
 		</para>
 		<para>
 			Types are case-sensitive. Labels uppercase ASCII letters in the type and
-			share a numbering sequence when the displayed prefixes match. Custom
-			types such as <code>id</code> and <code>ID</code> receive distinct labels.
-			Numbering starts at one for each rewrite, so matching labels in separate
-			documents do not identify the same value.
+			share a numbering sequence when the displayed prefixes match, so custom
+			types such as <code>id</code> and <code>ID</code> are numbered together
+			and stay distinct. Numbering starts at one for each rewrite, so matching
+			labels in separate documents do not identify the same value. This example
+			runs as <code>PiiManualExampleTest.testPseudonymizing</code>.
 			<programlisting language="java"><![CDATA[
-List<PiiMention> custom = List.of(
+final String text = "Contact jane@example.com; jane@example.com replied to bob@example.com.";
+final PiiRewrite rewrite = new Pseudonymizer()
+    .rewrite(text, new CursorPiiExtractor().extract(text));
+final Document labelled = Document.of(rewrite.text()).with(PiiAnnotator.PII,
+    rewrite.mentions().stream()
+        .map(mention -> new Annotation<>(mention.span(), mention)).toList());
+
+Assertions.assertEquals("Contact EMAIL-1; EMAIL-1 replied to EMAIL-2.", rewrite.text());
+Assertions.assertEquals(rewrite.text().indexOf("EMAIL-2"),
+    rewrite.mapOffset(text.indexOf("bob@example.com")));
+Assertions.assertEquals(3, labelled.get(PiiAnnotator.PII).size());
+Assertions.assertEquals("ID-1 ID-2", new Pseudonymizer().rewrite("a b", List.of(
     new PiiMention(new Span(0, 1), "id", "a"),
-    new PiiMention(new Span(2, 3), "ID", "b"));
-String numbered = new Pseudonymizer().rewrite("a b", custom).text();
-// "ID-1 ID-2"]]>
+    new PiiMention(new Span(2, 3), "ID", "b"))).text());]]>
 			</programlisting>
 		</para>
-		<para>
-			<code>mapSpan</code> expands a non-empty span intersecting a replacement
-			to include its complete label. Empty spans remain empty at their mapped
-			position. <code>isExact</code> reports whether a span keeps its extent:
-			it returns <code>false</code> when the span starts or ends inside a
-			replaced value, so the mapped span covers more than the original did.
-			<code>remap</code> omits empty annotations and changes only the
-			spans of positional annotations. Their values are copied unchanged,
-			including any original text or offsets in those values. Build a new PII
-			layer from <code>rewrite.mentions()</code>, as above, to store the labels
-			instead of the original values.
-		</para>
-		<para>
-			Document-taking rewrite and audit methods require matching annotation and
-			PII mention offsets. They reject a mismatch with
-			<code>IllegalArgumentException</code>. A custom layer must use offsets
-			from the document text in both locations.
-		</para>
-		<para>
-			<code>HmacTokenizer</code> derives a token from the type and normalized value
-			under a secret key. The same input and key produce the same token across
-			documents. Use at least 32 random key bytes and keep the key separate from
-			the data. Retain the key to compare tokens across runs. Tokens are linkable
-			pseudonymous data and require access control.
-			<programlisting language="java"><![CDATA[
-byte[] key = new byte[32];
-new SecureRandom().nextBytes(key);
-HmacTokenizer tokenizer = new HmacTokenizer(key);
 
-PiiAnnotator annotator = new PiiAnnotator(new CursorPiiExtractor());
-Document first = annotator.annotate(Document.of("From jane@example.com"));
-Document second = annotator.annotate(Document.of("To jane@example.com"));
-String stable = tokenizer.token(PiiMention.TYPE_EMAIL, "jane@example.com");
+		<section xml:id="tools.pii.transforms.offsets">
+			<title>Offset mapping</title>
+			<para>
+				<code>mapOffset</code> moves an offset of the original text to the
+				rewritten text. <code>mapSpan</code> expands a non-empty span that
+				intersects a replacement to the complete label, and an empty span
+				stays empty at the mapped position. <code>isExact</code> reports
+				whether a span keeps the extent: it returns <code>false</code> when the
+				span starts or ends inside a replaced value, so the mapped span covers
+				more than the original did. <code>remap</code> omits empty annotations
+				and changes only the spans of positional annotations; values are copied
+				unchanged, including any original text or offsets inside them. Build a
+				new PII layer from <code>rewrite.mentions()</code>, as in the previous
+				example, to store the labels instead of the original values.
+			</para>
+			<para>
+				Document-taking rewrite and audit methods require that each annotation
+				span equals the span of the mention it carries, and reject a mismatch with
+				<code>IllegalArgumentException</code>. This example runs as
+				<code>PiiManualExampleTest.testOffsetMapping</code>.
+				<programlisting language="java"><![CDATA[
+final String text = "Ask jane@example.com today";
+final PiiRewrite rewrite = new Pseudonymizer()
+    .rewrite(text, new CursorPiiExtractor().extract(text));
 
-String from = tokenizer.rewrite(first).text();   // "From " + stable
-String to = tokenizer.rewrite(second).text();   // "To " + stable]]>
-			</programlisting>
+Assertions.assertEquals("Ask EMAIL-1 today", rewrite.text());
+Assertions.assertEquals(new Span(12, 17), rewrite.mapSpan(new Span(21, 26)));
+Assertions.assertTrue(rewrite.isExact(new Span(21, 26)));
+Assertions.assertEquals(new Span(4, 11), rewrite.mapSpan(new Span(9, 13)));
+Assertions.assertFalse(rewrite.isExact(new Span(9, 13)));
+Assertions.assertEquals(List.of(new Annotation<>(new Span(12, 17), "time")),
+    rewrite.remap(List.of(new Annotation<>(new Span(21, 26), "time"))));]]>
+				</programlisting>
+			</para>
+		</section>
+	</section>
+
+	<section xml:id="tools.pii.tokenizing">
+		<title>Tokenizing</title>
+		<para>
+			<code>HmacTokenizer</code> derives a token from the type and normalized
+			value under a secret key: the type with ASCII letters uppercased, a
+			hyphen and hexadecimal digits of the HMAC-SHA-256. The same input and key
+			produce the same token across documents. Use at least 32 random key bytes
+			and keep the key separate from the data; keep the key to compare tokens
+			across runs. Tokens are linkable pseudonymous data and require access
+			control. <code>rewrite</code> resolves overlapping mentions like
+			<code>Pseudonymizer</code>, and <code>token</code> tokenizes any mention
+			on its own.
 		</para>
 		<para>
-			The default token contains sixteen hexadecimal digits (64 bits). The
-			constructor accepts lengths from 4 to 64 digits; shorter tokens increase
-			collision risk. Types and normalized values must contain well-formed
-			UTF-16. Unpaired surrogates cause <code>IllegalArgumentException</code> in
+			The default token has 16 hexadecimal digits (64 bits). The constructor
+			accepts lengths from 4 to 64 digits; shorter tokens increase collision
+			risk. Types and normalized values must contain well-formed UTF-16.
+			Unpaired surrogates cause <code>IllegalArgumentException</code> in
 			tokenization, rewriting and sampled audit values, instead of being
-			replaced during UTF-8 encoding. Count-only reports do not encode values.
+			replaced during UTF-8 encoding. This example runs as
+			<code>PiiManualExampleTest.testTokenizing</code>.
+			<programlisting language="java"><![CDATA[
+final byte[] key = new byte[32];
+new SecureRandom().nextBytes(key);
+final HmacTokenizer tokenizer = new HmacTokenizer(key);
+final PiiAnnotator annotator = new PiiAnnotator(new CursorPiiExtractor());
+final Document first = annotator.annotate(Document.of("From jane@example.com"));
+final Document second = annotator.annotate(Document.of("To jane@example.com"));
+final String stable = tokenizer.token(PiiMention.TYPE_EMAIL, "jane@example.com");
+
+Assertions.assertEquals("EMAIL-".length() + 16, stable.length());
+Assertions.assertEquals("From " + stable, tokenizer.rewrite(first).text());
+Assertions.assertEquals("To " + stable, tokenizer.rewrite(second).text());]]>
+			</programlisting>
 		</para>
+	</section>
+
+	<section xml:id="tools.pii.auditing">
+		<title>Auditing</title>
 		<para>
 			<code>PiiAuditReport</code> reports mention counts, distinct-value counts
-			for retained detections, including overlaps,
-			and up to three sampled tokens per type by default. It stores types,
-			counts and tokens, without normalized values or offsets. Custom types
-			should be labels, not personal data, because they appear in the report.
-			Tokens remain linkable pseudonymous data.
-			<programlisting language="java"><![CDATA[
-PiiAuditReport report = PiiAuditReport.of(first, tokenizer);
-
-report.total();                                        // 1
-report.counts().get(PiiMention.TYPE_EMAIL);              // 1
-report.distinctCounts().get(PiiMention.TYPE_EMAIL);      // 1
-report.samples(PiiMention.TYPE_EMAIL);                  // List.of(stable)]]>
-			</programlisting>
+			and up to 3 sampled tokens per type by default, for all retained
+			detections, overlaps included. It stores types, counts and tokens, without
+			normalized values or offsets. Custom types should be labels, not personal
+			data, because they appear in the report, and tokens remain linkable
+			pseudonymous data. Count-only reports, with 0 samples, do not encode
+			values.
 		</para>
 		<para>
 			<code>toString()</code> produces one line per type. It doubles backslashes
 			and escapes colons, commas, square brackets, control characters, Unicode
-			formatting characters, line and paragraph separators, and unpaired
-			surrogates as UTF-16 hexadecimal sequences. The types and tokens returned
-			by accessors are unchanged.
+			format characters, line and paragraph separators and unpaired surrogates
+			as UTF-16 hexadecimal sequences, so a custom type with a colon or a line
+			break cannot pass for another entry of the report. The types and tokens returned by the accessors are unchanged. This
+			escaping is for plain-text reports, not HTML or JSON output encoding. This
+			example runs as <code>PiiManualExampleTest.testAuditing</code>.
 			<programlisting language="java"><![CDATA[
-List<PiiMention> customMentions = List.of(
-    new PiiMention(new Span(0, 1), "custom\nid", "a"));
-PiiAuditReport customReport = PiiAuditReport.of(customMentions, tokenizer, 0);
-String line = customReport.toString();]]>
+final byte[] key = new byte[32];
+new SecureRandom().nextBytes(key);
+final HmacTokenizer tokenizer = new HmacTokenizer(key);
+final Document document = new PiiAnnotator(new CursorPiiExtractor())
+    .annotate(Document.of("From jane@example.com to jane@example.com"));
+final PiiAuditReport report = PiiAuditReport.of(document, tokenizer);
+final PiiAuditReport custom = PiiAuditReport.of(
+    List.of(new PiiMention(new Span(0, 1), "custom:id", "a")), tokenizer, 0);
+
+Assertions.assertEquals(2, report.total());
+Assertions.assertEquals(2, report.counts().get(PiiMention.TYPE_EMAIL));
+Assertions.assertEquals(1, report.distinctCounts().get(PiiMention.TYPE_EMAIL));
+Assertions.assertEquals(List.of(tokenizer.token(PiiMention.TYPE_EMAIL, "jane@example.com")),
+    report.samples(PiiMention.TYPE_EMAIL));
+Assertions.assertEquals("custom\\u003aid: 1 mentions, 1 distinct", custom.toString());]]>
 			</programlisting>
-			The output is <literal>custom\u000aid: 1 mentions, 1 distinct</literal>
-			on one line. This escaping is for plain-text reports, not HTML or JSON
-			output encoding.
 		</para>
 	</section>
+
 	<section xml:id="tools.pii.reference-data">
 		<title>Reference data</title>
+		<para>
+			3 baked tables decide parts of the detection: the IANA top-level domains
+			for email addresses, the calling codes and national number lengths for
+			international phone numbers, and the SWIFT IBAN registry for IBAN
+			countries and lengths. This example runs as
+			<code>PiiManualExampleTest.testReferenceData</code>.
+			<programlisting language="java"><![CDATA[
+final PiiExtractor contact = PiiPacks.contact();
+final PiiExtractor payment = PiiPacks.payment();
+
+Assertions.assertEquals("+6834002", contact.extract("Call +683 4002 now.").getFirst().normalized());
+Assertions.assertTrue(contact.extract("Call +999 1234 5678 now.").isEmpty());
+Assertions.assertEquals(PiiMention.TYPE_IBAN,
+    payment.extract("Wire NO9386011117947.").getFirst().type());
+Assertions.assertTrue(payment.extract("Wire DE45500105170123.").isEmpty());
+Assertions.assertTrue(contact.extract("Mail ops@build.internal.").isEmpty());]]>
+			</programlisting>
+		</para>
+		<para>
+			The IANA snapshot is refreshed with <code>dev/fetch-iana-tlds.sh</code>;
+			pass <code>--check</code> in an automated drift check that does not change
+			the source tree. The calling-code and IBAN length tables are regenerated
+			from libphonenumber and the SWIFT registry with
+			<code>dev/fetch-phone-number-lengths.sh</code> and
+			<code>dev/fetch-iban-lengths.sh</code>.
+		</para>
 		<para>
 			The generators validate downloaded data before replacing Java tables.
 			The IANA list must have a 10-digit version, a valid UTC timestamp, and
 			at least 1,000 sorted, distinct ASCII labels. SWIFT input accepts UTF-8,
-			Windows-1252, or UTF-16 with a byte-order mark. Its country and length
+			Windows-1252, or UTF-16 with a byte-order mark. The country and length
 			rows must each occur once, have matching columns, and contain at least
-			80 distinct countries in alphabetical order. Lengths use two ASCII
+			80 distinct countries in alphabetical order. Lengths use 2 ASCII
 			digits, from 15 through 34. Invalid input leaves the source file unchanged.
 		</para>
 		<para>
@@ -720,10 +1024,10 @@ bash dev/fetch-iban-lengths.sh --check]]>
 			metadata. Each value contains comma-separated numbers or inclusive
 			ranges such as <code>[8-10],12</code>. Duplicate lengths within one
 			value, invalid syntax, and lengths outside 1 through 31 stop generation
-			without replacing the Java source. Ranges must contain at least three
+			without replacing the Java source. Ranges must contain at least 3
 			lengths; use <code>8,9</code> for a pair. Lengths shared by different
 			phone types or territories are combined. Local-only lengths are excluded.
-			The scanner also applies its 15-digit international-number limit.
+			The scanner also applies a 15-digit international-number limit.
 			The bundled snapshot accepts national lengths 7 or 9 under
 			<code>+220</code> and 7, 9 or 10 under <code>+263</code>. These
 			length checks do not confirm that a particular phone number exists.
@@ -732,7 +1036,7 @@ bash dev/fetch-iban-lengths.sh --check]]>
 			To regenerate from a saved metadata file, provide its Git revision and
 			commit date. The revision must contain 7 to 40 lowercase hexadecimal
 			characters and the date must use <code>YYYY-MM-DD</code> with a valid
-			calendar date. Calling codes use one to three digits without leading
+			calendar date. Calling codes use 1 to 3 digits without leading
 			zeros. With <code>--check</code>, a difference returns a nonzero exit
 			status and leaves the source file unchanged. This command requires
 			Bash and JDK 21 or newer, and does not download metadata:
@@ -746,9 +1050,9 @@ bash dev/fetch-phone-number-lengths.sh --check]]>
 		<para>
 			Run <code>mvn -pl pii -am test -Dopennlp.forkCount=1 "-Dtest=ReferenceDataGenerator*Test"
             -Dsurefire.failIfNoSpecifiedTests=false</code>
-			to check all three generators with synthetic inputs in temporary
+			to check all 3 generators with synthetic inputs in temporary
 			directories. These tests require no downloaded files and run in CI when
-			a generator, its tests, a reference table or the reference-data workflow
+			a generator, the tests, a reference table or the reference-data workflow
 			changes. Scheduled and manual drift checks compare against live sources.
 		</para>
 	</section>
