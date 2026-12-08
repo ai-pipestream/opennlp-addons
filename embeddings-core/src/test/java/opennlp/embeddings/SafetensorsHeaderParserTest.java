@@ -215,6 +215,23 @@ class SafetensorsHeaderParserTest {
     assertEquals(message, e.getMessage());
   }
 
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', quoteCharacter = '`', value = {
+      "{\"w\":{}}|7|dtype, shape, data_offsets",
+      "{\"w\":{\"future\":1}}|17|dtype, shape, data_offsets",
+      "{\"w\":{\"shape\":[1],\"data_offsets\":[0,4]}}|39|dtype",
+      "{\"w\":{\"dtype\":\"F32\",\"data_offsets\":[0,4]}}|41|shape",
+      "{\"w\":{\"dtype\":\"F32\",\"shape\":[1]}}|32|data_offsets",
+      "{\"w\":{\"shape\":[1]}}|18|dtype, data_offsets"
+  })
+  void testNamesTheMissingFieldsOfATensor(String header, int offset, String missing) {
+    final InvalidFormatException e = assertThrows(InvalidFormatException.class,
+        () -> SafetensorsHeaderParser.parse(header));
+
+    assertEquals("Malformed safetensors header at offset " + offset + ": Tensor 'w' is missing "
+        + missing, e.getMessage());
+  }
+
   @Test
   void testRejectsSignedUnicodeEscape() {
     // Integer.parseInt would accept "-0FF" and decode the wrong character; the parser must not.
