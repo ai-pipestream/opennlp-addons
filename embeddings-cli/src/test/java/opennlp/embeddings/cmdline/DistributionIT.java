@@ -35,10 +35,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Runs the packaged launchers with only the dependencies shipped in the archive. */
-@EnabledOnOs({OS.LINUX, OS.MAC})
 class DistributionIT {
 
   @Test
+  @EnabledOnOs({OS.LINUX, OS.MAC})
   void launchesFromDirectoryWithSpaces(@TempDir Path temp) throws Exception {
     final Path home = install(temp);
     assertTrue(Files.isRegularFile(home.resolve("bin/embeddings.bat")));
@@ -60,6 +60,7 @@ class DistributionIT {
    * opennlp launcher. A value the JVM rejects shows that it arrives as {@code -Xmx}.
    */
   @Test
+  @EnabledOnOs({OS.LINUX, OS.MAC})
   void passesJavaHeapToTheJvm(@TempDir Path temp) throws Exception {
     final Path home = install(temp);
 
@@ -67,6 +68,25 @@ class DistributionIT {
         run(home, temp, Map.of("JAVA_HEAP", "lots"), "opennlp-embeddings", 1);
 
     assertTrue(output.contains("-Xmxlots"), output);
+  }
+
+  /**
+   * The Windows launchers run from a path with spaces and find their libraries next to
+   * themselves, also when OPENNLP_HOME names another installation, such as the core OpenNLP
+   * distribution.
+   */
+  @Test
+  @EnabledOnOs(OS.WINDOWS)
+  void windowsLaunchersIgnoreAnotherOpennlpHome(@TempDir Path temp) throws Exception {
+    final Path home = install(temp);
+    final Path core = Files.createDirectories(temp.resolve("core").resolve("lib")).getParent();
+    final Map<String, String> environment = Map.of("OPENNLP_HOME", core.toString());
+
+    final String listing = run(home, temp, environment, "opennlp-embeddings.bat", 0);
+    final String help = run(home, temp, environment, "embeddings.bat", 0, "DistillModel", "help");
+
+    assertTrue(listing.contains("DistillModel"), listing);
+    assertTrue(help.contains("Usage: opennlp-embeddings DistillModel "), help);
   }
 
   /**
@@ -112,7 +132,8 @@ class DistributionIT {
    * @param home        The installation directory.
    * @param temp        The working directory.
    * @param environment Variables to set for the launcher.
-   * @param launcher    The launcher name in {@code bin}.
+   * @param launcher    The launcher name in {@code bin}; a {@code .bat} launcher runs through
+   *                    {@code cmd}, any other through {@code sh}.
    * @param exitCode    The exit code the launcher must end with.
    * @param arguments   The launcher arguments.
    * @return The standard output and standard error of the launcher.
@@ -121,7 +142,12 @@ class DistributionIT {
   private String run(Path home, Path temp, Map<String, String> environment, String launcher,
                      int exitCode, String... arguments) throws Exception {
     final List<String> command = new ArrayList<>();
-    command.add("sh");
+    if (launcher.endsWith(".bat")) {
+      command.add("cmd");
+      command.add("/c");
+    } else {
+      command.add("sh");
+    }
     command.add(home.resolve("bin").resolve(launcher).toString());
     command.addAll(List.of(arguments));
     final Path output = Files.createTempFile(temp, "cli-", ".log");
@@ -129,6 +155,7 @@ class DistributionIT {
         .redirectErrorStream(true).redirectOutput(output.toFile());
     builder.environment().remove("CLASSPATH");
     builder.environment().remove("JAVACMD");
+    builder.environment().remove("JAVA_CMD");
     builder.environment().remove("OPENNLP_HOME");
     builder.environment().remove("JAVA_HEAP");
     builder.environment().put("JAVA_HOME", System.getProperty("java.home"));
