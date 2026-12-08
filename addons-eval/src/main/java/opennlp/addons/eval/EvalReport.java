@@ -25,13 +25,15 @@ import java.util.List;
 import java.util.Locale;
 
 import opennlp.tools.util.ParamChecks;
+import opennlp.tools.util.StringUtil;
 
 /**
  * One measured metric of an add-on evaluation and its verdict against a documented threshold.
  *
  * <p>Reports are written as tab-separated rows with {@link #TSV_HEADER}, one file per
  * evaluation, so a run's figures can be compared across commits. Field values are plain text:
- * not blank and without a tab or line break, so each row stays one line.</p>
+ * not blank, without a tab or line break, so each row stays one line, and without an unpaired
+ * surrogate, so each row can be written as UTF-8.</p>
  *
  * @param metric The metric name, such as {@code upos.accuracy}.
  * @param dataset The dataset the metric was measured on.
@@ -54,7 +56,8 @@ public record EvalReport(String metric, String dataset, String model, double val
    * Validates one report.
    *
    * @throws IllegalArgumentException Thrown if a text field is {@code null}, blank, or holds a
-   *                                  tab or line break, or if a number is not finite.
+   *                                  tab, a line break or an unpaired surrogate, or if a number
+   *                                  is not finite.
    */
   public EvalReport {
     requireField(metric, "metric");
@@ -143,6 +146,14 @@ public record EvalReport(String metric, String dataset, String model, double val
     if (field.indexOf('\t') >= 0 || field.indexOf('\n') >= 0 || field.indexOf('\r') >= 0) {
       throw new IllegalArgumentException(name + " must not contain a tab or line break: "
           + field);
+    }
+    for (int i = 0; i < field.length(); ) {
+      final int codePoint = field.codePointAt(i);
+      if (StringUtil.isUnpairedSurrogate(codePoint)) {
+        throw new IllegalArgumentException(name
+            + " must not contain an unpaired surrogate at index " + i);
+      }
+      i += Character.charCount(codePoint);
     }
   }
 }

@@ -112,7 +112,8 @@ class EvalReportTest {
     final Path file = dir.resolve("r.tsv");
     final EvalReport report = EvalReport.atLeast("m", "d", "tiny \ud83d\ude00 model", 1, 0.5);
     EvalReport.write(file, List.of(report));
-    assertEquals(List.of(EvalReport.TSV_HEADER, "m\td\ttiny \ud83d\ude00 model\t1.0000\t0.5000\ttrue"),
+    assertEquals(List.of(EvalReport.TSV_HEADER,
+        "m\td\ttiny \ud83d\ude00 model\t1.0000\t0.5000\ttrue"),
         Files.readAllLines(file, StandardCharsets.UTF_8));
   }
 
