@@ -192,9 +192,10 @@ public final class MorfologikLemmatizer implements Lemmatizer {
    * @param tags The tag count.
    * @throws IllegalArgumentException Thrown if the counts differ.
    */
-  private static void requireSameLength(int toks, int tags) {
+  private void requireSameLength(int toks, int tags) {
     if (toks != tags) {
-      throw new IllegalArgumentException(TOKS + " and " + TAGS + " must have the same length");
+      throw new IllegalArgumentException(
+          TOKS + " and " + TAGS + " must have the same length: " + toks + " != " + tags);
     }
   }
 
@@ -207,7 +208,7 @@ public final class MorfologikLemmatizer implements Lemmatizer {
    * @return {@code value}.
    * @throws IllegalArgumentException Thrown if {@code value} is {@code null}.
    */
-  private static String element(String value, String name, int index) {
+  private String element(String value, String name, int index) {
     if (value == null) {
       throw new IllegalArgumentException(name + "[" + index + "] must not be null");
     }

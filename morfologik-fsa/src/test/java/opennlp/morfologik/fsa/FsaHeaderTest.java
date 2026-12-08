@@ -19,8 +19,13 @@ package opennlp.morfologik.fsa;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import opennlp.tools.util.InvalidFormatException;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -29,10 +34,20 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 /** Checks the shared {@code \fsa} signature check of both automaton formats. */
 class FsaHeaderTest {
 
-  /** Null byte arrays follow the public argument-validation contract. */
-  @Test
-  void testNullHeader() {
-    assertThrows(IllegalArgumentException.class, () -> FsaSequenceReader.requireFsaHeader(null));
+  /**
+   * Data without the signature and a version byte is not an automaton, also when a UTF-8
+   * byte order mark precedes the signature.
+   *
+   * @param data The data, as ISO-8859-1 text.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"", "\\", "\\fs", "\\fsa", "/fsa\u0005", "\\FSA\u0005",
+      "\\fsb\u0005", "\u00ef\u00bb\u00bf\\fsa\u0005"})
+  void testRejectsDataWithoutSignature(String data) {
+    final byte[] bytes = data.getBytes(StandardCharsets.ISO_8859_1);
+    assertEquals("not an FSA automaton: bad magic header", assertThrows(
+        InvalidFormatException.class,
+        () -> FsaSequenceReader.read(new ByteArrayInputStream(bytes))).getMessage());
   }
 
   /** The signature is checked byte by byte. */
@@ -43,5 +58,12 @@ class FsaHeaderTest {
     valid[0] = 'x';
     assertEquals("not an FSA automaton: bad magic header", assertThrows(IOException.class,
         () -> FsaSequenceReader.read(new ByteArrayInputStream(valid))).getMessage());
+  }
+
+  /** A null stream is rejected by the dispatcher. */
+  @Test
+  void testNullStream() {
+    assertEquals("in must not be null", assertThrows(IllegalArgumentException.class,
+        () -> FsaSequenceReader.read(null)).getMessage());
   }
 }

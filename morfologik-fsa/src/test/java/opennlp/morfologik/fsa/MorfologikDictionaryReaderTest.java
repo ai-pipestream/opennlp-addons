@@ -74,8 +74,7 @@ public class MorfologikDictionaryReaderTest {
       "NONE,   cats,    cat,    cat",
   })
   void testDecodeBaseForm(String encoder, String form, String encoded, String base) {
-    final byte[] decoded = MorfologikDictionaryReader.decodeBaseForm(
-        iso(form), iso(encoded), BaseFormEncoding.valueOf(encoder));
+    final byte[] decoded = decoder(encoder).decodeBase(iso(form), iso(encoded));
     Assertions.assertEquals(base, new String(decoded, StandardCharsets.ISO_8859_1));
   }
 
@@ -96,8 +95,12 @@ public class MorfologikDictionaryReaderTest {
   })
   void testDecodeBaseFormRejectsMalformedEncoding(String encoder, String form, String encoded) {
     Assertions.assertThrows(IllegalArgumentException.class,
-        () -> MorfologikDictionaryReader.decodeBaseForm(
-            iso(form), iso(encoded), BaseFormEncoding.valueOf(encoder)));
+        () -> decoder(encoder).decodeBase(iso(form), iso(encoded)));
+  }
+
+  private static MorfologikEntryDecoder decoder(String encoder) {
+    return new MorfologikEntryDecoder(SEPARATOR, BaseFormEncoding.valueOf(encoder),
+        StandardCharsets.ISO_8859_1);
   }
 
   private static DictionaryLemmatizer dictionary() throws IOException {
@@ -216,8 +219,7 @@ public class MorfologikDictionaryReaderTest {
     final IOException e = Assertions.assertThrows(IOException.class,
         () -> MorfologikDictionaryReader.read(
             cfsa2(), (byte) '~', BaseFormEncoding.SUFFIX, StandardCharsets.ISO_8859_1));
-    Assertions.assertTrue(e.getMessage().startsWith("morfologik entry has no separator"),
-        e.getMessage());
+    Assertions.assertEquals("malformed morfologik entry 1: has no separator", e.getMessage());
   }
 
   /** Null arguments are rejected at the boundary. */

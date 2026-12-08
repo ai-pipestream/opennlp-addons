@@ -119,12 +119,12 @@ class MorfologikLemmatizerTest {
     final MorfologikLemmatizer lemmatizer = lemmatizer();
     Assertions.assertEquals("dictionary must not be null", Assertions.assertThrows(
         IllegalArgumentException.class, () -> new MorfologikLemmatizer(null)).getMessage());
-    Assertions.assertEquals("toks and tags must have the same length",
+    Assertions.assertEquals("toks and tags must have the same length: 1 != 0",
         Assertions.assertThrows(IllegalArgumentException.class,
             () -> lemmatizer.lemmatize(new String[] {"a"}, new String[0])).getMessage());
-    Assertions.assertEquals("toks and tags must have the same length",
+    Assertions.assertEquals("toks and tags must have the same length: 0 != 2",
         Assertions.assertThrows(IllegalArgumentException.class,
-            () -> lemmatizer.lemmatize(List.of("a"), List.of())).getMessage());
+            () -> lemmatizer.lemmatize(List.of(), List.of("NN", "VB"))).getMessage());
     Assertions.assertEquals("toks must not be null", Assertions.assertThrows(
         IllegalArgumentException.class,
         () -> lemmatizer.lemmatize((String[]) null, new String[0])).getMessage());

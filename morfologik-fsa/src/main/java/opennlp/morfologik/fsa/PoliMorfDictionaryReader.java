@@ -25,6 +25,7 @@ import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 
 import opennlp.tools.lemmatizer.DictionaryLemmatizer;
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.StringUtil;
 
 /**
@@ -85,12 +86,8 @@ public final class PoliMorfDictionaryReader {
    */
   public static DictionaryLemmatizer read(InputStream dictionary, Charset charset)
       throws IOException {
-    if (dictionary == null) {
-      throw new IllegalArgumentException("dictionary must not be null");
-    }
-    if (charset == null) {
-      throw new IllegalArgumentException("charset must not be null");
-    }
+    ParamChecks.requireNonNullArg(dictionary, "dictionary");
+    ParamChecks.requireNonNullArg(charset, "charset");
 
     final LemmatizerEntries entries = new LemmatizerEntries();
     try (BufferedReader reader =
@@ -119,7 +116,7 @@ public final class PoliMorfDictionaryReader {
       }
     }
 
-    return entries.toLemmatizer();
+    return entries.toLemmatizer(MorfologikInputConversion.NONE);
   }
 
 }

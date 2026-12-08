@@ -134,28 +134,19 @@ final class MorfologikInputConversion {
   }
 
   /**
-   * Replaces non-overlapping matches for each rule in metadata order.
+   * Replaces the non-overlapping matches of each rule, left to right, in metadata order, as
+   * {@link String#replace(CharSequence, CharSequence)} does. Text a rule inserts is matched only
+   * by later rules.
    *
    * @param token The query token.
    * @return The substituted token, or the input object when no rule matches.
    */
   String apply(String token) {
-    StringBuilder result = null;
-    for (Replacement replacement : replacements) {
-      int index = result == null ? token.indexOf(replacement.from())
-          : result.indexOf(replacement.from());
-      if (index < 0) {
-        continue;
-      }
-      if (result == null) {
-        result = new StringBuilder(token);
-      }
-      while (index >= 0) {
-        result.replace(index, index + replacement.from().length(), replacement.to());
-        index = result.indexOf(replacement.from(), index + replacement.to().length());
-      }
+    String result = token;
+    for (final Replacement replacement : replacements) {
+      result = result.replace(replacement.from(), replacement.to());
     }
-    return result == null ? token : result.toString();
+    return result;
   }
 
   /**

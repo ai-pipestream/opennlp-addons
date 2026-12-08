@@ -35,11 +35,13 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 import opennlp.morfologik.fsa.MorfologikDictionaryReader.BaseFormEncoding;
 import opennlp.tools.lemmatizer.DictionaryLemmatizer;
+import opennlp.tools.util.InvalidFormatException;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Checks unsigned controls, replacement markers and encoded field boundaries. */
 class MorfologikBaseEncodingTest {
@@ -122,8 +124,7 @@ class MorfologikBaseEncodingTest {
       case PREFIX -> new byte[] {'@', 'A'};
       case INFIX -> new byte[] {'A', '@', 'A'};
     };
-    assertArrayEquals(new byte[0], MorfologikDictionaryReader.decodeBaseForm(
-        bytes(FORM), encoded, encoding));
+    assertArrayEquals(new byte[0], decodeBase(bytes(FORM), encoded, encoding));
   }
 
   /**
@@ -153,7 +154,7 @@ class MorfologikBaseEncodingTest {
     final byte[] encoded = encoding == BaseFormEncoding.PREFIX
         ? encoded(first, middle) : encoded(first, middle, last);
     assertThrows(IllegalArgumentException.class, () ->
-        MorfologikDictionaryReader.decodeBaseForm(bytes("abcdef"), encoded, encoding));
+        decodeBase(bytes("abcdef"), encoded, encoding));
   }
 
   /**
@@ -283,7 +284,8 @@ class MorfologikBaseEncodingTest {
     final IOException error = assertThrows(IOException.class, () -> MorfologikDictionaryReader.read(
         new ByteArrayInputStream(FsaTestData.singleSequence(sequence)),
         SEPARATOR, encoding, StandardCharsets.UTF_8));
-    assertEquals(IllegalArgumentException.class, error.getCause().getClass());
+    assertEquals(InvalidFormatException.class, error.getClass());
+    assertTrue(error.getMessage().startsWith("malformed morfologik entry 1: "), error.getMessage());
   }
 
   /**
@@ -299,9 +301,22 @@ class MorfologikBaseEncodingTest {
     final byte[] encoded = encoded(controls);
     final byte[] original = encoded.clone();
     assertArrayEquals(bytes(expected),
-        MorfologikDictionaryReader.decodeBaseForm(source, encoded, encoding));
+        decodeBase(source, encoded, encoding));
     assertArrayEquals(original, encoded);
     assertEquals(form, new String(source, StandardCharsets.UTF_8));
+  }
+
+  /**
+   * Decodes a base form.
+   *
+   * @param form The surface form bytes.
+   * @param encoded The encoded base bytes.
+   * @param encoding The encoder.
+   * @return The base form bytes.
+   */
+  private byte[] decodeBase(byte[] form, byte[] encoded, BaseFormEncoding encoding) {
+    return new MorfologikEntryDecoder(SEPARATOR, encoding, StandardCharsets.UTF_8)
+        .decodeBase(form, encoded);
   }
 
   /**

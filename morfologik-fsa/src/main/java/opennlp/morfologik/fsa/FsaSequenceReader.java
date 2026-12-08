@@ -21,12 +21,19 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.function.Consumer;
 
+import opennlp.tools.util.InvalidFormatException;
+import opennlp.tools.util.ParamChecks;
+
 /**
- * Enumerates the byte sequences accepted by a finite-state automaton, independent of which
- * on-disk format encodes it. The two morfologik automaton formats are read: FSA5 (version
- * {@code 0x05}) and CFSA2 (version {@code 0xc6}).
+ * Enumerates the byte sequences accepted by a Morfologik finite-state automaton, independent of
+ * which on-disk format encodes it. Both Morfologik automaton formats are read: FSA5 (version
+ * {@code 0x05}, see {@link FSA5Reader}) and CFSA2 (version {@code 0xc6}, see
+ * {@link CFSA2Reader}). A Morfologik dictionary is such an automaton whose sequences are
+ * {@code form SEP encodedBase SEP tag}; {@link MorfologikDictionary} decodes them.
  *
  * <p>Thread safety is implementation specific.</p>
+ *
+ * @since 3.0.0
  */
 public interface FsaSequenceReader {
 
@@ -48,7 +55,9 @@ public interface FsaSequenceReader {
   /**
    * Passes the remainder of every accepted byte sequence that starts with {@code prefix} to
    * {@code action}, in the automaton's stored order. Each remainder is a fresh array owned by
-   * the callee; it is empty when {@code prefix} itself is accepted.
+   * the callee; it is empty when {@code prefix} itself is accepted. The prefix is walked arc by
+   * arc, so the cost depends on the prefix and the matching sequences, not on the size of the
+   * automaton.
    *
    * @param prefix The leading bytes of the sequences to pass. Must not be {@code null} or
    *               empty.
@@ -59,50 +68,26 @@ public interface FsaSequenceReader {
   void forEachSuffix(byte[] prefix, Consumer<byte[]> action);
 
   /**
-   * Checks the ASCII {@code \fsa} signature and presence of a version byte.
-   *
-   * @param bytes The automaton bytes. Must not be {@code null}.
-   * @throws IllegalArgumentException Thrown if {@code bytes} is null.
-   * @throws IOException Thrown if the signature or version byte is missing.
-   */
-  static void requireFsaHeader(byte[] bytes) throws IOException {
-    if (bytes == null) {
-      throw new IllegalArgumentException("bytes must not be null");
-    }
-    final String signature = "\\fsa";
-    boolean valid = bytes.length > signature.length();
-    for (int i = 0; valid && i < signature.length(); i++) {
-      valid = bytes[i] == signature.charAt(i);
-    }
-    if (!valid) {
-      throw new IOException("not an FSA automaton: bad magic header");
-    }
-  }
-
-  /**
-   * Reads an FSA5 or CFSA2 automaton, dispatching on the version byte.
+   * Reads an FSA5 or CFSA2 automaton, choosing the format by the version byte. The stream is
+   * read to its end and not closed.
    *
    * @param in The automaton bytes, referenced by an open {@link InputStream}. Must not be
    *           {@code null}.
    * @return A reader over the automaton.
    * @throws IllegalArgumentException Thrown if {@code in} is {@code null}.
-   * @throws IOException Thrown if reading fails, the format is unsupported, or reachable nodes are malformed.
+   * @throws InvalidFormatException Thrown if the bytes are not an FSA5 or CFSA2 automaton, or
+   *         reachable nodes are malformed.
+   * @throws IOException Thrown if reading fails.
    */
   static FsaSequenceReader read(InputStream in) throws IOException {
-    if (in == null) {
-      throw new IllegalArgumentException("in must not be null");
-    }
+    ParamChecks.requireNonNullArg(in, "in");
     final byte[] bytes = in.readAllBytes();
-    requireFsaHeader(bytes);
-    final int version = bytes[4] & 0xff;
-    switch (version) {
-      case VERSION_CFSA2:
-        return CFSA2Reader.fromBytes(bytes);
-      case VERSION_FSA5:
-        return FSA5Reader.fromBytes(bytes);
-      default:
-        throw new IOException("unsupported FSA version 0x" + Integer.toHexString(version)
-            + "; only FSA5 (0x05) and CFSA2 (0xc6) are read");
-    }
+    final int version = FsaFormat.version(bytes);
+    return switch (version) {
+      case VERSION_CFSA2 -> CFSA2Reader.fromBytes(bytes);
+      case VERSION_FSA5 -> FSA5Reader.fromBytes(bytes);
+      default -> throw new InvalidFormatException("unsupported FSA version 0x"
+          + Integer.toHexString(version) + "; only FSA5 (0x05) and CFSA2 (0xc6) are read");
+    };
   }
 }

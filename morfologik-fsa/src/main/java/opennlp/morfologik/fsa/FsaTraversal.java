@@ -23,8 +23,12 @@ import java.util.function.Consumer;
 import java.util.function.IntPredicate;
 import java.util.function.IntUnaryOperator;
 
+import opennlp.tools.util.ParamChecks;
+
 /** Validates and traverses encoded acyclic automata without recursive calls. */
 final class FsaTraversal {
+
+  private static final String ACTION = "action";
 
   private final int root;
   private final IntUnaryOperator firstArc;
@@ -83,7 +87,7 @@ final class FsaTraversal {
       stack.setArc(nextArc.applyAsInt(arc));
       final int target = destination.applyAsInt(arc);
       if (target != 0) {
-        requireRange(target, 1, dataLength);
+        FsaFormat.requireRange(target, 1, dataLength);
         if (active.get(target)) {
           throw new IllegalArgumentException("FSA contains a cycle at byte " + target);
         }
@@ -104,32 +108,21 @@ final class FsaTraversal {
    * @throws IllegalArgumentException Thrown if the node is outside the data.
    */
   private void pushNode(Stack stack, int node, int dataLength, BitSet active) {
-    requireRange(node, 1, dataLength);
+    FsaFormat.requireRange(node, 1, dataLength);
     final int first = firstArc.applyAsInt(node);
     active.set(node);
     stack.push(node, first);
   }
 
   /**
-   * Checks a byte range before accessing encoded data.
-   *
-   * @param offset The starting offset.
-   * @param length The required byte count.
-   * @param limit The data length.
-   * @throws IllegalArgumentException Thrown if the range is outside the data.
-   */
-  static void requireRange(int offset, int length, int limit) {
-    if (offset < 0 || length < 0 || offset > limit - length) {
-      throw new IllegalArgumentException("FSA byte range outside data: " + offset + ", length " + length);
-    }
-  }
-
-  /**
    * Passes accepted sequences to an action using a per-call path and stack.
    *
-   * @param action The action receiving a new array for each sequence.
+   * @param action The action receiving a new array for each sequence. Must not be
+   *               {@code null}.
+   * @throws IllegalArgumentException Thrown if {@code action} is {@code null}.
    */
   void forEachSequence(Consumer<byte[]> action) {
+    ParamChecks.requireNonNullArg(action, ACTION);
     if (root != 0) {
       forEachSequenceBelow(root, action);
     }
@@ -139,11 +132,19 @@ final class FsaTraversal {
    * Passes the remainder of every accepted sequence that starts with a prefix, walking the
    * prefix arc by arc instead of enumerating the whole automaton.
    *
-   * @param prefix The leading bytes the sequences must have.
+   * @param prefix The leading bytes the sequences must have. Must not be {@code null} or empty.
    * @param action The action receiving a new array with the bytes after {@code prefix} for
    *               each such sequence; an empty array when {@code prefix} itself is accepted.
+   *               Must not be {@code null}.
+   * @throws IllegalArgumentException Thrown if {@code prefix} is {@code null} or empty, or
+   *         {@code action} is {@code null}.
    */
   void forEachSuffix(byte[] prefix, Consumer<byte[]> action) {
+    if (prefix == null || prefix.length == 0) {
+      // ParamChecks.requireNonEmpty takes text and collections; this is its message for bytes.
+      throw new IllegalArgumentException("prefix must not be null or empty");
+    }
+    ParamChecks.requireNonNullArg(action, ACTION);
     int node = root;
     for (int i = 0; i < prefix.length && node != 0; i++) {
       int arc = firstArc.applyAsInt(node);

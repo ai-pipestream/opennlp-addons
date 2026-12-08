@@ -77,6 +77,15 @@ record MorfologikMetadata(byte separator, Charset charset, BaseFormEncoding enco
   }
 
   /**
+   * Creates the decoder of the dictionary's entries.
+   *
+   * @return A decoder for this separator, encoder and charset.
+   */
+  MorfologikEntryDecoder decoder() {
+    return new MorfologikEntryDecoder(separator, encoding, charset);
+  }
+
+  /**
    * Encodes the metadata separator in the dictionary charset.
    *
    * @param separator The single separator character.

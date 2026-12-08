@@ -48,27 +48,18 @@ final class LemmatizerEntries {
   }
 
   /**
-   * Builds a lemmatizer with separate form, tag and lemma fields.
+   * Builds a lemmatizer over a copy of the collected entries.
    *
-   * @return A lemmatizer containing a copy of the collected entries.
+   * @param conversion The substitutions the lemmatizer applies to query tokens.
+   * @return The lemmatizer.
    * @throws IOException Thrown if the empty dictionary cannot be initialized.
    */
-  DictionaryLemmatizer toLemmatizer() throws IOException {
-    final DictionaryLemmatizer dictionary =
-        MorfologikInputConversion.NONE.newLemmatizer();
-    copyTo(dictionary);
-    return dictionary;
-  }
-
-  /**
-   * Copies collected entries into a lemmatizer.
-   *
-   * @param dictionary The destination dictionary.
-   */
-  void copyTo(DictionaryLemmatizer dictionary) {
+  DictionaryLemmatizer toLemmatizer(MorfologikInputConversion conversion) throws IOException {
+    final DictionaryLemmatizer dictionary = conversion.newLemmatizer();
     for (final Map.Entry<List<String>, LinkedHashSet<String>> entry : entries.entrySet()) {
       dictionary.getDictMap().put(entry.getKey(), new ArrayList<>(entry.getValue()));
     }
+    return dictionary;
   }
 
   /**

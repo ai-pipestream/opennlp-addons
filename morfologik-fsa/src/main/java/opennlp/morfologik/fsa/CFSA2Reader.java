@@ -22,6 +22,7 @@ import java.io.InputStream;
 import java.util.Arrays;
 import java.util.function.Consumer;
 
+import opennlp.tools.util.InvalidFormatException;
 import opennlp.tools.util.ParamChecks;
 
 /**
@@ -32,6 +33,8 @@ import opennlp.tools.util.ParamChecks;
  * No third-party dependency is needed.</p>
  *
  * <p>Instances are immutable and support concurrent traversal.</p>
+ *
+ * @since 3.0.0
  */
 public final class CFSA2Reader implements FsaSequenceReader {
 
@@ -82,12 +85,12 @@ public final class CFSA2Reader implements FsaSequenceReader {
    *           {@code null}.
    * @return A reader over the automaton.
    * @throws IllegalArgumentException Thrown if {@code in} is {@code null}.
-   * @throws IOException Thrown if reading fails or the encoded automaton is malformed.
+   * @throws InvalidFormatException Thrown if the bytes are not a CFSA2 automaton or reachable
+   *         nodes or arcs are malformed.
+   * @throws IOException Thrown if reading fails.
    */
   public static CFSA2Reader read(InputStream in) throws IOException {
-    if (in == null) {
-      throw new IllegalArgumentException("in must not be null");
-    }
+    ParamChecks.requireNonNullArg(in, "in");
     return fromBytes(in.readAllBytes());
   }
 
@@ -96,62 +99,47 @@ public final class CFSA2Reader implements FsaSequenceReader {
    *
    * @param bytes The whole automaton, magic header included.
    * @return A reader over the automaton.
-   * @throws IllegalArgumentException Thrown if {@code bytes} is null.
-   * @throws IOException Thrown if {@code bytes} is not a CFSA2 automaton or its header is
-   *                     truncated, or reachable nodes or arcs are malformed.
+   * @throws InvalidFormatException Thrown if {@code bytes} is not a CFSA2 automaton, its header
+   *         is truncated or has unknown flags, or reachable nodes or arcs are malformed.
    */
-  static CFSA2Reader fromBytes(byte[] bytes) throws IOException {
-    FsaSequenceReader.requireFsaHeader(bytes);
+  static CFSA2Reader fromBytes(byte[] bytes) throws InvalidFormatException {
+    final int version = FsaFormat.version(bytes);
     if (bytes.length < HEADER_SIZE) {
-      throw new IOException("truncated CFSA2 header: fewer than " + HEADER_SIZE + " bytes");
+      throw new InvalidFormatException(
+          "truncated CFSA2 header: fewer than " + HEADER_SIZE + " bytes");
     }
-    if ((bytes[4] & 0xff) != VERSION_CFSA2) {
-      throw new IOException("unsupported FSA version 0x"
-          + Integer.toHexString(bytes[4] & 0xff) + "; only CFSA2 (0xc6) is read");
+    if (version != VERSION_CFSA2) {
+      throw new InvalidFormatException("unsupported FSA version 0x"
+          + Integer.toHexString(version) + "; only CFSA2 (0xc6) is read");
     }
     final int flags = ((bytes[5] & 0xff) << 8) | (bytes[6] & 0xff);
     if ((flags & ~KNOWN_FLAGS) != 0) {
-      throw new IOException("unrecognized CFSA2 flags: 0x" + Integer.toHexString(flags));
+      throw new InvalidFormatException("unrecognized CFSA2 flags: 0x" + Integer.toHexString(flags));
     }
     final int labelMappingSize = bytes[7] & 0xff;
     final int arcsStart = HEADER_SIZE + labelMappingSize;
     if (arcsStart > bytes.length) {
-      throw new IOException("truncated CFSA2 header: label table runs past end of data");
+      throw new InvalidFormatException(
+          "truncated CFSA2 header: label table runs past end of data");
     }
     final byte[] labelMapping = Arrays.copyOfRange(bytes, HEADER_SIZE, arcsStart);
     final byte[] arcs = Arrays.copyOfRange(bytes, arcsStart, bytes.length);
     try {
       return new CFSA2Reader(arcs, labelMapping, (flags & FLAG_NUMBERS) != 0);
     } catch (IllegalArgumentException e) {
-      throw new IOException("malformed CFSA2 automaton: " + e.getMessage(), e);
+      throw new InvalidFormatException("malformed CFSA2 automaton: " + e.getMessage(), e);
     }
   }
 
-  /**
-   * {@inheritDoc}
-   *
-   * <p>Sequences are produced in stored order with a per-call path buffer.</p>
-   */
+  /** {@inheritDoc} */
   @Override
   public void forEachSequence(Consumer<byte[]> action) {
-    if (action == null) {
-      throw new IllegalArgumentException("action must not be null");
-    }
     traversal.forEachSequence(action);
   }
 
-  /**
-   * {@inheritDoc}
-   *
-   * <p>The prefix is walked arc by arc, so the cost depends on the prefix and the matching
-   * sequences, not on the size of the automaton.</p>
-   */
+  /** {@inheritDoc} */
   @Override
   public void forEachSuffix(byte[] prefix, Consumer<byte[]> action) {
-    if (prefix == null || prefix.length == 0) {
-      throw new IllegalArgumentException("prefix must not be null or empty");
-    }
-    ParamChecks.requireNonNullArg(action, "action");
     traversal.forEachSuffix(prefix, action);
   }
 
@@ -175,7 +163,7 @@ public final class CFSA2Reader implements FsaSequenceReader {
    */
   private int firstArc(int node) {
     final int first = hasNumbers ? skipVInt(node) : node;
-    FsaTraversal.requireRange(first, 1, arcs.length);
+    FsaFormat.requireRange(first, 1, arcs.length);
     return first;
   }
 
@@ -203,10 +191,13 @@ public final class CFSA2Reader implements FsaSequenceReader {
   private int arcLabel(int arc) {
     final int index = flags(arc) & LABEL_INDEX_MASK;
     if (index > 0) {
-      FsaTraversal.requireRange(index, 1, labelMapping.length);
+      if (index >= labelMapping.length) {
+        throw new IllegalArgumentException("CFSA2 arc at byte " + arc + " uses label index "
+            + index + " outside a label table of " + labelMapping.length + " entries");
+      }
       return labelMapping[index] & 0xff;
     }
-    FsaTraversal.requireRange(arc, 2, arcs.length);
+    FsaFormat.requireRange(arc, 2, arcs.length);
     return arcs[arc + 1] & 0xff;
   }
 
@@ -240,7 +231,7 @@ public final class CFSA2Reader implements FsaSequenceReader {
   private int skipArc(int offset) {
     final int flag = flags(offset);
     final int prefix = (flag & LABEL_INDEX_MASK) == 0 ? 2 : 1;
-    FsaTraversal.requireRange(offset, prefix, arcs.length);
+    FsaFormat.requireRange(offset, prefix, arcs.length);
     offset += prefix;
     if ((flag & BIT_TARGET_NEXT) == 0) {
       offset = skipVInt(offset);
@@ -277,7 +268,7 @@ public final class CFSA2Reader implements FsaSequenceReader {
    */
   private int skipVInt(int offset) {
     for (int i = 0; i < MAX_VINT_BYTES; i++) {
-      FsaTraversal.requireRange(offset, i + 1, arcs.length);
+      FsaFormat.requireRange(offset, i + 1, arcs.length);
       final int value = arcs[offset + i] & 0xff;
       if (i == MAX_VINT_BYTES - 1 && (value & 0xf0) != 0) {
         break;
@@ -297,7 +288,7 @@ public final class CFSA2Reader implements FsaSequenceReader {
    * @throws IllegalArgumentException Thrown if the offset is outside the data.
    */
   private int flags(int arc) {
-    FsaTraversal.requireRange(arc, 1, arcs.length);
+    FsaFormat.requireRange(arc, 1, arcs.length);
     return arcs[arc] & 0xff;
   }
 }

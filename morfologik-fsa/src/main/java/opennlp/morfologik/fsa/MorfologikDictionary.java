@@ -26,7 +26,6 @@ import java.nio.charset.CharacterCodingException;
 import java.util.ArrayList;
 import java.util.List;
 
-import opennlp.morfologik.fsa.MorfologikDictionaryReader.BaseFormEncoding;
 import opennlp.tools.commons.ThreadSafe;
 import opennlp.tools.util.InvalidFormatException;
 import opennlp.tools.util.ParamChecks;
@@ -57,6 +56,9 @@ public final class MorfologikDictionary {
   /** The separator, charset, encoder and input conversion from the metadata. */
   private final MorfologikMetadata metadata;
 
+  /** The decoder of the entries after a form. */
+  private final MorfologikEntryDecoder decoder;
+
   /**
    * Initializes a dictionary.
    *
@@ -66,6 +68,7 @@ public final class MorfologikDictionary {
   private MorfologikDictionary(FsaSequenceReader automaton, MorfologikMetadata metadata) {
     this.automaton = automaton;
     this.metadata = metadata;
+    this.decoder = metadata.decoder();
   }
 
   /**
@@ -111,7 +114,7 @@ public final class MorfologikDictionary {
     }
     final String converted = metadata.conversion().apply(word.toString());
     final byte[] form = encode(converted);
-    if (form == null || MorfologikDictionaryReader.indexOf(form, metadata.separator(), 0) >= 0) {
+    if (form == null || decoder.indexOfSeparator(form, 0) >= 0) {
       return results;
     }
     final byte[] prefix = new byte[form.length + 1];
@@ -148,36 +151,11 @@ public final class MorfologikDictionary {
    * @throws UncheckedIOException Thrown if the entry is malformed.
    */
   private MorfologikWordData decode(String word, byte[] form, byte[] suffix) {
-    final BaseFormEncoding encoding = metadata.encoding();
-    final int separator = MorfologikDictionaryReader.indexOf(suffix, metadata.separator(),
-        MorfologikDictionaryReader.controlBytes(encoding));
-    final int baseEnd = separator < 0 ? suffix.length : separator;
-    final byte[] encodedBase = new byte[baseEnd];
-    System.arraycopy(suffix, 0, encodedBase, 0, baseEnd);
     try {
-      final byte[] base = MorfologikDictionaryReader.decodeBaseForm(form, encodedBase, encoding);
-      final String lemma = decodeText(base, 0, base.length);
-      final String tag = separator < 0 ? ""
-          : decodeText(suffix, separator + 1, suffix.length - separator - 1);
-      return new MorfologikWordData(lemma, tag);
-    } catch (IllegalArgumentException | CharacterCodingException e) {
+      return decoder.decode(form, suffix, 0);
+    } catch (InvalidFormatException e) {
       throw new UncheckedIOException(new InvalidFormatException(
-          "malformed morfologik entry for form " + word, e));
+          "malformed morfologik entry for form " + word + ": " + e.getMessage(), e));
     }
-  }
-
-  /**
-   * Decodes text in the dictionary charset, rejecting malformed data.
-   *
-   * @param bytes The bytes.
-   * @param offset The first byte.
-   * @param length The byte count.
-   * @return The text.
-   * @throws CharacterCodingException Thrown if the bytes are not valid in the charset.
-   */
-  private String decodeText(byte[] bytes, int offset, int length)
-      throws CharacterCodingException {
-    return metadata.charset().newDecoder().decode(ByteBuffer.wrap(bytes, offset, length))
-        .toString();
   }
 }
