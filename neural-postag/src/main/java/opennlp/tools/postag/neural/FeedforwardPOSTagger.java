@@ -57,7 +57,8 @@ public class FeedforwardPOSTagger implements POSTagger {
   /**
    * {@inheritDoc}
    *
-   * @throws IllegalArgumentException Thrown if {@code sentence} is {@code null}.
+   * @throws IllegalArgumentException Thrown if {@code sentence} is {@code null} or
+   *         contains a {@code null} token.
    * @throws IllegalStateException Thrown if the model produces a non-finite score.
    */
   @Override
@@ -69,7 +70,8 @@ public class FeedforwardPOSTagger implements POSTagger {
    * {@inheritDoc}
    * The {@code additionalContext} is ignored.
    *
-   * @throws IllegalArgumentException Thrown if {@code sentence} is {@code null}.
+   * @throws IllegalArgumentException Thrown if {@code sentence} is {@code null} or
+   *         contains a {@code null} token.
    * @throws IllegalStateException Thrown if the model produces a non-finite score.
    */
   @Override
@@ -81,7 +83,8 @@ public class FeedforwardPOSTagger implements POSTagger {
    * {@inheritDoc}
    * Returns the greedy sequence with per-token probabilities.
    *
-   * @throws IllegalArgumentException Thrown if {@code sentence} is {@code null}.
+   * @throws IllegalArgumentException Thrown if {@code sentence} is {@code null} or
+   *         contains a {@code null} token.
    * @throws IllegalStateException Thrown if the model produces a non-finite score.
    */
   @Override
@@ -96,7 +99,8 @@ public class FeedforwardPOSTagger implements POSTagger {
    * The result is the single greedy tagging described on
    * {@link #topKSequences(String[])}; the {@code additionalContext} is ignored.
    *
-   * @throws IllegalArgumentException Thrown if {@code sentence} is {@code null}.
+   * @throws IllegalArgumentException Thrown if {@code sentence} is {@code null} or
+   *         contains a {@code null} token.
    * @throws IllegalStateException Thrown if the model produces a non-finite score.
    */
   @Override
@@ -112,12 +116,18 @@ public class FeedforwardPOSTagger implements POSTagger {
    *                  probability in, or {@code null} to skip recording when only the
    *                  tags are wanted.
    * @return One pos tag per token of {@code sentence}. Never {@code null}.
-   * @throws IllegalArgumentException Thrown if {@code sentence} is {@code null}.
+   * @throws IllegalArgumentException Thrown if {@code sentence} is {@code null} or
+   *         contains a {@code null} token.
    * @throws IllegalStateException Thrown if the model produces a non-finite score.
    */
   private String[] decode(String[] sentence, Sequence collected) {
     if (sentence == null) {
       throw new IllegalArgumentException("sentence must not be null");
+    }
+    for (int i = 0; i < sentence.length; i++) {
+      if (sentence[i] == null) {
+        throw new IllegalArgumentException("sentence[" + i + "] must not be null");
+      }
     }
     final String[] assigned = new String[sentence.length];
     for (int i = 0; i < sentence.length; i++) {
