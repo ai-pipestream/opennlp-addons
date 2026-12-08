@@ -326,6 +326,10 @@ class TeacherTokenizerTest {
           + "\"single\":\"[CLS] $A\",\"special_tokens\":{\"[CLS]\":{"
           + "\"ids\":[4294967296]}}},\"model\":{\"type\":\"WordPiece\","
           + "\"unk_token\":\"[UNK]\",\"vocab\":{\"[UNK]\":0}}};outside the supported integer range",
+      "an empty special token id array;{\"post_processor\":{\"type\":\"TemplateProcessing\","
+          + "\"single\":\"[CLS] $A\",\"special_tokens\":{\"[CLS]\":{\"ids\":[]}}},"
+          + "\"model\":{\"type\":\"WordPiece\",\"unk_token\":\"a\",\"vocab\":{\"a\":0}}};"
+          + "Field 'post_processor.special_tokens.[CLS].ids' is empty",
       "a structured special token without an id;{\"post_processor\":{"
           + "\"type\":\"TemplateProcessing\",\"single\":[{\"SpecialToken\":{}}]},"
           + "\"model\":{\"type\":\"WordPiece\",\"unk_token\":\"[UNK]\","

@@ -1002,14 +1002,13 @@ final class TeacherTokenizer {
                   + name + ".ids' appears more than once");
             }
             seenIds = true;
-            cursor.expect('[');
-            cursor.skipWhitespace();
+            if (!cursor.firstElement()) {
+              throw cursor.malformed("Field 'post_processor.special_tokens." + name
+                  + ".ids' is empty");
+            }
             id = cursor.parseLong();
-            cursor.skipWhitespace();
-            while (cursor.consume() == ',') {
-              cursor.skipWhitespace();
+            while (cursor.nextElement("after a special token id")) {
               cursor.skipValue();
-              cursor.skipWhitespace();
             }
           } else {
             cursor.skipValue();
