@@ -400,15 +400,21 @@ lemmatizer.lemmatize(
 		<title>Lexical expansion</title>
 		<para>
 			<code>LexicalExpander</code> turns a term into related terms from the
-			knowledge base: synonyms sharing its synsets, hypernym ancestors up to a
-			configured depth, and optionally direct hyponyms. Each
-			<code>Expansion</code> includes a heuristic weight in
-			<code>(0, 1]</code>: the first sense starts at <code>1.0</code>, later
-			senses multiply by the sense decay, and each hypernym or hyponym step
-			multiplies by the depth decay. The result excludes the input term.
-			Defaults use depth <code>1</code>, sense decay <code>0.5</code>, and
-			depth decay <code>0.5</code>. The example uses a two-sense noun taxonomy and
-			is checked by <code>LexicalExpansionUsageExampleTest</code>.
+			knowledge base, for query or index expansion: the synonyms sharing its
+			synsets, the lemmas of its hypernym ancestors up to a configured depth,
+			and optionally the lemmas of its direct hyponyms. Hypernym and hyponym
+			steps follow the instance relations too. Each <code>Expansion</code>
+			records the term as the lexicon writes it, its <code>Kind</code>
+			(<code>SYNONYM</code>, <code>HYPERNYM</code> or <code>HYPONYM</code>),
+			its depth, the rank of the sense it came from, and a heuristic weight in
+			<code>(0, 1]</code>: the first sense starts at <code>1.0</code>, each later
+			sense multiplies by the sense decay, and each hypernym or hyponym step
+			multiplies by the depth decay. The result excludes the input term and is
+			ordered by weight, then kind, then term. The builder defaults are three
+			senses per part of speech, hypernym depth <code>1</code>, no hyponyms, at
+			most <code>20</code> expansions, and sense and depth decays of
+			<code>0.5</code>. <code>expand(term)</code> without a part of speech
+			expands every part of speech into one ranked list.
 			<programlisting language="java"><![CDATA[
 // dog sense 1 = {dog, domestic dog}, hypernym {canid}
 // dog sense 2 = {dog, frank, hot dog}, hypernym {sausage}
@@ -420,6 +426,42 @@ List<Expansion> expansions = LexicalExpander.builder(lexicon)
 // "canid":        HYPERNYM, depth 1, weight 0.5
 // "frank":        SYNONYM, senseRank 1, weight 0.5]]>
 			</programlisting>
+			The example is checked by <code>LexicalExpansionUsageExampleTest</code>.
+		</para>
+		<para>
+			With a lemmatizer, a term the lexicon does not know is expanded as its
+			lemma; the lemmatizer receives the <code>WordNetPOS</code> name as the
+			tag, which <code>MorphyLemmatizer</code> maps back. The lemma is the input
+			in another form, so it is excluded too, from the expansions of every part
+			of speech. In the listing the canid's own hypernym
+			<code>carnivore</code> comes two steps up at <code>0.25</code>, the
+			hyponym <code>puppy</code> one step down at <code>0.5</code>, and the cap
+			of six drops <code>sausage</code>, which ties with
+			<code>carnivore</code> and sorts after it:
+			<programlisting language="java"><![CDATA[
+LexicalExpander wide = LexicalExpander.builder(lexicon)
+    .lemmatizer(new MorphyLemmatizer(lexicon, exceptions))
+    .hypernymDepth(2)
+    .includeHyponyms(true)
+    .maxExpansions(6)
+    .build();
+
+wide.expand("dogs", WordNetPOS.NOUN).stream()
+    .map(Expansion::term).toList();
+// ["domestic dog", "frank", "hot dog", "canid", "puppy", "carnivore"]]]>
+			</programlisting>
+			The example is checked by <code>LexicalExpansionUsageExampleTest</code>.
+		</para>
+		<para>
+			The expander compares terms in the lookup form described in
+			<xref linkend="tools.wordnet.lookup"/>: a query in capitals, with
+			decomposed accents or with underscores excludes its own lemma, and lemmas
+			of several senses that differ only that way become one expansion with the
+			highest weight. Terms that tie on weight and kind are ordered by code
+			point, so a letter outside the Basic Multilingual Plane sorts by its code
+			point and not by its UTF-16 surrogates. Cyclic hypernym data ends the walk
+			instead of looping, and a weight that underflows to zero drops the
+			expansion.
 		</para>
 	</section>
 
@@ -427,28 +469,34 @@ List<Expansion> expansions = LexicalExpander.builder(lexicon)
 		<title>Synset similarity</title>
 		<para>
 			<code>SynsetSimilarity</code> scores two synset identifiers on the
-			hypernym graph. Path similarity is <code>1 / (1 + d)</code> for the
-			shortest distance <code>d</code> through a common ancestor. Wu-Palmer
-			similarity relates the depth of the deepest common ancestor to the depths
-			of both synsets, with depths counted in nodes so the root has depth
-			one. A synset's depth uses its longest acyclic route to a root, and any
-			shared ancestor scores above <code>0</code>. Only unrelated
-			synsets score <code>0</code>. Leacock-Chodorow similarity uses the shortest
-			path and a caller-supplied taxonomy depth. The example uses synset ids
-			<code>n1</code> to <code>n9</code> and is checked by
-			<code>LexicalExpansionUsageExampleTest</code>.
+			hypernym graph, with instance hypernyms counted as edges.
+			<code>shortestDistance</code> is the number of edges on the shortest path
+			through a common ancestor, or <code>-1</code> when there is none. Path
+			similarity is <code>1 / (1 + d)</code> for that distance <code>d</code>.
+			Wu-Palmer similarity is <code>2 * depth(lcs) / (depth(a) + depth(b))</code>
+			for the deepest common ancestor <code>lcs</code>, with depths counted in
+			nodes so the root has depth one. A synset's depth uses its longest acyclic
+			route to a root, and any shared ancestor scores above <code>0</code>.
+			Leacock-Chodorow similarity is
+			<code>-log((d + 1) / (2 * taxonomyDepth))</code> for a caller-supplied
+			taxonomy depth, because the knowledge base does not enumerate its
+			taxonomy; it is negative when <code>d + 1</code> exceeds
+			<code>2 * taxonomyDepth</code>. Unrelated and unknown synsets score <code>0</code> for every
+			measure.
 			<programlisting language="java"><![CDATA[
 // entity (n1) > physical (n2) > organism (n3) > person (n4)
 //     > scientist (n5) > chemist (n6)
 // physical (n2) > location (n7) > city (n8)
-// paris (n9) is an instance of city
+// abstract (n12) is a separate root
 SynsetSimilarity similarity = new SynsetSimilarity(lexicon);
 
 similarity.path("n6", "n5");       // 0.5      (chemist to scientist)
 similarity.wuPalmer("n5", "n6");   // 10.0/11.0 (deep shared ancestry)
 similarity.path("n6", "n8");       // 1.0/7.0  (chemist to city, six edges)
-similarity.leacockChodorow("n6", "n5", 6); // log(6)]]>
+similarity.leacockChodorow("n6", "n5", 6); // log(6)
+similarity.path("n6", "n12");      // 0.0      (no shared ancestor)]]>
 			</programlisting>
+			The example is checked by <code>LexicalExpansionUsageExampleTest</code>.
 		</para>
 	</section>
 
@@ -456,13 +504,18 @@ similarity.leacockChodorow("n6", "n5", 6); // log(6)]]>
 		<title>Hypernym-anchored typing</title>
 		<para>
 			<code>HypernymTyper</code> types a noun using the nearest registered anchor
-			in its hypernym graph. The caller maps anchor lemmas to the
-			labels they confer, and any noun whose senses lead up to an anchor
-			receives that anchor's label. Instance hypernyms count, so named
-			entities reach their class anchors. The walk is upward only, and a noun
-			reaching no anchor gets no type. The example uses the taxonomy from the
-			previous section and is checked by <code>LexicalExpansionUsageExampleTest</code>.
+			in its hypernym graph. The caller maps anchor lemmas to the labels they
+			confer; every noun sense of an anchor lemma is anchored, and any noun
+			whose senses lead up to an anchor receives that anchor's label. Instance
+			hypernyms count, so named entities reach their class anchors. The walk
+			is upward only and breadth first: the nearest anchor over all senses wins,
+			an earlier sense wins a tie, and a noun reaching no anchor gets no type.
+			<code>typeSynset</code> types one synset the same way. An unknown anchor
+			lemma, a blank entry, or two anchors giving one synset different labels
+			are rejected when the typer is built.
 			<programlisting language="java"><![CDATA[
+// chemist (n6) > scientist > person > organism
+// paris (n11) is an instance of city (n8) > location
 HypernymTyper typer = new HypernymTyper(lexicon,
     Map.of("person", "person", "location", "location"));
 
@@ -470,6 +523,44 @@ typer.type("chemist");    // Optional[person]
 typer.type("paris");      // Optional[location]
 typer.type("organism");   // Optional.empty, the walk is upward only]]>
 			</programlisting>
+			The example uses the taxonomy of the previous section and is checked by
+			<code>LexicalExpansionUsageExampleTest</code>.
+		</para>
+	</section>
+
+	<section xml:id="tools.wordnet.expansion-scripts">
+		<title>Expansion and typing in other scripts</title>
+		<para>
+			Expansion and typing work for any language and script. The expander
+			compares terms in the lexicon's lookup form, and the typer resolves its
+			anchors and queries through the lexicon's lookup, so two anchor lemmas
+			that fold alike name one anchor. The listing reads the Russian lexicon of
+			a test resource with small Greek, Russian and Japanese taxonomies. The
+			query in capitals excludes its own lemma, and a capitalized query
+			reaches the anchor written in lowercase. The strings are written as Java
+			escapes:
+			<programlisting language="java"><![CDATA[
+LexicalKnowledgeBase russian = WnLmfReader
+    .readResource(inputStream, "unicode-taxonomy-wn-lmf.xml")
+    .lexicon("t-ru").orElseThrow().knowledgeBase();
+
+// "dog" in Cyrillic capitals
+LexicalExpander.builder(russian).build()
+    .expand("\u0421\u041e\u0411\u0410\u041a\u0410", WordNetPOS.NOUN);
+// "\u043f\u0451\u0441" (another word for dog):
+//     SYNONYM, weight 1.0
+// "\u0436\u0438\u0432\u043e\u0442\u043d\u043e\u0435" (animal):
+//     HYPERNYM, depth 1, weight 0.5
+
+// "person" as the anchor, "Chemist" with a capital as the query
+HypernymTyper typer = new HypernymTyper(russian,
+    Map.of("\u0447\u0435\u043b\u043e\u0432\u0435\u043a", "person"));
+typer.type("\u0425\u0438\u043c\u0438\u043a");  // Optional[person]]]>
+			</programlisting>
+			The example is checked by <code>LexicalExpansionUsageExampleTest</code>;
+			<code>LexicalExpanderLexiconTest</code> and <code>HypernymTyperTest</code>
+			cover the Greek and Japanese taxonomies, decomposed accents and a
+			supplementary-plane kanji.
 		</para>
 	</section>
 
@@ -477,16 +568,22 @@ typer.type("organism");   // Optional.empty, the walk is upward only]]>
 		<title>Senses and expansions in a document</title>
 		<para>
 			<code>WordNetAnnotator</code> adds the WordNet senses of each token to a
-			document as the <code>wordnet-senses</code> layer, and, with a
+			document as the <code>wordnet-senses</code> layer
+			(<code>WordNetAnnotator.SENSES</code>), and, with a
 			<code>LexicalExpander</code>, the expansions of each token as the
-			<code>lexical-expansions</code> layer. It needs tokens. A token is looked
-			up as its lemma when the document has a lemma layer, otherwise as written,
-			or as the lemma of the configured lemmatizer when the lexicon does not know
-			the written form. With part-of-speech tags, the tag picks the one WordNet
-			part of speech to look up, and tokens such as determiners get no senses.
-			Without tags every part of speech is tried. Each token keeps at most three
-			senses per part of speech by default, in the lexicon's sense order. The
-			example is checked by <code>WordNetAnnotatorTest</code>.
+			<code>lexical-expansions</code> layer
+			(<code>WordNetAnnotator.EXPANSIONS</code>). It needs tokens. A token is
+			looked up as its lemma when the document has a lemma layer, otherwise as
+			written, or as the lemma of the configured lemmatizer when the lexicon
+			does not know the written form. With part-of-speech tags, the tag picks
+			the one WordNet part of speech to look up, mapped as
+			<code>MorphyLemmatizer</code> maps tags, and tokens such as determiners
+			get no senses. Without tags every part of speech is tried. Each token
+			keeps at most three senses per part of speech by default
+			(<code>maxSenses</code>), in the lexicon's sense order. Each
+			<code>WordNetSense</code> holds the lemma in the lookup form, the part of
+			speech, the synset and the sense rank, on the token's span. A token made
+			only of underscores gets no senses.
 			<programlisting language="java"><![CDATA[
 WordNetAnnotator annotator = WordNetAnnotator.builder(lexicon)
     .lemmatizer(new MorphyLemmatizer(lexicon, exceptions))
@@ -498,6 +595,8 @@ Document annotated = annotator.annotate(document);
 annotated.get(WordNetAnnotator.SENSES);     // dog/NOUN sense 0, run/VERB sense 0
 annotated.get(WordNetAnnotator.EXPANSIONS); // the expansions of dog, on "dogs"]]>
 			</programlisting>
+			The example is checked by <code>WordNetAnnotatorTest</code>, which also
+			annotates Russian and Japanese tokens.
 		</para>
 	</section>
 </chapter>

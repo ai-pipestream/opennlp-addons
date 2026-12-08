@@ -78,7 +78,12 @@ public class LexicalExpanderTest {
   // sobaka: sense 1 = {sobaka, pyos} -> animal; sense 2 = {sobaka, pyos, shavka} -> animal,
   //      with the yo of pyos written as e and a combining diaeresis.
   // Lookups fold through LemmaFolding, exactly as the readers fold their keys at load time.
-  private static LexicalKnowledgeBase lexicon() {
+
+  /**
+   * {@return the hand-built lexicon described above, also used by
+   * {@link LexicalExpansionUsageExampleTest}}
+   */
+  static LexicalKnowledgeBase lexicon() {
     final Map<String, Synset> synsets = new HashMap<>();
     final Map<String, List<Synset>> senses = new HashMap<>();
 

@@ -46,12 +46,15 @@ import opennlp.tools.wordnet.WordNetRelation;
  * lemmatized and the lemma expanded instead; the lemmatizer is invoked with the
  * {@link WordNetPOS} name as the tag.</p>
  *
- * <p>Hypernym walks follow both the direct and the instance relation, track visited synsets so
- * malformed cyclic data cannot loop, and exclude the term itself and, when a lemmatizer resolved
- * it, its lemma; both are compared after the same case and underscore folding the lexicon applies.
- * Results are deduplicated
- * case-insensitively, keeping the highest weight, and ordered by weight descending, then kind,
- * then term in code point order, so output is stable across runs.</p>
+ * <p>Hypernym walks follow both the direct and the instance relation and track visited synsets
+ * so malformed cyclic data cannot loop. The result never holds the term itself, nor a lemma a
+ * lemmatizer resolved it to for any of the requested parts of speech. Terms are compared in
+ * the lookup form of the readers' lexicons: Unicode Normalization Form C, lowercased by code
+ * point, with each run of underscores and Unicode whitespace as one space. So a query in
+ * capitals, with decomposed accents or with underscores excludes its own lemma, and lemmas that
+ * differ only that way are one expansion, with the highest weight and the written form that
+ * reached it first. Results are ordered by weight descending, then kind, then term in code
+ * point order, so output is stable across runs.</p>
  *
  * <p>Instances are immutable and safe for concurrent use when the configured lexicon and
  * lemmatizer are.</p>
@@ -82,7 +85,7 @@ public final class LexicalExpander {
   /**
    * One expansion of a term.
    *
-   * @param term      The expanded term, in the lexicon's written form (multiword terms contain
+   * @param term      The expanded term, as the lexicon writes it (multiword terms contain
    *                  spaces).
    * @param kind      How the term relates to the input.
    * @param depth     The relation distance: {@code 0} for synonyms, the number of hypernym steps

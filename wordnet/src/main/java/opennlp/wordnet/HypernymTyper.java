@@ -38,8 +38,14 @@ import opennlp.tools.wordnet.WordNetRelation;
  * The nearest anchor wins, so a specific registered concept takes precedence over a general one.
  *
  * <p>Anchors are resolved against the knowledge base at construction and follow its
- * sense inventory. Words with no
- * sense reaching an anchor get no type.</p>
+ * sense inventory: every noun sense of an anchor lemma is anchored. Anchor lemmas and typed
+ * lemmas are matched by the knowledge base's {@link LexicalKnowledgeBase#lookup lookup}, so
+ * with the readers' lexicons a lemma in capitals, with decomposed accents or in any script
+ * finds the same synsets as its lexicon spelling, and two anchor lemmas that fold alike name
+ * the same anchor. The walk goes up the hypernym and instance hypernym relations breadth first.
+ * Of two anchors at the same distance the one reached first wins, and of two senses at the same
+ * distance the earlier sense in the lexicon's order. Words with no sense reaching an anchor get
+ * no type.</p>
  *
  * <p>Concurrent use depends on the supplied knowledge base implementation.</p>
  *
