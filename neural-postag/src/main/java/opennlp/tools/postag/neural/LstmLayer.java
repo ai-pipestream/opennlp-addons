@@ -73,8 +73,8 @@ final class LstmLayer {
     w = new double[4 * hiddenSize][inputSize];
     u = new double[4 * hiddenSize][hiddenSize];
     b = new double[4 * hiddenSize];
-    final double wLimit = Math.sqrt(6.0d / (inputSize + 4.0d * hiddenSize));
-    final double uLimit = Math.sqrt(6.0d / (hiddenSize + 4.0d * hiddenSize));
+    final double wLimit = StrictMath.sqrt(6.0d / (inputSize + 4.0d * hiddenSize));
+    final double uLimit = StrictMath.sqrt(6.0d / (hiddenSize + 4.0d * hiddenSize));
     for (int r = 0; r < w.length; r++) {
       for (int c = 0; c < inputSize; c++) {
         w[r][c] = (random.nextDouble() * 2.0d - 1.0d) * wLimit;
@@ -253,7 +253,7 @@ final class LstmLayer {
         }
         final double iv = sigmoid(ai);
         final double fv = sigmoid(af);
-        final double gv = Math.tanh(ag);
+        final double gv = StrictMath.tanh(ag);
         final double ov = sigmoid(ao);
         final double cv = fv * cPrev[j] + iv * gv;
         iGate[j] = iv;
@@ -261,7 +261,7 @@ final class LstmLayer {
         gGate[j] = gv;
         oGate[j] = ov;
         cCell[j] = cv;
-        h[t][j] = ov * Math.tanh(cv);
+        h[t][j] = ov * StrictMath.tanh(cv);
       }
       System.arraycopy(h[t], 0, hPrev, 0, hiddenSize);
       System.arraycopy(cCell, 0, cPrev, 0, hiddenSize);
@@ -320,7 +320,7 @@ final class LstmLayer {
       final double[] da = daAll[t];
       for (int j = 0; j < hiddenSize; j++) {
         final double dh = dH[t][j] + dHNext[j];
-        final double tanhC = Math.tanh(cache.c[t][j]);
+        final double tanhC = StrictMath.tanh(cache.c[t][j]);
         final double ov = cache.o[t][j];
         final double iv = cache.i[t][j];
         final double fv = cache.f[t][j];
@@ -385,16 +385,16 @@ final class LstmLayer {
 
   /**
    * The logistic sigmoid, evaluated on the side of zero that keeps
-   * {@link Math#exp(double)} from overflowing.
+   * {@link StrictMath#exp(double)} from overflowing.
    *
    * @param x The gate pre-activation.
    * @return The sigmoid of {@code x}, in the range {@code (0, 1)}.
    */
   private static double sigmoid(double x) {
     if (x >= 0.0d) {
-      return 1.0d / (1.0d + Math.exp(-x));
+      return 1.0d / (1.0d + StrictMath.exp(-x));
     }
-    final double e = Math.exp(x);
+    final double e = StrictMath.exp(x);
     return e / (1.0d + e);
   }
 

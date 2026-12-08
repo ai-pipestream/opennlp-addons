@@ -136,7 +136,7 @@ final class AdamOptimizer {
     if (scale > 0.0d && (!Double.isFinite(sumSquares) || sumSquares < Double.MIN_NORMAL)) {
       return scale * normalizedNorm(scale);
     }
-    return Math.sqrt(sumSquares);
+    return StrictMath.sqrt(sumSquares);
   }
 
   /**
@@ -195,7 +195,7 @@ final class AdamOptimizer {
         }
       }
     }
-    return Math.sqrt(sumSquares);
+    return StrictMath.sqrt(sumSquares);
   }
 
   /**
@@ -231,7 +231,7 @@ final class AdamOptimizer {
       throw new IllegalArgumentException("learningRate must be finite and nonnegative");
     }
     final double biasCorrection =
-        Math.sqrt(1.0d - Math.pow(BETA2, timestep)) / (1.0d - Math.pow(BETA1, timestep));
+        StrictMath.sqrt(1.0d - StrictMath.pow(BETA2, timestep)) / (1.0d - StrictMath.pow(BETA1, timestep));
     for (int p = 0; p < weights.size(); p++) {
       final double[][] weight = weights.get(p);
       final double[][] gradient = gradients.get(p);
@@ -247,7 +247,7 @@ final class AdamOptimizer {
           final double firstMoment = BETA1 * first[r][i] + (1.0d - BETA1) * g;
           final double secondMoment = BETA2 * second[r][i] + (1.0d - BETA2) * g * g;
           final double updated = weight[r][i] - scaledRate * biasCorrection * firstMoment
-              / (Math.sqrt(secondMoment) + EPSILON);
+              / (StrictMath.sqrt(secondMoment) + EPSILON);
           if (!Double.isFinite(g) || !Double.isFinite(firstMoment)
               || !Double.isFinite(secondMoment) || !Double.isFinite(updated)) {
             throw new IllegalStateException("Adam update must be finite at parameter " + p

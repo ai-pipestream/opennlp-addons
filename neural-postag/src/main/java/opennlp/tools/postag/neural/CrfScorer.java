@@ -266,13 +266,13 @@ final class CrfScorer {
     final double selected = gold < 0 ? max : values[gold];
     double total = 0;
     for (int k = 0; k < tagCount; k++) {
-      values[k] = Math.exp(values[k] - max);
+      values[k] = StrictMath.exp(values[k] - max);
       total += values[k];
     }
     for (int k = 0; k < tagCount; k++) {
       values[k] /= total;
     }
-    return gold < 0 ? 0 : (max - selected) + Math.log(total);
+    return gold < 0 ? 0 : (max - selected) + StrictMath.log(total);
   }
 
   /**
@@ -288,9 +288,9 @@ final class CrfScorer {
     }
     double total = 0;
     for (double value : values) {
-      total += Math.exp(value - max);
+      total += StrictMath.exp(value - max);
     }
-    return max + Math.log(total);
+    return max + StrictMath.log(total);
   }
 
   /**

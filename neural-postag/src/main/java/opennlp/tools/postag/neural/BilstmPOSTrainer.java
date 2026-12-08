@@ -51,10 +51,13 @@ import opennlp.tools.util.ParamChecks;
  * second stacked encoder layer, encoder and pretrained-block dropout, a learned adapter
  * over or fine-tuning of the pretrained table, and auxiliary training heads.
  *
- * <p>Training uses Java {@code double} arithmetic without a native runtime.
- * Initialization, shuffling and dropout are seeded. Repeated runs use the same
- * reduction order for a given seed and worker count; results can differ across
- * Java versions or worker counts.</p>
+ * <p>Training uses Java {@code double} arithmetic without a native runtime and
+ * computes every elementary function with {@link StrictMath}. Initialization,
+ * shuffling and dropout are seeded, and worker gradients are reduced in a fixed order,
+ * so the same samples in the same order, the same settings and the same word vectors
+ * produce a byte-identical model on every platform and JVM. The worker count is part
+ * of the settings that must match: a different {@link Settings#threads()} groups the
+ * partial sums differently and can change the last bits of the weights.</p>
  *
  * @see BilstmPOSModel
  * @see BilstmPOSTagger
@@ -593,7 +596,7 @@ public final class BilstmPOSTrainer {
       for (int epoch = 1; epoch <= settings.epochs(); epoch++) {
         final double learningRate = settings.learningRateHalfLife() > 0
             ? settings.learningRate()
-                * Math.pow(0.5d, (epoch - 1) / (double) settings.learningRateHalfLife())
+                * StrictMath.pow(0.5d, (epoch - 1) / (double) settings.learningRateHalfLife())
             : settings.learningRate();
         shuffle(order, shuffleRandom);
         double loss = 0.0d;
@@ -1267,7 +1270,7 @@ public final class BilstmPOSTrainer {
           new LstmLayer(inputSize, settings.hiddenSize(), initRandom);
       final double[][] outputWeights = new double[tags.length][2 * settings.hiddenSize()];
       final double outputLimit =
-          Math.sqrt(6.0d / (tags.length + 2.0d * settings.hiddenSize()));
+          StrictMath.sqrt(6.0d / (tags.length + 2.0d * settings.hiddenSize()));
       for (int o = 0; o < tags.length; o++) {
         for (int j = 0; j < outputWeights[o].length; j++) {
           outputWeights[o][j] = (initRandom.nextDouble() * 2.0d - 1.0d) * outputLimit;
@@ -1431,7 +1434,7 @@ public final class BilstmPOSTrainer {
      * @return The initialized matrix. Never {@code null}.
      */
     private static double[][] xavierOutput(int rows, int cols, Random random) {
-      final double limit = Math.sqrt(6.0d / (rows + (double) cols));
+      final double limit = StrictMath.sqrt(6.0d / (rows + (double) cols));
       final double[][] matrix = new double[rows][cols];
       for (int r = 0; r < rows; r++) {
         for (int c = 0; c < cols; c++) {
@@ -1656,10 +1659,10 @@ public final class BilstmPOSTrainer {
           }
           double total = 0.0d;
           for (int o = 0; o < tags.length; o++) {
-            emissionGrads[t][o] = Math.exp(emissions[t][o] - max);
+            emissionGrads[t][o] = StrictMath.exp(emissions[t][o] - max);
             total += emissionGrads[t][o];
           }
-          loss += (max - emissions[t][goldIds[t]]) + Math.log(total);
+          loss += (max - emissions[t][goldIds[t]]) + StrictMath.log(total);
           for (int o = 0; o < tags.length; o++) {
             emissionGrads[t][o] = emissionGrads[t][o] / total
                 - (o == goldIds[t] ? 1.0d : 0.0d);
@@ -1890,15 +1893,15 @@ public final class BilstmPOSTrainer {
         final double goldScore = scores[goldId];
         double total = 0.0d;
         for (int o = 0; o < labels; o++) {
-          scores[o] = Math.exp(scores[o] - max);
+          scores[o] = StrictMath.exp(scores[o] - max);
           total += scores[o];
         }
         final double gap = max - goldScore;
         if (Double.isFinite(gap)) {
-          loss += weight * (gap + Math.log(total));
+          loss += weight * (gap + StrictMath.log(total));
         } else {
           // The weighted difference can be finite even when the raw difference overflows.
-          loss += (weight * max - weight * goldScore) + weight * Math.log(total);
+          loss += (weight * max - weight * goldScore) + weight * StrictMath.log(total);
         }
         for (int o = 0; o < labels; o++) {
           final double gradient =

@@ -174,7 +174,7 @@ public class BilstmPOSTagger implements POSTagger {
   private double probability(double[] scores, int best) {
     double total = 0.0d;
     for (final double score : scores) {
-      total += Math.exp(score - scores[best]);
+      total += StrictMath.exp(score - scores[best]);
     }
     return 1.0d / total;
   }
