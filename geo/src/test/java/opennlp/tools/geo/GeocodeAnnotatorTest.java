@@ -63,7 +63,7 @@ public class GeocodeAnnotatorTest {
    * @param names The entity surface forms; every name must occur in the text.
    * @return The entity-layer annotator. Never {@code null}.
    */
-  private static DocumentAnnotator locationEntities(String... names) {
+  private DocumentAnnotator locationEntities(String... names) {
     return new DocumentAnnotator() {
 
       @Override
@@ -87,7 +87,7 @@ public class GeocodeAnnotatorTest {
    * @param countryCode The ISO 3166-1 alpha-2 country code.
    * @return The entry. Never {@code null}.
    */
-  private static GazetteerEntry city(String name, List<String> alternateNames,
+  private GazetteerEntry city(String name, List<String> alternateNames,
       String countryCode) {
     return new GazetteerEntry("test", name, name, alternateNames, new GeoPoint(0.0, 0.0),
         countryCode, List.of(), 1000, GazetteerEntry.FEATURE_CLASS_CITY, Map.of());

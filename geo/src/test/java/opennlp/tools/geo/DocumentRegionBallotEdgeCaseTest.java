@@ -58,20 +58,6 @@ public class DocumentRegionBallotEdgeCaseTest {
   }
 
   /**
-   * Runs the location pipeline: the geocode annotator provides the locations layer and
-   * the region annotator derives the ballot from it.
-   *
-   * @param geocoder The geocoder backing the locations layer. Must not be {@code null}.
-   * @param document The document carrying an entity layer. Must not be {@code null}.
-   * @return The document with the locations and regions layers added. Never
-   *         {@code null}.
-   */
-  private static Document annotate(Geocoder geocoder, Document document) {
-    return new DocumentRegionAnnotator()
-        .annotate(new GeocodeAnnotator(geocoder).annotate(document));
-  }
-
-  /**
    * Verifies the ranking rule for a tie: two countries with equal weight split the
    * ballot evenly, and the tie breaks by ascending country code, so {@code FR} ranks
    * ahead of {@code GB} regardless of mention order in the text.
@@ -88,7 +74,8 @@ public class DocumentRegionBallotEdgeCaseTest {
         "London", new GeoTestUtil.ScoredCountry("GB", 0.8),
         "Paris", new GeoTestUtil.ScoredCountry("FR", 0.8)));
     final Document document =
-        annotate(geocoder, GeoTestUtil.withLocationEntities(text, "London", "Paris"));
+        GeoTestUtil.locateAndVote(geocoder,
+            GeoTestUtil.withLocationEntities(text, "London", "Paris"));
 
     final List<Annotation<RegionVote>> ballot =
         document.get(DocumentRegionAnnotator.REGIONS);
@@ -107,7 +94,7 @@ public class DocumentRegionBallotEdgeCaseTest {
    */
   @Test
   void testCountryNamesAloneFillTheBallotWithoutGeocoderEvidence() {
-    final Document document = annotate(GeoTestUtil.tableGeocoder(Map.of()),
+    final Document document = GeoTestUtil.locateAndVote(GeoTestUtil.tableGeocoder(Map.of()),
         GeoTestUtil.withLocationEntities("trade between Mexico and New Zealand grew",
             "Mexico", "New Zealand"));
 
@@ -162,7 +149,7 @@ public class DocumentRegionBallotEdgeCaseTest {
         "Nice", new GeoTestUtil.ScoredCountry("FR", 0.3),
         "Nancy", new GeoTestUtil.ScoredCountry("FR", 0.3),
         "Chicago", new GeoTestUtil.ScoredCountry("US", 0.7)));
-    final Document document = annotate(geocoder,
+    final Document document = GeoTestUtil.locateAndVote(geocoder,
         GeoTestUtil.withLocationEntities("flights from Nice and Nancy to Chicago",
             "Nice", "Nancy", "Chicago"));
 
@@ -186,7 +173,8 @@ public class DocumentRegionBallotEdgeCaseTest {
     final Geocoder geocoder = GeoTestUtil.tableGeocoder(Map.of(
         "Bilbao", new GeoTestUtil.ScoredCountry("ES", 0.0)));
     final Document document =
-        annotate(geocoder, GeoTestUtil.withLocationEntities("a dispatch from Bilbao", "Bilbao"));
+        GeoTestUtil.locateAndVote(geocoder,
+            GeoTestUtil.withLocationEntities("a dispatch from Bilbao", "Bilbao"));
 
     assertTrue(document.get(DocumentRegionAnnotator.REGIONS).isEmpty());
     assertTrue(document.layers().contains(DocumentRegionAnnotator.REGIONS));
@@ -203,7 +191,7 @@ public class DocumentRegionBallotEdgeCaseTest {
     final Geocoder geocoder = GeoTestUtil.tableGeocoder(Map.of(
         "Bilbao", new GeoTestUtil.ScoredCountry("ES", 0.0),
         "Sydney", new GeoTestUtil.ScoredCountry("AU", 0.8)));
-    final Document document = annotate(geocoder,
+    final Document document = GeoTestUtil.locateAndVote(geocoder,
         GeoTestUtil.withLocationEntities("flights from Bilbao to Sydney", "Bilbao", "Sydney"));
 
     final List<Annotation<RegionVote>> ballot =
@@ -224,7 +212,7 @@ public class DocumentRegionBallotEdgeCaseTest {
         "Sydney", new GeoTestUtil.ScoredCountry("AU", 0.8),
         "Auckland", new GeoTestUtil.ScoredCountry("NZ", 0.7),
         "London", new GeoTestUtil.ScoredCountry("GB", 0.5)));
-    final Document document = annotate(geocoder,
+    final Document document = GeoTestUtil.locateAndVote(geocoder,
         GeoTestUtil.withLocationEntities("flights from Sydney and Auckland to London",
             "Sydney", "Auckland", "London"));
 
@@ -247,7 +235,7 @@ public class DocumentRegionBallotEdgeCaseTest {
   @ParameterizedTest
   @ValueSource(strings = {"", "   "})
   void testEmptyAndWhitespaceOnlyTextsYieldAnEmptyBallot(String text) {
-    final Document document = annotate(GeoTestUtil.unreachableGeocoder(),
+    final Document document = GeoTestUtil.locateAndVote(GeoTestUtil.unreachableGeocoder(),
         Document.of(text).with(Layers.ENTITIES, List.of()));
 
     assertTrue(document.get(DocumentRegionAnnotator.REGIONS).isEmpty());
@@ -261,7 +249,7 @@ public class DocumentRegionBallotEdgeCaseTest {
    */
   @Test
   void testPresentButEmptyEntityLayerYieldsAnEmptyPresentBallot() {
-    final Document document = annotate(GeoTestUtil.unreachableGeocoder(),
+    final Document document = GeoTestUtil.locateAndVote(GeoTestUtil.unreachableGeocoder(),
         Document.of("nothing to locate here")
             .with(Layers.ENTITIES, List.of()));
 
@@ -280,7 +268,7 @@ public class DocumentRegionBallotEdgeCaseTest {
     final Geocoder geocoder = GeoTestUtil.tableGeocoder(Map.of(
         "Pacific", new GeoTestUtil.ScoredCountry(null, 0.9),
         "Sydney", new GeoTestUtil.ScoredCountry("AU", 0.8)));
-    final Document document = annotate(geocoder,
+    final Document document = GeoTestUtil.locateAndVote(geocoder,
         GeoTestUtil.withLocationEntities("across the Pacific to Sydney",
             "Pacific", "Sydney"));
 
@@ -306,7 +294,7 @@ public class DocumentRegionBallotEdgeCaseTest {
       }
       return resolutions;
     };
-    final Document document = annotate(geocoder,
+    final Document document = GeoTestUtil.locateAndVote(geocoder,
         GeoTestUtil.withLocationEntities("dateline Springfield", "Springfield"));
 
     assertTrue(document.layers().contains(DocumentRegionAnnotator.REGIONS));
@@ -329,7 +317,7 @@ public class DocumentRegionBallotEdgeCaseTest {
       }
       return ranked;
     };
-    final Document document = annotate(geocoder,
+    final Document document = GeoTestUtil.locateAndVote(geocoder,
         GeoTestUtil.withLocationEntities("meet in Springfield today", "Springfield"));
 
     final List<Annotation<RegionVote>> ballot =
@@ -354,7 +342,7 @@ public class DocumentRegionBallotEdgeCaseTest {
       }
       return resolutions;
     };
-    final Document document = annotate(geocoder,
+    final Document document = GeoTestUtil.locateAndVote(geocoder,
         GeoTestUtil.withLocationEntities("mining exports from Australia rose", "Australia"));
 
     final List<Annotation<RegionVote>> ballot =

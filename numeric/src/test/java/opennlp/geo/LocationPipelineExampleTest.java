@@ -80,7 +80,7 @@ public class LocationPipelineExampleTest {
    *
    * @return A {@link Dictionary} holding the two example place names. Never {@code null}.
    */
-  private static Dictionary places() {
+  private Dictionary places() {
     final Dictionary places = new Dictionary();
     places.put(new StringList("Acme", "Plant", "3"));
     places.put(new StringList("Guadalajara"));
@@ -95,7 +95,7 @@ public class LocationPipelineExampleTest {
    * @throws IOException Propagated from gazetteer-backed lookups; the in-memory setup of
    *         this example never throws it.
    */
-  private static Document pipeline(Gazetteer gazetteer) throws IOException {
+  private Document pipeline(Gazetteer gazetteer) throws IOException {
     Document document = Document.of(TEXT);
     document = new SentenceDetectorAnnotator(new NewlineSentenceDetector()).annotate(document);
     document = new TokenizerAnnotator(SimpleTokenizer.INSTANCE).annotate(document);
