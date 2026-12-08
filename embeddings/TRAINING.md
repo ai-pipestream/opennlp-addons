@@ -112,6 +112,10 @@ contains `construction,insertion,freeze`.
 
 Inputs that embed to a zero vector have no search direction and are not indexed or evaluated. The report records total and indexable passage and headword counts, so this coverage remains visible. Fidelity recall uses the number of exact results actually returned, including when `topK` exceeds the index size.
 
+Each retrieval query has one relevant answer, so MRR@k is the mean of `1/rank` for answers within the top k (zero otherwise) and recall@k is the share of queries whose answer is within the top k, as `trec_eval` and BEIR define them for one relevant document. Tied scores keep the order in which the ids were added. The manual's "Evaluating Retrieval" section has the full definitions.
+
+`-bits` must be between 2 and 4 and `-topK` at least 1; both are checked before any file is read. An invalid argument or malformed input ends the command with exit code 1, and a file that cannot be read with -1.
+
 ## 6. Benchmark against Lucene HNSW
 
 The test tree includes a Lucene HNSW baseline with L2-normalized vectors, dot-product similarity, default graph parameters, and a 100-candidate search width. Lucene is a test-scope dependency.
