@@ -206,6 +206,43 @@ public class PredicateAnnotatorsTest {
         () -> guarded.requiring(OTHER_WORDS, null)).getMessage());
   }
 
+  /**
+   * @return Wrappers asked to require a layer they provide, with the expected message.
+   */
+  private static Stream<Arguments> requiringAProvidedLayer() {
+    final DocumentAnnotator allWords = new FilterAnnotator<>(WORDS, LONG_WORDS, a -> true);
+    final DocumentAnnotator noWords = new FilterAnnotator<>(WORDS, LONG_WORDS, a -> false);
+    return Stream.of(
+        Arguments.of("filter target",
+            "layers must not contain the provided layer test.words.long<String>",
+            (Executable) () -> new FilterAnnotator<>(WORDS, LONG_WORDS, a -> true)
+                .requiring(OTHER_WORDS, LONG_WORDS)),
+        Arguments.of("delegate output",
+            "layers must not contain the provided layer test.words<String>",
+            (Executable) () -> new ConditionalAnnotator(d -> true, PRODUCER).requiring(WORDS)),
+        Arguments.of("branch output",
+            "layers must not contain the provided layer test.words.long<String>",
+            (Executable) () -> new ConditionalAnnotator(d -> true, allWords, noWords)
+                .requiring(LONG_WORDS)));
+  }
+
+  /**
+   * A wrapper that required a layer it provides could never run: the layer would have
+   * to be present before the wrapper adds it.
+   *
+   * @param wrapper The case name.
+   * @param expectedMessage The expected exception message.
+   * @param call The {@code requiring} call.
+   */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("requiringAProvidedLayer")
+  void testRequiringRejectsAProvidedLayer(String wrapper, String expectedMessage,
+      Executable call) {
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class, call,
+        wrapper);
+    assertEquals(expectedMessage, e.getMessage());
+  }
+
   @Test
   void testSkippedConditionalStillRequiresTheDelegateLayers() {
     final DocumentAnnotator guarded = new ConditionalAnnotator(d -> false,
