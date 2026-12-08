@@ -124,6 +124,26 @@ public class BouvierDictionaryParserTest {
     assertEquals("BETA", entries.get(1).headword());
   }
 
+  /**
+   * The archived pages are labelled ISO-8859-1, which HTML decodes as Windows-1252: a raw byte
+   * 0x96 is an en dash and 0x93 and 0x94 are curly quotes, the same characters the numeric
+   * references &amp;#150; and &amp;#147; give, not C1 control characters.
+   */
+  @Test
+  void testParseDirectoryDecodesRawBytesAsWindows1252(@TempDir Path dir) throws IOException {
+    Files.write(dir.resolve("bouvier_d.htm"), new byte[] {
+        '<', 'p', '>', '<', 'b', '>', 'D', 'A', 'S', 'H', '<', '/', 'b', '>', ',', ' ',
+        'a', ' ', (byte) 0x96, ' ', (byte) 0x93, 'b', (byte) 0x94, ' ', (byte) 0xE9, ' ',
+        (byte) 0x81, ',', ' ', 'p', 'a', 'd', 'd', 'e', 'd', ' ', 'p', 'a', 's', 't', ' ',
+        't', 'h', 'e', ' ', 'f', 'i', 'l', 't', 'e', 'r', '.', '<', '/', 'p', '>'});
+
+    final List<DictionaryEntry> entries = BouvierDictionaryParser.parseDirectory(dir);
+
+    // 0x81 is unassigned in Windows-1252; HTML keeps it as U+0081.
+    assertEquals("a – “b” é \u0081, padded past the filter.",
+        entries.get(0).definition());
+  }
+
   @Test
   void testEmptyDirectoryIsRejected(@TempDir Path dir) {
     assertThrows(IOException.class, () -> BouvierDictionaryParser.parseDirectory(dir));
