@@ -86,7 +86,8 @@ class EvalReportTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"a\tb", "a\nb", "a\rb", "a\r\n"})
+  @ValueSource(strings = {"a\tb", "a\nb", "a\rb", "a\r\n", "a\u0085b", "a\u2028b",
+      "a\u2029b"})
   void testRejectsFieldsThatBreakTheRow(String field) {
     assertEquals("metric must not contain a tab or line break: " + field,
         assertThrows(IllegalArgumentException.class,
