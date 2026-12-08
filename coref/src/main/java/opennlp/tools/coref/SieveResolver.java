@@ -38,12 +38,15 @@ import opennlp.tools.util.StringUtil;
  * 2013), "Deterministic Coreference Resolution Based on Entity-Centric, Precision-Ranked
  * Rules"</a>.
  *
- * <p>Each sieve visits unresolved mentions in text order and tests candidates in salience
- * order. Tests compare accumulated cluster attributes and reject nested mentions or
- * conflicting entity types.</p>
+ * <p>Each sieve visits, in text order, the mention that leads each cluster, and tests
+ * candidates in salience order. Tests compare accumulated cluster attributes and reject
+ * nested mentions or conflicting entity types.</p>
  *
  * <p>The speaker sieve handles first and second person pronouns before the string sieves.
- * It uses the speakers layer when present and quoted-speech attribution otherwise.</p>
+ * It uses the speakers layer when present and quoted-speech attribution otherwise. No
+ * other sieve resolves these pronouns, so a cluster is led by its first mention that is
+ * not one of them: the name a quotation is attributed to leads the cluster of the quoted
+ * I.</p>
  *
  * <p>With a {@link MaxentModel}, the resolver applies the speaker and string sieves and
  * then ranks the remaining candidate antecedents with {@link CorefContextGenerator}.</p>
@@ -128,8 +131,8 @@ final class SieveResolver {
   }
 
   /**
-   * Resolves with a model: the speaker and string sieves, then for each anaphor still
-   * first of its cluster the best-scoring admissible candidate. A pair classifier links
+   * Resolves with a model: the speaker and string sieves, then for each anaphor that still
+   * leads its cluster the best-scoring admissible candidate. A pair classifier links
    * when the best link probability reaches the threshold; a ranking model links when
    * the best candidate outscores the option of starting a new chain.
    *
@@ -142,7 +145,7 @@ final class SieveResolver {
     final CorefContextGenerator features = new CorefContextGenerator(this);
     final int link = model.getIndex(LINK);
     for (int j = 0; j < mentions.size(); j++) {
-      if (clusters.find(j) != j || !rankable(j)) {
+      if (!leads(j) || !rankable(j)) {
         continue;
       }
       int best = -1;
@@ -206,8 +209,41 @@ final class SieveResolver {
    * @return Whether the ranker may resolve the mention.
    */
   boolean rankable(int j) {
+    return mentions.get(j).head() != null && !speakerPronoun(j);
+  }
+
+  /**
+   * Checks whether a mention is a first or second person pronoun, which only the speaker
+   * sieve resolves.
+   *
+   * @param j The mention index.
+   * @return Whether the mention is a pronoun not in the third person.
+   */
+  private boolean speakerPronoun(int j) {
     final Mention mention = mentions.get(j);
-    return mention.head() != null && !(mention.pronoun() && mention.person() != Person.THIRD);
+    return mention.pronoun() && mention.person() != Person.THIRD;
+  }
+
+  /**
+   * Checks whether a mention leads its cluster: it is the first mention of the cluster
+   * that is not a first or second person pronoun. The sieves and the ranker resolve a
+   * cluster through the mention that leads it. Usually that is the first mention, but a
+   * quotation attributed to a name puts the quoted I before the name in the speaker's
+   * cluster, and the name then leads it.
+   *
+   * @param j The mention index.
+   * @return Whether the mention leads its cluster.
+   */
+  boolean leads(int j) {
+    if (speakerPronoun(j)) {
+      return false;
+    }
+    for (final int i : clusters.members(j)) {
+      if (i < j && !speakerPronoun(i)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**
@@ -440,8 +476,8 @@ final class SieveResolver {
   }
 
   /**
-   * Runs one sieve: for each anaphor that heads its own cluster, links the first
-   * candidate antecedent in salience order that passes the link test.
+   * Runs one sieve: for each anaphor that leads its cluster, links the first candidate
+   * antecedent in salience order that passes the link test.
    *
    * @param anaphor The anaphor predicate.
    * @param window The preceding-sentence limit.
@@ -449,7 +485,7 @@ final class SieveResolver {
    */
   private void pass(IntPredicate anaphor, int window, Link link) {
     for (int j = 0; j < mentions.size(); j++) {
-      if (clusters.find(j) != j || !anaphor.test(j)) {
+      if (!leads(j) || !anaphor.test(j)) {
         continue;
       }
       final Mention mention = mentions.get(j);

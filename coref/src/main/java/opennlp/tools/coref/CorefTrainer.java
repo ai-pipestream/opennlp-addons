@@ -473,7 +473,7 @@ public final class CorefTrainer {
     final boolean completeGold = goldChains.complete();
     final CorefContextGenerator features = new CorefContextGenerator(resolver);
     for (int j = 0; j < mentions.size(); j++) {
-      if (clusters.find(j) != j || !resolver.rankable(j) || completeGold && gold[j] < 0) {
+      if (!resolver.leads(j) || !resolver.rankable(j) || completeGold && gold[j] < 0) {
         continue;
       }
       final List<Integer> candidates = resolver.rankerCandidates(j);
@@ -553,7 +553,7 @@ public final class CorefTrainer {
     final boolean completeGold = goldChains.complete();
     final CorefContextGenerator features = new CorefContextGenerator(resolver);
     for (int j = 0; j < mentions.size(); j++) {
-      if (clusters.find(j) != j || !resolver.rankable(j) || completeGold && gold[j] < 0) {
+      if (!resolver.leads(j) || !resolver.rankable(j) || completeGold && gold[j] < 0) {
         continue;
       }
       final List<Integer> candidates = resolver.rankerCandidates(j);
