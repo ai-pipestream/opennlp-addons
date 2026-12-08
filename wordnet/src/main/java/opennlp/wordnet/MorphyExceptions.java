@@ -70,7 +70,8 @@ public final class MorphyExceptions {
    * @throws IllegalArgumentException Thrown if {@code directory} is {@code null} or not a
    *     directory.
    * @throws InvalidFormatException Thrown if one of the four files is missing or a line is
-   *     malformed; the message names the file and line.
+   *     malformed (fewer than two forms, or a form made only of underscores); the message
+   *     names the file and line.
    * @throws IOException Thrown if reading a file fails.
    */
   public static MorphyExceptions load(Path directory) throws IOException {
@@ -135,12 +136,17 @@ public final class MorphyExceptions {
         throw new InvalidFormatException("Malformed exception list " + fileName + " at line "
             + (i + 1) + ": expected an inflected form and at least one base form, got: " + line);
       }
-      final List<String> lemmas = new ArrayList<>(fields.size() - 1);
-      for (final String lemma : fields.subList(1, fields.size())) {
-        lemmas.add(LemmaFolding.fold(lemma));
+      final List<String> folded = new ArrayList<>(fields.size());
+      for (final String field : fields) {
+        final String form = LemmaFolding.fold(field);
+        if (form.isEmpty()) {
+          throw new InvalidFormatException("Malformed exception list " + fileName + " at line "
+              + (i + 1) + ": blank form: " + field);
+        }
+        folded.add(form);
       }
       // A form listed twice keeps its first entry, matching first-match lookup semantics.
-      entries.putIfAbsent(LemmaFolding.fold(fields.get(0)), List.copyOf(lemmas));
+      entries.putIfAbsent(folded.get(0), List.copyOf(folded.subList(1, folded.size())));
     }
     return Map.copyOf(entries);
   }

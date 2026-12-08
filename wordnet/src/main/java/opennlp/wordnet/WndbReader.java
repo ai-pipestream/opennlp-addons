@@ -442,8 +442,8 @@ public final class WndbReader {
    * @param lineNumber The 1-based line number.
    * @param filePos    The part-of-speech file being parsed.
    * @return The cleaned lemma.
-   * @throws InvalidFormatException Thrown if the word is empty, contains an unknown marker, or
-   *     uses an adjective marker outside {@code data.adj}.
+   * @throws InvalidFormatException Thrown if the word is empty or made only of underscores,
+   *     contains an unknown marker, or uses an adjective marker outside {@code data.adj}.
    */
   private static String cleanLemma(String word, String fileName, int lineNumber, FilePos filePos)
       throws InvalidFormatException {
@@ -462,6 +462,9 @@ public final class WndbReader {
     }
     if (cleaned.isEmpty()) {
       throw malformed(fileName, lineNumber, "Empty word field");
+    }
+    if (LemmaFolding.fold(cleaned).isEmpty()) {
+      throw malformed(fileName, lineNumber, "Blank word field: " + word);
     }
     return cleaned.replace('_', ' ');
   }

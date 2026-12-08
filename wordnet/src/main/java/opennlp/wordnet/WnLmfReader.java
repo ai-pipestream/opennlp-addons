@@ -63,7 +63,7 @@ import opennlp.tools.wordnet.WordNetRelation;
  *
  * <p>Lexicons must be direct children of the {@code LexicalResource} root.
  * Parsed elements must have their WN-LMF parent, and lexical entries must have
- * a lemma. Skipped elements include all descendants, which cannot add lexical
+ * a lemma whose written form is not blank (made only of underscores and whitespace). Skipped elements include all descendants, which cannot add lexical
  * content or dependencies. The reader does not perform full DTD validation.</p>
  *
  * <p>A sense must point to a synset with the same part of speech and a member
@@ -427,6 +427,10 @@ public final class WnLmfReader {
           }
           requireParent(reader, LEXICAL_ENTRY_ELEMENT);
           currentEntryLemma = requireAttribute(reader, "writtenForm");
+          if (LemmaFolding.fold(currentEntryLemma).isEmpty()) {
+            throw malformed(reader.getLocation(),
+                "Lemma writtenForm is blank in LexicalEntry " + currentEntryId, null);
+          }
           currentEntryPos = parsePos(requireAttribute(reader, PART_OF_SPEECH_ATTRIBUTE),
               reader.getLocation());
           lemmaByEntryId.put(currentEntryId, currentEntryLemma);
