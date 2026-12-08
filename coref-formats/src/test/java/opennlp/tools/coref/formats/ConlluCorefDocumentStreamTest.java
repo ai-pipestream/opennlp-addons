@@ -21,10 +21,13 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import opennlp.tools.coref.CorefAnnotator;
@@ -164,14 +167,6 @@ public class ConlluCorefDocumentStreamTest {
   }
 
   @Test
-  void testRejectsEmptyEntityAttribute() throws IOException {
-    final String conllu = "1\tAcme\tAcme\tPROPN\tNNP\t_\t0\troot\t_\tEntity=\n";
-    try (ConlluCorefDocumentStream stream = stream(conllu, ConlluTagset.X)) {
-      Assertions.assertThrows(InvalidFormatException.class, stream::read);
-    }
-  }
-
-  @Test
   void testSkipsEmptyNodeRows() throws IOException {
     final String emptyNode = "0.1\thad\thave\tAUX\tVBD\t_\t_\t_\t_\t_\n"
         + "1\tspoke\tspeak\tVERB\tVBD\t_\t0\troot\t_\t_\n"
@@ -279,55 +274,67 @@ public class ConlluCorefDocumentStreamTest {
     }
   }
 
-  @Test
-  void testRejectsUnbalancedBracketsAndShortLines() throws IOException {
-    try (ConlluCorefDocumentStream open = stream(
-        "1\tAcme\tAcme\tPROPN\tNNP\t_\t0\troot\t_\tEntity=(3\n", ConlluTagset.X)) {
-      Assertions.assertThrows(InvalidFormatException.class, open::read);
-    }
-    try (ConlluCorefDocumentStream closed = stream(
-        "1\tAcme\tAcme\tPROPN\tNNP\t_\t0\troot\t_\tEntity=3)\n", ConlluTagset.X)) {
-      Assertions.assertThrows(InvalidFormatException.class, closed::read);
-    }
-    try (ConlluCorefDocumentStream missingClose = stream(
-        "1\tAcme\tAcme\tPROPN\tNNP\t_\t2\tnsubj\t_\tEntity=(3\n"
-            + "2\tgrew\tgrow\tVERB\tVBD\t_\t0\troot\t_\tEntity=3\n",
-        ConlluTagset.X)) {
-      Assertions.assertThrows(InvalidFormatException.class, missingClose::read);
-    }
-    try (ConlluCorefDocumentStream acrossSentences = stream(
-        "1\tAcme\tAcme\tPROPN\tNNP\t_\t0\troot\t_\tEntity=(3\n\n"
-            + "1\tIt\tit\tPRON\tPRP\t_\t0\troot\t_\tEntity=3)\n",
-        ConlluTagset.X)) {
-      Assertions.assertThrows(InvalidFormatException.class, acrossSentences::read);
-    }
-    try (ConlluCorefDocumentStream shortLine = stream("1\tAcme\n", ConlluTagset.X)) {
-      Assertions.assertThrows(InvalidFormatException.class, shortLine::read);
-    }
-    try (ConlluCorefDocumentStream longLine = stream(
-        "1\tAcme\tAcme\tPROPN\tNNP\t_\t0\troot\t_\t_\textra\n", ConlluTagset.X)) {
-      Assertions.assertThrows(InvalidFormatException.class, longLine::read);
-    }
-    try (ConlluCorefDocumentStream emptyId = stream(
-        "1\tAcme\tAcme\tPROPN\tNNP\t_\t0\troot\t_\tEntity=()\n", ConlluTagset.X)) {
-      Assertions.assertThrows(InvalidFormatException.class, emptyId::read);
+  /** A word row of one entity bracket value. */
+  private static String row(String id, String entity) {
+    return id + "\tAcme\tAcme\tPROPN\tNNP\t_\t0\troot\t_\tEntity=" + entity + "\n";
+  }
+
+  static Stream<Arguments> malformedDocuments() {
+    final String shortRow = "1\tAcme";
+    final String longRow = "1\tAcme\tAcme\tPROPN\tNNP\t_\t0\troot\t_\t_\textra";
+    final String blankForm = "1\t\t_\tPROPN\tNNP\t_\t0\troot\t_\t_";
+    final String blankTag = "1\tAcme\t_\tPROPN\t\t_\t0\troot\t_\t_";
+    return Stream.of(
+        Arguments.of(row("1", "(3"), "line 1: entity 3 is never closed"),
+        Arguments.of(row("1", "3)"), "line 1: entity 3 is closed but not open"),
+        Arguments.of(row("1", "(3") + row("2", "3"), "line 2: entity close is missing ')': 3"),
+        Arguments.of(row("1", "(3") + "\n" + row("1", "3)"),
+            "line 2: entity 3 crosses a sentence boundary"),
+        Arguments.of(row("1", "(4(3") + row("2", "3)"), "line 2: entity 4 is never closed"),
+        Arguments.of(row("1", "()"), "line 1: entity id must not be empty"),
+        Arguments.of(row("1", ""), "line 1: entity id must not be empty"),
+        Arguments.of(row("1", "(-person)"), "line 1: entity id must not be empty"),
+        Arguments.of(shortRow + "\n", "line 1: expected 10 columns: " + shortRow),
+        Arguments.of(longRow + "\n", "line 1: expected 10 columns: " + longRow),
+        Arguments.of(blankForm + "\n", "line 1: column 2 must not be blank: " + blankForm),
+        Arguments.of(blankTag + "\n", "line 1: column 5 must not be blank: " + blankTag),
+        Arguments.of("# speaker =   \n" + row("1", "(3)"),
+            "line 1: speaker label must not be blank"),
+        Arguments.of(row("2", "(3)"), "line 1: expected token id 1 but found 2"),
+        Arguments.of(row("1", "(3)") + row("1", "(3)"),
+            "line 2: expected token id 2 but found 1"),
+        Arguments.of(row("1", "(3)") + row("3", "(3)"),
+            "line 2: expected token id 2 but found 3"));
+  }
+
+  /**
+   * Malformed input fails with the number of the line at fault, counted from the start
+   * of the input; a mention left open is reported at the line that ends its sentence or
+   * document.
+   */
+  @ParameterizedTest
+  @MethodSource("malformedDocuments")
+  void testRejectsMalformedInputWithItsLineNumber(String conllu, String message)
+      throws IOException {
+    try (ConlluCorefDocumentStream stream = stream(conllu, ConlluTagset.X)) {
+      final InvalidFormatException e =
+          Assertions.assertThrows(InvalidFormatException.class, stream::read);
+      Assertions.assertEquals(message, e.getMessage());
     }
   }
 
+  /** Line numbers count every line of the input, across documents. */
   @Test
-  void testRejectsEmptyColumnsAndSpeakerLabels() throws IOException {
-    try (ConlluCorefDocumentStream emptyForm = stream(
-        "1\t\t_\tPROPN\tNNP\t_\t0\troot\t_\t_\n", ConlluTagset.X)) {
-      Assertions.assertThrows(InvalidFormatException.class, emptyForm::read);
-    }
-    try (ConlluCorefDocumentStream emptyTag = stream(
-        "1\tAcme\t_\tPROPN\t\t_\t0\troot\t_\t_\n", ConlluTagset.X)) {
-      Assertions.assertThrows(InvalidFormatException.class, emptyTag::read);
-    }
-    try (ConlluCorefDocumentStream emptySpeaker = stream(
-        "# speaker =   \n1\tAcme\t_\tPROPN\tNNP\t_\t0\troot\t_\t_\n",
-        ConlluTagset.X)) {
-      Assertions.assertThrows(InvalidFormatException.class, emptySpeaker::read);
+  void testLineNumbersContinueAcrossDocuments() throws IOException {
+    final String conllu = "# newdoc id = first\n" + row("1", "(3)") + "\n"
+        + "# newdoc id = second\n" + row("1", "(3)") + row("2", "3)");
+    try (ConlluCorefDocumentStream stream = stream(conllu, ConlluTagset.X)) {
+      Assertions.assertEquals("Acme", stream.read().text());
+      final InvalidFormatException e =
+          Assertions.assertThrows(InvalidFormatException.class, stream::read);
+      Assertions.assertEquals("line 6: entity 3 is closed but not open", e.getMessage());
+      stream.reset();
+      Assertions.assertEquals("Acme", stream.read().text());
     }
   }
 
@@ -340,9 +347,11 @@ public class ConlluCorefDocumentStreamTest {
   @ValueSource(strings = {"\u00A0", "\u3000", "\u2028", "\u0085"})
   void testRejectsUnicodeBlankColumnsInEveryWhitespaceMode(String blank) throws IOException {
     WhitespaceMode.setActive(WhitespaceMode.LEGACY);
-    try (ConlluCorefDocumentStream blankForm = stream(
-        "1\t" + blank + "\t_\tPROPN\tNNP\t_\t0\troot\t_\t_\n", ConlluTagset.X)) {
-      Assertions.assertThrows(InvalidFormatException.class, blankForm::read);
+    final String row = "1\t" + blank + "\t_\tPROPN\tNNP\t_\t0\troot\t_\t_";
+    try (ConlluCorefDocumentStream blankForm = stream(row + "\n", ConlluTagset.X)) {
+      final InvalidFormatException e =
+          Assertions.assertThrows(InvalidFormatException.class, blankForm::read);
+      Assertions.assertEquals("line 1: column 2 must not be blank: " + row, e.getMessage());
     } finally {
       WhitespaceMode.reset();
     }
@@ -366,30 +375,20 @@ public class ConlluCorefDocumentStreamTest {
   void testRejectsMalformedWordIds(String id) throws IOException {
     try (ConlluCorefDocumentStream stream = stream(
         id + "\tAcme\tAcme\tPROPN\tNNP\t_\t0\troot\t_\t_\n", ConlluTagset.X)) {
-      Assertions.assertThrows(InvalidFormatException.class, stream::read);
-    }
-  }
-
-  @ParameterizedTest
-  @ValueSource(strings = {
-      "2\tAcme\tAcme\tPROPN\tNNP\t_\t0\troot\t_\t_\n",
-      "1\tAcme\tAcme\tPROPN\tNNP\t_\t0\troot\t_\t_\n"
-          + "1\tgrew\tgrow\tVERB\tVBD\t_\t0\troot\t_\t_\n",
-      "1\tAcme\tAcme\tPROPN\tNNP\t_\t0\troot\t_\t_\n"
-          + "3\tgrew\tgrow\tVERB\tVBD\t_\t0\troot\t_\t_\n"
-  })
-  void testRejectsNonconsecutiveWordIds(String conllu) throws IOException {
-    try (ConlluCorefDocumentStream stream = stream(conllu, ConlluTagset.X)) {
-      Assertions.assertThrows(InvalidFormatException.class, stream::read);
+      final InvalidFormatException e =
+          Assertions.assertThrows(InvalidFormatException.class, stream::read);
+      Assertions.assertEquals("line 1: invalid token id: " + id, e.getMessage());
     }
   }
 
   @Test
   void testRejectsNullArguments() {
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> new ConlluCorefDocumentStream(null, ConlluTagset.X));
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> new ConlluCorefDocumentStream(
-            () -> new ByteArrayInputStream(new byte[0]), null));
+    Assertions.assertEquals("in must not be null",
+        Assertions.assertThrows(IllegalArgumentException.class,
+            () -> new ConlluCorefDocumentStream(null, ConlluTagset.X)).getMessage());
+    Assertions.assertEquals("tagset must not be null",
+        Assertions.assertThrows(IllegalArgumentException.class,
+            () -> new ConlluCorefDocumentStream(
+                () -> new ByteArrayInputStream(new byte[0]), null)).getMessage());
   }
 }
