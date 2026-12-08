@@ -59,8 +59,10 @@ public final class ConditionalAnnotator implements DocumentAnnotator {
    * @param condition The condition selecting whether the delegate runs. Must not be
    *                  {@code null}.
    * @param delegate The annotator to run when the condition is true. Must not be
-   *                 {@code null}.
-   * @throws IllegalArgumentException Thrown if a parameter is {@code null}.
+   *                 {@code null}, and its {@code requires()} and {@code provides()}
+   *                 must not return {@code null} or a set containing {@code null}.
+   * @throws IllegalArgumentException Thrown if a parameter is {@code null}, or if a layer
+   *         set of the delegate is {@code null} or contains {@code null}.
    */
   public ConditionalAnnotator(Predicate<Document> condition, DocumentAnnotator delegate) {
     ParamChecks.requireNonNullArg(condition, "condition");
@@ -68,8 +70,8 @@ public final class ConditionalAnnotator implements DocumentAnnotator {
     this.condition = condition;
     this.whenTrue = delegate;
     this.whenFalse = null;
-    required = PredicateLayers.copyOf(delegate.requires());
-    provided = PredicateLayers.copyOf(delegate.provides());
+    required = PredicateLayers.copyOf(delegate.requires(), "delegate.requires()");
+    provided = PredicateLayers.copyOf(delegate.provides(), "delegate.provides()");
     requiredLayers = required.toArray(LayerKey<?>[]::new);
   }
 
@@ -80,24 +82,31 @@ public final class ConditionalAnnotator implements DocumentAnnotator {
    *
    * @param condition The condition selecting the branch. Must not be {@code null}.
    * @param whenTrue The annotator to run when the condition is true. Must not be
+   *                 {@code null}, and its layer sets must not be or contain
    *                 {@code null}.
    * @param whenFalse The annotator to run when the condition does not hold. Must not be
+   *                  {@code null}, and its layer sets must not be or contain
    *                  {@code null}.
-   * @throws IllegalArgumentException Thrown if a parameter is {@code null} or the
-   *         branches provide different layers.
+   * @throws IllegalArgumentException Thrown if a parameter is {@code null}, if a layer
+   *         set of a branch is {@code null} or contains {@code null}, or if the branches
+   *         provide different layers.
    */
   public ConditionalAnnotator(Predicate<Document> condition, DocumentAnnotator whenTrue,
       DocumentAnnotator whenFalse) {
     ParamChecks.requireNonNullArg(condition, "condition");
     ParamChecks.requireNonNullArg(whenTrue, "whenTrue");
     ParamChecks.requireNonNullArg(whenFalse, "whenFalse");
-    final Set<LayerKey<?>> trueProvided = PredicateLayers.copyOf(whenTrue.provides());
-    final Set<LayerKey<?>> falseProvided = PredicateLayers.copyOf(whenFalse.provides());
+    final Set<LayerKey<?>> trueProvided =
+        PredicateLayers.copyOf(whenTrue.provides(), "whenTrue.provides()");
+    final Set<LayerKey<?>> falseProvided =
+        PredicateLayers.copyOf(whenFalse.provides(), "whenFalse.provides()");
     if (!trueProvided.equals(falseProvided)) {
       throw new IllegalArgumentException("branches must provide the same layers");
     }
-    final Set<LayerKey<?>> branchRequirements = new LinkedHashSet<>(whenTrue.requires());
-    branchRequirements.addAll(whenFalse.requires());
+    final Set<LayerKey<?>> branchRequirements =
+        new LinkedHashSet<>(PredicateLayers.copyOf(whenTrue.requires(), "whenTrue.requires()"));
+    branchRequirements.addAll(
+        PredicateLayers.copyOf(whenFalse.requires(), "whenFalse.requires()"));
     this.condition = condition;
     this.whenTrue = whenTrue;
     this.whenFalse = whenFalse;

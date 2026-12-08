@@ -35,11 +35,23 @@ final class PredicateLayers {
   /**
    * Returns a copy of an annotator's declared layers in their iteration order.
    *
-   * @param layers The declared layers. Never {@code null}.
+   * @param layers The declared layers. Must not be {@code null} or contain {@code null}.
+   * @param name How the messages name the set, for example
+   *             {@code "delegate.requires()"}.
    * @return An unmodifiable set in iteration order. Never {@code null}.
+   * @throws IllegalArgumentException Thrown if {@code layers} is {@code null} or contains
+   *         {@code null}.
    */
-  static Set<LayerKey<?>> copyOf(Set<LayerKey<?>> layers) {
-    return Collections.unmodifiableSet(new LinkedHashSet<>(layers));
+  static Set<LayerKey<?>> copyOf(Set<LayerKey<?>> layers, String name) {
+    ParamChecks.requireNonNullArg(layers, name);
+    final Set<LayerKey<?>> copy = new LinkedHashSet<>();
+    for (final LayerKey<?> layer : layers) {
+      if (layer == null) {
+        throw new IllegalArgumentException(name + " must not contain null");
+      }
+      copy.add(layer);
+    }
+    return Collections.unmodifiableSet(copy);
   }
 
   /**
