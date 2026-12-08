@@ -528,15 +528,20 @@ class TeacherTokenizerTest {
   /**
    * The removal pattern is matched from the start of the token, so it drops a token that begins
    * with an {@code [unusedN]} marker and keeps everything else, including a marker without digits
-   * and one that is not at the start.
+   * and one that is not at the start. A digit is any Unicode decimal digit, as {@code \d} is in
+   * Model2Vec's Python pattern: an Arabic-Indic digit and a supplementary mathematical digit
+   * count, a superscript two (a digit, but not a decimal one) does not.
    */
   @ParameterizedTest
   @CsvSource(delimiter = ';', value = {
       "[unused0];1",
       "[unused12];1",
       "[unused7]tail;1",
+      "[unused\u0663];1",
+      "[unused\uD835\uDFCE9];1",
       "[unused];2",
       "[unusedx];2",
+      "[unused\u00B2];2",
       "x[unused1];2",
       "[UNUSED1];2"})
   void testUnusedTokenRemovalMatchesFromTheStartOnly(String token, int expectedSize,
