@@ -18,9 +18,7 @@
 package opennlp.tools.nativeimage;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.net.URISyntaxException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystem;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
@@ -36,84 +34,94 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
-import opennlp.tools.stopword.StopwordLists;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Keeps the reachability metadata of this add-on in step with the resources the
- * opennlp-runtime jar bundles: every non-class file under {@code opennlp/} in that jar must
- * be covered by a resource glob, or a native image cannot read it.
+ * Keeps the reachability metadata of this add-on in step with the OpenNLP jars it covers: the
+ * shipped file must be the one {@link ReachabilityMetadataGenerator} writes for them, and every
+ * non-class file under {@code opennlp/} in those jars must be covered by a resource glob, or a
+ * native image cannot read it.
  */
 public class ReachabilityMetadataTest {
 
   private static final String METADATA = ReachabilityMetadataGenerator.METADATA;
 
-  private static final String GLOB_KEY = "\"glob\"";
-
   private static final String CLASS_SUFFIX = ".class";
+
+  private static ShippedMetadata shipped;
 
   private static List<PathMatcher> globs;
 
   @BeforeAll
   static void readGlobs() throws IOException {
-    final String json;
-    try (InputStream in = ReachabilityMetadataTest.class.getClassLoader()
-        .getResourceAsStream(METADATA)) {
-      assertNotNull(in, "expected " + METADATA + " on the class path");
-      json = new String(in.readAllBytes(), StandardCharsets.UTF_8);
-    }
+    shipped = ShippedMetadata.load();
     globs = new ArrayList<>();
-    int at = json.indexOf(GLOB_KEY);
-    while (at >= 0) {
-      final int open = json.indexOf('"', at + GLOB_KEY.length());
-      final int close = json.indexOf('"', open + 1);
-      globs.add(FileSystems.getDefault().getPathMatcher("glob:" + json.substring(open + 1, close)));
-      at = json.indexOf(GLOB_KEY, close);
+    for (String glob : shipped.globs()) {
+      globs.add(matcher(glob));
     }
     assertFalse(globs.isEmpty(), "no resource globs in " + METADATA);
   }
 
-  static Stream<String> runtimeResources() throws IOException, URISyntaxException {
-    final Path location = Path.of(StopwordLists.class.getProtectionDomain()
-        .getCodeSource().getLocation().toURI());
-    if (Files.isDirectory(location)) {
-      return resourcesUnder(location);
-    }
-    try (FileSystem jar = FileSystems.newFileSystem(location, Map.of())) {
-      return resourcesUnder(jar.getPath("/"));
-    }
+  /**
+   * @param glob A resource glob of the metadata.
+   * @return A matcher for the relative resource paths the glob covers.
+   */
+  private static PathMatcher matcher(String glob) {
+    return FileSystems.getDefault().getPathMatcher("glob:" + glob);
   }
 
-  private static Stream<String> resourcesUnder(Path root) throws IOException {
-    try (Stream<Path> files = Files.walk(root.resolve("opennlp"))) {
+  static Stream<String> bundledResources() throws IOException, URISyntaxException {
+    final List<String> resources = new ArrayList<>();
+    for (Path location : ReachabilityMetadataGenerator.scannedJars()) {
+      if (Files.isDirectory(location)) {
+        resources.addAll(resourcesUnder(location));
+      } else {
+        try (FileSystem jar = FileSystems.newFileSystem(location, Map.of())) {
+          resources.addAll(resourcesUnder(jar.getPath("/")));
+        }
+      }
+    }
+    return resources.stream();
+  }
+
+  private static List<String> resourcesUnder(Path root) throws IOException {
+    final Path opennlp = root.resolve("opennlp");
+    if (!Files.isDirectory(opennlp)) {
+      return List.of();
+    }
+    try (Stream<Path> files = Files.walk(opennlp)) {
       return files.filter(Files::isRegularFile)
           .map(p -> root.relativize(p).toString())
           .filter(name -> !name.endsWith(CLASS_SUFFIX))
-          .toList().stream();
+          .toList();
     }
   }
 
   @ParameterizedTest(name = "{0}")
-  @MethodSource("runtimeResources")
+  @MethodSource("bundledResources")
   void testResourceIsCoveredByMetadata(String resource) {
     final Path path = Path.of(resource);
     assertTrue(globs.stream().anyMatch(g -> g.matches(path)),
         resource + " is not covered by a resource glob in " + METADATA);
   }
 
+  static Stream<String> shippedGlobs() {
+    return shipped.globs().stream();
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("shippedGlobs")
+  void testEveryGlobMatchesABundledResource(String glob) throws IOException, URISyntaxException {
+    final PathMatcher matcher = matcher(glob);
+    assertTrue(bundledResources().map(Path::of).anyMatch(matcher::matches),
+        glob + " matches no resource of the OpenNLP jars");
+  }
+
   @Test
   void testShippedMetadataMatchesTheCoreJars() throws IOException, URISyntaxException {
-    final String shipped;
-    try (InputStream in = ReachabilityMetadataTest.class.getClassLoader()
-        .getResourceAsStream(METADATA)) {
-      assertNotNull(in, "expected " + METADATA + " on the class path");
-      shipped = new String(in.readAllBytes(), StandardCharsets.UTF_8);
-    }
-    assertEquals(ReachabilityMetadataGenerator.generate(), shipped,
+    assertEquals(ReachabilityMetadataGenerator.generate(), shipped.json(),
         "the metadata is out of date; run ReachabilityMetadataGenerator.main");
   }
 

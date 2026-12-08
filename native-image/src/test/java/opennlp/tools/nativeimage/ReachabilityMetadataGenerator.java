@@ -189,6 +189,20 @@ public final class ReachabilityMetadataGenerator {
   }
 
   /**
+   * {@return the locations of the OpenNLP jars the metadata covers, a jar file or a class
+   * directory each}
+   *
+   * @throws URISyntaxException Thrown if a jar location is not a valid file URI.
+   */
+  static List<Path> scannedJars() throws URISyntaxException {
+    final List<Path> locations = new ArrayList<>();
+    for (Class<?> anchor : JARS) {
+      locations.add(Path.of(anchor.getProtectionDomain().getCodeSource().getLocation().toURI()));
+    }
+    return locations;
+  }
+
+  /**
    * Lists the binary names of all classes under {@code opennlp/} in the scanned jars.
    *
    * @return The distinct names in sorted order.
@@ -197,8 +211,7 @@ public final class ReachabilityMetadataGenerator {
    */
   private static List<String> classNames() throws IOException, URISyntaxException {
     final List<String> names = new ArrayList<>();
-    for (Class<?> anchor : JARS) {
-      final Path location = Path.of(anchor.getProtectionDomain().getCodeSource().getLocation().toURI());
+    for (Path location : scannedJars()) {
       if (Files.isDirectory(location)) {
         collect(location, names);
       } else {
