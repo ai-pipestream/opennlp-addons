@@ -29,6 +29,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import opennlp.tools.chunker.Chunker;
 import opennlp.tools.parser.AbstractBottomUpParser;
@@ -249,15 +250,53 @@ public class FeedforwardPOSTaggerTest {
    * Pins the null rejection across all four tagging overloads, which share one
    * decoder: each throws the documented exception rather than a raw
    * {@link NullPointerException}.
+   *
+   * @param overload The tagging overload, as numbered by {@link #tagWith}.
    */
-  @Test
-  void testNullSentenceIsRejectedByEveryOverload() {
-    assertThrows(IllegalArgumentException.class, () -> tagger.tag(null));
-    assertThrows(IllegalArgumentException.class,
-        () -> tagger.tag(null, new Object[0]));
-    assertThrows(IllegalArgumentException.class, () -> tagger.topKSequences(null));
-    assertThrows(IllegalArgumentException.class,
-        () -> tagger.topKSequences(null, new Object[0]));
+  @ParameterizedTest
+  @ValueSource(ints = {0, 1, 2, 3})
+  void testNullSentenceIsRejectedByEveryOverload(int overload) {
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> tagWith(overload, null));
+    assertEquals("sentence must not be null", e.getMessage());
+  }
+
+  /**
+   * A {@code null} token at any position, including the first and the last, is
+   * rejected by every tagging overload with an exception naming the position, rather
+   * than a {@link NullPointerException} from the feature extraction.
+   *
+   * @param position The index of the {@code null} token.
+   * @param overload The tagging overload, as numbered by {@link #tagWith}.
+   */
+  @ParameterizedTest
+  @CsvSource({"0, 0", "1, 0", "2, 0", "0, 1", "2, 1", "0, 2", "1, 2", "2, 2", "1, 3"})
+  void testNullTokenIsRejectedByEveryOverload(int position, int overload) {
+    final String[] sentence = {"the", "dog", "barks"};
+    sentence[position] = null;
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> tagWith(overload, sentence));
+    assertEquals("sentence[" + position + "] must not be null", e.getMessage());
+  }
+
+  /**
+   * Calls one of the four tagging overloads.
+   *
+   * @param overload {@code 0} for {@code tag(String[])}, {@code 1} for
+   *                 {@code tag(String[], Object[])}, {@code 2} for
+   *                 {@code topKSequences(String[])} and {@code 3} for
+   *                 {@code topKSequences(String[], Object[])}.
+   * @param sentence The tokens to tag.
+   * @return The result of the call.
+   */
+  private static Object tagWith(int overload, String[] sentence) {
+    return switch (overload) {
+      case 0 -> tagger.tag(sentence);
+      case 1 -> tagger.tag(sentence, new Object[0]);
+      case 2 -> tagger.topKSequences(sentence);
+      case 3 -> tagger.topKSequences(sentence, new Object[0]);
+      default -> throw new AssertionError(overload);
+    };
   }
 
   /** The {@code additionalContext} overload must decide exactly like the plain one. */
@@ -374,7 +413,7 @@ public class FeedforwardPOSTaggerTest {
   /**
    * The nonsense hyperparameters are covered exhaustively by
    * {@link FeedforwardPOSTaggerEdgeCaseTest#testSettingsRejectNonsenseValues} and the
-   * null sentence by {@link #testNullSentenceIsRejectedByEveryOverload()}, so only the
+   * null sentence by {@link #testNullSentenceIsRejectedByEveryOverload(int)}, so only the
    * two entry points neither of them reaches are asserted here.
    */
   @Test
