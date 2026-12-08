@@ -684,7 +684,8 @@ class WnLmfExtensionTest {
     final WnLmfResolver returnsNull = reference -> null;
     final IllegalStateException nullError = assertThrows(IllegalStateException.class,
         () -> compose(extension(""), returnsNull));
-    assertMessageContains(nullError, BASE_REF);
+    assertEquals("Resolver returned null for lexicon ewn version 2020 instead of a source or an"
+        + " IOException", nullError.getMessage());
 
     // A source can be consumed only once, even for different references.
     final WnLmfSource shared = new WnLmfSource("shared.xml", bytes(fixture(BASE_FIXTURE)));
@@ -695,7 +696,8 @@ class WnLmfExtensionTest {
         + "</LexicalResource>";
     final IllegalStateException reuseError = assertThrows(IllegalStateException.class,
         () -> WnLmfReader.readResource(bytes(siblings), RESOURCE_NAME, reusesSource));
-    assertMessageContains(reuseError, "shared.xml");
+    assertEquals("Source shared.xml was already consumed or closed; a resolver must return a"
+        + " freshly opened source per resolve call", reuseError.getMessage());
   }
 
   /**

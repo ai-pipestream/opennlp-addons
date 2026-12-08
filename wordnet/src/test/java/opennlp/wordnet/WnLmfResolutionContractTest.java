@@ -299,8 +299,8 @@ class WnLmfResolutionContractTest {
     final WnLmfSource shared = new WnLmfSource("base.xml", base);
     final CountingStream input = stream(resource(
         extension("first", BASE_REF) + extension("next", "another-base")));
-    assertThrows(IllegalStateException.class,
-        () -> WnLmfReader.readResource(input, RESOURCE_NAME, reference -> shared));
+    assertEquals(consumedMessage("base.xml"), assertThrows(IllegalStateException.class,
+        () -> WnLmfReader.readResource(input, RESOURCE_NAME, reference -> shared)).getMessage());
     assertEquals(1, base.closes);
     assertEquals(0, input.closes);
   }
@@ -315,7 +315,8 @@ class WnLmfResolutionContractTest {
     final CountingStream base = stream(resource(ROOT));
     final WnLmfSource source = new WnLmfSource("closed.xml", base);
     source.close();
-    assertThrows(IllegalStateException.class, source::consume);
+    assertEquals(consumedMessage("closed.xml"),
+        assertThrows(IllegalStateException.class, source::consume).getMessage());
     source.close();
     assertEquals(1, base.closes);
   }
@@ -333,7 +334,8 @@ class WnLmfResolutionContractTest {
     final WnLmfSource source = new WnLmfSource("base.xml", base);
     assertSame(failure, assertThrows(IOException.class, source::close));
     source.close();
-    assertThrows(IllegalStateException.class, source::consume);
+    assertEquals(consumedMessage("base.xml"),
+        assertThrows(IllegalStateException.class, source::consume).getMessage());
     assertEquals(1, base.closes);
   }
 
@@ -388,6 +390,17 @@ class WnLmfResolutionContractTest {
             RESOURCE_NAME, ref -> new WnLmfSource("unreadable.xml", base)));
     assertSame(failure, error);
     assertEquals(1, closes[0]);
+  }
+
+  /**
+   * Builds the message for a source that was already consumed or closed.
+   *
+   * @param name The source name.
+   * @return The expected message.
+   */
+  private String consumedMessage(String name) {
+    return "Source " + name + " was already consumed or closed; a resolver must return a"
+        + " freshly opened source per resolve call";
   }
 
   /**
