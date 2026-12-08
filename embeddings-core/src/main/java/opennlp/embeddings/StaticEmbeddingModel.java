@@ -84,6 +84,8 @@ import opennlp.tools.util.java.Experimental;
  * <p>Instances are immutable and safe for concurrent use after construction.</p>
  *
  * <p>Warning: Experimental new feature; the API might change in a later release.</p>
+ *
+ * @since 3.0.0
  */
 @Experimental
 @ThreadSafe
@@ -443,7 +445,8 @@ public final class StaticEmbeddingModel implements TextEmbedder {
   /**
    * Loads a WordPiece static embedding model from a BERT-style {@code vocab.txt} and a
    * safetensors weight file. No model is bundled with this module; the caller supplies the
-   * files.
+   * files. The model pools at most 512 tokens per text; {@link #withMaxTokens(int)} sets
+   * another limit.
    *
    * @param vocabularyFile   The {@code vocab.txt} file: one token per line, line number is the
    *                         token's row id. Must not be {@code null}, must exist, and must
@@ -452,10 +455,11 @@ public final class StaticEmbeddingModel implements TextEmbedder {
    *                         (as Model2Vec does) still loads, because they are never pooled.
    * @param safetensorsFile  The {@code model.safetensors} file. Must not be {@code null} and
    *                         must exist, and must contain exactly one 2-D float tensor
-   *                         (the embedding matrix) whose row count matches the vocabulary size.
-   *                         An optional 1-D floating-point tensor named {@code "weights"}, one
-   *                         scalar per vocabulary row, is used as a per-token pooling weight
-   *                         when present.
+   *                         (the embedding matrix) whose row count matches the vocabulary size,
+   *                         or an integer {@code "mapping"} tensor that names the matrix row of
+   *                         every token. An optional 1-D floating-point tensor named
+   *                         {@code "weights"}, one scalar per vocabulary row, is used as a
+   *                         per-token pooling weight when present.
    * @param casing           Whether the tokenizer lower-cases and strips accents
    *                         ({@link Casing#UNCASED}) or preserves case ({@link Casing#CASED}).
    * @param normalization    Whether {@link #embed(String)} L2-normalizes its result
@@ -556,7 +560,8 @@ public final class StaticEmbeddingModel implements TextEmbedder {
   /**
    * Loads a SentencePiece static embedding model from a trained SentencePiece {@code .model}
    * file, the Unigram {@code tokenizer.json} naming the matrix rows, and a safetensors weight
-   * file. No model is bundled with this module; the caller supplies the files.
+   * file. No model is bundled with this module; the caller supplies the files. The model pools
+   * at most 512 tokens per text; {@link #withMaxTokens(int)} sets another limit.
    *
    * <p>The {@code .model} file carries the model's own text normalizer and segmentation state,
    * so there is no casing switch. The two vocabulary files may order or offset their ids
@@ -573,9 +578,10 @@ public final class StaticEmbeddingModel implements TextEmbedder {
    * @param safetensorsFile        The {@code model.safetensors} file. Must not be {@code null}
    *                               and must exist, and must contain exactly one 2-D float tensor
    *                               (the embedding matrix) whose row count matches the vocabulary
-   *                               size. An optional 1-D floating-point tensor named
-   *                               {@code "weights"}, one scalar per vocabulary row, is used as
-   *                               a per-token pooling weight when present.
+   *                               size, or an integer {@code "mapping"} tensor that names the
+   *                               matrix row of every token. An optional 1-D floating-point
+   *                               tensor named {@code "weights"}, one scalar per vocabulary row,
+   *                               is used as a per-token pooling weight when present.
    * @param normalization          Whether {@link #embed(String)} L2-normalizes its result
    *                               ({@link Normalization#L2}) or not ({@link Normalization#NONE}).
    * @return The loaded model.
