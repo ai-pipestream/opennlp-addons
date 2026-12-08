@@ -27,7 +27,7 @@ import java.util.Map;
 import java.util.Set;
 
 import opennlp.tools.lemmatizer.Lemmatizer;
-import opennlp.tools.util.StringUtil;
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.wordnet.LexicalKnowledgeBase;
 import opennlp.tools.wordnet.Synset;
 import opennlp.tools.wordnet.WordNetPOS;
@@ -60,7 +60,7 @@ import opennlp.tools.wordnet.WordNetRelation;
  */
 public final class LexicalExpander {
 
-  private static final String TERM_BLANK = "term must not be null or blank";
+  private static final String TERM = "term";
 
   /**
    * How an expansion relates to the input term.
@@ -101,30 +101,20 @@ public final class LexicalExpander {
      *         {@code senseRank} is negative, or {@code weight} is not in {@code (0, 1]}.
      */
     public Expansion {
-      if (StringUtil.isUnicodeBlank(term)) {
-        throw new IllegalArgumentException(TERM_BLANK);
-      }
-      if (kind == null) {
-        throw new IllegalArgumentException("kind must not be null");
-      }
-      if (depth < 0) {
-        throw new IllegalArgumentException("depth must not be negative: " + depth);
-      }
+      ParamChecks.requireNonBlank(term, TERM);
+      ParamChecks.requireNonNullArg(kind, "kind");
+      ParamChecks.requireNonNegative(depth, "depth");
       if (kind == Kind.SYNONYM && depth != 0) {
-        throw new IllegalArgumentException("depth must be 0 for a synonym: " + depth);
+        throw new IllegalArgumentException("depth must be 0 for a synonym");
       }
       if (kind == Kind.HYPERNYM && depth == 0) {
-        throw new IllegalArgumentException("depth must be positive for a hypernym: " + depth);
+        throw new IllegalArgumentException("depth must be positive for a hypernym");
       }
       if (kind == Kind.HYPONYM && depth != 1) {
-        throw new IllegalArgumentException("depth must be 1 for a hyponym: " + depth);
+        throw new IllegalArgumentException("depth must be 1 for a hyponym");
       }
-      if (senseRank < 0) {
-        throw new IllegalArgumentException("senseRank must not be negative: " + senseRank);
-      }
-      if (!(weight > 0.0 && weight <= 1.0)) {
-        throw new IllegalArgumentException("weight must be in (0, 1]: " + weight);
-      }
+      ParamChecks.requireNonNegative(senseRank, "senseRank");
+      ParamChecks.requirePositiveFraction(weight, "weight");
     }
   }
 
@@ -176,9 +166,7 @@ public final class LexicalExpander {
    *     {@code pos} is {@code null}.
    */
   public List<Expansion> expand(String term, WordNetPOS pos) {
-    if (pos == null) {
-      throw new IllegalArgumentException("pos must not be null");
-    }
+    ParamChecks.requireNonNullArg(pos, "pos");
     return collect(term, List.of(pos));
   }
 
@@ -204,9 +192,7 @@ public final class LexicalExpander {
    * @throws IllegalArgumentException Thrown if {@code term} is {@code null} or blank.
    */
   private List<Expansion> collect(String term, List<WordNetPOS> poses) {
-    if (StringUtil.isUnicodeBlank(term)) {
-      throw new IllegalArgumentException(TERM_BLANK);
-    }
+    ParamChecks.requireNonBlank(term, TERM);
     final Map<WordNetPOS, String> subjects = new EnumMap<>(WordNetPOS.class);
     final Set<String> excluded = new HashSet<>();
     excluded.add(LemmaFolding.fold(term));
@@ -417,10 +403,7 @@ public final class LexicalExpander {
      * @throws IllegalArgumentException Thrown if {@code lexicon} is {@code null}.
      */
     private Builder(LexicalKnowledgeBase lexicon) {
-      if (lexicon == null) {
-        throw new IllegalArgumentException("lexicon must not be null");
-      }
-      this.lexicon = lexicon;
+      this.lexicon = ParamChecks.requireNonNullArg(lexicon, "lexicon");
     }
 
     /**
@@ -432,10 +415,7 @@ public final class LexicalExpander {
      * @throws IllegalArgumentException Thrown if {@code lemmatizer} is {@code null}.
      */
     public Builder lemmatizer(Lemmatizer lemmatizer) {
-      if (lemmatizer == null) {
-        throw new IllegalArgumentException("lemmatizer must not be null");
-      }
-      this.lemmatizer = lemmatizer;
+      this.lemmatizer = ParamChecks.requireNonNullArg(lemmatizer, "lemmatizer");
       return this;
     }
 
@@ -447,10 +427,7 @@ public final class LexicalExpander {
      * @throws IllegalArgumentException Thrown if {@code maxSenses} is not positive.
      */
     public Builder maxSenses(int maxSenses) {
-      if (maxSenses < 1) {
-        throw new IllegalArgumentException("maxSenses must be positive: " + maxSenses);
-      }
-      this.maxSenses = maxSenses;
+      this.maxSenses = ParamChecks.requirePositive(maxSenses, "maxSenses");
       return this;
     }
 
@@ -462,11 +439,7 @@ public final class LexicalExpander {
      * @throws IllegalArgumentException Thrown if {@code hypernymDepth} is negative.
      */
     public Builder hypernymDepth(int hypernymDepth) {
-      if (hypernymDepth < 0) {
-        throw new IllegalArgumentException(
-            "hypernymDepth must not be negative: " + hypernymDepth);
-      }
-      this.hypernymDepth = hypernymDepth;
+      this.hypernymDepth = ParamChecks.requireNonNegative(hypernymDepth, "hypernymDepth");
       return this;
     }
 
@@ -489,11 +462,7 @@ public final class LexicalExpander {
      * @throws IllegalArgumentException Thrown if {@code maxExpansions} is not positive.
      */
     public Builder maxExpansions(int maxExpansions) {
-      if (maxExpansions < 1) {
-        throw new IllegalArgumentException(
-            "maxExpansions must be positive: " + maxExpansions);
-      }
-      this.maxExpansions = maxExpansions;
+      this.maxExpansions = ParamChecks.requirePositive(maxExpansions, "maxExpansions");
       return this;
     }
 
@@ -505,11 +474,7 @@ public final class LexicalExpander {
      * @throws IllegalArgumentException Thrown if {@code senseDecay} is outside {@code (0, 1]}.
      */
     public Builder senseDecay(double senseDecay) {
-      if (!(senseDecay > 0 && senseDecay <= 1)) {
-        throw new IllegalArgumentException(
-            "senseDecay must be in (0, 1]: " + senseDecay);
-      }
-      this.senseDecay = senseDecay;
+      this.senseDecay = ParamChecks.requirePositiveFraction(senseDecay, "senseDecay");
       return this;
     }
 
@@ -521,11 +486,7 @@ public final class LexicalExpander {
      * @throws IllegalArgumentException Thrown if {@code depthDecay} is outside {@code (0, 1]}.
      */
     public Builder depthDecay(double depthDecay) {
-      if (!(depthDecay > 0 && depthDecay <= 1)) {
-        throw new IllegalArgumentException(
-            "depthDecay must be in (0, 1]: " + depthDecay);
-      }
-      this.depthDecay = depthDecay;
+      this.depthDecay = ParamChecks.requirePositiveFraction(depthDecay, "depthDecay");
       return this;
     }
 

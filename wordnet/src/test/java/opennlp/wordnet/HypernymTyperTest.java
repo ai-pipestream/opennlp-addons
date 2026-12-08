@@ -17,13 +17,19 @@
 
 package opennlp.wordnet;
 
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import opennlp.tools.util.WhitespaceMode;
 
@@ -81,8 +87,12 @@ public class HypernymTyperTest {
     anchors.put("dog", "animal");
     anchors.put("domestic dog", "pet");
 
-    Assertions.assertThrows(IllegalArgumentException.class,
+    final IllegalArgumentException conflict = Assertions.assertThrows(
+        IllegalArgumentException.class,
         () -> new HypernymTyper(WnLmfReaderTest.fixture(), anchors));
+    Assertions.assertEquals(
+        "anchor lemmas assign conflicting labels to synset mini-n1: animal and pet",
+        conflict.getMessage());
   }
 
   /**
@@ -107,24 +117,49 @@ public class HypernymTyperTest {
     }
   }
 
-  @Test
-  void testInvalidArguments() {
+  private static Stream<Arguments> invalidArguments() {
     final Map<String, String> anchors = Map.of("person", "person");
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> new HypernymTyper(null, anchors));
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> new HypernymTyper(taxonomy(), null));
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> new HypernymTyper(taxonomy(), Map.of()));
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> new HypernymTyper(taxonomy(), Map.of(" ", "person")));
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> new HypernymTyper(taxonomy(), Map.of("person", "\u00A0")));
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> new HypernymTyper(taxonomy(), Map.of("notaword", "label")));
+    final String blankEntry = "anchors must not contain blank entries";
+    final String blankLemma = "lemma must not be null or blank";
     final HypernymTyper typer = typer();
-    Assertions.assertThrows(IllegalArgumentException.class, () -> typer.type(null));
-    Assertions.assertThrows(IllegalArgumentException.class, () -> typer.type(" "));
-    Assertions.assertThrows(IllegalArgumentException.class, () -> typer.typeSynset(null));
+    final Map<String, String> nullLabel = new HashMap<>();
+    nullLabel.put("person", null);
+    return Stream.of(
+        Arguments.of("null knowledge base", (Executable) () -> new HypernymTyper(null, anchors),
+            "knowledgeBase must not be null"),
+        Arguments.of("null anchors", (Executable) () -> new HypernymTyper(taxonomy(), null),
+            "anchors must not be null"),
+        Arguments.of("no anchors", (Executable) () -> new HypernymTyper(taxonomy(), Map.of()),
+            "anchors must not be null or empty"),
+        Arguments.of("blank lemma",
+            (Executable) () -> new HypernymTyper(taxonomy(), Map.of(" ", "person")), blankEntry),
+        Arguments.of("no-break space label",
+            (Executable) () -> new HypernymTyper(taxonomy(), Map.of("person", "\u00A0")),
+            blankEntry),
+        Arguments.of("null label", (Executable) () -> new HypernymTyper(taxonomy(), nullLabel),
+            blankEntry),
+        Arguments.of("unknown lemma",
+            (Executable) () -> new HypernymTyper(taxonomy(), Map.of("notaword", "label")),
+            "anchor lemma is unknown to the knowledge base: notaword"),
+        Arguments.of("type(null)", (Executable) () -> typer.type(null), blankLemma),
+        Arguments.of("type(space)", (Executable) () -> typer.type(" "), blankLemma),
+        Arguments.of("type(ideographic space)", (Executable) () -> typer.type("\u3000"),
+            blankLemma),
+        Arguments.of("typeSynset(null)", (Executable) () -> typer.typeSynset(null),
+            "synsetId must not be null"));
+  }
+
+  /**
+   * Rejects each invalid argument with its message.
+   *
+   * @param call    What is called.
+   * @param invalid The call with the invalid argument.
+   * @param message The expected message.
+   */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("invalidArguments")
+  void testInvalidArguments(String call, Executable invalid, String message) {
+    Assertions.assertEquals(message,
+        Assertions.assertThrows(IllegalArgumentException.class, invalid).getMessage());
   }
 }

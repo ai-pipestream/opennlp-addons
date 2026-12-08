@@ -23,9 +23,14 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import opennlp.tools.wordnet.LexicalKnowledgeBase;
 import opennlp.tools.wordnet.Synset;
@@ -167,8 +172,6 @@ public class SynsetSimilarityTest {
     Assertions.assertEquals(Math.log(10.0),
         similarity.leacockChodorow("n5", "n6", 10), 1e-9);
     Assertions.assertEquals(0.0, similarity.leacockChodorow("n6", "n12", 10), 1e-9);
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> similarity.leacockChodorow("n5", "n6", 0));
   }
 
   @Test
@@ -177,21 +180,46 @@ public class SynsetSimilarityTest {
     Assertions.assertEquals(0.5, similarity.path("n11", "n8"), 1e-9);
   }
 
-  @Test
-  void testInvalidArguments() {
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> new SynsetSimilarity(null));
+  private static Stream<Arguments> invalidArguments() {
     final SynsetSimilarity similarity = new SynsetSimilarity(taxonomy());
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> similarity.path(null, "n1"));
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> similarity.path("n1", null));
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> similarity.wuPalmer(null, "n1"));
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> similarity.shortestDistance("n1", null));
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> similarity.leacockChodorow(null, "n1", 10));
+    final String first = "synsetId must not be null";
+    final String second = "otherSynsetId must not be null";
+    final String depth = "taxonomyDepth must be positive";
+    return Stream.of(
+        Arguments.of("constructor", (Executable) () -> new SynsetSimilarity(null),
+            "knowledgeBase must not be null"),
+        Arguments.of("path, first", (Executable) () -> similarity.path(null, "n1"), first),
+        Arguments.of("path, second", (Executable) () -> similarity.path("n1", null), second),
+        Arguments.of("wuPalmer, first", (Executable) () -> similarity.wuPalmer(null, "n1"),
+            first),
+        Arguments.of("wuPalmer, second", (Executable) () -> similarity.wuPalmer("n1", null),
+            second),
+        Arguments.of("shortestDistance, first",
+            (Executable) () -> similarity.shortestDistance(null, "n1"), first),
+        Arguments.of("shortestDistance, second",
+            (Executable) () -> similarity.shortestDistance("n1", null), second),
+        Arguments.of("leacockChodorow, first",
+            (Executable) () -> similarity.leacockChodorow(null, "n1", 10), first),
+        Arguments.of("leacockChodorow, second",
+            (Executable) () -> similarity.leacockChodorow("n1", null, 10), second),
+        Arguments.of("leacockChodorow, zero depth",
+            (Executable) () -> similarity.leacockChodorow("n5", "n6", 0), depth),
+        Arguments.of("leacockChodorow, negative depth",
+            (Executable) () -> similarity.leacockChodorow("n5", "n6", -1), depth));
+  }
+
+  /**
+   * Rejects each invalid argument with its message.
+   *
+   * @param call    What is called.
+   * @param invalid The call with the invalid argument.
+   * @param message The expected message.
+   */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("invalidArguments")
+  void testInvalidArguments(String call, Executable invalid, String message) {
+    Assertions.assertEquals(message,
+        Assertions.assertThrows(IllegalArgumentException.class, invalid).getMessage());
   }
 
   @Test

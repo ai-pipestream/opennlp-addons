@@ -25,6 +25,7 @@ import java.util.Optional;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -320,22 +321,7 @@ public class LexicalExpanderTest {
   @Test
   void testLemmatizerFallbackExpandsInflectedInput() {
     final LexicalExpander expander = LexicalExpander.builder(lexicon())
-        .lemmatizer(new Lemmatizer() {
-          @Override
-          public String[] lemmatize(String[] tokens, String[] tags) {
-            final String[] lemmas = new String[tokens.length];
-            for (int i = 0; i < tokens.length; i++) {
-              lemmas[i] = "dogs".equals(tokens[i]) ? "dog" : "O";
-            }
-            return lemmas;
-          }
-
-          @Override
-          public List<List<String>> lemmatize(List<String> tokens, List<String> tags) {
-            throw new UnsupportedOperationException();
-          }
-        })
-        .build();
+        .lemmatizer(lemmatizer(Map.of("dogs", "dog"))).build();
 
     final List<Expansion> expansions = expander.expand("dogs", WordNetPOS.NOUN);
     // The lemma is the input in another form, so it is excluded like the input itself.
@@ -352,22 +338,7 @@ public class LexicalExpanderTest {
   @Test
   void testLemmatizerFallbackExcludesTheLemmaRegardlessOfCase() {
     final LexicalExpander expander = LexicalExpander.builder(lexicon())
-        .lemmatizer(new Lemmatizer() {
-          @Override
-          public String[] lemmatize(String[] tokens, String[] tags) {
-            final String[] lemmas = new String[tokens.length];
-            for (int i = 0; i < tokens.length; i++) {
-              lemmas[i] = "dogs".equals(LemmaFolding.fold(tokens[i])) ? "Dog" : "O";
-            }
-            return lemmas;
-          }
-
-          @Override
-          public List<List<String>> lemmatize(List<String> tokens, List<String> tags) {
-            throw new UnsupportedOperationException();
-          }
-        })
-        .build();
+        .lemmatizer(lemmatizer(Map.of("dogs", "Dog"))).build();
 
     final List<Expansion> expansions = expander.expand("DOGS", WordNetPOS.NOUN);
     assertNull(find(expansions, "dog"));
@@ -444,23 +415,50 @@ public class LexicalExpanderTest {
         .expand("hub", WordNetPOS.NOUN).size());
   }
 
-  @Test
-  void testRejectsInvalidArguments() {
-    assertThrows(IllegalArgumentException.class, () -> LexicalExpander.builder(null));
+  private static Stream<Arguments> invalidArguments() {
     final LexicalExpander.Builder builder = LexicalExpander.builder(lexicon());
-    assertThrows(IllegalArgumentException.class, () -> builder.lemmatizer(null));
-    assertThrows(IllegalArgumentException.class, () -> builder.maxSenses(0));
-    assertThrows(IllegalArgumentException.class, () -> builder.hypernymDepth(-1));
-    assertThrows(IllegalArgumentException.class, () -> builder.maxExpansions(0));
-    assertThrows(IllegalArgumentException.class, () -> builder.senseDecay(0));
-    assertThrows(IllegalArgumentException.class, () -> builder.senseDecay(1.5));
-    assertThrows(IllegalArgumentException.class, () -> builder.depthDecay(0));
-    assertThrows(IllegalArgumentException.class, () -> builder.depthDecay(1.5));
-
     final LexicalExpander expander = builder.build();
-    assertThrows(IllegalArgumentException.class, () -> expander.expand(null));
-    assertThrows(IllegalArgumentException.class, () -> expander.expand("  "));
-    assertThrows(IllegalArgumentException.class, () -> expander.expand("dog", null));
+    final String blankTerm = "term must not be null or blank";
+    final String senseDecay = "senseDecay must be in (0, 1]";
+    final String depthDecay = "depthDecay must be in (0, 1]";
+    return Stream.of(
+        Arguments.of("builder(null)", (Executable) () -> LexicalExpander.builder(null),
+            "lexicon must not be null"),
+        Arguments.of("lemmatizer(null)", (Executable) () -> builder.lemmatizer(null),
+            "lemmatizer must not be null"),
+        Arguments.of("maxSenses(0)", (Executable) () -> builder.maxSenses(0),
+            "maxSenses must be positive"),
+        Arguments.of("hypernymDepth(-1)", (Executable) () -> builder.hypernymDepth(-1),
+            "hypernymDepth must not be negative"),
+        Arguments.of("maxExpansions(0)", (Executable) () -> builder.maxExpansions(0),
+            "maxExpansions must be positive"),
+        Arguments.of("senseDecay(0)", (Executable) () -> builder.senseDecay(0), senseDecay),
+        Arguments.of("senseDecay(1.5)", (Executable) () -> builder.senseDecay(1.5), senseDecay),
+        Arguments.of("senseDecay(NaN)", (Executable) () -> builder.senseDecay(Double.NaN),
+            senseDecay),
+        Arguments.of("depthDecay(0)", (Executable) () -> builder.depthDecay(0), depthDecay),
+        Arguments.of("depthDecay(1.5)", (Executable) () -> builder.depthDecay(1.5), depthDecay),
+        Arguments.of("expand(null)", (Executable) () -> expander.expand(null), blankTerm),
+        Arguments.of("expand(spaces)", (Executable) () -> expander.expand("  "), blankTerm),
+        Arguments.of("expand(ideographic space)",
+            (Executable) () -> expander.expand("\u3000"), blankTerm),
+        Arguments.of("expand(null, NOUN)",
+            (Executable) () -> expander.expand(null, WordNetPOS.NOUN), blankTerm),
+        Arguments.of("expand(dog, null)", (Executable) () -> expander.expand("dog", null),
+            "pos must not be null"));
+  }
+
+  /**
+   * Rejects each invalid builder setting and expand argument with its message.
+   *
+   * @param call    What is called.
+   * @param invalid The call with the invalid argument.
+   * @param message The expected message.
+   */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("invalidArguments")
+  void testRejectsInvalidArguments(String call, Executable invalid, String message) {
+    assertEquals(message, assertThrows(IllegalArgumentException.class, invalid).getMessage());
   }
 
   /**
@@ -486,31 +484,34 @@ public class LexicalExpanderTest {
   }
 
   private static Stream<Arguments> invalidExpansions() {
+    final String blankTerm = "term must not be null or blank";
+    final String weight = "weight must be in (0, 1]";
     return Stream.of(
-        Arguments.of(null, Kind.SYNONYM, 0, 0, 1.0),
-        Arguments.of(" ", Kind.SYNONYM, 0, 0, 1.0),
-        Arguments.of("dog", null, 0, 0, 1.0),
-        Arguments.of("dog", Kind.SYNONYM, -1, 0, 1.0),
-        Arguments.of("dog", Kind.SYNONYM, 1, 0, 1.0),
-        Arguments.of("dog", Kind.HYPERNYM, 0, 0, 1.0),
-        Arguments.of("dog", Kind.HYPONYM, 0, 0, 1.0),
-        Arguments.of("dog", Kind.HYPONYM, 2, 0, 1.0),
-        Arguments.of("dog", Kind.SYNONYM, 0, -1, 1.0),
-        Arguments.of("dog", Kind.SYNONYM, 0, 0, 0.0),
-        Arguments.of("dog", Kind.SYNONYM, 0, 0, 1.5),
-        Arguments.of("dog", Kind.SYNONYM, 0, 0, Double.NaN));
+        Arguments.of(null, Kind.SYNONYM, 0, 0, 1.0, blankTerm),
+        Arguments.of(" ", Kind.SYNONYM, 0, 0, 1.0, blankTerm),
+        Arguments.of("\u2003", Kind.SYNONYM, 0, 0, 1.0, blankTerm),
+        Arguments.of("dog", null, 0, 0, 1.0, "kind must not be null"),
+        Arguments.of("dog", Kind.SYNONYM, -1, 0, 1.0, "depth must not be negative"),
+        Arguments.of("dog", Kind.SYNONYM, 1, 0, 1.0, "depth must be 0 for a synonym"),
+        Arguments.of("dog", Kind.HYPERNYM, 0, 0, 1.0, "depth must be positive for a hypernym"),
+        Arguments.of("dog", Kind.HYPONYM, 0, 0, 1.0, "depth must be 1 for a hyponym"),
+        Arguments.of("dog", Kind.HYPONYM, 2, 0, 1.0, "depth must be 1 for a hyponym"),
+        Arguments.of("dog", Kind.SYNONYM, 0, -1, 1.0, "senseRank must not be negative"),
+        Arguments.of("dog", Kind.SYNONYM, 0, 0, 0.0, weight),
+        Arguments.of("dog", Kind.SYNONYM, 0, 0, 1.5, weight),
+        Arguments.of("dog", Kind.SYNONYM, 0, 0, Double.NaN, weight));
   }
 
   /**
    * Verifies that the {@link Expansion} record rejects every component
-   * outside its documented range with an {@link IllegalArgumentException}.
+   * outside its documented range with an {@link IllegalArgumentException} and its message.
    */
   @ParameterizedTest
   @MethodSource("invalidExpansions")
   void testExpansionValidatesItsComponents(String term, Kind kind, int depth, int senseRank,
-                                           double weight) {
-    assertThrows(IllegalArgumentException.class,
-        () -> new Expansion(term, kind, depth, senseRank, weight));
+                                           double weight, String message) {
+    assertEquals(message, assertThrows(IllegalArgumentException.class,
+        () -> new Expansion(term, kind, depth, senseRank, weight)).getMessage());
   }
 
   /**

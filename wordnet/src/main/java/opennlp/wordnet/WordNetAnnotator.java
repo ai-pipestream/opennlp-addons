@@ -181,7 +181,7 @@ public final class WordNetAnnotator implements DocumentAnnotator {
    * @return The layer, or {@code null} when the document does not have it.
    * @throws IllegalArgumentException Thrown if the layer is present but not aligned.
    */
-  private static List<Annotation<String>> optionalAligned(Document document,
+  private List<Annotation<String>> optionalAligned(Document document,
       LayerKey<String> layer) {
     if (!document.layers().contains(layer)) {
       return null;
