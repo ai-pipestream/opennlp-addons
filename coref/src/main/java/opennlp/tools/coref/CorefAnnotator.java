@@ -54,6 +54,11 @@ import opennlp.tools.util.StringUtil;
  * <p>Without vector providers, the annotator stores no per-call state and is safe to share
  * between threads. With word or token vectors, thread safety follows those providers.</p>
  *
+ * <p>The annotator uses the vector providers it is given but does not own them and never
+ * closes them. A provider that holds native resources, such as the ONNX encoder of the
+ * {@code coref-dl} module, is closed by the code that created it, after the last document
+ * this annotator, or {@link CorefTrainer} with it, has processed.</p>
+ *
  * @since 3.0.0
  */
 public class CorefAnnotator implements DocumentAnnotator {
@@ -188,6 +193,7 @@ public class CorefAnnotator implements DocumentAnnotator {
    * Initializes the annotator with a model, word vectors, and a contextual token
    * encoder. The encoder runs once per sentence when a document is annotated or read
    * for training; a model trained with an encoder must be decoded with the same one.
+   * The annotator does not close the word vectors or the encoder.
    *
    * @param personTypes The entity types gendered pronouns may resolve to.
    * @param neutralTypes The entity types neutral pronouns may resolve to.

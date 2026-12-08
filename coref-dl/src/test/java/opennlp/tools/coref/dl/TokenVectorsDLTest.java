@@ -19,9 +19,10 @@ package opennlp.tools.coref.dl;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 import ai.onnxruntime.OrtException;
 import org.junit.jupiter.api.Assertions;
@@ -30,6 +31,7 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.function.Executable;
 
 import opennlp.dl.InferenceOptions;
+import opennlp.dl.Tokens;
 
 public class TokenVectorsDLTest {
 
@@ -39,9 +41,41 @@ public class TokenVectorsDLTest {
   private static final Map<String, Integer> VOCAB = Map.of("[CLS]", 0, "[SEP]", 1, "[UNK]", 2,
       "the", 3, "play", 4, "##ing", 5, "##s", 6, ".", 7);
 
+  /** The ids the tiny vocabulary gives the classification and separator tokens. */
+  private static final long CLS = 0;
+  private static final long SEP = 1;
+
   /** An encoder over the tiny vocabulary with no session. */
   private TokenVectorsDL tokenizerOnly() {
     return new TokenVectorsDL(null, null, VOCAB, true);
+  }
+
+  /**
+   * An encoder over the tiny vocabulary whose stand-in model returns, for every input
+   * position, a vector of {@code dimension} copies of that position's piece id. Each
+   * word vector is then the mean of its piece ids, which shows which pieces were
+   * averaged. Every window the model receives is added to {@code windows}, and the inputs
+   * the options select are added to {@code inputs}.
+   */
+  private static TokenVectorsDL pieceIdEncoder(InferenceOptions options, int dimension,
+      List<Tokens> windows, List<String> inputs) {
+    return new TokenVectorsDL(null, null, VOCAB, true, options, dimension) {
+      @Override
+      Object infer(Tokens window, InferenceSettings settings) {
+        windows.add(window);
+        inputs.add("mask=" + settings.includeAttentionMask()
+            + " types=" + settings.includeTokenTypeIds());
+        final float[][] hidden = new float[window.ids().length][dimension];
+        for (int p = 0; p < hidden.length; p++) {
+          Arrays.fill(hidden[p], window.ids()[p]);
+        }
+        return new float[][][] {hidden};
+      }
+    };
+  }
+
+  private static TokenVectorsDL pieceIdEncoder(List<Tokens> windows) {
+    return pieceIdEncoder(new InferenceOptions(), 1, windows, new ArrayList<>());
   }
 
   @Test
@@ -86,7 +120,7 @@ public class TokenVectorsDLTest {
         () -> new TokenVectorsDL(null, null, null, true));
     assertRejects(IllegalArgumentException.class, "options must not be null",
         () -> new TokenVectorsDL(null, null, VOCAB, true, null));
-    assertRejects(IllegalArgumentException.class, "dimension must be positive: 0",
+    assertRejects(IllegalArgumentException.class, "dimension must be positive",
         () -> new TokenVectorsDL(null, null, VOCAB, true, new InferenceOptions(), 0));
     assertRejects(IllegalArgumentException.class,
         "tokens must not be null or empty", () -> encoder.vectors(null));
@@ -96,25 +130,113 @@ public class TokenVectorsDLTest {
         () -> encoder.vectors(new String[] {"the", null}));
   }
 
+  /**
+   * A word's vector is the mean of its pieces' hidden states, and a word without pieces
+   * gets a zero vector. Each window starts with the classification token, ends with the
+   * separator token, attends to every position and has one segment.
+   */
   @Test
-  void testInferenceOptionsSelectModelInputsAndAreSnapshotted() {
+  void testWordVectorsAverageTheirPieces() {
+    final List<Tokens> windows = new ArrayList<>();
+    final float[][] vectors = pieceIdEncoder(windows)
+        .vectors(new String[] {"The", "playing", "", "plays"});
+
+    // the = 3, play ##ing = 4 5, no piece, play ##s = 4 6
+    Assertions.assertArrayEquals(new float[][] {{3f}, {4.5f}, {0f}, {5f}}, vectors);
+    Assertions.assertEquals(1, windows.size());
+    final Tokens window = windows.get(0);
+    Assertions.assertArrayEquals(new long[] {CLS, 3, 4, 5, 4, 6, SEP}, window.ids());
+    Assertions.assertArrayEquals(new long[] {1, 1, 1, 1, 1, 1, 1}, window.mask());
+    Assertions.assertArrayEquals(new long[7], window.types());
+  }
+
+  /**
+   * A sentence with more pieces than one encoder input holds is encoded in windows of at
+   * most {@link TokenVectorsDL#MAX_PIECES} pieces, split between words, and every word
+   * keeps the vector of its own pieces across the window boundary.
+   */
+  @Test
+  void testLongSentencesAreEncodedInWindows() {
+    // "the playing plays" repeats with 1 + 2 + 2 = 5 pieces, so the first 102 repeats,
+    // 306 words, fill the 510 pieces a window has between its two special tokens.
+    final String[] pattern = {"the", "playing", "plays"};
+    final float[] means = {3f, 4.5f, 5f};
+    final String[] words = new String[400];
+    for (int w = 0; w < words.length; w++) {
+      words[w] = pattern[w % pattern.length];
+    }
+    final List<Tokens> windows = new ArrayList<>();
+    final float[][] vectors = pieceIdEncoder(windows).vectors(words);
+
+    Assertions.assertEquals(2, windows.size());
+    Assertions.assertEquals(TokenVectorsDL.MAX_PIECES, windows.get(0).ids().length);
+    // the remaining 94 words have 31 * 5 + 1 = 156 pieces
+    Assertions.assertEquals(156 + 2, windows.get(1).ids().length);
+    for (final Tokens window : windows) {
+      final long[] ids = window.ids();
+      Assertions.assertEquals(CLS, ids[0]);
+      Assertions.assertEquals(SEP, ids[ids.length - 1]);
+    }
+    Assertions.assertEquals(3, windows.get(1).ids()[1], "the second window starts at a word");
+    Assertions.assertEquals(words.length, vectors.length);
+    for (int w = 0; w < words.length; w++) {
+      Assertions.assertArrayEquals(new float[] {means[w % means.length]}, vectors[w],
+          "word " + w);
+    }
+  }
+
+  /**
+   * A word with more pieces than a window holds gets a window of its own and the mean of
+   * the pieces that fit; its neighbors are encoded in windows of their own.
+   */
+  @Test
+  void testAWordLongerThanAWindowIsCutToTheWindow() {
+    final char[] periods = new char[600];
+    Arrays.fill(periods, '.');
+    final List<Tokens> windows = new ArrayList<>();
+    final float[][] vectors = pieceIdEncoder(windows)
+        .vectors(new String[] {"the", new String(periods), "playing"});
+
+    Assertions.assertEquals(3, windows.size());
+    Assertions.assertArrayEquals(new long[] {CLS, 3, SEP}, windows.get(0).ids());
+    Assertions.assertEquals(TokenVectorsDL.MAX_PIECES, windows.get(1).ids().length);
+    Assertions.assertArrayEquals(new long[] {CLS, 4, 5, SEP}, windows.get(2).ids());
+    Assertions.assertArrayEquals(new float[][] {{3f}, {7f}, {4.5f}}, vectors);
+  }
+
+  /**
+   * The inference options decide which inputs the model receives, and they are copied
+   * when the encoder is built, so later changes to the options object have no effect.
+   */
+  @Test
+  void testInferenceOptionsAreCopiedAtConstruction() {
     final InferenceOptions options = new InferenceOptions();
     options.setIncludeAttentionMask(false);
     options.setIncludeTokenTypeIds(false);
-    final TokenVectorsDL encoder = new TokenVectorsDL(null, null, VOCAB, true, options);
-
-    final long[] ids = {0, 3, 1};
-    final long[] mask = {1, 1, 1};
-    final long[] types = {0, 0, 0};
-    Assertions.assertEquals(Set.of("input_ids"),
-        encoder.inputValues(ids, mask, types).keySet());
-
+    final List<String> inputs = new ArrayList<>();
+    final TokenVectorsDL encoder = pieceIdEncoder(options, 1, new ArrayList<>(), inputs);
     options.setIncludeAttentionMask(true);
     options.setIncludeTokenTypeIds(true);
-    Assertions.assertEquals(Set.of("input_ids"),
-        encoder.inputValues(ids, mask, types).keySet());
-    Assertions.assertEquals(Set.of("input_ids", "attention_mask", "token_type_ids"),
-        tokenizerOnly().inputValues(ids, mask, types).keySet());
+    encoder.vectors(new String[] {"the"});
+    pieceIdEncoder(new InferenceOptions(), 1, new ArrayList<>(), inputs)
+        .vectors(new String[] {"the"});
+
+    Assertions.assertEquals(List.of("mask=false types=false", "mask=true types=true"),
+        inputs);
+  }
+
+  /** A model whose hidden states differ from the declared dimension is rejected. */
+  @Test
+  void testRejectsHiddenStatesOfAnotherDimension() {
+    final TokenVectorsDL encoder = new TokenVectorsDL(null, null, VOCAB, true,
+        new InferenceOptions(), 3) {
+      @Override
+      Object infer(Tokens window, InferenceSettings settings) {
+        return new float[][][] {new float[window.ids().length][2]};
+      }
+    };
+    assertRejects(IllegalStateException.class, "token encoder returned dimension 2, expected 3",
+        () -> encoder.vectors(new String[] {"the"}));
   }
 
   @Test
@@ -170,7 +292,7 @@ public class TokenVectorsDLTest {
       Assertions.assertTrue(cosine(vectors[1], river[1]) > cosine(vectors[1], vectors[2]));
       // a very long sentence is encoded in windows, one vector per word
       final String[] words = new String[1200];
-      java.util.Arrays.fill(words, "unbelievable");
+      Arrays.fill(words, "unbelievable");
       Assertions.assertEquals(words.length, encoder.vectors(words).length);
     }
   }

@@ -19,14 +19,12 @@ package opennlp.tools.coref.dl;
 
 import java.io.File;
 import java.io.IOException;
-import java.nio.LongBuffer;
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
 import ai.onnxruntime.NodeInfo;
-import ai.onnxruntime.OnnxTensor;
 import ai.onnxruntime.OrtEnvironment;
 import ai.onnxruntime.OrtException;
 import ai.onnxruntime.OrtSession;
@@ -34,7 +32,9 @@ import ai.onnxruntime.TensorInfo;
 
 import opennlp.dl.AbstractDL;
 import opennlp.dl.InferenceOptions;
+import opennlp.dl.Tokens;
 import opennlp.tools.coref.TokenVectors;
+import opennlp.tools.util.ParamChecks;
 
 /**
  * Produces one contextual vector per word of a sentence from a BERT-style encoder
@@ -44,6 +44,14 @@ import opennlp.tools.coref.TokenVectors;
  * yields no piece gets a zero vector. Words are packed into windows of at most
  * {@value #MAX_PIECES} pieces including the classification and separator tokens, each
  * window encoded on its own, so long sentences never exceed the encoder's input length.
+ * A single word with more pieces than fit in a window is cut to the pieces that fit.
+ *
+ * <p>An instance created from model files owns its ONNX session and session options, and
+ * {@link #close()} releases them; the process-wide ONNX environment stays open for other
+ * components. Whoever creates the instance closes it: a {@link
+ * opennlp.tools.coref.CorefAnnotator} or {@link opennlp.tools.coref.CorefTrainer} that is
+ * given the encoder uses it but never closes it, so close it after the last document
+ * they process, for example with try-with-resources around both.</p>
  *
  * <p>Instances are thread-safe once constructed and until {@link #close()} is called.</p>
  *
@@ -60,11 +68,8 @@ public class TokenVectorsDL extends AbstractDL implements TokenVectors {
   /** The classification and separator token ids, in that order. */
   private final long[] specials;
 
-  /** Whether to supply an attention mask to the model. */
-  private final boolean includeAttentionMask;
-
-  /** Whether to supply token type ids to the model. */
-  private final boolean includeTokenTypeIds;
+  /** The inference options copied at construction, which select the model inputs. */
+  private final InferenceSettings settings;
 
   /** The hidden-state dimension declared by the ONNX model. */
   private final int dimension;
@@ -115,8 +120,7 @@ public class TokenVectorsDL extends AbstractDL implements TokenVectors {
       final InferenceOptions options) throws OrtException, IOException {
     super(model, vocabulary, sessionOptions(options), lowerCase);
     this.specials = specials();
-    this.includeAttentionMask = options.isIncludeAttentionMask();
-    this.includeTokenTypeIds = options.isIncludeTokenTypeIds();
+    this.settings = InferenceSettings.from(options);
     this.dimension = outputDimension();
   }
 
@@ -166,31 +170,10 @@ public class TokenVectorsDL extends AbstractDL implements TokenVectors {
   TokenVectorsDL(final OrtEnvironment env, final OrtSession session,
       final Map<String, Integer> vocab, final boolean lowerCase,
       final InferenceOptions options, final int dimension) {
-    super(env, session, requireVocabulary(vocab), lowerCase);
+    super(env, session, ParamChecks.requireNonNullArg(vocab, "vocab"), lowerCase);
     this.specials = specials();
-    if (options == null) {
-      throw new IllegalArgumentException("options must not be null");
-    }
-    if (dimension <= 0) {
-      throw new IllegalArgumentException("dimension must be positive: " + dimension);
-    }
-    this.includeAttentionMask = options.isIncludeAttentionMask();
-    this.includeTokenTypeIds = options.isIncludeTokenTypeIds();
-    this.dimension = dimension;
-  }
-
-  /**
-   * Validates a vocabulary before superclass construction.
-   *
-   * @param vocab The vocabulary map.
-   * @return The validated map.
-   * @throws IllegalArgumentException Thrown if {@code vocab} is {@code null}.
-   */
-  private static Map<String, Integer> requireVocabulary(Map<String, Integer> vocab) {
-    if (vocab == null) {
-      throw new IllegalArgumentException("vocab must not be null");
-    }
-    return vocab;
+    this.settings = InferenceSettings.from(options);
+    this.dimension = ParamChecks.requirePositive(dimension, "dimension");
   }
 
   /**
@@ -214,7 +197,8 @@ public class TokenVectorsDL extends AbstractDL implements TokenVectors {
    *
    * @throws IllegalArgumentException Thrown if {@code tokens} is {@code null}, empty, or
    *         contains {@code null}.
-   * @throws IllegalStateException Thrown if inference fails.
+   * @throws IllegalStateException Thrown if the model cannot be run or its output is not
+   *         one finite hidden state of the declared dimension per input piece.
    */
   @Override
   public float[][] vectors(final String[] tokens) {
@@ -304,13 +288,18 @@ public class TokenVectorsDL extends AbstractDL implements TokenVectors {
     }
     input.add(specials[1]);
     final long[] ids = new long[input.size()];
-    final long[] ones = new long[ids.length];
-    final long[] zeros = new long[ids.length];
     for (int p = 0; p < ids.length; p++) {
       ids[p] = input.get(p);
-      ones[p] = 1L;
     }
-    final float[][] hidden = run(ids, ones, zeros);
+    final long[] mask = new long[ids.length];
+    Arrays.fill(mask, 1L);
+    final float[][] hidden = hiddenFromOutput(
+        infer(new Tokens(new String[ids.length], ids, mask, new long[ids.length]), settings),
+        ids.length);
+    if (hidden[0].length != dimension) {
+      throw new IllegalStateException("token encoder returned dimension "
+          + hidden[0].length + ", expected " + dimension);
+    }
     for (int w = from; w < to; w++) {
       final int count = pieceCount[w - from];
       vectors[w] = mean(hidden, firstPiece[w - from], count);
@@ -340,37 +329,18 @@ public class TokenVectorsDL extends AbstractDL implements TokenVectors {
   }
 
   /**
-   * Runs one encoder input.
+   * Runs the encoder on one window. Tests replace this method to stand in for an ONNX
+   * model.
    *
-   * @param ids The input token ids.
-   * @param mask The attention mask.
-   * @param types The token type ids.
-   * @return One hidden vector per input position.
-   * @throws IllegalStateException Thrown if inference fails or the output is invalid.
+   * @param window The window's piece ids, attention mask and token type ids. Its piece
+   *     strings are {@code null}: the model reads only the ids.
+   * @param inputs The inference options copied at construction, which select the model
+   *     inputs.
+   * @return The value of the first model output.
+   * @throws IllegalStateException Thrown if the model cannot be run.
    */
-  private float[][] run(final long[] ids, final long[] mask, final long[] types) {
-    final Map<String, OnnxTensor> inputs = new HashMap<>();
-    final Object output;
-    try {
-      final long[] shape = {1, ids.length};
-      for (final Map.Entry<String, long[]> input : inputValues(ids, mask, types).entrySet()) {
-        inputs.put(input.getKey(),
-            OnnxTensor.createTensor(env, LongBuffer.wrap(input.getValue()), shape));
-      }
-      try (OrtSession.Result result = session.run(inputs)) {
-        output = result.get(0).getValue();
-      }
-    } catch (OrtException e) {
-      throw new IllegalStateException("token encoding failed", e);
-    } finally {
-      inputs.values().forEach(OnnxTensor::close);
-    }
-    final float[][] hidden = hiddenFromOutput(output, ids.length);
-    if (hidden[0].length != dimension) {
-      throw new IllegalStateException("token encoder returned dimension "
-          + hidden[0].length + ", expected " + dimension);
-    }
-    return hidden;
+  Object infer(final Tokens window, final InferenceSettings inputs) {
+    return runModel(window, inputs);
   }
 
   /**
@@ -396,26 +366,6 @@ public class TokenVectorsDL extends AbstractDL implements TokenVectors {
           "model first output must declare a positive hidden-state dimension");
     }
     return (int) shape[2];
-  }
-
-  /**
-   * Selects the arrays supplied to the model from the options captured at construction.
-   *
-   * @param ids The input token ids.
-   * @param mask The attention mask.
-   * @param types The token type ids.
-   * @return The selected model inputs by ONNX input name.
-   */
-  Map<String, long[]> inputValues(final long[] ids, final long[] mask, final long[] types) {
-    final Map<String, long[]> inputs = HashMap.newHashMap(3);
-    inputs.put(INPUT_IDS, ids);
-    if (includeAttentionMask) {
-      inputs.put(ATTENTION_MASK, mask);
-    }
-    if (includeTokenTypeIds) {
-      inputs.put(TOKEN_TYPE_IDS, types);
-    }
-    return inputs;
   }
 
   /**
