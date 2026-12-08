@@ -45,8 +45,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class SentencePieceModelValidationTest {
 
-  private static final String HEX_DIGITS = "0123456789ABCDEF";
-
   @Test
   void testNullAndEmptyInputAreRejected() {
     assertEquals("modelFile must not be null", assertThrows(IllegalArgumentException.class,
@@ -95,16 +93,11 @@ class SentencePieceModelValidationTest {
   @Test
   void testMalformedPrecompiledCharsMapIsRejected() {
     // The normalizer spec contains a truncated precompiled character map.
-    final ByteArrayOutputStream out = new ByteArrayOutputStream();
-    writePiece(out, "<unk>", 2);
-    writePiece(out, "a", 1);
-    // normalizer_spec { precompiled_charsmap = <3 bytes> }
-    out.write(0x1A);
-    out.write(5);
-    out.write(0x12);
-    out.write(3);
-    out.writeBytes(new byte[] {1, 2, 3});
-    final byte[] model = out.toByteArray();
+    final byte[] model = new ModelProtoBuilder()
+        .piece("<unk>", 0, ModelProtoBuilder.UNKNOWN)
+        .normal("a", 0)
+        .charsMap(new byte[] {1, 2, 3})
+        .build();
     final InvalidFormatException e = assertThrows(InvalidFormatException.class,
         () -> SentencePieceTokenizer.load(new ByteArrayInputStream(model)));
     assertEquals("The precompiled character map is truncated.", e.getMessage());
@@ -113,23 +106,13 @@ class SentencePieceModelValidationTest {
   @Test
   void testCharsMapTrieReferencingAUnitOutsideItIsRejectedOnLoad() {
     // A 256-unit trie whose root unit points its children at unit 1000.
-    final byte[] charsMap = new byte[4 + 1024 + 1];
-    charsMap[1] = 0x04; // trie size 1024 bytes, little-endian
-    final int rootUnit = 1000 << 10;
-    charsMap[4] = (byte) rootUnit;
-    charsMap[5] = (byte) (rootUnit >>> 8);
-    charsMap[6] = (byte) (rootUnit >>> 16);
-    charsMap[7] = (byte) (rootUnit >>> 24);
-    final ByteArrayOutputStream out = new ByteArrayOutputStream();
-    writePiece(out, "<unk>", 2);
-    writePiece(out, "a", 1);
-    // normalizer_spec { precompiled_charsmap = <charsMap> }
-    out.write(0x1A);
-    writeVarint(out, 1 + 2 + charsMap.length);
-    out.write(0x12);
-    writeVarint(out, charsMap.length);
-    out.writeBytes(charsMap);
-    final byte[] model = out.toByteArray();
+    final int[] units = new int[256];
+    units[0] = 1000 << 10;
+    final byte[] model = new ModelProtoBuilder()
+        .piece("<unk>", 0, ModelProtoBuilder.UNKNOWN)
+        .normal("a", 0)
+        .charsMap(ModelProtoBuilder.charsMap(units, new byte[] {0}))
+        .build();
 
     final InvalidFormatException e = assertThrows(InvalidFormatException.class,
         () -> SentencePieceTokenizer.load(new ByteArrayInputStream(model)));
@@ -288,20 +271,11 @@ class SentencePieceModelValidationTest {
    * @return The encoded model.
    */
   private byte[] byteFallbackModel(String lastBytePiece) {
-    final ByteArrayOutputStream out = new ByteArrayOutputStream();
-    writePiece(out, "<unk>", 2);
-    for (int b = 0; b < 256; b++) {
-      final String piece = "<0x" + HEX_DIGITS.charAt(b >>> 4)
-          + HEX_DIGITS.charAt(b & 0x0f) + ">";
-      writePiece(out, b == 255 ? lastBytePiece : piece, 6);
-    }
-    // trainer_spec { byte_fallback = true }
-    out.write(0x12);
-    out.write(3);
-    out.write(0x98);
-    out.write(0x02);
-    out.write(1);
-    return out.toByteArray();
+    return new ModelProtoBuilder()
+        .piece("<unk>", 0, ModelProtoBuilder.UNKNOWN)
+        .bytePieces(255, lastBytePiece)
+        .byteFallback()
+        .build();
   }
 
   private byte[] readModel() throws IOException {
@@ -311,48 +285,19 @@ class SentencePieceModelValidationTest {
     }
   }
 
-  // Hand-encodes a minimal ModelProto: three pieces (<unk>, <s>, </s>) and a trainer spec with
-  // the requested model type.
+  // A minimal model: three reserved pieces (<unk>, <s>, </s>), one normal piece and a trainer
+  // spec with the requested model type.
   private byte[] minimalModel(int modelType) {
-    final ByteArrayOutputStream out = new ByteArrayOutputStream();
-    writePiece(out, "<unk>", 2);
-    writePiece(out, "<s>", 3);
-    writePiece(out, "</s>", 3);
-    writePiece(out, "a", 1);
-    // trainer_spec { model_type = <modelType> }
-    out.write(0x12);
-    out.write(2);
-    out.write(0x18);
-    out.write(modelType);
-    return out.toByteArray();
+    return new ModelProtoBuilder()
+        .piece("<unk>", 0, ModelProtoBuilder.UNKNOWN)
+        .piece("<s>", 0, ModelProtoBuilder.CONTROL)
+        .piece("</s>", 0, ModelProtoBuilder.CONTROL)
+        .normal("a", 0)
+        .modelType(modelType)
+        .build();
   }
 
   private byte[] minimalModelWithoutUnk() {
-    final ByteArrayOutputStream out = new ByteArrayOutputStream();
-    writePiece(out, "a", 1);
-    writePiece(out, "b", 1);
-    return out.toByteArray();
-  }
-
-  private void writeVarint(ByteArrayOutputStream out, int value) {
-    int rest = value;
-    while (rest >= 0x80) {
-      out.write(0x80 | rest & 0x7F);
-      rest >>>= 7;
-    }
-    out.write(rest);
-  }
-
-  private void writePiece(ByteArrayOutputStream out, String piece, int type) {
-    final byte[] utf8 = piece.getBytes(StandardCharsets.UTF_8);
-    // pieces { piece = <piece>; score = 0.0; type = <type> } as nested length-delimited field 1.
-    final int inner = 2 + utf8.length + 2;
-    out.write(0x0A);
-    out.write(inner);
-    out.write(0x0A);
-    out.write(utf8.length);
-    out.writeBytes(utf8);
-    out.write(0x18);
-    out.write(type);
+    return new ModelProtoBuilder().normal("a", 0).normal("b", 0).build();
   }
 }
