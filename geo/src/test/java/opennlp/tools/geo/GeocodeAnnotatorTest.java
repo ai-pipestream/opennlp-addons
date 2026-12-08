@@ -27,6 +27,8 @@ import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import opennlp.geo.InMemoryGazetteer;
 import opennlp.geo.PopulationPriorGeocoder;
@@ -388,6 +390,30 @@ public class GeocodeAnnotatorTest {
         .annotate(input).get(GeocodeAnnotator.LOCATIONS);
     assertEquals(List.of("Dublin", "Sao Paulo", "Cordoba"), names.stream()
         .map(a -> a.span().getCoveredText(text).toString()).distinct().toList());
+  }
+
+  /**
+   * Verifies that a single letter whose compatibility form is an ASCII letter is excluded
+   * too, because the gazetteers fold names by NFKC and match it like the ASCII letter: a
+   * fullwidth {@code \uFF23} in Japanese text, a mathematical bold {@code S} outside the
+   * Basic Multilingual Plane, and a double-struck {@code C} resolve to the large cities
+   * by default and reach no geocoder under the policy.
+   *
+   * @param letter The single compatibility letter of the mention.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"\uFF23", "\uFF53", "\uD835\uDC12", "\u2102"})
+  void testCompatibilityFormsOfSingleAsciiLettersAreExcluded(String letter) {
+    final Geocoder geocoder = new PopulationPriorGeocoder(InMemoryGazetteer.fromEntries(List.of(
+        city("Sao Paulo", List.of("S"), "BR"),
+        city("Cordoba", List.of("C"), "AR"))));
+    final Document input = GeoTestUtil.withLocationEntities("\u5E02\u5834 " + letter, letter);
+
+    assertEquals(1, new GeocodeAnnotator(geocoder).annotate(input)
+        .get(GeocodeAnnotator.LOCATIONS).size());
+    assertTrue(new GeocodeAnnotator(geocoder, Set.of(GeoTestUtil.LOCATION),
+        GeocodeAnnotator.MentionPolicy.EXCLUDE_SINGLE_ASCII_LETTERS)
+        .annotate(input).get(GeocodeAnnotator.LOCATIONS).isEmpty());
   }
 
   /**
