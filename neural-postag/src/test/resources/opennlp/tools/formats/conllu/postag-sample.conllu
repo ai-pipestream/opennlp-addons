@@ -1,0 +1,205 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+#
+# Twenty short English sentences in CoNLL-U, written for the tests of the
+# neural-postag module. Sentences 5 and 13 hold a multiword token and
+# sentence 18 an empty node, which word-based tagging leaves out.
+# sent_id = sample-1
+# text = The cat sleeps .
+1	The	the	DET	DT	Definite=Def|PronType=Art	2	det	_	_
+2	cat	cat	NOUN	NN	Number=Sing	3	nsubj	_	_
+3	sleeps	sleep	VERB	VBZ	Mood=Ind|Number=Sing|Person=3|Tense=Pres|VerbForm=Fin	0	root	_	_
+4	.	.	PUNCT	.	_	3	punct	_	_
+
+# sent_id = sample-2
+# text = A dog barks loudly .
+1	A	a	DET	DT	Definite=Ind|PronType=Art	2	det	_	_
+2	dog	dog	NOUN	NN	Number=Sing	3	nsubj	_	_
+3	barks	bark	VERB	VBZ	Mood=Ind|Number=Sing|Person=3|Tense=Pres|VerbForm=Fin	0	root	_	_
+4	loudly	loudly	ADV	RB	_	3	advmod	_	_
+5	.	.	PUNCT	.	_	3	punct	_	_
+
+# sent_id = sample-3
+# text = The children play in the park .
+1	The	the	DET	DT	Definite=Def|PronType=Art	2	det	_	_
+2	children	child	NOUN	NNS	Number=Plur	3	nsubj	_	_
+3	play	play	VERB	VBP	Mood=Ind|Tense=Pres|VerbForm=Fin	0	root	_	_
+4	in	in	ADP	IN	_	6	case	_	_
+5	the	the	DET	DT	Definite=Def|PronType=Art	6	det	_	_
+6	park	park	NOUN	NN	Number=Sing	3	obl	_	_
+7	.	.	PUNCT	.	_	3	punct	_	_
+
+# sent_id = sample-4
+# text = She reads a book .
+1	She	she	PRON	PRP	Case=Nom|Gender=Fem|Number=Sing|Person=3|PronType=Prs	2	nsubj	_	_
+2	reads	read	VERB	VBZ	Mood=Ind|Number=Sing|Person=3|Tense=Pres|VerbForm=Fin	0	root	_	_
+3	a	a	DET	DT	Definite=Ind|PronType=Art	4	det	_	_
+4	book	book	NOUN	NN	Number=Sing	2	obj	_	_
+5	.	.	PUNCT	.	_	2	punct	_	_
+
+# sent_id = sample-5
+# text = We don't like rain .
+1	We	we	PRON	PRP	Case=Nom|Number=Plur|Person=1|PronType=Prs	4	nsubj	_	_
+2-3	don't	_	_	_	_	_	_	_	_
+2	do	do	AUX	VBP	Mood=Ind|Tense=Pres|VerbForm=Fin	4	aux	_	_
+3	n't	not	PART	RB	_	4	advmod	_	_
+4	like	like	VERB	VB	VerbForm=Inf	0	root	_	_
+5	rain	rain	NOUN	NN	Number=Sing	4	obj	_	_
+6	.	.	PUNCT	.	_	4	punct	_	_
+
+# sent_id = sample-6
+# text = My brother works at a bank .
+1	My	my	PRON	PRP$	Number=Sing|Person=1|Poss=Yes|PronType=Prs	2	nmod:poss	_	_
+2	brother	brother	NOUN	NN	Number=Sing	3	nsubj	_	_
+3	works	work	VERB	VBZ	Mood=Ind|Number=Sing|Person=3|Tense=Pres|VerbForm=Fin	0	root	_	_
+4	at	at	ADP	IN	_	6	case	_	_
+5	a	a	DET	DT	Definite=Ind|PronType=Art	6	det	_	_
+6	bank	bank	NOUN	NN	Number=Sing	3	obl	_	_
+7	.	.	PUNCT	.	_	3	punct	_	_
+
+# sent_id = sample-7
+# text = They visited Paris last year .
+1	They	they	PRON	PRP	Case=Nom|Number=Plur|Person=3|PronType=Prs	2	nsubj	_	_
+2	visited	visit	VERB	VBD	Mood=Ind|Tense=Past|VerbForm=Fin	0	root	_	_
+3	Paris	Paris	PROPN	NNP	Number=Sing	2	obj	_	_
+4	last	last	ADJ	JJ	Degree=Pos	5	amod	_	_
+5	year	year	NOUN	NN	Number=Sing	2	obl:tmod	_	_
+6	.	.	PUNCT	.	_	2	punct	_	_
+
+# sent_id = sample-8
+# text = The old man walked home slowly .
+1	The	the	DET	DT	Definite=Def|PronType=Art	3	det	_	_
+2	old	old	ADJ	JJ	Degree=Pos	3	amod	_	_
+3	man	man	NOUN	NN	Number=Sing	4	nsubj	_	_
+4	walked	walk	VERB	VBD	Mood=Ind|Tense=Past|VerbForm=Fin	0	root	_	_
+5	home	home	ADV	RB	_	4	advmod	_	_
+6	slowly	slowly	ADV	RB	_	4	advmod	_	_
+7	.	.	PUNCT	.	_	4	punct	_	_
+
+# sent_id = sample-9
+# text = Birds fly south in winter .
+1	Birds	bird	NOUN	NNS	Number=Plur	2	nsubj	_	_
+2	fly	fly	VERB	VBP	Mood=Ind|Tense=Pres|VerbForm=Fin	0	root	_	_
+3	south	south	ADV	RB	_	2	advmod	_	_
+4	in	in	ADP	IN	_	5	case	_	_
+5	winter	winter	NOUN	NN	Number=Sing	2	obl	_	_
+6	.	.	PUNCT	.	_	2	punct	_	_
+
+# sent_id = sample-10
+# text = He gave her two apples .
+1	He	he	PRON	PRP	Case=Nom|Gender=Masc|Number=Sing|Person=3|PronType=Prs	2	nsubj	_	_
+2	gave	give	VERB	VBD	Mood=Ind|Tense=Past|VerbForm=Fin	0	root	_	_
+3	her	she	PRON	PRP	Case=Acc|Gender=Fem|Number=Sing|Person=3|PronType=Prs	2	iobj	_	_
+4	two	two	NUM	CD	NumType=Card	5	nummod	_	_
+5	apples	apple	NOUN	NNS	Number=Plur	2	obj	_	_
+6	.	.	PUNCT	.	_	2	punct	_	_
+
+# sent_id = sample-11
+# text = It is raining today .
+1	It	it	PRON	PRP	Case=Nom|Gender=Neut|Number=Sing|Person=3|PronType=Prs	3	expl	_	_
+2	is	be	AUX	VBZ	Mood=Ind|Number=Sing|Person=3|Tense=Pres|VerbForm=Fin	3	aux	_	_
+3	raining	rain	VERB	VBG	Tense=Pres|VerbForm=Part	0	root	_	_
+4	today	today	NOUN	NN	Number=Sing	3	obl:tmod	_	_
+5	.	.	PUNCT	.	_	3	punct	_	_
+
+# sent_id = sample-12
+# text = The students wrote their essays .
+1	The	the	DET	DT	Definite=Def|PronType=Art	2	det	_	_
+2	students	student	NOUN	NNS	Number=Plur	3	nsubj	_	_
+3	wrote	write	VERB	VBD	Mood=Ind|Tense=Past|VerbForm=Fin	0	root	_	_
+4	their	their	PRON	PRP$	Number=Plur|Person=3|Poss=Yes|PronType=Prs	5	nmod:poss	_	_
+5	essays	essay	NOUN	NNS	Number=Plur	3	obj	_	_
+6	.	.	PUNCT	.	_	3	punct	_	_
+
+# sent_id = sample-13
+# text = I can't find my keys .
+1	I	I	PRON	PRP	Case=Nom|Number=Sing|Person=1|PronType=Prs	4	nsubj	_	_
+2-3	can't	_	_	_	_	_	_	_	_
+2	ca	can	AUX	MD	VerbForm=Fin	4	aux	_	_
+3	n't	not	PART	RB	_	4	advmod	_	_
+4	find	find	VERB	VB	VerbForm=Inf	0	root	_	_
+5	my	my	PRON	PRP$	Number=Sing|Person=1|Poss=Yes|PronType=Prs	6	nmod:poss	_	_
+6	keys	key	NOUN	NNS	Number=Plur	4	obj	_	_
+7	.	.	PUNCT	.	_	4	punct	_	_
+
+# sent_id = sample-14
+# text = Our teacher speaks three languages .
+1	Our	our	PRON	PRP$	Number=Plur|Person=1|Poss=Yes|PronType=Prs	2	nmod:poss	_	_
+2	teacher	teacher	NOUN	NN	Number=Sing	3	nsubj	_	_
+3	speaks	speak	VERB	VBZ	Mood=Ind|Number=Sing|Person=3|Tense=Pres|VerbForm=Fin	0	root	_	_
+4	three	three	NUM	CD	NumType=Card	5	nummod	_	_
+5	languages	language	NOUN	NNS	Number=Plur	3	obj	_	_
+6	.	.	PUNCT	.	_	3	punct	_	_
+
+# sent_id = sample-15
+# text = The train arrives at noon .
+1	The	the	DET	DT	Definite=Def|PronType=Art	2	det	_	_
+2	train	train	NOUN	NN	Number=Sing	3	nsubj	_	_
+3	arrives	arrive	VERB	VBZ	Mood=Ind|Number=Sing|Person=3|Tense=Pres|VerbForm=Fin	0	root	_	_
+4	at	at	ADP	IN	_	5	case	_	_
+5	noon	noon	NOUN	NN	Number=Sing	3	obl	_	_
+6	.	.	PUNCT	.	_	3	punct	_	_
+
+# sent_id = sample-16
+# text = You should drink more water .
+1	You	you	PRON	PRP	Case=Nom|Person=2|PronType=Prs	3	nsubj	_	_
+2	should	should	AUX	MD	VerbForm=Fin	3	aux	_	_
+3	drink	drink	VERB	VB	VerbForm=Inf	0	root	_	_
+4	more	more	ADJ	JJR	Degree=Cmp	5	amod	_	_
+5	water	water	NOUN	NN	Number=Sing	3	obj	_	_
+6	.	.	PUNCT	.	_	3	punct	_	_
+
+# sent_id = sample-17
+# text = The sun rises in the east .
+1	The	the	DET	DT	Definite=Def|PronType=Art	2	det	_	_
+2	sun	sun	NOUN	NN	Number=Sing	3	nsubj	_	_
+3	rises	rise	VERB	VBZ	Mood=Ind|Number=Sing|Person=3|Tense=Pres|VerbForm=Fin	0	root	_	_
+4	in	in	ADP	IN	_	6	case	_	_
+5	the	the	DET	DT	Definite=Def|PronType=Art	6	det	_	_
+6	east	east	NOUN	NN	Number=Sing	3	obl	_	_
+7	.	.	PUNCT	.	_	3	punct	_	_
+
+# sent_id = sample-18
+# text = Anna bought a car and Tom a bike .
+1	Anna	Anna	PROPN	NNP	Number=Sing	2	nsubj	_	_
+2	bought	buy	VERB	VBD	Mood=Ind|Tense=Past|VerbForm=Fin	0	root	_	_
+3	a	a	DET	DT	Definite=Ind|PronType=Art	4	det	_	_
+4	car	car	NOUN	NN	Number=Sing	2	obj	_	_
+5	and	and	CCONJ	CC	_	6	cc	_	_
+6	Tom	Tom	PROPN	NNP	Number=Sing	2	conj	_	_
+6.1	bought	buy	VERB	VBD	Mood=Ind|Tense=Past|VerbForm=Fin	_	_	2:conj	_
+7	a	a	DET	DT	Definite=Ind|PronType=Art	8	det	_	_
+8	bike	bike	NOUN	NN	Number=Sing	6	orphan	_	_
+9	.	.	PUNCT	.	_	2	punct	_	_
+
+# sent_id = sample-19
+# text = These flowers smell sweet .
+1	These	this	DET	DT	Number=Plur|PronType=Dem	2	det	_	_
+2	flowers	flower	NOUN	NNS	Number=Plur	3	nsubj	_	_
+3	smell	smell	VERB	VBP	Mood=Ind|Tense=Pres|VerbForm=Fin	0	root	_	_
+4	sweet	sweet	ADJ	JJ	Degree=Pos	3	xcomp	_	_
+5	.	.	PUNCT	.	_	3	punct	_	_
+
+# sent_id = sample-20
+# text = Did you see the game ?
+1	Did	do	AUX	VBD	Mood=Ind|Tense=Past|VerbForm=Fin	3	aux	_	_
+2	you	you	PRON	PRP	Case=Nom|Person=2|PronType=Prs	3	nsubj	_	_
+3	see	see	VERB	VB	VerbForm=Inf	0	root	_	_
+4	the	the	DET	DT	Definite=Def|PronType=Art	5	det	_	_
+5	game	game	NOUN	NN	Number=Sing	3	obj	_	_
+6	?	?	PUNCT	.	_	3	punct	_	_
+

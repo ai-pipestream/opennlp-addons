@@ -34,6 +34,8 @@ import java.util.function.Function;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -52,15 +54,18 @@ import opennlp.tools.util.wordvector.Glove;
 import opennlp.tools.util.wordvector.WordVector;
 import opennlp.tools.util.wordvector.WordVectorTable;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Trains POS taggers on a Universal Dependencies treebank and scores them on the
  * treebank's test split, reporting UPOS word accuracy.
  *
- * <p>Runs only when {@code opennlp.postag.ud.dir} names a directory containing
- * {@code train.conllu} and {@code test.conllu} (a UD treebank's splits, renamed or
- * linked). The data is downloaded by the runner and never enters the repository; check
+ * <p>The treebank runs take place only when {@code opennlp.postag.ud.dir} names a
+ * directory containing {@code train.conllu} and {@code test.conllu} (a UD treebank's
+ * splits, renamed or linked). One test always runs the same pipeline on an in-tree
+ * sample of twenty sentences. The data is downloaded by the runner and never enters the repository; check
  * the treebank's own license before training models for distribution. Assertions are
  * low regression floors; the logged scores are the measurement.</p>
  *
@@ -84,6 +89,16 @@ public class ConlluPOSTaggerEvalTest {
 
   /** Prefix of the per-field {@link BilstmPOSTrainer.Settings} sweep overrides. */
   private static final String BILSTM_PROPERTY_PREFIX = "opennlp.postag.bilstm.";
+
+  /** The in-tree sample: twenty short English sentences written for these tests. */
+  private static final String SAMPLE_RESOURCE = "postag-sample.conllu";
+
+  /** The syntactic words of the sample, without multiword token ranges and empty nodes. */
+  private static final int SAMPLE_WORDS = 122;
+
+  /** The universal POS tags of the sample, in the model's sorted order. */
+  private static final List<String> SAMPLE_UPOS = List.of("ADJ", "ADP", "ADV", "AUX",
+      "CCONJ", "DET", "NOUN", "NUM", "PART", "PRON", "PROPN", "PUNCT", "VERB");
 
   private static final String TRAIN_FILE = "train.conllu";
   private static final String TEST_FILE = "test.conllu";
@@ -291,6 +306,62 @@ public class ConlluPOSTaggerEvalTest {
   private static boolean booleanProperty(String name, boolean fallback) {
     final String value = System.getProperty(BILSTM_PROPERTY_PREFIX + name);
     return value != null ? Boolean.parseBoolean(value) : fallback;
+  }
+
+  /**
+   * Runs the pipeline of the treebank evaluation on the in-tree sample of twenty short
+   * sentences, so it is tested without a download: the word-based reader leaves out
+   * the two multiword token ranges and the empty node, a BiLSTM tagger trains for two
+   * epochs, single-task or multi-task with the XPOS and FEATS columns, the core
+   * evaluator scores it on the same sentences, and a saved and loaded model tags every
+   * sentence the same. Two epochs on twenty sentences pin the wiring, not accuracy.
+   *
+   * @param multiTask Whether to train with the auxiliary heads.
+   * @throws Exception If the sample cannot be read or training, saving or loading fails.
+   */
+  @ParameterizedTest(name = "multiTask={0}")
+  @ValueSource(booleans = {false, true})
+  void testBilstmPipelineOnInTreeSample(boolean multiTask) throws Exception {
+    final Path sample = Path.of(
+        ConlluPOSTaggerEvalTest.class.getResource(SAMPLE_RESOURCE).toURI());
+    final BilstmPOSTrainer.Settings settings = new BilstmPOSTrainer.Settings(16, 8, 8, 16,
+        2, 4, 0.01d, 5.0d, 0.0d, 1, 20, 17L, 1, 0.0d, 0, false, 1, 0.0d, 0.0d, 1.0d, 0.0d,
+        false);
+    final BilstmPOSModel model;
+    if (multiTask) {
+      try (ObjectStream<BilstmPOSTrainer.MultiTaskSample> train =
+          new MultiTaskSampleStream(sample)) {
+        model = BilstmPOSTrainer.trainMultiTask(train, settings, null, null);
+      }
+    } else {
+      try (ObjectStream<POSSample> train = samples(sample)) {
+        model = BilstmPOSTrainer.train(train, settings);
+      }
+    }
+    assertEquals(SAMPLE_UPOS, List.of(model.tags()));
+
+    final BilstmPOSTagger tagger = new BilstmPOSTagger(model);
+    final POSEvaluator evaluator = new POSEvaluator(tagger);
+    try (ObjectStream<POSSample> test = samples(sample)) {
+      evaluator.evaluate(test);
+    }
+    assertEquals(SAMPLE_WORDS, evaluator.getWordCount());
+    assertTrue(evaluator.getWordAccuracy() > 0.0d, "no word tagged right");
+
+    final Path saved = Files.createTempFile("pos-bilstm", ".bin");
+    try {
+      model.serialize(saved);
+      final BilstmPOSTagger reloaded = new BilstmPOSTagger(BilstmPOSModel.load(saved));
+      try (ObjectStream<POSSample> test = samples(sample)) {
+        POSSample gold;
+        while ((gold = test.read()) != null) {
+          assertArrayEquals(tagger.tag(gold.getSentence()),
+              reloaded.tag(gold.getSentence()));
+        }
+      }
+    } finally {
+      Files.delete(saved);
+    }
   }
 
   @Test
