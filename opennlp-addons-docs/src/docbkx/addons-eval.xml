@@ -213,7 +213,8 @@ accuracy.summary(); // PASS upos.accuracy on ud with bilstm: 0.9531 (threshold 0
       number and <code>train.seconds</code> the training time, recorded. Training is
       reproducible for one seed and thread count, and the default thread count is the number
       of processors, so the model column names the hidden size, epochs, seed and threads;
-      compare figures with the same thread count.
+      compare figures with the same thread count. On UD English EWT with four threads the
+      accuracy is 0.9450 over 24742 words, and training takes about 23 minutes.
       <code>testFixtureTreebankWithSmallSettings</code> trains on ten sentences with small
       settings and one thread and tags the eleven words of the test file, one of them a
       merged <emphasis>didn't</emphasis>, correctly.</para>

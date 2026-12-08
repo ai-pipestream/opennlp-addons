@@ -139,9 +139,10 @@ changes. Measured with the models above:
 |---|---|---|
 | `OntoGumEvalTest` | the 32 documents of the OntoGUM test split | `conll` 0.4677, `muc.f1` 0.5445, `bcubed.f1` 0.4544, `ceafe.f1` 0.4042, `mentions.f1` 0.6810 |
 | `GapEvalTest` | the 2000 snippets of `gap-development.tsv` | `f1` 0.2431, `f1.masculine` 0.2537, `f1.feminine` 0.2327, `bias.feminine.over.masculine` 0.9172 |
+| `BilstmPosEvalTest` | UD English EWT train and test, four threads | `upos.accuracy` 0.9450 over 24742 words, `train.seconds` 1394 |
 
-These are the rule-based figures of `coref/README.md`; the trained ranker scores higher
-on both. The vector search floors have no measured baseline yet. The BiLSTM model name
+The coreference figures are the rule-based figures of `coref/README.md`; the trained
+ranker scores higher on both. The vector search floors have no measured baseline yet. The BiLSTM model name
 records the thread count, because training is reproducible per seed and thread count and
 `Settings.defaults()` uses one thread per processor.
 
