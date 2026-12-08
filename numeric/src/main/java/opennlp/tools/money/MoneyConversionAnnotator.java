@@ -29,6 +29,7 @@ import opennlp.tools.document.DocumentAnnotator;
 import opennlp.tools.document.DocumentAnnotators;
 import opennlp.tools.document.LayerKey;
 import opennlp.tools.document.Layers;
+import opennlp.tools.extraction.MentionLayer;
 import opennlp.tools.temporal.DocumentDateAnnotator;
 import opennlp.tools.util.ParamChecks;
 
@@ -61,6 +62,9 @@ public final class MoneyConversionAnnotator implements DocumentAnnotator {
   private final FxRates rates;
   private final String target;
   private final LocalDate asOf;
+
+  private final MentionLayer<MoneyAmount> layer =
+      new MentionLayer<>(CONVERTED_MONEY, MoneyAmount::span);
 
   /**
    * Initializes the annotator.
@@ -117,9 +121,7 @@ public final class MoneyConversionAnnotator implements DocumentAnnotator {
       DocumentAnnotators.requireLayers(document, MoneyAnnotator.MONEY,
           DocumentDateAnnotator.DOCUMENT_DATE);
     }
-    if (document.layers().contains(CONVERTED_MONEY)) {
-      throw new IllegalArgumentException("layer is already present: " + CONVERTED_MONEY);
-    }
+    layer.requireAbsent(document);
     final List<Annotation<MoneyAmount>> amounts = document.get(MoneyAnnotator.MONEY);
     for (final Annotation<MoneyAmount> amount : amounts) {
       if (!amount.span().equals(amount.value().span())) {
@@ -136,9 +138,9 @@ public final class MoneyConversionAnnotator implements DocumentAnnotator {
       }
       date = dates.isEmpty() ? null : dates.getFirst().value();
     }
-    final List<Annotation<MoneyAmount>> converted = new ArrayList<>();
+    final List<MoneyAmount> converted = new ArrayList<>();
     if (date == null) {
-      return document.with(CONVERTED_MONEY, converted);
+      return layer.with(document, converted);
     }
     for (final Annotation<MoneyAmount> mention : amounts) {
       final Optional<MoneyAmount> restated = rates.convert(mention.value(), target, date);
@@ -154,10 +156,10 @@ public final class MoneyConversionAnnotator implements DocumentAnnotator {
         if (!mention.span().equals(amount.span())) {
           throw new IllegalArgumentException("rate provider changed the amount span: " + mention.span());
         }
-        converted.add(new Annotation<>(mention.span(), amount));
+        converted.add(amount);
       }
     }
-    return document.with(CONVERTED_MONEY, converted);
+    return layer.with(document, converted);
   }
 
   /** {@inheritDoc} */
