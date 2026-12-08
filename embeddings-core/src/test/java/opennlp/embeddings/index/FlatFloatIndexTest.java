@@ -247,6 +247,25 @@ class FlatFloatIndexTest {
     assertThrows(InvalidFormatException.class, () -> FlatFloatIndex.read(dir));
   }
 
+  /**
+   * A header that declares more floats than one array holds is an invalid shape, even when the
+   * count fits in an {@code int}.
+   */
+  @Test
+  void testReadRejectsAShapeBeyondOneArray(@TempDir Path dir) throws IOException {
+    final ByteBuffer header = ByteBuffer.allocate(3 * Integer.BYTES);
+    header.put(new byte[] {'O', 'N', 'F', '1'});
+    header.putInt(2);
+    header.putInt(1_073_741_820);
+    IndexFiles.write(dir, FlatFloatIndex.VECTORS_FILE, FlatFloatIndex.IDS_FILE, List.of("Alice"),
+        path -> Files.write(path, header.array()));
+
+    final InvalidFormatException e =
+        assertThrows(InvalidFormatException.class, () -> FlatFloatIndex.read(dir));
+    assertEquals(dir.resolve(FlatFloatIndex.VECTORS_FILE) + " declares an invalid shape: "
+        + "1073741820 rows of dimension 2", e.getMessage());
+  }
+
   @Test
   void testReadRejectsTrailingBytes(@TempDir Path dir) throws IOException {
     final FlatFloatIndex index = new FlatFloatIndex(2);

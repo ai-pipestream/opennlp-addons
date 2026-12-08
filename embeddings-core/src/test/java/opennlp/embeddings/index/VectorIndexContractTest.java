@@ -428,6 +428,19 @@ class VectorIndexContractTest {
     assertTrue(score > 0.9, "self similarity: " + score);
   }
 
+  static Stream<Arguments> dimensionsBeyondOneArray() {
+    return withEachIndex(Arguments.of(Integer.MAX_VALUE - 7), Arguments.of(Integer.MAX_VALUE));
+  }
+
+  /** A dimension no float array can hold leaves room for no vector, so it is refused at once. */
+  @ParameterizedTest
+  @MethodSource("dimensionsBeyondOneArray")
+  void testADimensionBeyondOneArrayIsRejected(IntFunction<VectorIndex> factory, int dimension) {
+    final IllegalArgumentException e =
+        assertThrows(IllegalArgumentException.class, () -> factory.apply(dimension));
+    assertEquals("dimension must be at most 2147483639, got " + dimension, e.getMessage());
+  }
+
   static Stream<Arguments> dimensionsBelowOne() {
     return withEachIndex(Arguments.of(0), Arguments.of(-1), Arguments.of(Integer.MIN_VALUE));
   }
