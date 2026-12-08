@@ -98,7 +98,9 @@ class BilstmInferenceValidationTest {
   }
 
   /**
-   * Identifies invalid elements before feature computation or cache access.
+   * Identifies invalid elements before feature computation or cache access. The message
+   * names the argument of the method called: {@code tokens} for the model's
+   * {@code score}, {@code sentence} for the tagger, as the feedforward tagger does.
    *
    * @param crf Whether to use CRF decoding.
    * @param operation The public inference method.
@@ -113,7 +115,9 @@ class BilstmInferenceValidationTest {
     tokens[position] = null;
     final IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
         () -> invoke(operation, model, tokens));
-    assertEquals("tokens[" + position + "] must not be null", error.getMessage());
+    final String argument =
+        operation == Operation.SCORE || operation == Operation.CACHED_SCORE ? "tokens" : "sentence";
+    assertEquals(argument + "[" + position + "] must not be null", error.getMessage());
   }
 
   /** A null value is rejected by the standalone normalization API. */
