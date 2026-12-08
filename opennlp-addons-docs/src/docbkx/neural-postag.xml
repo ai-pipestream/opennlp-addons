@@ -1,0 +1,425 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE chapter PUBLIC "-//OASIS//DTD DocBook XML 5.0//EN"
+"http://docbook.org/xml/5.0/dtd/docbook.dtd"[
+]>
+<!--
+Licensed to the Apache Software Foundation (ASF) under one
+or more contributor license agreements.  See the NOTICE file
+distributed with this work for additional information
+regarding copyright ownership.  The ASF licenses this file
+to you under the Apache License, Version 2.0 (the
+"License"); you may not use this file except in compliance
+with the License.  You may obtain a copy of the License at
+
+   http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing,
+software distributed under the License is distributed on an
+"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+KIND, either express or implied.  See the License for the
+specific language governing permissions and limitations
+under the License.
+-->
+
+
+<chapter xml:id="addons.neural-postag" xmlns="http://docbook.org/ns/docbook"
+    xmlns:xlink="http://www.w3.org/1999/xlink">
+  <title>Neural part-of-speech taggers</title>
+  <para>
+    The <code>neural-postag</code> module provides part-of-speech taggers built on small
+    neural networks. They implement the core <code>POSTagger</code> interface, so they work
+    wherever OpenNLP accepts a tagger, such as the core <code>POSEvaluator</code> and the
+    parsers. Training and tagging run as plain array arithmetic inside the JVM and need no
+    native runtime.
+  </para>
+  <programlisting language="xml"><![CDATA[<dependency>
+  <groupId>org.apache.opennlp.addons</groupId>
+  <artifactId>neural-postag</artifactId>
+  <version>${opennlp-addons.version}</version>
+</dependency>]]></programlisting>
+
+  <section xml:id="tools.postagger.feedforward">
+    <title>Feedforward POS Tagger</title>
+    <para>
+      The feedforward tagger follows the network of
+      <link xlink:href="https://aclanthology.org/D14-1082/">Chen and Manning (2014)</link>:
+      the features of a position are looked up as embeddings, concatenated, passed through
+      one hidden layer with a cube activation, and scored by a softmax output layer with one
+      unit per tag. The tagger decodes greedily from left to right and feeds each position
+      the two tags it assigned before. Three classes make up the API:
+      <code>FeedforwardPOSTrainer</code> trains a <code>FeedforwardPOSModel</code>, and a
+      <code>FeedforwardPOSTagger</code> tags with it.
+    </para>
+
+    <section xml:id="tools.postagger.feedforward.usage">
+      <title>Training and tagging</title>
+      <para>
+        Train a model from an <code>ObjectStream</code> of <code>POSSample</code>s, wrap it in
+        a tagger, and call <code>tag</code>. The hyperparameters are passed as a
+        <code>FeedforwardPOSTrainer.Settings</code> record, imported as <code>Settings</code>
+        in the listings, in the order shown below.
+        <code>FeedforwardPOSTaggerUsageTest.testTrainThenTag</code> runs this example on a
+        small corpus.
+      </para>
+      <programlisting language="java"><![CDATA[// embeddingSize, hiddenSize, epochs, batchSize, learningRate,
+// l2, dropout, wordCutoff, suffixCutoff, seed
+Settings settings =
+    new Settings(16, 32, 80, 32, 0.05, 0.0, 0.0, 1, 1, 17L);
+
+FeedforwardPOSModel model =
+    FeedforwardPOSTrainer.train(sampleStream, settings);
+FeedforwardPOSTagger tagger = new FeedforwardPOSTagger(model);
+
+String[] tags = tagger.tag(new String[] {"the", "cat", "barks"});
+// tags: DT NN VBZ]]></programlisting>
+      <para>
+        Training data in the OpenNLP <code>word_tag</code> format, one sentence per line, is
+        read with the core <code>WordTagSampleStream</code>. The core
+        <code>POSEvaluator</code> measures the word accuracy of the tagger on held-out data.
+        <code>FeedforwardPOSTaggerUsageTest.testTrainAndEvaluateFromFiles</code> runs this
+        example, with <code>StandardCharsets.UTF_8</code> imported statically, on two small
+        files.
+      </para>
+      <programlisting language="java"><![CDATA[InputStreamFactory trainData =
+    () -> Files.newInputStream(trainFile);
+FeedforwardPOSModel model;
+try (ObjectStream<POSSample> samples = new WordTagSampleStream(
+    new PlainTextByLineStream(trainData, UTF_8))) {
+  model = FeedforwardPOSTrainer.train(
+      samples, Settings.defaults());
+}
+
+FeedforwardPOSTagger tagger = new FeedforwardPOSTagger(model);
+POSEvaluator evaluator = new POSEvaluator(tagger);
+InputStreamFactory testData =
+    () -> Files.newInputStream(testFile);
+try (ObjectStream<POSSample> samples = new WordTagSampleStream(
+    new PlainTextByLineStream(testData, UTF_8))) {
+  evaluator.evaluate(samples);
+}
+double accuracy = evaluator.getWordAccuracy();]]></programlisting>
+      <para>
+        Training reads the sample stream to its end and does not close it. Samples without
+        tokens are skipped; a stream without a single token is rejected with
+        <code>IllegalArgumentException</code>. Each epoch logs its average loss and duration
+        at <code>INFO</code> level through SLF4J.
+      </para>
+    </section>
+
+    <section xml:id="tools.postagger.feedforward.features">
+      <title>Features</title>
+      <para>
+        Each position is described by twelve symbols, each looked up in its own vocabulary:
+      </para>
+      <itemizedlist>
+        <listitem><para>five words: the word itself and the two words on either side;</para></listitem>
+        <listitem><para>two suffixes: the last two and the last three characters of the
+          lowercased word;</para></listitem>
+        <listitem><para>three shapes: those of the previous, the current and the next
+          word; and</para></listitem>
+        <listitem><para>two tags: the tags assigned to the two previous words.</para></listitem>
+      </itemizedlist>
+      <para>
+        Words are matched case-insensitively: they are lowercased code point by code point
+        with the locale-independent <code>StringUtil.toLowerCase</code>, so the dotted capital
+        I becomes a plain i in every locale, and their capitalization reaches the network
+        through the shapes. A token starting with <code>*</code> is matched as written,
+        because the vocabularies reserve that prefix for their special symbols. Suffixes
+        count code points, so a supplementary character is never split. A position outside
+        the sentence maps to a learned padding symbol, and a word or suffix outside the
+        vocabulary maps to a learned unknown symbol.
+      </para>
+      <para>
+        A shape sorts a word into one of six classes. Letters, digits and case are decided
+        by code point with <code>Character.isLetter</code>, <code>Character.isDigit</code>
+        and <code>Character.isUpperCase</code>, so letters and digits of every script count,
+        and a title-case letter or a letter without case counts as not uppercase.
+      </para>
+      <table xml:id="tools.postagger.feedforward.shapes">
+        <title>Word shapes</title>
+        <tgroup cols="3">
+          <thead>
+            <row>
+              <entry>Shape</entry>
+              <entry>Word</entry>
+              <entry>Examples</entry>
+            </row>
+          </thead>
+          <tbody>
+            <row>
+              <entry><code>*alnum*</code></entry>
+              <entry>a letter and a digit</entry>
+              <entry><code>B2B</code>, <code>3rd</code></entry>
+            </row>
+            <row>
+              <entry><code>*digit*</code></entry>
+              <entry>a digit and no letter</entry>
+              <entry><code>2020</code>, <code>1,000</code></entry>
+            </row>
+            <row>
+              <entry><code>*other*</code></entry>
+              <entry>neither a letter nor a digit</entry>
+              <entry><code>--</code>, <code>.</code></entry>
+            </row>
+            <row>
+              <entry><code>*allcaps*</code></entry>
+              <entry>letters, all uppercase</entry>
+              <entry><code>USA</code>, <code>U.S.</code></entry>
+            </row>
+            <row>
+              <entry><code>*cap*</code></entry>
+              <entry>letters, not all uppercase, uppercase first character</entry>
+              <entry><code>Paris</code>, <code>Mr.</code></entry>
+            </row>
+            <row>
+              <entry><code>*lower*</code></entry>
+              <entry>any other word with a letter</entry>
+              <entry><code>dog</code>, <code>iPhone</code></entry>
+            </row>
+          </tbody>
+        </tgroup>
+      </table>
+      <para>
+        <code>FeedforwardPOSTaggerTest.testFeatureTemplate</code> pins the twelve symbols of a
+        position, and <code>FeedforwardPOSTaggerTest.testWordNormalization</code>,
+        <code>testShapes</code> and <code>testSuffixes</code> pin the word lookup, the shape
+        classes and the suffixes, including supplementary characters.
+      </para>
+    </section>
+
+    <section xml:id="tools.postagger.feedforward.settings">
+      <title>Settings</title>
+      <para>
+        <code>Settings.defaults()</code> supplies a starting point; each default is also a
+        public constant of the record, such as <code>Settings.DEFAULT_EPOCHS</code>, so a
+        caller can keep the defaults and change one value.
+        <code>FeedforwardPOSTrainerTest.testDefaultSettings</code> pins the defaults below.
+      </para>
+      <table xml:id="tools.postagger.feedforward.settings.table">
+        <title>Feedforward trainer settings</title>
+        <tgroup cols="4">
+          <thead>
+            <row>
+              <entry>Setting</entry>
+              <entry>Meaning</entry>
+              <entry>Valid values</entry>
+              <entry>Default</entry>
+            </row>
+          </thead>
+          <tbody>
+            <row>
+              <entry><code>embeddingSize</code></entry>
+              <entry>dimensionality of every learned embedding</entry>
+              <entry>positive</entry>
+              <entry>50</entry>
+            </row>
+            <row>
+              <entry><code>hiddenSize</code></entry>
+              <entry>width of the hidden layer</entry>
+              <entry>positive</entry>
+              <entry>200</entry>
+            </row>
+            <row>
+              <entry><code>epochs</code></entry>
+              <entry>passes over the training examples</entry>
+              <entry>positive</entry>
+              <entry>10</entry>
+            </row>
+            <row>
+              <entry><code>batchSize</code></entry>
+              <entry>examples per AdaGrad update</entry>
+              <entry>positive</entry>
+              <entry>256</entry>
+            </row>
+            <row>
+              <entry><code>learningRate</code></entry>
+              <entry>AdaGrad step size</entry>
+              <entry>finite and positive</entry>
+              <entry>0.02</entry>
+            </row>
+            <row>
+              <entry><code>l2</code></entry>
+              <entry>L2 penalty on the hidden and output weights</entry>
+              <entry>finite and not negative</entry>
+              <entry>1e-8</entry>
+            </row>
+            <row>
+              <entry><code>dropout</code></entry>
+              <entry>probability of dropping a hidden unit during training</entry>
+              <entry>in [0, 1)</entry>
+              <entry>0.5</entry>
+            </row>
+            <row>
+              <entry><code>wordCutoff</code></entry>
+              <entry>occurrences a word needs for its own embedding</entry>
+              <entry>not negative</entry>
+              <entry>2</entry>
+            </row>
+            <row>
+              <entry><code>suffixCutoff</code></entry>
+              <entry>occurrences a suffix needs for its own embedding</entry>
+              <entry>not negative</entry>
+              <entry>2</entry>
+            </row>
+            <row>
+              <entry><code>seed</code></entry>
+              <entry>seed for initialization, shuffling and dropout</entry>
+              <entry>any</entry>
+              <entry>17</entry>
+            </row>
+          </tbody>
+        </tgroup>
+      </table>
+      <para>
+        A value outside its range is rejected by the record with
+        <code>IllegalArgumentException</code> naming the setting, for example
+        <code>embeddingSize must be positive</code> or <code>learningRate must be
+        finite</code>; <code>FeedforwardPOSTaggerEdgeCaseTest.testSettingsRejectNonsenseValues</code>
+        lists every message. If a gradient, optimizer accumulator or updated weight becomes
+        non-finite during training, training stops with
+        <code>IllegalStateException</code> and returns no model. Check the learning rate,
+        the L2 penalty and the vector magnitudes before trying again.
+      </para>
+      <para>
+        Training is deterministic: the same samples in the same order, the same settings and
+        the same word vectors produce a byte-identical model on every platform and JVM. The
+        arithmetic follows strict IEEE 754 semantics and the trainer and tagger compute every
+        elementary function with <code>StrictMath</code>.
+        <code>FeedforwardPOSTrainerTest</code> trains twice and compares the saved bytes.
+      </para>
+      <para>
+        The model format stores at most 2<superscript>30</superscript> values per weight
+        matrix. Settings that, with the vocabulary of the samples, would need a larger
+        embedding, hidden, output or word vector matrix are rejected with
+        <code>IllegalArgumentException</code> naming the matrix before training allocates
+        it, as <code>FeedforwardPOSTrainerValidationTest.testModelTooLargeForTheFormat</code>
+        shows. A word whose modified UTF-8 encoding takes more than 65535 bytes, the longest
+        symbol the model format stores, is treated like a word below the cutoff: it shares
+        the unknown embedding, so a model trained on it can still be saved.
+      </para>
+    </section>
+
+    <section xml:id="tools.postagger.feedforward.probabilities">
+      <title>Tag probabilities</title>
+      <para>
+        How confident was the tagger? <code>topKSequences</code> returns the greedy tagging as
+        a single scored <code>Sequence</code>: <code>getProbs()</code> holds the softmax
+        probability of each assigned tag, one per token and each in the interval (0, 1], and
+        <code>getScore()</code> is the sum of the logs of those probabilities. There are no
+        alternative sequences, so a parser using this tagger receives one tagging candidate
+        per sentence. The <code>additionalContext</code> arguments of the
+        <code>POSTagger</code> methods are ignored.
+        <code>FeedforwardPOSTaggerUsageTest.testReadTaggingConfidences</code> runs this
+        example.
+      </para>
+      <programlisting language="java"><![CDATA[String[] sentence = {"the", "cat", "barks"};
+Sequence[] sequences = tagger.topKSequences(sentence);
+Sequence best = sequences[0];
+
+// One probability per token, each in (0, 1]:
+double[] probs = best.getProbs();]]></programlisting>
+    </section>
+
+    <section xml:id="tools.postagger.feedforward.vectors">
+      <title>Pretrained word vectors</title>
+      <para>
+        Pretrained word vectors are an opt-in. An overload of <code>train</code> takes a
+        <code>java.util.function.Function</code> that is asked once for each distinct
+        normalized training word, lowercased like the word vocabulary, and returns its
+        vector, or <code>null</code> for a word without one. The vectors of the training
+        words extend the input layer over the same five-word window and are stored inside
+        the model without being updated, so tagging needs no vector source. A further
+        overload also takes a lexicon: extra words, normalized the same way, whose vectors
+        are stored as well. The lexicon does not change the training examples; it widens
+        tagging-time coverage to words never seen in training. At tagging time a word
+        without a stored vector scores the vector block as zeros.
+        <code>FeedforwardPOSTaggerUsageTest.testTrainWithWordVectors</code> runs this example,
+        where <code>vectors</code> is a map from lowercased words to vectors.
+      </para>
+      <programlisting language="java"><![CDATA[// A vector per known word, null for a word without one.
+Function<CharSequence, float[]> wordVectors =
+    word -> vectors.get(word.toString());
+
+FeedforwardPOSModel model = FeedforwardPOSTrainer.train(
+    sampleStream, settings, wordVectors, List.of("puppies"));
+
+boolean stored = model.usesPretrainedVectors();
+FeedforwardPOSTagger tagger = new FeedforwardPOSTagger(model);
+String[] tags = tagger.tag(new String[] {"puppies", "bark"});
+// stored: true, tags: NNS VBP]]></programlisting>
+      <para>
+        Supplied vectors must have one consistent positive length and finite components,
+        including the vectors of lexicon words, and at least one training word must have a
+        vector. Invalid vectors cause <code>IllegalArgumentException</code>; the message
+        names the word and, for a non-finite value, the component index. Vectors are copied
+        without clipping or normalization, and training does not modify the supplied arrays.
+        Empty lexicon words, words already stored, words too long for the model format and
+        words the source has no vector for are skipped; a <code>null</code> lexicon entry is
+        rejected.
+        <code>FeedforwardPretrainedVectorsTest</code> shows that the vectors separate words
+        the discrete features cannot.
+      </para>
+    </section>
+
+    <section xml:id="tools.postagger.feedforward.models">
+      <title>Saving and loading models</title>
+      <para>
+        Save a trained model to a file and load it for tagging.
+        <code>FeedforwardPOSTaggerUsageTest.testSaveAndLoadFile</code> runs this example.
+      </para>
+      <programlisting language="java"><![CDATA[Path modelPath = Path.of("pos-feedforward.bin");
+try (OutputStream out = Files.newOutputStream(modelPath)) {
+  model.serialize(out);
+}
+
+FeedforwardPOSTagger reloaded = new FeedforwardPOSTagger(
+    FeedforwardPOSModel.load(modelPath));
+
+String[] tags = reloaded.tag(new String[] {"the", "cat", "barks"});]]></programlisting>
+      <para>
+        Models use a compact, versioned binary format. A model without word vectors is
+        written as <code>ONLP-FFPT-1</code> and a model with them as
+        <code>ONLP-FFPT-2</code>; both versions are read. The test resources hold one model
+        of each version, written when it was current, and
+        <code>FeedforwardPOSModelFormatTest</code> checks that they still load and tag as
+        they did then.
+      </para>
+      <para>
+        Loading rejects malformed data with <code>InvalidFormatException</code>, an
+        <code>IOException</code>: data without a format marker, a foreign marker, an
+        unsupported <code>ONLP-FFPT</code> version (the message names the versions this
+        release reads), a truncated model, a malformed symbol, inconsistent dimensions,
+        invalid vocabulary rows, duplicate symbols or tags, and non-finite weights. Storage
+        grows as values are read, so a short file declaring a large array does not allocate
+        that array in advance. <code>FeedforwardPOSModelLoadTest</code> and
+        <code>FeedforwardPOSModelValidationTest</code> cover these cases.
+      </para>
+      <para>
+        <code>serialize</code> flushes the caller's stream and leaves it open.
+        <code>load(InputStream)</code> leaves the stream open too, but reads it through a
+        buffer and may consume bytes past the end of the model, so pass a stream that ends
+        with the model, such as a file or an archive entry. <code>load(Path)</code> closes
+        the file after loading.
+      </para>
+    </section>
+
+    <section xml:id="tools.postagger.feedforward.runtime">
+      <title>Threads, memory and errors</title>
+      <para>
+        A trained or loaded model and a tagger can be shared between threads; every tagging
+        call keeps its state local. The first tagger created for a model enables a shared
+        scoring cache that stores the hidden-layer contribution of a feature slot and
+        embedding row once computed. The cache holds at most 32,768 such pairs, each with one
+        double per hidden unit, which is about 50 MB with the default 200 hidden units;
+        further pairs are computed directly. Cached values keep double precision, so cached
+        and direct scoring produce the same scores.
+      </para>
+      <para>
+        Every tagging method rejects a <code>null</code> sentence and a <code>null</code>
+        token with <code>IllegalArgumentException</code>; the message names the position, as
+        in <code>sentence[1] must not be null</code>. If a model produces a non-finite score,
+        the tagging methods throw <code>IllegalStateException</code>.
+      </para>
+    </section>
+  </section>
+</chapter>

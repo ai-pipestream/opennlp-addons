@@ -56,6 +56,7 @@
   <xi:include href="modules.xml" />
   <xi:include href="building.xml" />
   <xi:include href="addon-guidelines.xml" />
+  <xi:include href="neural-postag.xml" />
   <xi:include href="subword.xml" />
   <xi:include href="embeddings.xml" />
   <xi:include href="addons-eval.xml" />

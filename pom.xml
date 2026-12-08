@@ -108,6 +108,7 @@
 
     <modules>
         <module>opennlp-addons-docs</module>
+        <module>neural-postag</module>
         <module>subword</module>
         <module>embeddings-core</module>
         <module>embeddings-onnx</module>
