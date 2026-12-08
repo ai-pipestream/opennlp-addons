@@ -16,10 +16,13 @@
  */
 package opennlp.wordnet;
 
+import java.io.IOException;
+import java.nio.file.Path;
 import java.util.Collections;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
@@ -104,6 +107,25 @@ public class MorphyLemmatizerTest {
     assertEquals("ox", one("oxen", "NNS"));
     // better maps to good, also absent from the miniature lexicon.
     assertEquals("good", one("better", "JJR"));
+  }
+
+  /**
+   * As in WordNet's Morphy, the noun rules skip a word that ends in {@code ss} or has at most
+   * two letters: {@code boss} does not also give the genus {@code bos}, and {@code as} does
+   * not give the letter {@code a}. Longer plurals still detach, so {@code bosses} gives
+   * {@code boss}.
+   *
+   * @param tempDir The directory receiving the exception lists.
+   * @throws IOException Thrown if the fixture cannot be built.
+   */
+  @Test
+  void testNounRulesSkipWordsEndingInSsAndShortWords(@TempDir Path tempDir) throws IOException {
+    final MorphyLemmatizer morphy = new MorphyLemmatizer(
+        MorphyFixtures.lexicon(new String[] {"boss", "n"}, new String[] {"bos", "n"},
+            new String[] {"a", "n"}),
+        MorphyFixtures.exceptions(tempDir, "", "", "", ""));
+    assertEquals(List.of(List.of("boss"), List.of("O"), List.of("boss")),
+        morphy.lemmatize(List.of("boss", "as", "bosses"), List.of("NN", "NNS", "NNS")));
   }
 
   @Test
