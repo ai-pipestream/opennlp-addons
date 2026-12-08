@@ -37,7 +37,8 @@ import opennlp.tools.util.StringUtil;
 /**
  * Downcall bindings to the subset of the OpenVINO C API that embedding needs, written by hand
  * from the headers in {@code runtime/include/openvino/c}. The layouts assume a 64-bit platform,
- * where {@code size_t} and {@code int64_t} are 64 bits wide and enumerations 32 bits.
+ * where {@code size_t} and {@code int64_t} are 64 bits wide and enumerations 32 bits. The element
+ * type codes are those of OpenVINO 2025.1 and later; binding a library checks them.
  *
  * <p>Every call that returns an {@code ov_status_e} is checked: a nonzero status becomes an
  * {@link IllegalStateException} that names the function, the status and the message of
@@ -51,10 +52,10 @@ import opennlp.tools.util.StringUtil;
  */
 final class OpenVinoLibrary {
 
-  /** The {@code ov_element_type_e} value of {@code I32}. */
+  /** The {@code ov_element_type_e} value of {@code I32} in OpenVINO 2025.1 and later. */
   static final int ELEMENT_I32 = 9;
 
-  /** The {@code ov_element_type_e} value of {@code I64}. */
+  /** The {@code ov_element_type_e} value of {@code I64} in OpenVINO 2025.1 and later. */
   static final int ELEMENT_I64 = 10;
 
   /** The layout of {@code ov_shape_t}: the rank and a pointer to the dimensions. */
@@ -110,6 +111,7 @@ final class OpenVinoLibrary {
   private static final String TENSOR_DATA = "ov_tensor_data";
   private static final String TENSOR_SHAPE = "ov_tensor_get_shape";
   private static final String TENSOR_ELEMENT_TYPE = "ov_tensor_get_element_type";
+  private static final String TENSOR_BYTE_SIZE = "ov_tensor_get_byte_size";
   private static final String TENSOR_FREE = "ov_tensor_free";
   private static final String SET_INPUT_TENSOR = "ov_infer_request_set_input_tensor_by_index";
   private static final String INFER = "ov_infer_request_infer";
@@ -158,6 +160,7 @@ final class OpenVinoLibrary {
       function(TENSOR_DATA, STATUS_OF_TWO_ADDRESSES),
       function(TENSOR_SHAPE, STATUS_OF_TWO_ADDRESSES),
       function(TENSOR_ELEMENT_TYPE, STATUS_OF_TWO_ADDRESSES),
+      function(TENSOR_BYTE_SIZE, STATUS_OF_TWO_ADDRESSES),
       function(TENSOR_FREE, VOID_OF_ADDRESS),
       function(SET_INPUT_TENSOR, STATUS_OF_ADDRESS_INDEX_ADDRESS),
       function(INFER, STATUS_OF_ADDRESS),
@@ -165,6 +168,18 @@ final class OpenVinoLibrary {
       function(INFER_REQUEST_FREE, VOID_OF_ADDRESS),
       function(LAST_ERROR, FunctionDescriptor.of(ValueLayout.ADDRESS)),
       function(FREE, VOID_OF_ADDRESS));
+
+  /**
+   * The element types this module creates or reads, checked against the library by
+   * {@link #bind(Path, SymbolLookup)}.
+   */
+  private static final List<ElementType> ELEMENT_TYPES = List.of(
+      new ElementType("I64", ELEMENT_I64, Long.BYTES),
+      new ElementType("I32", ELEMENT_I32, Integer.BYTES),
+      new ElementType(FloatFormat.F32.name(), FloatFormat.F32.code(), FloatFormat.F32.byteSize()),
+      new ElementType(FloatFormat.F16.name(), FloatFormat.F16.code(), FloatFormat.F16.byteSize()),
+      new ElementType(FloatFormat.BF16.name(), FloatFormat.BF16.code(),
+          FloatFormat.BF16.byteSize()));
 
   /** The library loaded so far, by file, at most one. Guarded by itself. */
   private static final Map<Path, OpenVinoLibrary> LOADED = new HashMap<>();
@@ -194,6 +209,16 @@ final class OpenVinoLibrary {
    *     is not variadic.
    */
   private record Function(String symbol, FunctionDescriptor descriptor, int firstVariadic) {
+  }
+
+  /**
+   * An element type of OpenVINO.
+   *
+   * @param name The name of the type in OpenVINO.
+   * @param code The {@code ov_element_type_e} value of the type.
+   * @param byteSize The size of one element in bytes.
+   */
+  private record ElementType(String name, int code, int byteSize) {
   }
 
   /**
@@ -228,8 +253,9 @@ final class OpenVinoLibrary {
    *
    * @param file The C library file, such as {@code libopenvino_c.so}.
    * @return The bindings.
-   * @throws IOException Thrown if a library cannot be loaded, if a function is missing, if native
-   *     access is not enabled for this module, or if another C library file is already loaded.
+   * @throws IOException Thrown if a library cannot be loaded, if a function is missing, if the
+   *     library numbers element types as OpenVINO 2025.0 and earlier do, if native access is not
+   *     enabled for this module, or if another C library file is already loaded.
    */
   static OpenVinoLibrary load(final Path file) throws IOException {
     final Path absolute = file.toAbsolutePath().normalize();
@@ -258,13 +284,17 @@ final class OpenVinoLibrary {
   }
 
   /**
-   * Binds the functions this class calls to the symbols of a library that is already loaded.
-   * {@link #load(Path)} calls it for the OpenVINO C library; the tests call it for a stand-in.
+   * Binds the functions this class calls to the symbols of a library that is already loaded,
+   * and checks that the library numbers element types as this class does: OpenVINO 2025.0 and
+   * earlier number them one higher, which would make a tensor of another element size than the
+   * one this module writes or reads. {@link #load(Path)} calls it for the OpenVINO C library;
+   * the tests call it for a stand-in.
    *
    * @param file The library file, reported by {@link #file()} and in messages.
    * @param symbols The symbols of the library.
    * @return The bindings.
-   * @throws IOException Thrown if a function is missing.
+   * @throws IOException Thrown if a function is missing, or if an element type that this module
+   *     uses is unknown to the library or has another size there.
    */
   static OpenVinoLibrary bind(final Path file, final SymbolLookup symbols) throws IOException {
     final Linker linker = Linker.nativeLinker();
@@ -279,7 +309,38 @@ final class OpenVinoLibrary {
           : linker.downcallHandle(address, function.descriptor(),
               Linker.Option.firstVariadicArg(function.firstVariadic())));
     }
-    return new OpenVinoLibrary(file, Map.copyOf(handles));
+    final OpenVinoLibrary library = new OpenVinoLibrary(file, Map.copyOf(handles));
+    library.checkElementTypes();
+    return library;
+  }
+
+  /**
+   * Creates a tensor of one element of every type in {@link #ELEMENT_TYPES} and compares its size
+   * with the expected one.
+   *
+   * @throws IOException Thrown if a type is unknown to the library or has another size there.
+   */
+  private void checkElementTypes() throws IOException {
+    for (final ElementType type : ELEMENT_TYPES) {
+      final String prefix = "The OpenVINO C library " + file + " does not number its element "
+          + "types as OpenVINO 2025.1 and later do, which this add-on needs: " + type.name()
+          + " (code " + type.code() + ")";
+      final long byteSize;
+      try {
+        final MemorySegment tensor = createTensor(type.code(), 1);
+        try {
+          byteSize = tensorByteSize(tensor);
+        } finally {
+          freeTensor(tensor);
+        }
+      } catch (final IllegalStateException e) {
+        throw new IOException(prefix + " is unknown: " + e.getMessage(), e);
+      }
+      if (byteSize != type.byteSize()) {
+        throw new IOException(prefix + " has " + byteSize + " bytes instead of "
+            + type.byteSize());
+      }
+    }
   }
 
   /**
@@ -413,18 +474,40 @@ final class OpenVinoLibrary {
   }
 
   /**
-   * Gives access to the data of a tensor, {@code ov_tensor_data}.
+   * Gives access to the data of a tensor, {@code ov_tensor_data}, after checking with
+   * {@code ov_tensor_get_byte_size} that the tensor holds at least {@code byteSize} bytes, so
+   * that the returned segment never reaches past the tensor.
    *
    * @param tensor The tensor.
    * @param byteSize The size of the data in bytes.
    * @return The data, valid until the tensor is freed or its owner changes it.
-   * @throws IllegalStateException Thrown if the call fails.
+   * @throws IllegalStateException Thrown if a call fails or the tensor holds fewer bytes.
    */
   MemorySegment tensorData(final MemorySegment tensor, final long byteSize) {
+    final long held = tensorByteSize(tensor);
+    if (held < byteSize) {
+      throw new IllegalStateException("The tensor holds " + held + " bytes, but " + byteSize
+          + " are needed");
+    }
     try (Arena arena = Arena.ofConfined()) {
       final MemorySegment data = arena.allocate(ValueLayout.ADDRESS);
       check(TENSOR_DATA, tensor, data);
       return data.get(ValueLayout.ADDRESS, 0).reinterpret(byteSize);
+    }
+  }
+
+  /**
+   * Reads the size of the data of a tensor, {@code ov_tensor_get_byte_size}.
+   *
+   * @param tensor The tensor.
+   * @return The size in bytes.
+   * @throws IllegalStateException Thrown if the call fails.
+   */
+  long tensorByteSize(final MemorySegment tensor) {
+    try (Arena arena = Arena.ofConfined()) {
+      final MemorySegment size = arena.allocate(ValueLayout.JAVA_LONG);
+      check(TENSOR_BYTE_SIZE, tensor, size);
+      return size.get(ValueLayout.JAVA_LONG, 0);
     }
   }
 

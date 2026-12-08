@@ -21,7 +21,7 @@ import java.lang.foreign.ValueLayout;
 
 /**
  * The floating-point element types of an OpenVINO output tensor that this module reads. The
- * codes are the values of {@code ov_element_type_e} in the OpenVINO C API.
+ * codes are the values of {@code ov_element_type_e} in the C API of OpenVINO 2025.1 and later.
  */
 enum FloatFormat {
 
