@@ -312,6 +312,32 @@ public class InterchangeFilesTest {
     assertEquals(1, CasePassage.readJsonl(passages).size());
   }
 
+  /**
+   * A TSV cell is written as UTF-8, which cannot encode an unpaired surrogate. The records
+   * reject one, so the writers never replace a file and then fail halfway through it.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"\uD800", "x\uDC00", "\uDC00\uD800"})
+  void testTsvCellsRejectUnpairedSurrogates(String cell) {
+    assertMessage("headword must not contain an unpaired surrogate",
+        () -> new DictionaryEntry(cell, "x def"));
+    assertMessage("definition must not contain an unpaired surrogate",
+        () -> new DictionaryEntry("X", cell));
+    assertMessage("term must not contain an unpaired surrogate",
+        () -> new TermCount(cell, 1, true));
+  }
+
+  /** A supplementary character is a valid surrogate pair and round-trips through the TSV. */
+  @Test
+  void testTsvCellsKeepSupplementaryCharacters(@TempDir Path dir) throws IOException {
+    final List<DictionaryEntry> entries =
+        List.of(new DictionaryEntry("\uD801\uDC00", "a Deseret \uD83D\uDE00 definition."));
+    final Path file = dir.resolve("dictionary.tsv");
+    DictionaryEntry.writeTsv(entries, file);
+
+    assertEquals(entries, DictionaryEntry.readTsv(file));
+  }
+
   @Test
   void testTermCountValidation() {
     assertMessage("term must not be null", () -> new TermCount(null, 1, true));
