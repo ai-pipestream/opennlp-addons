@@ -463,6 +463,32 @@ class TeacherTokenizerTest {
     assertTrue(e.getMessage().contains("[BOS]"), e.getMessage());
   }
 
+  /**
+   * The {@code ids} array of a special token must be closed by {@code ]}. Each case is a valid
+   * teacher whose array end is replaced by another character; the structure still balances, so
+   * only the array check can tell.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', value = {"[2]|[2}|}", "[2]|[2x|x", "[2]|[2,3}|}"})
+  void testRejectsASpecialTokenIdArrayThatIsNotClosed(String valid, String malformed,
+                                                     String found, @TempDir Path dir)
+      throws IOException {
+    final String teacher = "{\"post_processor\":{\"type\":\"TemplateProcessing\","
+        + "\"single\":\"[CLS] $A\",\"special_tokens\":{\"[CLS]\":{\"id\":\"[CLS]\","
+        + "\"ids\":" + valid + "}}},\"model\":{\"type\":\"WordPiece\",\"unk_token\":\"[UNK]\","
+        + "\"vocab\":{\"[UNK]\":0,\"a\":1,\"[CLS]\":2}}}";
+    assertArrayEquals(new long[] {2, 1}, TeacherTokenizer.read(
+        write(dir, "valid.json", teacher), null).inputSequence(1));
+    final String json = teacher.replace(valid, malformed);
+    final Path tokenizerJson = write(dir, "tokenizer.json", json);
+
+    final InvalidFormatException e = assertThrows(InvalidFormatException.class,
+        () -> TeacherTokenizer.read(tokenizerJson, null));
+    final int offset = json.indexOf(malformed) + malformed.length();
+    assertEquals("Malformed tokenizer.json at offset " + offset + ": Expected ',' or ']' after "
+        + "a special token id, got '" + found + "'", e.getMessage());
+  }
+
   @Test
   void testRejectsAVocabularyIdUsedTwice(@TempDir Path dir) throws IOException {
     final Path tokenizerJson = write(dir, "tokenizer.json",
