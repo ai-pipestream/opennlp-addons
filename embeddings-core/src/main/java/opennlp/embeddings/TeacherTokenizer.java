@@ -77,7 +77,6 @@ final class TeacherTokenizer {
   private final int originalUnkId;
   private final String unkToken;
   private final String padToken;
-  private final int padTokenId;
   private final int[] bosIds;
   private final int[] eosIds;
   private final Map<String, Integer> idByOriginalToken;
@@ -87,8 +86,8 @@ final class TeacherTokenizer {
   private TeacherTokenizer(String json, String inputName, String modelType,
                            List<String> tokensByOriginalId,
                            Map<String, Integer> idByOriginalToken, int[] keptOriginalIds,
-                           int originalUnkId, String unkToken, String padToken, int padTokenId,
-                           int[] bosIds, int[] eosIds, Boolean lowerCase) {
+                           int originalUnkId, String unkToken, String padToken, int[] bosIds,
+                           int[] eosIds, Boolean lowerCase) {
     this.json = json;
     this.inputName = inputName;
     this.modelType = modelType;
@@ -98,7 +97,6 @@ final class TeacherTokenizer {
     this.originalUnkId = originalUnkId;
     this.unkToken = unkToken;
     this.padToken = padToken;
-    this.padTokenId = padTokenId;
     this.bosIds = bosIds;
     this.eosIds = eosIds;
     this.lowerCase = lowerCase;
@@ -224,8 +222,6 @@ final class TeacherTokenizer {
         ? new int[] {checkedTokenId(postProcessor.sepId(), "sep", tokenizerJsonFile)}
         : resolveNames(postProcessor.eosNames(), postProcessor.specialTokenIds(), idByToken,
             tokenizerJsonFile);
-    final Integer padId = padToken == null ? null : idByToken.get(padToken);
-    final int padTokenId = padId == null ? 0 : padId;
     final Set<String> keepSpecial = new HashSet<>();
     keepSpecial.add(unkToken);
     if (padToken != null) {
@@ -244,7 +240,7 @@ final class TeacherTokenizer {
     }
     return new TeacherTokenizer(json, inputName, modelType, tokensById, idByToken,
         kept.stream().mapToInt(Integer::intValue).toArray(), originalUnkId, unkToken, padToken,
-        padTokenId, bosIds, eosIds, lowerCase);
+        bosIds, eosIds, lowerCase);
   }
 
   /**
@@ -330,11 +326,6 @@ final class TeacherTokenizer {
   /** {@return the surviving tokens' ids in the teacher's id space, in matrix row order} */
   int[] keptOriginalIds() {
     return keptOriginalIds.clone();
-  }
-
-  /** {@return the teacher's pad token id, used to pad batches; 0 when the teacher names none} */
-  int padTokenId() {
-    return padTokenId;
   }
 
   /** {@return the unknown token's string} */

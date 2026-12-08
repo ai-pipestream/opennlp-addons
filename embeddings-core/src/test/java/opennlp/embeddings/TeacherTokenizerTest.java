@@ -98,7 +98,6 @@ class TeacherTokenizerTest {
     assertEquals(TeacherTokenizer.WORDPIECE, tokenizer.modelType());
     assertEquals(4, tokenizer.vocabularySize());
     assertArrayEquals(new int[] {0, 1, 5, 7}, tokenizer.keptOriginalIds());
-    assertEquals(0, tokenizer.padTokenId());
     assertEquals("[UNK]", tokenizer.unkToken());
     assertEquals("[PAD]", tokenizer.padToken());
     // Each row is fed to the teacher as [CLS, token, SEP].
@@ -148,7 +147,7 @@ class TeacherTokenizerTest {
     assertEquals(TeacherTokenizer.UNIGRAM, tokenizer.modelType());
     assertEquals(4, tokenizer.vocabularySize());
     assertArrayEquals(new int[] {1, 3, 4, 5}, tokenizer.keptOriginalIds());
-    assertEquals(1, tokenizer.padTokenId());
+    assertEquals("<pad>", tokenizer.padToken());
     assertEquals("<unk>", tokenizer.unkToken());
     // No post-processor, so the input sequence is the bare token.
     assertArrayEquals(new long[] {4}, tokenizer.inputSequence(2));
@@ -419,7 +418,7 @@ class TeacherTokenizerTest {
 
   /**
    * A pad token the teacher's {@code tokenizer_config.json} names but the vocabulary does not have
-   * is not a row; it must not be kept, and the pad id falls back to 0.
+   * is not a row; it is neither kept nor written to the added-token overlay.
    */
   @Test
   void testAPadTokenOutsideTheVocabularyIsIgnored(@TempDir Path dir) throws IOException {
@@ -429,8 +428,10 @@ class TeacherTokenizerTest {
     final TeacherTokenizer tokenizer =
         TeacherTokenizer.read(tokenizerJson, dir.resolve("tokenizer_config.json"));
 
-    assertEquals(0, tokenizer.padTokenId());
     assertArrayEquals(new int[] {3, 4, 5}, tokenizer.keptOriginalIds());
+    final Path cleaned = dir.resolve("cleaned.json");
+    tokenizer.writeCleaned(cleaned);
+    assertFalse(Files.readString(cleaned).contains("not-in-vocab"));
   }
 
   /**
