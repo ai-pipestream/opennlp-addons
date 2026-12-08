@@ -215,6 +215,10 @@ public final class SentencePieceTokenizer implements SubwordTokenizer, OffsetAwa
     }
 
     if (algorithm == Algorithm.UNIGRAM) {
+      if (mainPieces.isEmpty()) {
+        throw new InvalidFormatException("The unigram model defines no piece of the normal,"
+            + " user-defined or unused type.");
+      }
       final List<String> mainList = new ArrayList<>(mainPieces.size());
       final List<Integer> mainIds = new ArrayList<>(mainPieces.size());
       for (int i = 0; i < count; i++) {
