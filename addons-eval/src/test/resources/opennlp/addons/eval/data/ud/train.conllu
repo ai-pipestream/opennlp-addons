@@ -1,0 +1,105 @@
+# Licensed to the Apache Software Foundation (ASF) under one or more
+# contributor license agreements.  See the NOTICE file distributed with
+# this work for additional information regarding copyright ownership.
+# The ASF licenses this file to You under the Apache License, Version 2.0
+# (the "License"); you may not use this file except in compliance with
+# the License.  You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# sent_id = train-1
+# text = The dog saw the cat .
+1	The	the	DET	DT	_	0	dep	_	_
+2	dog	dog	NOUN	NN	_	0	dep	_	_
+3	saw	saw	VERB	VBD	_	0	dep	_	_
+4	the	the	DET	DT	_	0	dep	_	_
+5	cat	cat	NOUN	NN	_	0	dep	_	_
+6	.	.	PUNCT	.	_	0	dep	_	_
+
+# sent_id = train-2
+# text = The cat saw the dog .
+1	The	the	DET	DT	_	0	dep	_	_
+2	cat	cat	NOUN	NN	_	0	dep	_	_
+3	saw	saw	VERB	VBD	_	0	dep	_	_
+4	the	the	DET	DT	_	0	dep	_	_
+5	dog	dog	NOUN	NN	_	0	dep	_	_
+6	.	.	PUNCT	.	_	0	dep	_	_
+
+# sent_id = train-3
+# text = She fed the dog .
+1	She	she	PRON	PRP	_	0	dep	_	_
+2	fed	fed	VERB	VBD	_	0	dep	_	_
+3	the	the	DET	DT	_	0	dep	_	_
+4	dog	dog	NOUN	NN	_	0	dep	_	_
+5	.	.	PUNCT	.	_	0	dep	_	_
+
+# sent_id = train-4
+# text = He fed the cat .
+1	He	he	PRON	PRP	_	0	dep	_	_
+2	fed	fed	VERB	VBD	_	0	dep	_	_
+3	the	the	DET	DT	_	0	dep	_	_
+4	cat	cat	NOUN	NN	_	0	dep	_	_
+5	.	.	PUNCT	.	_	0	dep	_	_
+
+# sent_id = train-5
+# text = A bird saw a dog .
+1	A	a	DET	DT	_	0	dep	_	_
+2	bird	bird	NOUN	NN	_	0	dep	_	_
+3	saw	saw	VERB	VBD	_	0	dep	_	_
+4	a	a	DET	DT	_	0	dep	_	_
+5	dog	dog	NOUN	NN	_	0	dep	_	_
+6	.	.	PUNCT	.	_	0	dep	_	_
+
+# sent_id = train-6
+# text = She saw a bird .
+1	She	she	PRON	PRP	_	0	dep	_	_
+2	saw	saw	VERB	VBD	_	0	dep	_	_
+3	a	a	DET	DT	_	0	dep	_	_
+4	bird	bird	NOUN	NN	_	0	dep	_	_
+5	.	.	PUNCT	.	_	0	dep	_	_
+
+# sent_id = train-7
+# text = The dog fed the bird .
+1	The	the	DET	DT	_	0	dep	_	_
+2	dog	dog	NOUN	NN	_	0	dep	_	_
+3	fed	fed	VERB	VBD	_	0	dep	_	_
+4	the	the	DET	DT	_	0	dep	_	_
+5	bird	bird	NOUN	NN	_	0	dep	_	_
+6	.	.	PUNCT	.	_	0	dep	_	_
+
+# sent_id = train-8
+# text = He saw the bird .
+1	He	he	PRON	PRP	_	0	dep	_	_
+2	saw	saw	VERB	VBD	_	0	dep	_	_
+3	the	the	DET	DT	_	0	dep	_	_
+4	bird	bird	NOUN	NN	_	0	dep	_	_
+5	.	.	PUNCT	.	_	0	dep	_	_
+
+# sent_id = train-9
+# text = She didn't see the cat .
+1	She	she	PRON	PRP	_	0	dep	_	_
+2-3	didn't	_	_	_	_	_	_	_	_
+2	did	did	AUX	VBD	_	0	dep	_	_
+3	n't	n't	PART	RB	_	0	dep	_	_
+4	see	see	VERB	VB	_	0	dep	_	_
+5	the	the	DET	DT	_	0	dep	_	_
+6	cat	cat	NOUN	NN	_	0	dep	_	_
+7	.	.	PUNCT	.	_	0	dep	_	_
+
+# sent_id = train-10
+# text = He didn't feed the dog .
+1	He	he	PRON	PRP	_	0	dep	_	_
+2-3	didn't	_	_	_	_	_	_	_	_
+2	did	did	AUX	VBD	_	0	dep	_	_
+3	n't	n't	PART	RB	_	0	dep	_	_
+4	feed	feed	VERB	VB	_	0	dep	_	_
+5	the	the	DET	DT	_	0	dep	_	_
+6	dog	dog	NOUN	NN	_	0	dep	_	_
+7	.	.	PUNCT	.	_	0	dep	_	_
+

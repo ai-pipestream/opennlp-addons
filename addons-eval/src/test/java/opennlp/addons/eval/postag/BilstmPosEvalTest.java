@@ -21,6 +21,7 @@ import java.nio.file.Path;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import opennlp.addons.eval.EvalReport;
 import opennlp.addons.eval.EvalRuns;
@@ -35,6 +36,8 @@ import opennlp.tools.postag.neural.BilstmPOSTrainer;
 import opennlp.tools.util.MarkableFileInputStreamFactory;
 import opennlp.tools.util.ObjectStream;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
 /**
  * Trains the BiLSTM tagger of neural-postag on a Universal Dependencies treebank and scores
  * its UPOS word accuracy on the treebank's test split with core's {@link POSEvaluator}.
@@ -48,8 +51,9 @@ import opennlp.tools.util.ObjectStream;
  * the README.</p>
  *
  * <p>Training uses {@link BilstmPOSTrainer.Settings#defaults()} and takes minutes on a
- * laptop. The threshold is the regression floor of the neural-postag eval test; the TSV
- * report carries the measured accuracy.</p>
+ * laptop. Its worker count is the number of processors, which can change the last bits of
+ * the weights, so the model column of the report names it. The threshold is the regression
+ * floor of the neural-postag eval test; the TSV report carries the measured accuracy.</p>
  */
 class BilstmPosEvalTest {
 
@@ -65,8 +69,38 @@ class BilstmPosEvalTest {
     final Path dataset = EvalRuns.assumeDirectory(EvalRuns.DATA.dataset(DATASET));
     final Path trainFile = EvalRuns.assumeFile(dataset.resolve(TRAIN_FILE));
     final Path testFile = EvalRuns.assumeFile(dataset.resolve(TEST_FILE));
+    EvalRuns.finish(DATASET, evaluate(trainFile, testFile, BilstmPOSTrainer.Settings.defaults()));
+  }
 
-    final BilstmPOSTrainer.Settings settings = BilstmPOSTrainer.Settings.defaults();
+  @Test
+  void testFixtureTreebankWithSmallSettings(@TempDir Path root) throws IOException {
+    final Path dataset = EvalRuns.fixtures(root).dataset(DATASET);
+    final BilstmPOSTrainer.Settings settings = new BilstmPOSTrainer.Settings(16, 8, 8, 16, 30,
+        2, 1e-2, 5.0, 0.0, 1, 20, 17L, 1, 0.0, 0, false, 1, 0.0, 0.0, 1.0, 0.0, false);
+    final List<EvalReport> reports =
+        evaluate(dataset.resolve(TRAIN_FILE), dataset.resolve(TEST_FILE), settings);
+    final String model = "bilstm h16 e30 seed17 threads1";
+    assertEquals(List.of("upos.accuracy", "test.words", "train.seconds"),
+        reports.stream().map(EvalReport::metric).toList());
+    assertEquals(model, reports.get(0).model());
+    // Every test word occurs in training with the same tag; the contraction "didn't" counts
+    // as one word tagged AUX+PART.
+    assertEquals(EvalReport.atLeast("upos.accuracy", DATASET, model, 1.0, MIN_ACCURACY),
+        reports.get(0));
+    assertEquals(EvalReport.atLeast("test.words", DATASET, model, 11, 1.0), reports.get(1));
+  }
+
+  /**
+   * Trains the tagger on one CoNLL-U file and scores it on another.
+   *
+   * @param trainFile The training split.
+   * @param testFile The test split.
+   * @param settings The training settings.
+   * @return The reports: UPOS word accuracy, test word count and training time.
+   * @throws IOException Thrown if a file cannot be read.
+   */
+  static List<EvalReport> evaluate(Path trainFile, Path testFile,
+      BilstmPOSTrainer.Settings settings) throws IOException {
     final long trainStart = System.nanoTime();
     final BilstmPOSModel model;
     try (ObjectStream<POSSample> train = samples(trainFile)) {
@@ -79,12 +113,12 @@ class BilstmPosEvalTest {
       evaluator.evaluate(test);
     }
     final String modelName = "bilstm h" + settings.hiddenSize() + " e" + settings.epochs()
-        + " seed" + settings.seed();
-    EvalRuns.finish(DATASET, List.of(
+        + " seed" + settings.seed() + " threads" + settings.threads();
+    return List.of(
         EvalReport.atLeast("upos.accuracy", DATASET, modelName,
             evaluator.getWordAccuracy(), MIN_ACCURACY),
         EvalReport.atLeast("test.words", DATASET, modelName, evaluator.getWordCount(), 1.0),
-        EvalReport.atLeast("train.seconds", DATASET, modelName, trainSeconds, EvalRuns.RECORDED)));
+        EvalReport.atLeast("train.seconds", DATASET, modelName, trainSeconds, EvalRuns.RECORDED));
   }
 
   /**
