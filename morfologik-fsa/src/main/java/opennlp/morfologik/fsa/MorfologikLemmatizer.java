@@ -17,6 +17,7 @@
 
 package opennlp.morfologik.fsa;
 
+import java.io.UncheckedIOException;
 import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -76,6 +77,8 @@ public final class MorfologikLemmatizer implements Lemmatizer {
    * @return The first lemma of each token under its tag, or {@value #UNKNOWN}.
    * @throws IllegalArgumentException Thrown if an array is {@code null}, holds {@code null},
    *         or the arrays differ in length.
+   * @throws UncheckedIOException Thrown if an entry of a token does not decode, as
+   *         {@link MorfologikDictionary#lookup(CharSequence)} reports it.
    */
   @Override
   public String[] lemmatize(String[] toks, String[] tags) {
@@ -97,6 +100,8 @@ public final class MorfologikLemmatizer implements Lemmatizer {
    *         {@value #UNKNOWN}.
    * @throws IllegalArgumentException Thrown if a list is {@code null}, holds {@code null}, or
    *         the lists differ in length.
+   * @throws UncheckedIOException Thrown if an entry of a token does not decode, as
+   *         {@link MorfologikDictionary#lookup(CharSequence)} reports it.
    */
   @Override
   public List<List<String>> lemmatize(List<String> toks, List<String> tags) {
@@ -119,6 +124,8 @@ public final class MorfologikLemmatizer implements Lemmatizer {
    * @return The distinct lemmas in the dictionary's stored order. Never {@code null}; empty
    *         when the dictionary has no entry for the word.
    * @throws IllegalArgumentException Thrown if {@code word} is {@code null}.
+   * @throws UncheckedIOException Thrown if an entry of the word does not decode, as
+   *         {@link MorfologikDictionary#lookup(CharSequence)} reports it.
    */
   public List<String> lemmas(String word) {
     ParamChecks.requireNonNullArg(word, "word");

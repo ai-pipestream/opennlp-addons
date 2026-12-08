@@ -19,6 +19,7 @@ package opennlp.morfologik.fsa;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.CharacterCodingException;
@@ -27,6 +28,7 @@ import java.util.List;
 
 import opennlp.morfologik.fsa.MorfologikDictionaryReader.BaseFormEncoding;
 import opennlp.tools.commons.ThreadSafe;
+import opennlp.tools.util.InvalidFormatException;
 import opennlp.tools.util.ParamChecks;
 
 /**
@@ -94,9 +96,12 @@ public final class MorfologikDictionary {
    *
    * @param word The surface form, compared as written. Must not be {@code null}.
    * @return The analyses of the form in the automaton's stored order. Never {@code null};
-   *         empty when the dictionary has no entry for the form. Entries whose encoded base
-   *         or character data is malformed are left out.
+   *         empty when the dictionary has no entry for the form.
    * @throws IllegalArgumentException Thrown if {@code word} is {@code null}.
+   * @throws UncheckedIOException Thrown if an entry of the form does not decode under the
+   *         metadata, because its encoded base addresses bytes the form does not have or its
+   *         lemma or tag is not valid in the charset. The cause is an
+   *         {@link InvalidFormatException} that names the form.
    */
   public List<MorfologikWordData> lookup(CharSequence word) {
     ParamChecks.requireNonNullArg(word, "word");
@@ -104,19 +109,15 @@ public final class MorfologikDictionary {
     if (word.isEmpty()) {
       return results;
     }
-    final byte[] form = encode(metadata.conversion().apply(word.toString()));
+    final String converted = metadata.conversion().apply(word.toString());
+    final byte[] form = encode(converted);
     if (form == null || MorfologikDictionaryReader.indexOf(form, metadata.separator(), 0) >= 0) {
       return results;
     }
     final byte[] prefix = new byte[form.length + 1];
     System.arraycopy(form, 0, prefix, 0, form.length);
     prefix[form.length] = metadata.separator();
-    automaton.forEachSuffix(prefix, suffix -> {
-      final MorfologikWordData data = decode(form, suffix);
-      if (data != null) {
-        results.add(data);
-      }
-    });
+    automaton.forEachSuffix(prefix, suffix -> results.add(decode(converted, form, suffix)));
     return results;
   }
 
@@ -140,11 +141,13 @@ public final class MorfologikDictionary {
   /**
    * Decodes the fields after a form's separator.
    *
+   * @param word The form, for the error message.
    * @param form The encoded form.
    * @param suffix The encoded base, then optionally the separator and the tag.
-   * @return The analysis, or {@code null} if the entry is malformed.
+   * @return The analysis.
+   * @throws UncheckedIOException Thrown if the entry is malformed.
    */
-  private MorfologikWordData decode(byte[] form, byte[] suffix) {
+  private MorfologikWordData decode(String word, byte[] form, byte[] suffix) {
     final BaseFormEncoding encoding = metadata.encoding();
     final int separator = MorfologikDictionaryReader.indexOf(suffix, metadata.separator(),
         MorfologikDictionaryReader.controlBytes(encoding));
@@ -158,7 +161,8 @@ public final class MorfologikDictionary {
           : decodeText(suffix, separator + 1, suffix.length - separator - 1);
       return new MorfologikWordData(lemma, tag);
     } catch (IllegalArgumentException | CharacterCodingException e) {
-      return null;
+      throw new UncheckedIOException(new InvalidFormatException(
+          "malformed morfologik entry for form " + word, e));
     }
   }
 
