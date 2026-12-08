@@ -17,6 +17,7 @@
 
 package opennlp.morfologik.fsa;
 
+import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -32,9 +33,12 @@ import opennlp.tools.util.StringUtil;
  *
  * <p>A token is looked up as written, then lower-cased, then lower-cased with its first code
  * point in title case, so {@code MICE} finds the form {@code mice} and {@code warszawy}
- * finds the form {@code Warszawy}. The first of these forms with an entry for the
- * tag gives the lemmas. Case mapping is locale independent. A token without a lemma gets
- * {@value #UNKNOWN}, as {@code DictionaryLemmatizer} gives it.</p>
+ * finds the form {@code Warszawy}. Then the same three forms of the token composed to
+ * Unicode normalization form NFC are tried, so {@code Häuser} spelled with U+0308 COMBINING
+ * DIAERESIS finds the form spelled with U+00E4. The first
+ * of these forms with an entry for the tag gives the lemmas. Case mapping works on code points
+ * and is locale independent. A token without a lemma gets {@value #UNKNOWN}, as
+ * {@code DictionaryLemmatizer} gives it.</p>
  *
  * <p>{@link #lemmas(String)} lists the lemmas of a word under every tag, for pipelines without
  * part-of-speech tags.</p>
@@ -144,14 +148,25 @@ public final class MorfologikLemmatizer implements Lemmatizer {
   }
 
   /**
-   * Lists the case variants a word is looked up as.
+   * Lists the forms a word is looked up as.
    *
    * @param word The word.
-   * @return The word, its lower-case form and that form with a title-case first code point,
-   *         without repeats.
+   * @return The case variants of the word, then those of its NFC composition, without repeats.
    */
-  private static Set<String> forms(String word) {
+  private Set<String> forms(String word) {
     final Set<String> forms = new LinkedHashSet<>();
+    addCaseVariants(word, forms);
+    addCaseVariants(Normalizer.normalize(word, Normalizer.Form.NFC), forms);
+    return forms;
+  }
+
+  /**
+   * Adds a word, its lower-case form and that form with a title-case first code point.
+   *
+   * @param word The word.
+   * @param forms The forms to add to.
+   */
+  private void addCaseVariants(String word, Set<String> forms) {
     forms.add(word);
     final String lower = StringUtil.toLowerCase(word);
     forms.add(lower);
@@ -161,7 +176,6 @@ public final class MorfologikLemmatizer implements Lemmatizer {
           .appendCodePoint(Character.toTitleCase(first))
           .append(lower, Character.charCount(first), lower.length()).toString());
     }
-    return forms;
   }
 
   /**
