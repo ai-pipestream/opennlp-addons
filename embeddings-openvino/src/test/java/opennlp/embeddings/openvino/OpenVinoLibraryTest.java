@@ -103,9 +103,38 @@ class OpenVinoLibraryTest {
   @Test
   void aFailedCallWithoutAnyMessageNamesTheStatusOnly() throws IOException {
     final OpenVinoLibrary library = fake.library();
-    fake.fail("ov_core_create", FakeOpenVino.INVALID_C_PARAM, null);
+    fake.fail("ov_core_create", FakeOpenVino.GENERAL_ERROR, null);
     final IllegalStateException e = assertThrows(IllegalStateException.class, library::createCore);
-    assertEquals("ov_core_create failed with status -14 (INVALID_C_PARAM)", e.getMessage());
+    assertEquals("ov_core_create failed with status -1 (GENERAL_ERROR)", e.getMessage());
+  }
+
+  @ParameterizedTest
+  @CsvSource({"-1, GENERAL_ERROR", "-2, NOT_IMPLEMENTED", "-8, REQUEST_BUSY",
+      "-13, INFER_CANCELLED", "-17, UNKNOW_EXCEPTION"})
+  void aStatusMappedFromAnOpenVinoExceptionCarriesItsMessage(final int status,
+      final String name) throws IOException {
+    final OpenVinoLibrary library = fake.library();
+    fake.fail("ov_infer_request_infer", status, "Infer request failed");
+    final IllegalStateException e = assertThrows(IllegalStateException.class,
+        () -> library.infer(MemorySegment.NULL));
+    assertEquals("ov_infer_request_infer failed with status " + status + " (" + name
+        + "): Infer request failed", e.getMessage());
+  }
+
+  @ParameterizedTest
+  @CsvSource({"-3, NETWORK_NOT_LOADED", "-5, NOT_FOUND", "-6, OUT_OF_BOUNDS",
+      "-14, INVALID_C_PARAM", "-16, NOT_IMPLEMENT_C_METHOD", "-18, unknown status",
+      "1, unknown status"})
+  void aStatusThatSetsNoMessageDoesNotCarryAnOlderOne(final int status, final String name)
+      throws IOException {
+    final OpenVinoLibrary library = fake.library();
+    // The last error message of OpenVINO is that of the process and stays until a core is freed.
+    fake.lastError("Device with \"NPU\" name is not registered in the OpenVINO Runtime");
+    fake.fail("ov_infer_request_infer", status, null);
+    final IllegalStateException e = assertThrows(IllegalStateException.class,
+        () -> library.infer(MemorySegment.NULL));
+    assertEquals("ov_infer_request_infer failed with status " + status + " (" + name + ")",
+        e.getMessage());
   }
 
   @Test
