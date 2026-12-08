@@ -24,11 +24,13 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import opennlp.tools.geo.GazetteerEntry;
@@ -64,6 +66,9 @@ public class BundledDataAuditTest {
   /** Values the case-anomaly check flags that are verified correct upstream spellings. */
   private static final Set<String> LEGIT_CASE_ANOMALIES =
       Set.of("KwaZulu-Natal", "HaMerkaz", "HaDarom", "HaZafon");
+
+  /** The ISO 3166-1 code exceptionally reserved for the United Kingdom, whose code is GB. */
+  private static final String UNITED_KINGDOM_RESERVED_CODE = "UK";
 
   /** Alternate names that cut the canonical name inside a word and are upstream spellings. */
   private static final Set<String> VERIFIED_SHORT_FORMS = Set.of("Antwerp", "Atbara", "Padang");
@@ -220,6 +225,119 @@ public class BundledDataAuditTest {
   @ValueSource(strings = {"S", "Le", "F", "M", "C", "Yaound", "H", "K"})
   void testANameCutAtAnAccentResolvesToNothing(String cut) {
     assertEquals(List.of(), BundledGazetteer.getInstance().lookup(cut));
+  }
+
+  /**
+   * The upstream distribution replaces some accented letters with wrong letters, as in
+   * {@code Ciudad de Mdxico} for Ciudad de México, or cuts a value at one, as in
+   * {@code Ciudad de M}. Such a spelling must not survive a regeneration.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"Ciudad de M", "Ciudad de Mdxico", "Ciudad de Panam", "Grande S",
+      "Grande S o Luss", "Grande Vitaria", "Grande Vitpria", "Hh Noi", "Th nh Pho Ho Chy Minh",
+      "Thanh Pho Ho Cha Minh", "Mhnchen", "Kaln", "N'Djamnna", "San Miguel de Tucumnn", "rumqi",
+      "Cramqi (Wulumqi)", "Athnnai", "El Djazacr", "El Djazasr", "Phrto Alegre"})
+  void testADamagedUpstreamSpellingResolvesToNothing(String damaged) {
+    assertEquals(List.of(), BundledGazetteer.getInstance().lookup(damaged));
+  }
+
+  /** A damaged upstream spelling verified against an accented sibling field is repaired. */
+  @ParameterizedTest
+  @CsvSource({"Ciudad de Mexico, 1159151587", "Ha Noi, 1159151251",
+      "Thanh Pho Ho Chi Minh, 1159151253", "Grande Sao Luis, 1159150183",
+      "Grande Vitoria, 1159147621"})
+  void testARepairedAlternateSpellingFindsItsPlace(String spelling, String recordId) {
+    assertEquals(List.of(recordId), BundledGazetteer.getInstance().lookup(spelling).stream()
+        .map(GazetteerEntry::recordId).toList());
+  }
+
+  /**
+   * The upstream distribution also replaces some accented letters with a hyphen or a space, as
+   * in {@code F-s} for Fès next to {@code Fes}. No alternate name is another spelling of its
+   * record with letters replaced by hyphens or spaces.
+   */
+  @Test
+  void testNoAlternateNameReplacesLettersOfAnotherSpellingWithHyphensOrSpaces() {
+    final List<String> damaged = new ArrayList<>();
+    for (final GazetteerEntry entry : entries) {
+      final List<String> spellings = new ArrayList<>(entry.alternateNames());
+      spellings.add(entry.name());
+      for (final String alternateName : entry.alternateNames()) {
+        for (final String spelling : spellings) {
+          if (lettersReplacedByHyphensOrSpaces(alternateName, spelling)) {
+            damaged.add(entry.recordId() + " " + spelling + ": " + alternateName);
+          }
+        }
+      }
+    }
+    assertEquals(List.of(), damaged);
+  }
+
+  /**
+   * {@return {@code true} if {@code damaged} is {@code spelling} with one or more letters
+   * replaced by a hyphen or a space and is otherwise the same}
+   */
+  private boolean lettersReplacedByHyphensOrSpaces(String damaged, String spelling) {
+    final int[] damagedCodePoints = damaged.codePoints().toArray();
+    final int[] spellingCodePoints = spelling.codePoints().toArray();
+    if (damagedCodePoints.length != spellingCodePoints.length || damaged.equals(spelling)) {
+      return false;
+    }
+    for (int i = 0; i < damagedCodePoints.length; i++) {
+      if (damagedCodePoints[i] != spellingCodePoints[i]
+          && (damagedCodePoints[i] != '-' && damagedCodePoints[i] != ' '
+              || !Character.isLetter(spellingCodePoints[i]))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Upstream fields name the country that operates an Antarctic station, as in {@code USA} for
+   * McMurdo Station. A country code must not find such a station, or a mention of the country
+   * would place a text in Antarctica.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"USA", UNITED_KINGDOM_RESERVED_CODE})
+  void testACountryCodeFindsNoAntarcticStation(String code) {
+    assertEquals(List.of(), BundledGazetteer.getInstance().lookup(code).stream()
+        .filter(entry -> "AQ".equals(entry.countryCode())).map(GazetteerEntry::name).toList());
+  }
+
+  /**
+   * No alternate name, and no comma separated part of one, is the ISO 3166-1 alpha-2 or alpha-3
+   * code or the short English name of a country, compared by the gazetteer's folding rule. Every
+   * record of the bundled table is a populated place and none is a country: a city-state such
+   * as Singapore carries the country's name as its name, which this check does not inspect.
+   */
+  @Test
+  void testNoAlternateNameIsACountryNameOrCode() {
+    final Set<String> countryKeys = countryKeys();
+    final List<String> countries = new ArrayList<>();
+    for (final GazetteerEntry entry : entries) {
+      for (final String alternateName : entry.alternateNames()) {
+        for (final String part : StringUtil.split(alternateName, ',')) {
+          if (countryKeys.contains(GazetteerIndex.foldKey(part))) {
+            countries.add(entry.recordId() + " " + entry.name() + ": " + alternateName);
+          }
+        }
+      }
+    }
+    assertEquals(List.of(), countries);
+  }
+
+  /** {@return the folded codes and English short names of the ISO 3166-1 countries} */
+  private Set<String> countryKeys() {
+    final Set<String> keys = new HashSet<>();
+    keys.add(GazetteerIndex.foldKey(UNITED_KINGDOM_RESERVED_CODE));
+    for (final String alpha2 : Locale.getISOCountries()) {
+      final Locale country = new Locale.Builder().setRegion(alpha2).build();
+      keys.add(GazetteerIndex.foldKey(alpha2));
+      keys.add(GazetteerIndex.foldKey(country.getISO3Country()));
+      keys.add(GazetteerIndex.foldKey(country.getDisplayCountry(Locale.ENGLISH)));
+    }
+    return keys;
   }
 
   @Test
