@@ -18,6 +18,7 @@ package opennlp.embeddings.index;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.DirectoryNotEmptyException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
@@ -36,6 +37,7 @@ import opennlp.tools.util.InvalidFormatException;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /** Tests the files shared by the exact and quantized index formats. */
@@ -96,15 +98,37 @@ class IndexFilesTest {
       throws IOException {
     files(directory).write(List.of("Alice"), file -> Files.write(file, new byte[] {1}));
 
-    assertThrows(IOException.class,
+    final IOException e = assertThrows(IOException.class,
         () -> files(directory).write(List.of("Queen"), file -> {
           Files.write(file, new byte[] {2});
           throw new IOException("test write failure");
         }));
 
+    assertEquals("test write failure", e.getMessage());
+    assertEquals(0, e.getSuppressed().length);
     assertEquals(List.of("Alice"), files(directory).readIds());
     assertArrayEquals(new byte[] {1}, Files.readAllBytes(directory.resolve(VECTORS_FILE)));
     assertNoTemporaryFiles(directory);
+  }
+
+  /**
+   * A temporary file that cannot be deleted after a failed write does not hide the failure: the
+   * cleanup error is attached to it as a suppressed exception.
+   */
+  @Test
+  void testACleanupFailureIsSuppressedByTheWriteFailure(@TempDir Path directory)
+      throws IOException {
+    final IOException e = assertThrows(IOException.class,
+        () -> files(directory).write(List.of("Queen"), file -> {
+          // A non-empty directory in place of the temporary file cannot be deleted.
+          Files.delete(file);
+          Files.createDirectories(file.resolve("blocker"));
+          throw new IOException("test write failure");
+        }));
+
+    assertEquals("test write failure", e.getMessage());
+    assertEquals(1, e.getSuppressed().length);
+    assertInstanceOf(DirectoryNotEmptyException.class, e.getSuppressed()[0]);
   }
 
   @Test
