@@ -18,7 +18,9 @@ package opennlp.tools.dehyphenation;
 
 import java.io.Serial;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Predicate;
 
 import opennlp.tools.util.ParamChecks;
@@ -262,7 +264,7 @@ public class DehyphenationCharSequenceNormalizer implements OffsetAwareNormalize
 
   /**
    * Chooses the hyphens to keep in one chain of breaks, in the order the class
-   * documentation lists.
+   * documentation lists. The lexicon is asked about each word at most once per chain.
    *
    * @param text The input text.
    * @param breaks The breaks of the chain.
@@ -271,30 +273,37 @@ public class DehyphenationCharSequenceNormalizer implements OffsetAwareNormalize
    */
   private boolean[] keptHyphens(CharSequence text, List<Break> breaks, List<String> segments) {
     final int count = breaks.size();
+    final boolean[] keep = new boolean[count];
+    boolean keepable = false;
+    for (final Break at : breaks) {
+      keepable |= Character.codePointAt(text, at.hyphen()) != SOFT_HYPHEN;
+    }
+    if (!keepable) {
+      return keep;
+    }
+    final Map<String, Boolean> answers = new HashMap<>();
     final String joined = String.join("", segments);
-    if (joined.indexOf('-') < 0 && isKnown(joined)) {
-      return new boolean[count];
+    if (joined.indexOf('-') < 0 && isKnown(joined, answers)) {
+      return keep;
     }
     if (count <= MAX_CHAIN_SEARCH) {
-      int keepable = 0;
+      int keepableMask = 0;
       for (int b = 0; b < count; b++) {
         if (Character.codePointAt(text, breaks.get(b).hyphen()) != SOFT_HYPHEN) {
-          keepable |= 1 << b;
+          keepableMask |= 1 << b;
         }
       }
-      int mask = search(segments, keepable, 0, false);
+      int mask = search(segments, keepableMask, 0, false, answers);
       if (mask < 0) {
-        mask = search(segments, keepable, 1, true);
+        mask = search(segments, keepableMask, 1, true, answers);
       }
       if (mask >= 0) {
-        final boolean[] keep = new boolean[count];
         for (int b = 0; b < count; b++) {
           keep[b] = (mask & 1 << b) != 0;
         }
         return keep;
       }
     }
-    final boolean[] keep = new boolean[count];
     for (int b = 0; b < count; b++) {
       final Break at = breaks.get(b);
       if (Character.codePointAt(text, at.hyphen()) == SOFT_HYPHEN) {
@@ -305,8 +314,8 @@ public class DehyphenationCharSequenceNormalizer implements OffsetAwareNormalize
       final String leftPart = left.substring(left.lastIndexOf('-') + 1);
       final int rightHyphen = right.indexOf('-');
       final String rightPart = rightHyphen < 0 ? right : right.substring(0, rightHyphen);
-      keep[b] = isKnown(leftPart + "-" + rightPart)
-          || (isKnown(leftPart) && isKnown(rightPart))
+      keep[b] = isKnown(leftPart + "-" + rightPart, answers)
+          || (isKnown(leftPart, answers) && isKnown(rightPart, answers))
           || isCompound(text, at.hyphen(), at.end());
     }
     return keep;
@@ -320,9 +329,11 @@ public class DehyphenationCharSequenceNormalizer implements OffsetAwareNormalize
    * @param fewest The fewest hyphens to keep.
    * @param whole {@code true} to require the hyphenated word to be known, {@code false}
    *              to require each of its hyphen-separated parts to be known.
+   * @param answers The lexicon answers of this chain, by word.
    * @return The first mask of kept hyphens that satisfies the test, or {@code -1}.
    */
-  private int search(List<String> segments, int keepable, int fewest, boolean whole) {
+  private int search(List<String> segments, int keepable, int fewest, boolean whole,
+      Map<String, Boolean> answers) {
     final int breaks = segments.size() - 1;
     for (int kept = fewest; kept <= breaks; kept++) {
       for (int mask = 0; mask < 1 << breaks; mask++) {
@@ -330,7 +341,7 @@ public class DehyphenationCharSequenceNormalizer implements OffsetAwareNormalize
           continue;
         }
         final String candidate = candidate(segments, mask);
-        if (whole ? isKnown(candidate) : allPartsKnown(candidate)) {
+        if (whole ? isKnown(candidate, answers) : allPartsKnown(candidate, answers)) {
           return mask;
         }
       }
@@ -360,14 +371,15 @@ public class DehyphenationCharSequenceNormalizer implements OffsetAwareNormalize
    * Tests whether every hyphen-separated part of a word is known.
    *
    * @param word The word.
+   * @param answers The lexicon answers of this chain, by word.
    * @return {@code true} if no part is empty or unknown.
    */
-  private boolean allPartsKnown(String word) {
+  private boolean allPartsKnown(String word, Map<String, Boolean> answers) {
     int start = 0;
     while (true) {
       final int hyphen = word.indexOf('-', start);
       final int end = hyphen < 0 ? word.length() : hyphen;
-      if (!isKnown(word.substring(start, end))) {
+      if (!isKnown(word.substring(start, end), answers)) {
         return false;
       }
       if (hyphen < 0) {
@@ -381,17 +393,35 @@ public class DehyphenationCharSequenceNormalizer implements OffsetAwareNormalize
    * Asks the lexicon about a word and, when it differs, its lowercase form.
    *
    * @param word The word.
+   * @param answers The lexicon answers of this chain, by word.
    * @return {@code true} if the word is known.
    */
-  private boolean isKnown(String word) {
+  private boolean isKnown(String word, Map<String, Boolean> answers) {
     if (word.isEmpty()) {
       return false;
     }
-    if (lexicon.test(word)) {
+    if (ask(word, answers)) {
       return true;
     }
     final String lower = StringUtil.toLowerCase(word);
-    return !lower.equals(word) && lexicon.test(lower);
+    return !lower.equals(word) && ask(lower, answers);
+  }
+
+  /**
+   * Asks the lexicon about a word unless the chain already has the answer.
+   *
+   * @param word The word.
+   * @param answers The lexicon answers of this chain, by word.
+   * @return The answer of the lexicon.
+   */
+  private boolean ask(String word, Map<String, Boolean> answers) {
+    final Boolean known = answers.get(word);
+    if (known != null) {
+      return known;
+    }
+    final boolean answer = lexicon.test(word);
+    answers.put(word, answer);
+    return answer;
   }
 
   /**

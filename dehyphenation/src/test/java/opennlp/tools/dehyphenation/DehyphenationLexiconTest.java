@@ -188,6 +188,29 @@ class DehyphenationLexiconTest {
             "Lebens\u00ADmittel-\nindustrie"));
   }
 
+  /** The lexicon is asked about each word once, as written and then in lowercase. */
+  @Test
+  void testEachWordIsAskedOnce() {
+    final RecordingLexicon known = new RecordingLexicon();
+
+    Assertions.assertEquals("Litigation",
+        new DehyphenationCharSequenceNormalizer(known).normalize("Litiga-\ntion").toString());
+    Assertions.assertEquals(List.of("Litigation", "litigation", "Litiga", "litiga", "Litiga-tion",
+        "litiga-tion"), known.asked);
+  }
+
+  /** A break at a soft hyphen is always joined, so the lexicon is not asked about it. */
+  @Test
+  void testSoftHyphenBreaksAreNotLookedUp() {
+    final RecordingLexicon known = new RecordingLexicon();
+    final DehyphenationCharSequenceNormalizer normalizer =
+        new DehyphenationCharSequenceNormalizer(known);
+
+    Assertions.assertEquals("McDonald", normalizer.normalize("Mc\u00AD\nDonald").toString());
+    Assertions.assertEquals("abc", normalizer.normalize("a\u00AD\nb\u00AD\nc").toString());
+    Assertions.assertEquals(List.of(), known.asked);
+  }
+
   @Test
   void testRejectsNullLexicon() {
     Assertions.assertThrows(IllegalArgumentException.class,
