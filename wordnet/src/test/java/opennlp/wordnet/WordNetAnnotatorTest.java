@@ -139,6 +139,21 @@ class WordNetAnnotatorTest {
     assertEquals(List.of("dog/NOUN/0@4"), senses(document));
   }
 
+  /**
+   * Skips a token that folds to an empty lemma, such as a run of underscores, so the expander
+   * never receives a blank term.
+   */
+  @Test
+  void testSkipsTokensThatFoldToAnEmptyLemma() {
+    final WordNetAnnotator annotator = WordNetAnnotator.builder(LEXICON)
+        .expander(LexicalExpander.builder(LEXICON).build()).build();
+    final Document document = annotator.annotate(tokens("__", "dog"));
+
+    assertEquals(List.of("dog/NOUN/0@3"), senses(document));
+    assertTrue(document.get(WordNetAnnotator.EXPANSIONS).stream()
+        .allMatch(a -> a.span().getStart() == 3));
+  }
+
   @Test
   void testDeclaresItsLayers() {
     final WordNetAnnotator sensesOnly = WordNetAnnotator.builder(LEXICON).build();
