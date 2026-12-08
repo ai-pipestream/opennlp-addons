@@ -57,6 +57,14 @@ public class LexicalExpanderTest {
 
   /** The verb shikaru, to scold, U+53F1 U+308B. */
   private static final String SHIKARU = "\u53f1\u308b";
+  /** The Russian noun pyos, dog, with the precomposed yo U+0451. */
+  private static final String PYOS = "\u043f\u0451\u0441";
+  /** The Russian noun sobaka, dog. */
+  private static final String SOBAKA = "\u0441\u043e\u0431\u0430\u043a\u0430";
+  /** The Russian noun shavka, mutt. */
+  private static final String SHAVKA = "\u0448\u0430\u0432\u043a\u0430";
+  /** The Russian noun zhivotnoe, animal. */
+  private static final String ZHIVOTNOE = "\u0436\u0438\u0432\u043e\u0442\u043d\u043e\u0435";
 
   // dog: sense 1 = {dog, domestic dog} -> canid -> carnivore, with hyponym puppy;
   //      sense 2 = {dog, frank, hot dog} -> sausage. The verb sense = {dog, chase}.
@@ -67,6 +75,8 @@ public class LexicalExpanderTest {
   // swimming: the noun sense {swimming, swim}; swim is also a verb {swim}.
   // U+53F1 U+308B (shikaru, to scold): the verb sense with its supplementary-plane kanji
   // spelling U+20B9F U+308B and its halfwidth katakana spelling U+FF7C U+FF76 U+FF99.
+  // sobaka: sense 1 = {sobaka, pyos} -> animal; sense 2 = {sobaka, pyos, shavka} -> animal,
+  //      with the yo of pyos written as e and a combining diaeresis.
   // Lookups fold through LemmaFolding, exactly as the readers fold their keys at load time.
   private static LexicalKnowledgeBase lexicon() {
     final Map<String, Synset> synsets = new HashMap<>();
@@ -113,8 +123,16 @@ public class LexicalExpanderTest {
     final Synset j1 = new Synset("j1", WordNetPOS.VERB,
         List.of(SHIKARU, "\ud842\udf9f\u308b", "\uff7c\uff76\uff99"), "to scold", Map.of());
 
+    final Synset r1 = new Synset("r1", WordNetPOS.NOUN, List.of(SOBAKA, PYOS), "dog",
+        Map.of(WordNetRelation.HYPERNYM, List.of("r3")));
+    final Synset r2 = new Synset("r2", WordNetPOS.NOUN,
+        List.of(SOBAKA, "\u043f\u0435\u0308\u0441", SHAVKA), "mongrel",
+        Map.of(WordNetRelation.HYPERNYM, List.of("r3")));
+    final Synset r3 = new Synset("r3", WordNetPOS.NOUN, List.of(ZHIVOTNOE), "animal",
+        Map.of());
+
     for (final Synset synset : List.of(n1, n2, n3, n4, n5, n6, v1, m1, c1, c2,
-        p1, p2, p3, p4, b1, s1, s2, j1)) {
+        p1, p2, p3, p4, b1, s1, s2, j1, r1, r2, r3)) {
       synsets.put(synset.id(), synset);
     }
     senses.put("dog|NOUN", List.of(n1, n5));
@@ -128,6 +146,7 @@ public class LexicalExpanderTest {
     senses.put("swim|NOUN", List.of(s1));
     senses.put("swim|VERB", List.of(s2));
     senses.put(SHIKARU + "|VERB", List.of(j1));
+    senses.put(SOBAKA + "|NOUN", List.of(r1, r2));
 
     return new LexicalKnowledgeBase() {
       @Override
@@ -274,6 +293,21 @@ public class LexicalExpanderTest {
     final Expansion dog = find(expansions, "dog");
     assertEquals(1.0, dog.weight());
     assertEquals(1, expansions.stream().filter(e -> e.term().equals("dog")).count());
+  }
+
+  /**
+   * Deduplicates terms through the lexicon's lemma folding: the second sense writes the yo of
+   * pyos decomposed, which folds to the first sense's spelling, so pyos appears once with the
+   * first sense's weight. The query in capitals is excluded as the input.
+   */
+  @Test
+  void testDeduplicatesCanonicallyEquivalentTerms() {
+    assertEquals(List.of(
+            new Expansion(PYOS, Kind.SYNONYM, 0, 0, 1.0),
+            new Expansion(SHAVKA, Kind.SYNONYM, 0, 1, 0.5),
+            new Expansion(ZHIVOTNOE, Kind.HYPERNYM, 1, 0, 0.5)),
+        LexicalExpander.builder(lexicon()).build()
+            .expand("\u0421\u041e\u0411\u0410\u041a\u0410", WordNetPOS.NOUN));
   }
 
   @Test

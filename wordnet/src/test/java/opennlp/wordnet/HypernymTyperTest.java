@@ -29,12 +29,22 @@ import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import opennlp.tools.util.WhitespaceMode;
 
-/** Tests {@link HypernymTyper} against the taxonomy from {@link SynsetSimilarityTest}. */
+/**
+ * Tests {@link HypernymTyper} against the taxonomy from {@link SynsetSimilarityTest}, and in
+ * other scripts against {@link UnicodeTaxonomyFixture}.
+ */
 public class HypernymTyperTest {
+
+  /** The Russian noun chelovek, person. */
+  private static final String CHELOVEK = "\u0447\u0435\u043b\u043e\u0432\u0435\u043a";
+  /** The Russian noun khimik, chemist. */
+  private static final String KHIMIK = "\u0445\u0438\u043c\u0438\u043a";
+  private static final String LABEL = "label";
 
   /**
    * @return A typer over the shared fixture taxonomy with person and location anchors.
@@ -92,6 +102,60 @@ public class HypernymTyperTest {
         () -> new HypernymTyper(WnLmfReaderTest.fixture(), anchors));
     Assertions.assertEquals(
         "anchor lemmas assign conflicting labels to synset mini-n1: animal and pet",
+        conflict.getMessage());
+  }
+
+  /**
+   * Matches anchors and typed lemmas in other scripts through the lexicon's lemma folding:
+   * capitals, decomposed accents and supplementary-plane kanji find the lexicon's lemma.
+   *
+   * @param description What the anchor or the query varies.
+   * @param lexiconId   The lexicon of {@link UnicodeTaxonomyFixture}.
+   * @param anchor      The anchor lemma.
+   * @param query       The lemma to type, a hyponym of the anchor.
+   */
+  @ParameterizedTest(name = "{0}")
+  @CsvSource(delimiter = '|', value = {
+      "Greek anchor in capitals|t-el|'\u03a0\u03a1\u038c\u03a3\u03a9\u03a0\u039f'"
+          + "|'\u03c7\u03b7\u03bc\u03b9\u03ba\u03cc\u03c2'",
+      "Greek query with the tonos as a combining acute|t-el"
+          + "|'\u03c0\u03c1\u03cc\u03c3\u03c9\u03c0\u03bf'"
+          + "|'\u03c7\u03b7\u03bc\u03b9\u03ba\u03bf\u0301\u03c2'",
+      "Russian anchor fully decomposed|t-ru"
+          + "|'\u0443\u0447\u0435\u0308\u043d\u044b\u0438\u0306'"
+          + "|'\u0425\u0438\u043c\u0438\u043a'",
+      "Russian query with a decomposed yo|t-ru"
+          + "|'\u0436\u0438\u0432\u043e\u0442\u043d\u043e\u0435'"
+          + "|'\u041f\u0435\u0308\u0441'",
+      "Japanese supplementary-plane query|t-ja|'\u9b5a'|'\ud867\ude3d'",
+  })
+  void testAnchorsMatchThroughTheLexiconFolding(String description, String lexiconId,
+                                                String anchor, String query) {
+    final HypernymTyper typer =
+        new HypernymTyper(UnicodeTaxonomyFixture.lexicon(lexiconId), Map.of(anchor, LABEL));
+    Assertions.assertEquals(Optional.of(LABEL), typer.type(query));
+  }
+
+  /**
+   * Treats anchors that fold to the same lemma as one anchor: the same label twice is
+   * accepted, and different labels conflict on the shared synset.
+   */
+  @Test
+  void testAnchorsThatFoldAlikeNameOneAnchor() {
+    final Map<String, String> sameLabel = new LinkedHashMap<>();
+    sameLabel.put(CHELOVEK, "person");
+    sameLabel.put("\u0427\u0435\u043b\u043e\u0432\u0435\u043a", "person");
+    Assertions.assertEquals(Optional.of("person"),
+        new HypernymTyper(UnicodeTaxonomyFixture.lexicon("t-ru"), sameLabel).type(KHIMIK));
+
+    final Map<String, String> otherLabel = new LinkedHashMap<>();
+    otherLabel.put(CHELOVEK, "person");
+    otherLabel.put("\u0427\u0415\u041b\u041e\u0412\u0415\u041a", "human");
+    final IllegalArgumentException conflict = Assertions.assertThrows(
+        IllegalArgumentException.class,
+        () -> new HypernymTyper(UnicodeTaxonomyFixture.lexicon("t-ru"), otherLabel));
+    Assertions.assertEquals(
+        "anchor lemmas assign conflicting labels to synset t-ru-person: person and human",
         conflict.getMessage());
   }
 

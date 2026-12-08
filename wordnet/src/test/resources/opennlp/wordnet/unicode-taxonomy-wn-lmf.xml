@@ -1,0 +1,145 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+   Licensed to the Apache Software Foundation (ASF) under one
+   or more contributor license agreements.  See the NOTICE file
+   distributed with this work for additional information
+   regarding copyright ownership.  The ASF licenses this file
+   to you under the Apache License, Version 2.0 (the
+   "License"); you may not use this file except in compliance
+   with the License.  You may obtain a copy of the License at
+
+     http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing,
+   software distributed under the License is distributed on an
+   "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+   KIND, either express or implied.  See the License for the
+   specific language governing permissions and limitations
+   under the License.
+
+   Project-authored fixture: one small noun taxonomy per script, for expansion, typing and
+   the annotator. Every lemma is written in Normalization Form C. The Russian dog synset holds
+   a lemma with the letter yo (U+0451), the Greek lemmas carry the tonos accent, and the
+   Japanese hokke lemma is the supplementary-plane kanji U+29E3D.
+-->
+<LexicalResource>
+  <Lexicon id="t-el" label="Greek taxonomy" language="el" version="1">
+    <LexicalEntry id="t-el-entity-n">
+      <Lemma writtenForm="οντότητα" partOfSpeech="n"/>
+      <Sense id="t-el-entity-n-1" synset="t-el-entity"/>
+    </LexicalEntry>
+    <LexicalEntry id="t-el-person-n">
+      <Lemma writtenForm="πρόσωπο" partOfSpeech="n"/>
+      <Sense id="t-el-person-n-1" synset="t-el-person"/>
+    </LexicalEntry>
+    <LexicalEntry id="t-el-scientist-n">
+      <Lemma writtenForm="επιστήμονας" partOfSpeech="n"/>
+      <Sense id="t-el-scientist-n-1" synset="t-el-scientist"/>
+    </LexicalEntry>
+    <LexicalEntry id="t-el-chemist-n">
+      <Lemma writtenForm="χημικός" partOfSpeech="n"/>
+      <Sense id="t-el-chemist-n-1" synset="t-el-chemist"/>
+    </LexicalEntry>
+    <LexicalEntry id="t-el-animal-n">
+      <Lemma writtenForm="ζώο" partOfSpeech="n"/>
+      <Sense id="t-el-animal-n-1" synset="t-el-animal"/>
+    </LexicalEntry>
+    <LexicalEntry id="t-el-dog-n">
+      <Lemma writtenForm="σκύλος" partOfSpeech="n"/>
+      <Sense id="t-el-dog-n-1" synset="t-el-dog"/>
+    </LexicalEntry>
+    <LexicalEntry id="t-el-hound-n">
+      <Lemma writtenForm="κύων" partOfSpeech="n"/>
+      <Sense id="t-el-hound-n-1" synset="t-el-dog"/>
+    </LexicalEntry>
+    <LexicalEntry id="t-el-puppy-n">
+      <Lemma writtenForm="κουτάβι" partOfSpeech="n"/>
+      <Sense id="t-el-puppy-n-1" synset="t-el-puppy"/>
+    </LexicalEntry>
+    <Synset id="t-el-entity" partOfSpeech="n"/>
+    <Synset id="t-el-person" partOfSpeech="n">
+      <SynsetRelation relType="hypernym" target="t-el-entity"/>
+    </Synset>
+    <Synset id="t-el-scientist" partOfSpeech="n">
+      <SynsetRelation relType="hypernym" target="t-el-person"/>
+    </Synset>
+    <Synset id="t-el-chemist" partOfSpeech="n">
+      <SynsetRelation relType="hypernym" target="t-el-scientist"/>
+    </Synset>
+    <Synset id="t-el-animal" partOfSpeech="n">
+      <SynsetRelation relType="hypernym" target="t-el-entity"/>
+    </Synset>
+    <Synset id="t-el-dog" partOfSpeech="n">
+      <SynsetRelation relType="hypernym" target="t-el-animal"/>
+      <SynsetRelation relType="hyponym" target="t-el-puppy"/>
+    </Synset>
+    <Synset id="t-el-puppy" partOfSpeech="n">
+      <SynsetRelation relType="hypernym" target="t-el-dog"/>
+    </Synset>
+  </Lexicon>
+  <Lexicon id="t-ru" label="Russian taxonomy" language="ru" version="1">
+    <LexicalEntry id="t-ru-person-n">
+      <Lemma writtenForm="человек" partOfSpeech="n"/>
+      <Sense id="t-ru-person-n-1" synset="t-ru-person"/>
+    </LexicalEntry>
+    <LexicalEntry id="t-ru-scientist-n">
+      <Lemma writtenForm="учёный" partOfSpeech="n"/>
+      <Sense id="t-ru-scientist-n-1" synset="t-ru-scientist"/>
+    </LexicalEntry>
+    <LexicalEntry id="t-ru-chemist-n">
+      <Lemma writtenForm="химик" partOfSpeech="n"/>
+      <Sense id="t-ru-chemist-n-1" synset="t-ru-chemist"/>
+    </LexicalEntry>
+    <LexicalEntry id="t-ru-animal-n">
+      <Lemma writtenForm="животное" partOfSpeech="n"/>
+      <Sense id="t-ru-animal-n-1" synset="t-ru-animal"/>
+    </LexicalEntry>
+    <LexicalEntry id="t-ru-dog-n">
+      <Lemma writtenForm="собака" partOfSpeech="n"/>
+      <Sense id="t-ru-dog-n-1" synset="t-ru-dog"/>
+    </LexicalEntry>
+    <LexicalEntry id="t-ru-hound-n">
+      <Lemma writtenForm="пёс" partOfSpeech="n"/>
+      <Sense id="t-ru-hound-n-1" synset="t-ru-dog"/>
+    </LexicalEntry>
+    <LexicalEntry id="t-ru-puppy-n">
+      <Lemma writtenForm="щенок" partOfSpeech="n"/>
+      <Sense id="t-ru-puppy-n-1" synset="t-ru-puppy"/>
+    </LexicalEntry>
+    <Synset id="t-ru-person" partOfSpeech="n"/>
+    <Synset id="t-ru-scientist" partOfSpeech="n">
+      <SynsetRelation relType="hypernym" target="t-ru-person"/>
+    </Synset>
+    <Synset id="t-ru-chemist" partOfSpeech="n">
+      <SynsetRelation relType="hypernym" target="t-ru-scientist"/>
+    </Synset>
+    <Synset id="t-ru-animal" partOfSpeech="n"/>
+    <Synset id="t-ru-dog" partOfSpeech="n">
+      <SynsetRelation relType="hypernym" target="t-ru-animal"/>
+      <SynsetRelation relType="hyponym" target="t-ru-puppy"/>
+    </Synset>
+    <Synset id="t-ru-puppy" partOfSpeech="n">
+      <SynsetRelation relType="hypernym" target="t-ru-dog"/>
+    </Synset>
+  </Lexicon>
+  <Lexicon id="t-ja" label="Japanese taxonomy" language="ja" version="1">
+    <LexicalEntry id="t-ja-fish-n">
+      <Lemma writtenForm="魚" partOfSpeech="n"/>
+      <Sense id="t-ja-fish-n-1" synset="t-ja-fish"/>
+    </LexicalEntry>
+    <LexicalEntry id="t-ja-hokke-n">
+      <Lemma writtenForm="𩸽" partOfSpeech="n"/>
+      <Sense id="t-ja-hokke-n-1" synset="t-ja-hokke"/>
+    </LexicalEntry>
+    <LexicalEntry id="t-ja-hokke-kana-n">
+      <Lemma writtenForm="ホッケ" partOfSpeech="n"/>
+      <Sense id="t-ja-hokke-kana-n-1" synset="t-ja-hokke"/>
+    </LexicalEntry>
+    <Synset id="t-ja-fish" partOfSpeech="n">
+      <SynsetRelation relType="hyponym" target="t-ja-hokke"/>
+    </Synset>
+    <Synset id="t-ja-hokke" partOfSpeech="n">
+      <SynsetRelation relType="hypernym" target="t-ja-fish"/>
+    </Synset>
+  </Lexicon>
+</LexicalResource>
