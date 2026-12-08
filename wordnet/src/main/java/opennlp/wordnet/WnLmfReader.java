@@ -1699,8 +1699,8 @@ public final class WnLmfReader {
       for (final RawSense sense : extension.senses().values()) {
         requireSynsetTarget(extension, externalSynsets, sense.synsetId(),
             "Sense " + sense.id(), sense.line(), resourceName);
-        requireSenseTargets(extension, declaredExternalSenses, sense.id(), sense.relations(),
-            resourceName);
+        requireSenseTargets(extension, declaredExternalSenses, externalSynsets, sense.id(),
+            sense.relations(), resourceName);
       }
       for (final RawSynset synset : extension.synsets().values()) {
         requireMemberTargets(extension, synset, declaredExternalEntries, declaredExternalSenses,
@@ -1720,7 +1720,7 @@ public final class WnLmfReader {
       }
       for (final Map.Entry<String, List<RawSenseRelation>> added
           : addedSenseRelations.entrySet()) {
-        requireSenseTargets(extension, declaredExternalSenses, added.getKey(),
+        requireSenseTargets(extension, declaredExternalSenses, externalSynsets, added.getKey(),
             added.getValue(), resourceName);
       }
 
@@ -1822,30 +1822,33 @@ public final class WnLmfReader {
     }
 
     /**
-     * Requires every sense-relation target to be a new extension sense or a declared external
-     * sense. The format's {@code other} escape hatch is exempt, exactly as it is for ordinary
-     * lexicons.
+     * Requires every sense-relation target to be a sense or synset that is new in the extension
+     * or declared as an external sense or synset. The format's {@code other} escape hatch is
+     * exempt, exactly as it is for ordinary lexicons.
      *
      * @param extension              The extension under composition.
      * @param declaredExternalSenses The declared external sense ids.
+     * @param externalSynsets        The declared external synsets by id.
      * @param sourceId               The relation source, for the rejection message.
      * @param relations              The relations to check.
      * @param resourceName The extension's source name.
-     * @throws InvalidFormatException Thrown if a target is neither.
+     * @throws InvalidFormatException Thrown if a target is none of them.
      */
     private void requireSenseTargets(RawLexicon extension, Set<String> declaredExternalSenses,
-        String sourceId, List<RawSenseRelation> relations, String resourceName)
-        throws InvalidFormatException {
+        Map<String, RawExternalSynset> externalSynsets, String sourceId,
+        List<RawSenseRelation> relations, String resourceName) throws InvalidFormatException {
       for (final RawSenseRelation relation : relations) {
         if (OTHER_RELATION.equals(relation.relType())) {
           continue;
         }
-        if (!extension.senses().containsKey(relation.target())
-            && !declaredExternalSenses.contains(relation.target())) {
+        final String target = relation.target();
+        if (!extension.senses().containsKey(target) && !declaredExternalSenses.contains(target)
+            && !extension.synsets().containsKey(target) && !externalSynsets.containsKey(target)) {
           throw fail(resourceName, "SenseRelation " + relation.relType() + " at line "
               + relation.line()
-              + " from sense " + sourceId + " references sense " + relation.target()
-              + ", which is neither declared in the extension nor as an ExternalSense");
+              + " from sense " + sourceId + " references sense or synset " + target
+              + ", which is neither declared in the extension nor as an ExternalSense or"
+              + " ExternalSynset");
         }
       }
     }

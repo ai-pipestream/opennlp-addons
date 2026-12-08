@@ -986,6 +986,12 @@ class WnLmfExtensionTest {
                 + "<SenseRelation relType=\"derivation\" target=\"ewn-nowhere-n-1\"/>"
                 + "</ExternalSense></ExternalLexicalEntry>")),
             List.of("ewn-nowhere-n-1")),
+        Arguments.of(Named.of("added sense relation to an undeclared base synset",
+            extension("<ExternalLexicalEntry id=\"ewn-software-n\">"
+                + "<ExternalSense id=\"ewn-software-n-06581154\">"
+                + "<SenseRelation relType=\"domain_topic\" target=\"ewn-90000001-n\"/>"
+                + "</ExternalSense></ExternalLexicalEntry>")),
+            List.of(EMPTY_SYNSET_ID, "ExternalSynset")),
         Arguments.of(Named.of("new synset relation to a missing ID",
             extension("<LexicalEntry id=\"ext-u-n\">"
                 + "<Lemma writtenForm=\"u\" partOfSpeech=\"n\"/>"
