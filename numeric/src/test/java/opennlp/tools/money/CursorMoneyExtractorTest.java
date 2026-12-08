@@ -294,6 +294,35 @@ public class CursorMoneyExtractorTest {
   }
 
   /**
+   * Verifies that an amount grouped with word spaces, as French and other text typed on
+   * a keyboard often writes it, yields no mention instead of a partial value: neither the
+   * leading group nor the trailing {@code 000} is an amount of its own.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"1 000 USD", "$1 234", "\u20AC1 500 000", "USD 2 500",
+      "3 000 dollars", "1,000 000 USD"})
+  void testAmountGroupedWithWordSpacesYieldsNoMention(String text) {
+    assertTrue(extractor.extract(text).isEmpty(), text);
+  }
+
+  /**
+   * Verifies that the narrow and figure spaces group an amount like the no-break space,
+   * and that a year before an amount is no leading group.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = ';', value = {
+      "$1\u2007234; 1234; 0; 6",
+      "$1\u200A234\u200A567; 1234567; 0; 10",
+      "1\u2009500\u2009000 EUR; 1500000; 0; 13",
+      "In 2026 100 USD were paid; 100; 8; 15"
+  })
+  void testSpaceGroupedAmounts(String text, String amount, int start, int end) {
+    final MoneyAmount mention = single(text);
+    assertEquals(new Span(start, end), mention.span(), text);
+    assertEquals(0, new BigDecimal(amount).compareTo(mention.amount()), text);
+  }
+
+  /**
    * Verifies that the Unicode minus sign U+2212, which Swedish and other locales write
    * before a negative number, negates an amount and signs an exponent like the ASCII
    * hyphen-minus, and that the mention covers it.

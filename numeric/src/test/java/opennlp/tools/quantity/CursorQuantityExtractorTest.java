@@ -176,6 +176,22 @@ public class CursorQuantityExtractorTest {
     assertTrue(extractor.extract(text).isEmpty(), text);
   }
 
+  /**
+   * Verifies that a length grouped with word spaces yields no quantity instead of the
+   * partial {@code 0 km}, while the figure and thin spaces group it.
+   */
+  @Test
+  void testSpaceGroupedQuantities() {
+    assertTrue(extractor.extract("1 000 km").isEmpty());
+    assertTrue(extractor.extract("12 500 m").isEmpty());
+    final Quantity figure = single("1\u2007000 km");
+    assertEquals(new Span(0, 8), figure.span());
+    assertEquals(0, new BigDecimal("1000").compareTo(figure.value()));
+    final Quantity thin = single("12\u2009500\u2009m");
+    assertEquals(new Span(0, 8), thin.span());
+    assertEquals(0, new BigDecimal("12500").compareTo(thin.value()));
+  }
+
   @Test
   void testCustomUnits() {
     final CursorQuantityExtractor custom =
