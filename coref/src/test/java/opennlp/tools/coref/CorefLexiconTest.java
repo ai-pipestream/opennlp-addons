@@ -25,6 +25,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import opennlp.tools.coref.Mention.Gender;
@@ -58,8 +59,51 @@ class CorefLexiconTest {
 
   /** A gender letter other than {@code m} or {@code f} is a corrupt table, not a woman. */
   @ParameterizedTest
-  @ValueSource(strings = {"alice\tx", "alice\tM", "alice\tfemale", "alice\t", "\tf", "alice f"})
-  void testRejectsMalformedEntries(String line) {
-    Assertions.assertThrows(IllegalStateException.class, () -> parse(line + "\n"), line);
+  @CsvSource(delimiter = '|', value = {
+      "alice\tx|unknown gender letter in first name entry: alice\tx",
+      "alice\tM|unknown gender letter in first name entry: alice\tM",
+      "alice\tfemale|malformed first name entry: alice\tfemale",
+      "'alice\t'|'malformed first name entry: alice\t'",
+      "'\tf'|malformed first name entry: \tf",
+      "alice f|malformed first name entry: alice f"})
+  void testRejectsMalformedEntries(String line, String message) {
+    final IllegalStateException e = Assertions.assertThrows(IllegalStateException.class,
+        () -> parse(line + "\n"), line);
+    Assertions.assertEquals(message, e.getMessage());
+  }
+
+  /**
+   * Whether a tokenizer keeps the period of an abbreviated title is its own choice, so
+   * every title answers the same with and without one trailing period.
+   */
+  @ParameterizedTest
+  @CsvSource({
+      "mr, MALE", "mister, MALE", "sir, MALE", "lord, MALE", "king, MALE", "prince, MALE",
+      "duke, MALE", "mrs, FEMALE", "ms, FEMALE", "miss, FEMALE", "lady, FEMALE",
+      "madam, FEMALE", "queen, FEMALE", "princess, FEMALE", "duchess, FEMALE",
+      "dr, UNKNOWN", "doctor, UNKNOWN", "prof, UNKNOWN", "professor, UNKNOWN",
+      "president, UNKNOWN", "senator, UNKNOWN", "governor, UNKNOWN", "general, UNKNOWN",
+      "captain, UNKNOWN", "judge, UNKNOWN", "rev, UNKNOWN", "st, UNKNOWN"})
+  void testTitlesMatchWithAndWithoutATrailingPeriod(String title, Gender gender) {
+    for (final String form : new String[] {title, title + "."}) {
+      Assertions.assertTrue(CorefLexicon.title(form), form);
+      Assertions.assertEquals(gender, CorefLexicon.nounGender(form), form);
+    }
+  }
+
+  /** Only one trailing period is ignored, and a period alone is no title. */
+  @ParameterizedTest
+  @ValueSource(strings = {"mr..", ".", "smith.", "m.r", ".mr"})
+  void testOtherWordsWithPeriodsAreNoTitles(String word) {
+    Assertions.assertFalse(CorefLexicon.title(word), word);
+  }
+
+  /** Abbreviated nouns keep their gender and animacy with a trailing period. */
+  @ParameterizedTest
+  @CsvSource({"mr., MALE, true", "mrs., FEMALE, true", "ms., FEMALE, true",
+      "dr., UNKNOWN, true", "man, MALE, true", "table, UNKNOWN, false"})
+  void testNounLookupsIgnoreOneTrailingPeriod(String word, Gender gender, boolean animate) {
+    Assertions.assertEquals(gender, CorefLexicon.nounGender(word));
+    Assertions.assertEquals(animate, CorefLexicon.animateNoun(word));
   }
 }
