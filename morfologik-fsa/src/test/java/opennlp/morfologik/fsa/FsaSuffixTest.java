@@ -26,6 +26,7 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /** Tests walking a prefix of an FSA5 or CFSA2 automaton instead of enumerating it. */
@@ -71,6 +72,26 @@ class FsaSuffixTest {
     } else {
       Assertions.assertEquals(first, remainders.get(0));
     }
+  }
+
+  /**
+   * The walk skips the entry count that automata built with the NUMBERS flag store before every
+   * node, in both formats.
+   *
+   * @param fixture The Morfologik-built automaton.
+   * @throws IOException Thrown if the fixture cannot be read.
+   */
+  @ParameterizedTest
+  @EnumSource(FsaTestData.ExpansionFixture.class)
+  void testWalksAutomataWithAndWithoutNodeNumbers(FsaTestData.ExpansionFixture fixture)
+      throws IOException {
+    final FsaSequenceReader reader = reader(fixture.base64());
+    Assertions.assertEquals(List.of("B+NN", "B+VB", "B-alt+NN"),
+        suffixes(reader, "xyxyxyxyxyxyxys+"));
+    Assertions.assertEquals(List.of("s+B+NN", "s+B+VB", "s+B-alt+NN"),
+        suffixes(reader, "yyyyyyyyyyyyyy"));
+    Assertions.assertEquals(List.of(), suffixes(reader, "xyz"));
+    Assertions.assertEquals(List.of(), suffixes(reader, "xyxyxyxyxyxyxys+B+NN+"));
   }
 
   @Test

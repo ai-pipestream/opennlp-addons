@@ -24,10 +24,15 @@ import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import opennlp.tools.lemmatizer.DictionaryLemmatizer;
@@ -118,6 +123,117 @@ class MorfologikDictionaryTest {
         FsaTestData.info(FsaTestData.UTF8_INFO + "fsa.dict.input-conversion=ae ä\n"));
     Assertions.assertEquals(List.of(new MorfologikWordData("Haus", "NN")),
         dictionary.lookup("Haeuser"));
+  }
+
+  /**
+   * Input conversion rules may map strings of several code points, including supplementary
+   * characters, in both directions.
+   *
+   * @param word The word to look up.
+   * @param lemma The expected lemma.
+   * @throws IOException Thrown if the fixture cannot be read.
+   */
+  @ParameterizedTest
+  @CsvSource({"Haeuser, Haus", "\uD835\uDD2A\uD835\uDD26\uD835\uDD20\uD835\uDD22, mouse",
+      "lead, lead"})
+  void testAppliesLongInputConversions(String word, String lemma) throws IOException {
+    final MorfologikDictionary dictionary = FsaTestData.dictionary(
+        FsaTestData.UTF8_DICTIONARY_BASE64, FsaTestData.UTF8_INFO
+            + "fsa.dict.input-conversion=Haeuser H\u00e4user, "
+            + "\uD835\uDD2A\uD835\uDD26\uD835\uDD20\uD835\uDD22 mice\n");
+    Assertions.assertEquals(lemma, dictionary.lookup(word).getFirst().lemma());
+  }
+
+  /**
+   * Automata built by Morfologik with and without the NUMBERS flag, in both formats, give the
+   * analyses of a form in stored order.
+   *
+   * @param fixture The Morfologik-built dictionary.
+   * @throws IOException Thrown if the fixture cannot be read.
+   */
+  @ParameterizedTest
+  @EnumSource(FsaTestData.ExpansionFixture.class)
+  void testLooksUpAutomataWithAndWithoutNodeNumbers(FsaTestData.ExpansionFixture fixture)
+      throws IOException {
+    final MorfologikDictionary dictionary = FsaTestData.dictionary(fixture.base64(),
+        FsaTestData.UTF8_INFO);
+    Assertions.assertEquals(List.of(new MorfologikWordData("yxyxyxyxyxyxyx", "NN"),
+        new MorfologikWordData("yxyxyxyxyxyxyx", "VB"),
+        new MorfologikWordData("yxyxyxyxyxyxyx-alt", "NN")), dictionary.lookup("yxyxyxyxyxyxyxs"));
+    Assertions.assertEquals(List.of(), dictionary.lookup("yxyxyxyxyxyxyx"));
+  }
+
+  /**
+   * A control byte equal to the separator belongs to the encoded base, as in Morfologik: these
+   * Morfologik-built dictionaries use 'B' as the separator and as the removal count 1.
+   *
+   * @param fixture The Morfologik-built dictionary.
+   * @throws IOException Thrown if the fixture cannot be read.
+   */
+  @ParameterizedTest
+  @EnumSource(FsaTestData.SeparatorControlFixture.class)
+  void testSeparatorAsControlByte(FsaTestData.SeparatorControlFixture fixture)
+      throws IOException {
+    final MorfologikDictionary dictionary = FsaTestData.dictionary(fixture.base64(),
+        fixture.info());
+    Assertions.assertEquals(List.of(new MorfologikWordData("cat", "NN")),
+        dictionary.lookup("cats"));
+    Assertions.assertEquals(List.of(new MorfologikWordData("dog", "NN")),
+        dictionary.lookup("dogs"));
+    Assertions.assertEquals(List.of(new MorfologikWordData("mouse", "NN")),
+        dictionary.lookup("mice"));
+    Assertions.assertEquals(List.of(), dictionary.lookup("caBs"));
+  }
+
+  /**
+   * Dictionaries in single-byte charsets and in UTF-8 with supplementary characters give
+   * lemmas and tags in their own script.
+   *
+   * @param base64 The automaton fixture.
+   * @param info The {@code .info} metadata.
+   * @param word The word to look up.
+   * @param lemma The expected lemma.
+   * @param tag The expected tag.
+   * @throws IOException Thrown if the fixture cannot be read.
+   */
+  @ParameterizedTest
+  @MethodSource("scripts")
+  void testLooksUpFormsInEveryCharset(String base64, String info, String word, String lemma,
+      String tag) throws IOException {
+    Assertions.assertEquals(List.of(new MorfologikWordData(lemma, tag)),
+        FsaTestData.dictionary(base64, info).lookup(word));
+  }
+
+  /** {@return words of the ISO-8859-2, windows-1251 and UTF-8 fixtures} */
+  private static Stream<Arguments> scripts() {
+    return Stream.of(
+        Arguments.of(FsaTestData.LATIN2_DICTIONARY_BASE64, FsaTestData.LATIN2_INFO,
+            "\u0141odzi", "\u0141\u00f3d\u017a", "subst:sg:gen:f"),
+        Arguments.of(FsaTestData.LATIN2_DICTIONARY_BASE64, FsaTestData.LATIN2_INFO,
+            "Krakowa", "Krak\u00f3w", "subst:sg:gen:m3"),
+        Arguments.of(FsaTestData.CP1251_DICTIONARY_BASE64, FsaTestData.CP1251_INFO,
+            "\u041c\u043e\u0441\u043a\u0432\u044b", "\u041c\u043e\u0441\u043a\u0432\u0430",
+            "subst:sg:gen:f"),
+        Arguments.of(FsaTestData.CP1251_DICTIONARY_BASE64, FsaTestData.CP1251_INFO,
+            "\u0435\u0436\u0438", "\u0451\u0436", "NNS"),
+        Arguments.of(FsaTestData.UNICODE_DICTIONARY_BASE64, FsaTestData.UTF8_INFO,
+            FsaTestData.DESERET, FsaTestData.DESERET, "NNP"),
+        Arguments.of(FsaTestData.UNICODE_DICTIONARY_BASE64, FsaTestData.UTF8_INFO,
+            FsaTestData.DZAKARTA, FsaTestData.DZAKARTA, "NNP"));
+  }
+
+  /**
+   * A word a single-byte charset cannot encode, or one in another script, has no entries.
+   *
+   * @param word The word.
+   * @throws IOException Thrown if the fixture cannot be read.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"\u041c\u043e\u0441\u043a\u0432\u044b", "Krako\u0301w",
+      "\uD801\uDC14"})
+  void testFindsNothingForWordsTheCharsetCannotEncode(String word) throws IOException {
+    Assertions.assertEquals(List.of(), FsaTestData.dictionary(
+        FsaTestData.LATIN2_DICTIONARY_BASE64, FsaTestData.LATIN2_INFO).lookup(word));
   }
 
   /** The automaton lookup agrees with the reader that expands every entry. */

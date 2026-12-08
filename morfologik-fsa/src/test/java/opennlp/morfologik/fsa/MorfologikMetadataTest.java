@@ -162,10 +162,11 @@ class MorfologikMetadataTest {
   @ParameterizedTest
   @CsvSource({"0", "1", "2"})
   void testInvalidTextTable(int field) {
-    final byte[] row = {'x', '\t', 'y', '\t', 'z'};
-    row[field * 2] = (byte) 0xff;
-    Assertions.assertThrows(IOException.class,
-        () -> PoliMorfDictionaryReader.read(new ByteArrayInputStream(row)));
+    final byte[] row = {'x', '\t', 'y', '\t', 'z', '\n', 'x', '\t', 'y', '\t', 'z'};
+    row[6 + field * 2] = (byte) 0xff;
+    Assertions.assertEquals("PoliMorf table is not valid UTF-8 at or after line 1",
+        Assertions.assertThrows(InvalidFormatException.class,
+            () -> PoliMorfDictionaryReader.read(new ByteArrayInputStream(row))).getMessage());
   }
 
   /**
@@ -254,8 +255,10 @@ class MorfologikMetadataTest {
     final Charset charset = Charset.forName("windows-1252");
     final byte[] row = {'x', '\t', 'y', '\t', 'z'};
     row[field * 2] = (byte) 0x81;
-    Assertions.assertThrows(IOException.class,
-        () -> PoliMorfDictionaryReader.read(new ByteArrayInputStream(row), charset));
+    Assertions.assertEquals("PoliMorf table is not valid windows-1252 at or after line 1",
+        Assertions.assertThrows(InvalidFormatException.class,
+            () -> PoliMorfDictionaryReader.read(new ByteArrayInputStream(row), charset))
+            .getMessage());
     row[1] = '+';
     row[3] = '+';
     Assertions.assertThrows(IOException.class,

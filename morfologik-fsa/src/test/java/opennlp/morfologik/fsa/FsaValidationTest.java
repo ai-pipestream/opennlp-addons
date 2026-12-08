@@ -18,6 +18,7 @@
 package opennlp.morfologik.fsa;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -30,9 +31,12 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
+
+import opennlp.tools.util.InvalidFormatException;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -214,12 +218,56 @@ class FsaValidationTest {
     assertThrows(IOException.class, () -> read(Format.CFSA2, data));
   }
 
-  /** An indexed label must have a table entry. */
-  @Test
-  void testMissingLabelEntry() {
-    final byte[] data = fixture(Format.CFSA2, 1);
-    data[10] = 0x61;
-    assertThrows(IOException.class, () -> read(Format.CFSA2, data));
+  /**
+   * A CFSA2 arc may take its label from the header's label table, whose entry 0 is unused.
+   *
+   * @param index The label index of the arc.
+   * @param label The label the table holds at that index.
+   * @throws IOException If loading fails.
+   */
+  @ParameterizedTest
+  @CsvSource({"1, a", "2, b"})
+  void testIndexedLabel(int index, char label) throws IOException {
+    assertEquals(List.of(String.valueOf(label)), sequences(read(Format.CFSA2,
+        indexedLabel(new byte[] {0, 'a', 'b'}, index))).stream()
+        .map(bytes -> new String(bytes, StandardCharsets.UTF_8)).toList());
+  }
+
+  /**
+   * A label index at or past the end of the label table is an input error that names the arc,
+   * not an array index failure.
+   *
+   * @param tableSize The number of label table entries.
+   * @param index The label index of the arc.
+   */
+  @ParameterizedTest
+  @CsvSource({"0, 1", "1, 1", "3, 3", "3, 4", "3, 31", "31, 31"})
+  void testLabelIndexOutsideTable(int tableSize, int index) {
+    final byte[] table = new byte[tableSize];
+    Arrays.fill(table, (byte) 'a');
+    final byte[] data = indexedLabel(table, index);
+    final String message = "malformed CFSA2 automaton: arc at byte 2 uses label index " + index
+        + " outside a label table of " + tableSize + " entries";
+    assertEquals(message, assertThrows(InvalidFormatException.class,
+        () -> read(Format.CFSA2, data)).getMessage());
+    assertEquals(message, assertThrows(InvalidFormatException.class,
+        () -> FsaSequenceReader.read(new ByteArrayInputStream(data))).getMessage());
+  }
+
+  /**
+   * Builds a CFSA2 automaton accepting one byte whose arc takes its label from the table.
+   *
+   * @param table The label table.
+   * @param index The label index of the arc.
+   * @return The encoded automaton.
+   */
+  private byte[] indexedLabel(byte[] table, int index) {
+    final ByteArrayOutputStream out = new ByteArrayOutputStream();
+    out.writeBytes(new byte[] {'\\', 'f', 's', 'a', (byte) 0xc6, 0, 7, (byte) table.length});
+    out.writeBytes(table);
+    // The dummy node's arc leads to the root, whose one arc is final and last.
+    out.writeBytes(new byte[] {(byte) 0xc0, '^', (byte) (0x60 | index), 0});
+    return out.toByteArray();
   }
 
   /** Unrecognized format flags are rejected. */

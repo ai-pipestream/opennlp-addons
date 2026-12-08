@@ -70,7 +70,7 @@ public final class PoliMorfDictionaryReader {
    * @return A {@link DictionaryLemmatizer} over the adapted entries.
    * @throws IllegalArgumentException Thrown if {@code dictionary} is {@code null}.
    * @throws InvalidFormatException Thrown if a line has fewer than three tab-separated fields
-   *         or bytes the charset cannot decode; the message names the line.
+   *         or the table has bytes the charset cannot decode; the message names the line.
    * @throws IOException Thrown if reading fails.
    */
   public static DictionaryLemmatizer read(InputStream dictionary) throws IOException {
@@ -90,7 +90,7 @@ public final class PoliMorfDictionaryReader {
    * @throws IllegalArgumentException Thrown if {@code dictionary} or {@code charset} is
    *                                  {@code null}.
    * @throws InvalidFormatException Thrown if a line has fewer than three tab-separated fields
-   *         or bytes the charset cannot decode; the message names the line.
+   *         or the table has bytes the charset cannot decode; the message names the line.
    * @throws IOException Thrown if reading fails.
    */
   public static DictionaryLemmatizer read(InputStream dictionary, Charset charset)
@@ -108,8 +108,9 @@ public final class PoliMorfDictionaryReader {
       try {
         line = reader.readLine();
       } catch (CharacterCodingException e) {
-        throw new InvalidFormatException("PoliMorf line " + (lineNumber + 1)
-            + " is not valid " + charset, e);
+        // The decoder reads ahead of the line, so the error may lie in a later line.
+        throw new InvalidFormatException("PoliMorf table is not valid " + charset
+            + " at or after line " + (lineNumber + 1), e);
       }
       if (line == null) {
         break;

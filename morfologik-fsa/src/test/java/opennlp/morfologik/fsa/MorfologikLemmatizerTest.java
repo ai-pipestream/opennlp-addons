@@ -19,6 +19,7 @@ package opennlp.morfologik.fsa;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.Locale;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Assertions;
@@ -96,6 +97,74 @@ class MorfologikLemmatizerTest {
             "ŻÓŁWIA", "subst:sg:gen:m2", "żółw"),
         Arguments.of(FsaTestData.CP1251_DICTIONARY_BASE64, FsaTestData.CP1251_INFO,
             "ёж", "NN", "ёж"));
+  }
+
+  /**
+   * The case variants map code points, so all-capital tokens in Latin, Cyrillic and Deseret
+   * find their stored forms, and the title case of a digraph is its title-case letter, not its
+   * capital.
+   *
+   * @param base64 The automaton fixture.
+   * @param info The {@code .info} metadata.
+   * @param token The token.
+   * @param tag The tag.
+   * @param lemma The expected lemma.
+   * @throws IOException Thrown if the fixture cannot be read.
+   */
+  @ParameterizedTest
+  @MethodSource("caseVariants")
+  void testFindsCaseVariantsByCodePoint(String base64, String info, String token, String tag,
+      String lemma) throws IOException {
+    Assertions.assertArrayEquals(new String[] {lemma},
+        new MorfologikLemmatizer(FsaTestData.dictionary(base64, info))
+            .lemmatize(new String[] {token}, new String[] {tag}));
+  }
+
+  /** {@return tokens whose stored form differs in case, with the expected lemma} */
+  private static Stream<Arguments> caseVariants() {
+    final String latin2 = FsaTestData.LATIN2_DICTIONARY_BASE64;
+    final String cp1251 = FsaTestData.CP1251_DICTIONARY_BASE64;
+    final String unicode = FsaTestData.UNICODE_DICTIONARY_BASE64;
+    return Stream.of(
+        Arguments.of(latin2, FsaTestData.LATIN2_INFO, "KRAKOWA", "subst:sg:gen:m3",
+            "Krak\u00f3w"),
+        Arguments.of(latin2, FsaTestData.LATIN2_INFO, "\u0141ODZI", "subst:sg:gen:f",
+            "\u0141\u00f3d\u017a"),
+        Arguments.of(latin2, FsaTestData.LATIN2_INFO, "\u0142odzi", "subst:sg:gen:f",
+            "\u0141\u00f3d\u017a"),
+        Arguments.of(latin2, FsaTestData.LATIN2_INFO, "\u017b\u00d3\u0141WIA", "subst:sg:gen:m2",
+            "\u017c\u00f3\u0142w"),
+        Arguments.of(cp1251, FsaTestData.CP1251_INFO, "\u041c\u041e\u0421\u041a\u0412\u042b",
+            "subst:sg:gen:f", "\u041c\u043e\u0441\u043a\u0432\u0430"),
+        Arguments.of(cp1251, FsaTestData.CP1251_INFO, "\u0415\u0416\u0418", "NNS",
+            "\u0451\u0436"),
+        Arguments.of(unicode, FsaTestData.UTF8_INFO,
+            "\uD801\uDC14\uD801\uDC07\uD801\uDC1D\uD801\uDC00\uD801\uDC21\uD801\uDC07"
+                + "\uD801\uDC13", "NNP", FsaTestData.DESERET),
+        Arguments.of(unicode, FsaTestData.UTF8_INFO,
+            "\uD801\uDC3C\uD801\uDC2F\uD801\uDC45\uD801\uDC28\uD801\uDC49\uD801\uDC2F"
+                + "\uD801\uDC3B", "NNP", FsaTestData.DESERET),
+        Arguments.of(unicode, FsaTestData.UTF8_INFO, "\u01c4AKARTA", "NNP", FsaTestData.DZAKARTA),
+        Arguments.of(unicode, FsaTestData.UTF8_INFO, "\u01c6akarta", "NNP", FsaTestData.DZAKARTA),
+        Arguments.of(unicode, FsaTestData.UTF8_INFO, "ISTANBUL", "NNP", "Istanbul"));
+  }
+
+  /**
+   * Case mapping does not depend on the default locale: under Turkish rules {@code I} would
+   * lower-case to the dotless U+0131, and {@code MICE} would become {@code m\u0131ce} and miss
+   * {@code mice}.
+   *
+   * @throws IOException Thrown if the fixture cannot be read.
+   */
+  @Test
+  void testCaseVariantsIgnoreTheDefaultLocale() throws IOException {
+    final Locale defaultLocale = Locale.getDefault();
+    Locale.setDefault(Locale.of("tr", "TR"));
+    try {
+      Assertions.assertEquals(List.of("mouse"), lemmatizer().lemmas("MICE"));
+    } finally {
+      Locale.setDefault(defaultLocale);
+    }
   }
 
   @Test

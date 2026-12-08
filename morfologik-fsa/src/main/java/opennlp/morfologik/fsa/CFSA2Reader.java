@@ -192,7 +192,7 @@ public final class CFSA2Reader implements FsaSequenceReader {
     final int index = flags(arc) & LABEL_INDEX_MASK;
     if (index > 0) {
       if (index >= labelMapping.length) {
-        throw new IllegalArgumentException("CFSA2 arc at byte " + arc + " uses label index "
+        throw new IllegalArgumentException("arc at byte " + arc + " uses label index "
             + index + " outside a label table of " + labelMapping.length + " entries");
       }
       return labelMapping[index] & 0xff;

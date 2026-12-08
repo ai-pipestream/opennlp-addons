@@ -43,37 +43,9 @@ class MorfologikDictionaryExpansionTest {
   private static final String NOUN = "NN";
   private static final String VERB = "VB";
 
-  /*
-   * Original entries serialized with Morfologik 2.2.0. Each 14-character combination of
-   * x and y is a stem, with entries stem+s+B+NN, stem+s+B-alt+NN and stem+s+B+VB.
-   * All four automata accept 49,152 sequences.
-   */
-  private enum Fixture {
-    FSA5("XGZzYQVfKwIAAABeBnhQAHkGeHgAeQZ4oAB5BnjIAHkGePAAeQZ4GAF5BnhAAXkGeGgBeQZ4kAF5Bni4"
-        + "AXkGeOABeQZ4CAJ5BngwAnkGeFgCeQZzBisGQgYrGAMtBmEGbAZ0BisGTgZOAwBOAANWBkIDAA=="),
-    CFSA2("XGZzYcYABwwAdHNsYVYtQk4reXhAXgOLyovKi8qLyovKi8qLyovKi8qLyovKi8qLyovKwsnHCSzG"
-        + "xMPBychoAAgqxWcA"),
-    FSA5_NUMBERS("XGZzYQVfKyIAAAAAAAAAXgYAwHiAAHkGAGB4uAB5BgAwePAAeQYAGHgoAXkGAAx4YAF5BgAG"
-        + "eJgBeQYAA3jQAXkGgAF4CAJ5BsAAeEACeQZgAHh4AnkGMAB4sAJ5BhgAeOgCeQYMAHggA3kGBgB4WAN5"
-        + "BgMAcwYDACsGAwBCBgMAK7gELQYBAGEGAQBsBgEAdAYBACsGAQBOBgEATgMAAgBOkARWBgEAQgMA"),
-    CFSA2_NUMBERS("XGZzYcYBBwwAdHNsYVYtQk4reXgAQF4EgIADi8qAwAGLyoBgi8qAMIvKgBiLyoAMi8qA"
-        + "BovKgAOLysABi8pgi8owi8oYi8oMi8oGi8oDwgPJA8cDCVDGAcQBwwHBAckByAFoAAIITcUBZwA=");
-
-    private final String encoded;
-
-    /**
-     * Stores a serialized test automaton.
-     *
-     * @param encoded The Base64 data.
-     */
-    Fixture(String encoded) {
-      this.encoded = encoded;
-    }
-  }
-
   /** {@return each format through explicit settings and metadata with input conversion} */
   private static Stream<Arguments> dictionaries() {
-    return Stream.of(Fixture.values()).flatMap(fixture ->
+    return Stream.of(FsaTestData.ExpansionFixture.values()).flatMap(fixture ->
         Stream.of(false, true).map(metadata -> Arguments.of(fixture, metadata)));
   }
 
@@ -86,8 +58,8 @@ class MorfologikDictionaryExpansionTest {
    */
   @ParameterizedTest
   @MethodSource("dictionaries")
-  void testExpandedDictionary(Fixture fixture, boolean metadata) throws IOException {
-    final byte[] data = Base64.getDecoder().decode(fixture.encoded);
+  void testExpandedDictionary(FsaTestData.ExpansionFixture fixture, boolean metadata) throws IOException {
+    final byte[] data = Base64.getDecoder().decode(fixture.base64());
     final DictionaryLemmatizer dictionary;
     try (ByteArrayInputStream input = new ByteArrayInputStream(data)) {
       if (metadata) {

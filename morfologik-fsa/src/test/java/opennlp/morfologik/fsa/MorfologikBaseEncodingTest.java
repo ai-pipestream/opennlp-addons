@@ -22,7 +22,6 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
-import java.util.Base64;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
@@ -236,39 +235,20 @@ class MorfologikBaseEncodingTest {
   }
 
   /**
-   * Generated Morfologik 2.2.0 dictionaries use 'B' as the field separator.
-   * Their source entries are cats/cat/NN, dogs/dog/NN and mice/mouse/NN.
+   * Morfologik 2.2.0 dictionaries with 'B' as the field separator, in which control bytes equal
+   * the separator, decode as Morfologik decodes them.
    *
-   * @param encoding The encoder.
-   * @param serializer The serializer used to generate the fixture.
-   * @param data The Base64 dictionary bytes.
+   * @param fixture The dictionary.
    * @throws IOException If loading fails.
    */
-  @ParameterizedTest(name = "{0} {1}")
-  @CsvSource({
-      "SUFFIX,FSA5Serializer,"
-          + "XGZzYQVfKwIAAABeBmOIAWQwAW0GaQZjBmUGQgZEBm8GdQZzBmUGQgZOBk4DAG8GZwZzBkIGQvoAYQZ0UgE=",
-      "SUFFIX,CFSA2Serializer,XGZzYcYABw8AdXRtaWdkYURzb2VjTkJAXgMMGwYVw8TMy87IysHJy87NbQDKxcnOThHHQhc=",
-      "PREFIX,FSA5Serializer,"
-          + "XGZzYQVfKwIAAABeBmOoAWRAAW0GaQZjBmUGQgZBBkQGbwZ1BnMGZQZCBk4GTgMAbwZnBnMGQgZBBkIKAWEGdGIB",
-      "PREFIX,CFSA2Serializer,XGZzYcYABxAAdXRtaWdkYURzb2VjTkFCQF4DDB0GFsPEzMvPzsjKwcnLz81tAMrFyc/OTxLHQhg=",
-      "INFIX,FSA5Serializer,"
-          + "XGZzYQVfKwIAAABeBmPIAWRQAW0GaQZjBmUGQgZBBkEGRAZvBnUGcwZlBkIGTgZOAwBvBmcGcwZCB"
-          + "kEGQQZCGgFhBnRyAQ==",
-      "INFIX,CFSA2Serializer,"
-          + "XGZzYcYABxAAdXRtaWdkYURzb2VjTkJBQF4DDB8GF8PEzMvOz8/IysHJy87NbQDKxcnOz89OE8dCGQ==",
-      "NONE,FSA5Serializer,"
-          + "XGZzYQVfKwIAAABeBmOoAWQwAW0GaQZjBmUGQgZtBm8GdQZzBmUGQgZOBk4DAG8GZwZzBkIGZAZvB"
-          + "mf6AGEGdAZzBkIGYwZhBnT6AA==",
-      "NONE,CFSA2Serializer,XGZzYcYABw4AdWl0bWdlZGFOc29jQkBeAwwdBxXEwszGzcTLwcrGzclpAMvFys3Hy0URyMPKzczIQxE="
-  })
-  void testGeneratedDictionary(BaseFormEncoding encoding, String serializer, String data)
-      throws IOException {
+  @ParameterizedTest
+  @EnumSource(FsaTestData.SeparatorControlFixture.class)
+  void testGeneratedDictionary(FsaTestData.SeparatorControlFixture fixture) throws IOException {
     final DictionaryLemmatizer dictionary = MorfologikDictionaryReader.read(
-        new ByteArrayInputStream(Base64.getDecoder().decode(data)),
-        (byte) 'B', encoding, StandardCharsets.UTF_8);
+        FsaTestData.stream(fixture.base64()), (byte) 'B', fixture.encoding(),
+        StandardCharsets.UTF_8);
     assertArrayEquals(new String[] {"cat", "dog", "mouse"}, dictionary.lemmatize(
-        new String[] {"cats", "dogs", "mice"}, new String[] {"NN", "NN", "NN"}), serializer);
+        new String[] {"cats", "dogs", "mice"}, new String[] {"NN", "NN", "NN"}));
   }
 
   /**

@@ -34,6 +34,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import opennlp.morfologik.fsa.MorfologikDictionaryReader.BaseFormEncoding;
 import opennlp.tools.lemmatizer.DictionaryLemmatizer;
+import opennlp.tools.util.InvalidFormatException;
 import opennlp.tools.util.WhitespaceMode;
 
 /** Checks preservation of dictionary field contents. */
@@ -285,9 +286,10 @@ class DictionaryReaderFieldsTest {
   @ParameterizedTest
   @ValueSource(strings = {"Token", "Token\tlemma", "Token\t"})
   void testTextMissingFields(String row) {
-    final IOException error = Assertions.assertThrows(IOException.class,
-        () -> PoliMorfDictionaryReader.read(text("\nToken\tlemma\tNN\n" + row)));
-    Assertions.assertTrue(error.getMessage().contains("line 3"));
+    Assertions.assertEquals("PoliMorf line 3 has fewer than 3 tab-separated fields: " + row,
+        Assertions.assertThrows(InvalidFormatException.class,
+            () -> PoliMorfDictionaryReader.read(text("\nToken\tlemma\tNN\n" + row)))
+            .getMessage());
   }
 
   /**
