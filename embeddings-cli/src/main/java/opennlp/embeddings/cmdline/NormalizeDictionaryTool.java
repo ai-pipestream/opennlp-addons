@@ -22,6 +22,7 @@ import java.util.List;
 
 import opennlp.embeddings.corpus.BouvierDictionaryParser;
 import opennlp.embeddings.corpus.DictionaryEntry;
+import opennlp.tools.cmdline.ArgumentParser;
 import opennlp.tools.cmdline.BasicCmdLineTool;
 import opennlp.tools.cmdline.TerminateToolException;
 import opennlp.tools.util.InvalidFormatException;
@@ -44,7 +45,7 @@ public class NormalizeDictionaryTool extends BasicCmdLineTool {
   /** {@inheritDoc} */
   @Override
   public String getHelp() {
-    return getBasicHelp(Params.class);
+    return "Usage: " + CLI.CMD + " " + getName() + " " + ArgumentParser.createUsage(Params.class);
   }
 
   /** {@inheritDoc} */

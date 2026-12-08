@@ -25,6 +25,7 @@ import opennlp.embeddings.corpus.CasePassage;
 import opennlp.embeddings.corpus.DictionaryEntry;
 import opennlp.embeddings.corpus.TermCount;
 import opennlp.embeddings.corpus.VocabularyLearner;
+import opennlp.tools.cmdline.ArgumentParser;
 import opennlp.tools.cmdline.BasicCmdLineTool;
 import opennlp.tools.cmdline.TerminateToolException;
 import opennlp.tools.util.InvalidFormatException;
@@ -47,7 +48,7 @@ public class LearnVocabularyTool extends BasicCmdLineTool {
   /** {@inheritDoc} */
   @Override
   public String getHelp() {
-    return getBasicHelp(Params.class);
+    return "Usage: " + CLI.CMD + " " + getName() + " " + ArgumentParser.createUsage(Params.class);
   }
 
   /**
