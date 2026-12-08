@@ -93,8 +93,9 @@ import opennlp.wordnet.WnLmfRawModel.RawSynset;
  * <p>The parser is hardened against XXE: DTD processing and external entities are disabled, so a
  * DOCTYPE is skipped but nothing it names is fetched or resolved.</p>
  *
- * <p>Malformed structure fails loud with an {@link InvalidFormatException} naming the resource
- * and, where the parser provides one, the line; I/O failures propagate as {@link IOException}.
+ * <p>Malformed structure fails loud with an {@link InvalidFormatException} whose message reads
+ * {@code Malformed WN-LMF document <resource> at line <line>: <detail>}, without the line part
+ * when no single line locates the failure; I/O failures propagate as {@link IOException}.
  * Part-of-speech code {@code s} normalizes to {@link WordNetPOS#ADJECTIVE}, and a {@code similar}
  * relation on a verb synset maps to {@link WordNetRelation#VERB_GROUP} rather than
  * {@link WordNetRelation#SIMILAR_TO}. Use {@link #readResource(Path)} when a document contains
@@ -109,16 +110,18 @@ import opennlp.wordnet.WnLmfRawModel.RawSynset;
  * as {@code ExternalLexicalEntry}, {@code ExternalSense}, and {@code ExternalSynset} attach
  * additive content to base entities, and the composed result is an ordinary {@link WnLmfLexicon}
  * whose {@link WnLmfLexicon#extensionOf() extensionOf} carries the {@code Extends} reference.
- * References in extension member lists require new content or explicit external declarations,
- * including legacy entry identifiers. Invalid declarations name the document containing them.
- * Each selected base must have valid senses, members and relations before an extension
- * is added, including intermediate extensions. These checks report the base source and line.
- * Extension chains compose up to 16 levels, with cycles detected by exact id and version.
- * These checks include cached dependencies. Overloads without a resolver reject
- * a {@code LexiconExtension}. {@code ExternalLemma}, {@code Form}, and
+ * Every reference from new content (the synset of a sense, a relation target, which for a sense
+ * relation may be a sense or a synset, and each id of a {@code members} list, including a list of
+ * entry ids) must name new content or an explicit external declaration. Invalid declarations
+ * name the document containing them. Each selected base must have valid senses, members and
+ * relations before an extension is added, including intermediate extensions. These checks
+ * report the base source and line. Extension chains compose up to 16 levels, with cycles
+ * detected by exact id and version. These checks include cached dependencies. Overloads without
+ * a resolver reject a {@code LexiconExtension}. {@code ExternalLemma}, {@code Form}, and
  * {@code ExternalForm} stay outside the knowledge-base projection, exactly like the forms,
- * examples, and counts the ordinary reader skips. Multiple synset definitions are joined in
- * document order with {@code "; "}.</p>
+ * examples, and counts the ordinary reader skips. A base gloss is kept; the definitions of an
+ * {@code ExternalSynset}, joined in document order with {@code "; "}, only fill an empty one.
+ * Extension lemmas are folded like base lemmas, while ids are compared exactly.</p>
  */
 public final class WnLmfReader {
 

@@ -31,7 +31,9 @@ typing on top of them for Apache OpenNLP, published as
 - `WnLmfReader` also composes a WN-LMF `LexiconExtension` with its base
   lexicon. The application supplies the base through a `WnLmfResolver`, and
   the extension adds entries, senses, synsets, and relations without
-  replacing base content.
+  replacing base content. Extension lemmas fold like base lemmas, while ids
+  match exactly. [README-extension.md](README-extension.md) describes the
+  feature.
 - `WndbReader` reads a Princeton WordNet database directory (`index.noun`,
   `data.noun` and the pairs for the other parts of speech), decoded as
   ISO-8859-1 as the WNDB format defines.
@@ -79,8 +81,8 @@ disk are skipped without it.
 ## Documentation
 
 The [WordNet chapter](../opennlp-addons-docs/src/docbkx/wordnet.xml) of the
-add-ons manual covers loading, multilingual resources, lookup in other
-scripts, relations, malformed input and Morphy, with examples checked by
-`WordNetUsageExampleTest`, and expansion, similarity, typing and the
-annotator, with examples checked by `LexicalExpansionUsageExampleTest` and
-`WordNetAnnotatorTest`.
+add-ons manual covers loading, multilingual resources, composing lexicon
+extensions, lookup in other scripts, relations, malformed input and Morphy,
+with examples checked by `WordNetUsageExampleTest`, and expansion,
+similarity, typing and the annotator, with examples checked by
+`LexicalExpansionUsageExampleTest` and `WordNetAnnotatorTest`.

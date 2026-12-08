@@ -132,11 +132,26 @@ dog.id();  // "omw-es-02084071-n"]]>
 			never deleted or replaced, and new ids must not collide with base ids.
 		</para>
 		<para>
-			References in extension <code>members</code> lists require new content
-			or explicit external declarations. This also applies to legacy
-			lexical-entry identifiers: a base entry needs an
-			<code>ExternalLexicalEntry</code> declaration. An invalid declaration
-			names the document containing it, including intermediate extensions.
+			Every reference from new content must name new content or a declared
+			external entity: the synset of a sense, the target of a synset relation,
+			the target of a sense relation, which may be a sense or a synset, and each
+			id in a <code>members</code> list. A <code>members</code> list that names
+			lexical entries instead of senses needs an
+			<code>ExternalLexicalEntry</code> declaration for a base entry. An invalid
+			declaration names the document containing it and its line, including in
+			intermediate extensions, in the shape the
+			<xref linkend="tools.wordnet.errors"/> section shows.
+		</para>
+		<para>
+			Lemmas in an extension are folded exactly like the lemmas of its base, as
+			<xref linkend="tools.wordnet.scripts"/> describes, so an added entry
+			spelled with capitals, an underscore or a combining mark joins the base
+			lemma it folds to, and lookup returns the base senses first. Entry,
+			sense, synset and lexicon ids are compared exactly: an
+			<code>ExternalSynset</code> whose id differs from a base id only by case
+			or normalization is rejected. <code>WnLmfExtensionScriptsTest</code>
+			checks this for Russian, Greek, Hindi, Deseret, Japanese and German
+			samples.
 		</para>
 		<para>
 			Each selected base must have valid senses, members and relations before
@@ -162,9 +177,11 @@ dog.id();  // "omw-es-02084071-n"]]>
 			when both occur.
 		</para>
 		<para>
-			The example uses files in a <code>wordnets</code> directory.
-			<code>WordNetUsageExampleTest</code> runs it using the original
-			test documents, with no model or downloaded dictionary.
+			The example uses files in a <code>wordnets</code> directory. It is
+			checked by <code>WordNetUsageExampleTest</code>, which copies the test
+			documents <code>extension-base.xml</code> and
+			<code>extension-computer-science.xml</code> to a temporary directory; no
+			model or downloaded dictionary is needed.
 			<programlisting language="java"><![CDATA[
 Path directory = Path.of("wordnets");
 WnLmfResolver resolver = reference -> {
@@ -193,7 +210,10 @@ added.id();     // "ewn-20000123-n"
 added.gloss();  // "a running instance of a computer program"
 
 String hypernymId = added.related(WordNetRelation.HYPERNYM).get(0);
-lexicon.synset(hypernymId).orElseThrow().lemmas();  // ["software"], a base synset]]>
+lexicon.synset(hypernymId).orElseThrow().lemmas();  // ["software"], a base synset
+
+WnLmfReader.read(directory.resolve("extension-base.xml"))
+    .lookup("process", WordNetPOS.NOUN).size();  // 2, the base file is unchanged]]>
 			</programlisting>
 		</para>
 		<para>
