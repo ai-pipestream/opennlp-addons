@@ -87,6 +87,15 @@ final class ModelProtoBuilder {
   }
 
   /**
+   * Adds the 256 byte pieces {@code <0x00>} to {@code <0xFF>}.
+   *
+   * @return This builder.
+   */
+  ModelProtoBuilder bytePieces() {
+    return bytePieces(-1, null);
+  }
+
+  /**
    * Adds the 256 byte pieces {@code <0x00>} to {@code <0xFF>}, replacing the piece of one byte
    * value with other text.
    *

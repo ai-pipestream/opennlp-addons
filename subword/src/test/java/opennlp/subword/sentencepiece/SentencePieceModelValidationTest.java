@@ -24,15 +24,19 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import opennlp.tools.tokenize.SubwordPiece;
@@ -343,6 +347,118 @@ class SentencePieceModelValidationTest {
         .load();
 
     assertEquals(1, tokenizer.pieceToId(piece));
+  }
+
+  /**
+   * Models whose pieces break a rule of the reference, each with the message the load fails
+   * with.
+   *
+   * @return The model builders and messages.
+   */
+  static Stream<Arguments> invalidPieces() {
+    return Stream.of(
+        Arguments.of(withUnknown().normal("a", -1).normal("a", -2),
+            "The piece 'a' is defined more than once."),
+        Arguments.of(withUnknown().piece("<s>", 0, ModelProtoBuilder.CONTROL).normal("<s>", -1)
+            .modelType(ModelProtoReader.RawModel.MODEL_TYPE_BPE),
+            "The piece '<s>' is defined more than once."),
+        Arguments.of(withUnknown().piece("<unk2>", 0, ModelProtoBuilder.UNKNOWN),
+            "The model defines more than one unknown piece."),
+        Arguments.of(withUnknown().piece("<0x41>", 0, ModelProtoBuilder.BYTE),
+            "The model defines the byte piece '<0x41>' although byte fallback is disabled."),
+        Arguments.of(withUnknown().piece("<0x00>", 0, ModelProtoBuilder.BYTE).byteFallback(),
+            "The model enables byte fallback but defines no piece for byte 1."),
+        Arguments.of(withUnknown().normal("a\0b", -1),
+            "The piece with id 1 contains a null character."),
+        Arguments.of(withUnknown().normal("", -1), "The model contains an empty piece at index 1."),
+        Arguments.of(withUnknown().normal("a", Float.NaN), "The score of piece 'a' is not finite."),
+        Arguments.of(withUnknown().normal("a", Float.POSITIVE_INFINITY),
+            "The score of piece 'a' is not finite."),
+        Arguments.of(withUnknown().normal("a", Float.NEGATIVE_INFINITY),
+            "The score of piece 'a' is not finite."));
+  }
+
+  private static ModelProtoBuilder withUnknown() {
+    return new ModelProtoBuilder().piece("<unk>", 0, ModelProtoBuilder.UNKNOWN);
+  }
+
+  @ParameterizedTest
+  @MethodSource("invalidPieces")
+  void testRejectsInvalidPieces(ModelProtoBuilder model, String message) {
+    final InvalidFormatException error = assertThrows(InvalidFormatException.class, model::load);
+
+    assertEquals(message, error.getMessage());
+  }
+
+  /**
+   * Malformed protocol-buffer input, each with the message and byte position the parse fails
+   * at.
+   *
+   * @param hex     The model bytes in hexadecimal.
+   * @param message The expected message.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', value = {
+      // Field 1 (pieces) with the varint wire type.
+      "0801 | The model data is malformed at byte 1: field 1 is not length-delimited.",
+      // Field 0.
+      "0200 | The model data is malformed at byte 1: invalid field number 0.",
+      // Field 2^29, one past the largest field number.
+      "8080808010 | The model data is malformed at byte 5: invalid field number 536870912.",
+      // An unknown field 5 with the start-group wire type.
+      "2b | The model data is malformed at byte 1: unsupported wire type 3.",
+      // An unknown field 5 with a 64-bit value cut short.
+      "2900 | The model data is malformed at byte 1: truncated field.",
+      // A pieces tag without its length.
+      "0a | The model data is malformed at byte 1: truncated varint.",
+      // A pieces message of five bytes with three left.
+      "0a05150000 | The model data is malformed at byte 2: length 5 crosses its message boundary.",
+      // A score with the varint wire type.
+      "0a021001 | The model data is malformed at byte 3: field 2 is not a 32-bit value.",
+      // A score cut short inside its piece message.
+      "0a03150000 | The model data is malformed at byte 3: truncated 32-bit value.",
+      // A piece type with the length-delimited wire type.
+      "0a021a00 | The model data is malformed at byte 3: field 3 is not a varint."})
+  void testRejectsMalformedProtocolBuffer(String hex, String message) {
+    final byte[] model = HexFormat.of().parseHex(hex);
+
+    final InvalidFormatException error = assertThrows(InvalidFormatException.class,
+        () -> ModelProtoReader.read(model));
+
+    assertEquals(message, error.getMessage());
+  }
+
+  /**
+   * Character maps whose layout is broken, each with the message the load fails with.
+   *
+   * @return The serialized maps and messages.
+   */
+  static Stream<Arguments> malformedCharsMaps() {
+    final byte[] trieOfEightBytes = new byte[4 + 8 + 1];
+    trieOfEightBytes[0] = 8;
+    final byte[] trieWithoutReplacements = new byte[4 + 1024];
+    trieWithoutReplacements[1] = 4;
+    final int[] keyless = new int[256];
+    keyless[0] = 1 << 10;
+    return Stream.of(
+        Arguments.of(trieOfEightBytes,
+            "The precompiled character map trie size 8 is not a positive multiple of 1024."),
+        Arguments.of(new byte[] {0, 0, 0, 0, 0},
+            "The precompiled character map trie size 0 is not a positive multiple of 1024."),
+        Arguments.of(trieWithoutReplacements, "The precompiled character map declares a trie of"
+            + " 1024 bytes but only 1024 bytes follow."),
+        Arguments.of(ModelProtoBuilder.charsMap(keyless, new byte[] {'x'}),
+            "The precompiled character map replacement block is not null-terminated."));
+  }
+
+  @ParameterizedTest
+  @MethodSource("malformedCharsMaps")
+  void testRejectsMalformedCharsMap(byte[] charsMap, String message) {
+    final ModelProtoBuilder model = withUnknown().normal("a", -1).charsMap(charsMap);
+
+    final InvalidFormatException error = assertThrows(InvalidFormatException.class, model::load);
+
+    assertEquals(message, error.getMessage());
   }
 
   /**
