@@ -105,7 +105,8 @@ Document document = DocumentAnalyzer.builder()
 			before distributing data or results.
 		</para>
 		<para>
-			The UTF-8 CSV starts with <code>Date,</code> followed by unique currency codes
+			The UTF-8 CSV starts with <code>Date,</code>, after an optional byte order mark,
+			followed by unique currency codes
 			of 3 uppercase ASCII letters. Fields are unquoted and dates must be unique.
 			Unicode whitespace around fields is accepted. NUL and other control
 			characters are rejected, including in empty fields and missing-quote markers.

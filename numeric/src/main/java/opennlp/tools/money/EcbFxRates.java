@@ -49,8 +49,9 @@ import opennlp.tools.util.StringUtil;
  * Loads euro foreign exchange reference rates from an uncompressed, UTF-8 ECB history
  * CSV file. OpenNLP does not download or bundle the data.
  *
- * <p>The header begins with {@code Date,} followed by unique currency codes of 3
- * uppercase ASCII letters. Fields are unquoted. Unicode whitespace padding around a field
+ * <p>A UTF-8 byte order mark before the header is skipped. The header begins with
+ * {@code Date,} followed by unique currency codes of 3 uppercase ASCII letters. Fields
+ * are unquoted. Unicode whitespace padding around a field
  * is accepted; other control characters are rejected. Dates must be unique, and records
  * must include all columns. A header or record may end with one additional empty field.
  * Blank quotes and {@code N/A} indicate unavailable currencies; numeric quotes must be
@@ -134,7 +135,8 @@ public final class EcbFxRates implements FxRates {
         new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8.newDecoder()
             .onMalformedInput(CodingErrorAction.REPORT)
             .onUnmappableCharacter(CodingErrorAction.REPORT)));
-    final String header = reader.readLine();
+    final String firstLine = reader.readLine();
+    final String header = firstLine == null ? null : StringUtil.stripByteOrderMark(firstLine);
     if (header == null || !header.startsWith(HEADER_PREFIX)) {
       throw new InvalidFormatException("not a reference history CSV: header is " + header);
     }
