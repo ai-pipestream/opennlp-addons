@@ -263,4 +263,20 @@ public class UserGazetteerTest {
         " Mobile　\tUS \n".getBytes(StandardCharsets.UTF_8)));
     assertEquals(List.of(new Suppression("Mobile", "US", null)), rules);
   }
+
+  /**
+   * A spreadsheet pads every row of an export to the widest row, so a row with fewer attributes
+   * ends in empty attribute columns; like any empty column they mean absent.
+   */
+  @Test
+  void testEmptyAttributeColumnsAreAbsent() throws IOException {
+    final UserGazetteer gazetteer = load(
+        "plant-3\tAcme Plant 3\t\t33.75\t-84.39\tUS\tPOI\t0\t\t\tsite=3\tshift=night\n"
+            + "plant-4\tAcme Plant 4\t\t33.76\t-84.38\tUS\tPOI\t0\t\t\tsite=4\t\n");
+
+    final GazetteerEntry plant = gazetteer.byId("customer", "plant-4").orElseThrow();
+
+    assertEquals(Set.of("site"), plant.attributes().keySet());
+    assertEquals("4", plant.attributes().get("site").value());
+  }
 }
