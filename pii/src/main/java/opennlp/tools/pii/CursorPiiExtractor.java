@@ -333,8 +333,9 @@ public final class CursorPiiExtractor implements PiiExtractor {
    * Finds card numbers with an accepted prefix and a passing Luhn check. Single
    * spaces or single hyphens may separate digits, including prefix digits, but one
    * candidate uses only one of the two: the run ends before the first separator of the
-   * other kind, so adjacent ISO dates do not join into one card. Candidates are
-   * tried longest first at separator boundaries.
+   * other kind, so adjacent ISO dates do not join into one card. A number grouped in
+   * thousands by spaces is not a card. Candidates are tried longest first at separator
+   * boundaries.
    *
    * @param text The text to scan.
    * @param boundaries The boundary checks over {@code text}.
@@ -371,13 +372,17 @@ public final class CursorPiiExtractor implements PiiExtractor {
           break;
         }
       }
-      groupEnds.add(new int[] {lastDigit + 1, digits.length()});
+      // A separator after the last digit already added the final cut.
+      if (!previousSeparator) {
+        groupEnds.add(new int[] {lastDigit + 1, digits.length()});
+      }
       for (int g = groupEnds.size() - 1; g >= 0; g--) {
         final int end = groupEnds.get(g)[0];
         final int length = groupEnds.get(g)[1];
         if (length < CARD_MIN_DIGITS || length > CARD_MAX_DIGITS
             || (first == UNIONPAY_LEADING_DIGIT && digits.charAt(1) != '1')
             || !boundaries.onEnd(end)
+            || (separatorKind == 1 && groupedInThousands(groupEnds, g, digits))
             || !Luhn.valid(digits, length)) {
           continue;
         }
@@ -471,7 +476,7 @@ public final class CursorPiiExtractor implements PiiExtractor {
             ? count <= PHONE_MAX_DIGITS && PhoneNumberLengths.plausibleInternational(candidate)
             : count >= PHONE_DOMESTIC_MIN_DIGITS && count <= PHONE_DOMESTIC_MAX_DIGITS
                 && visiblySeparated && !endsInSingleDigitGroup(groups, g)
-                && !groupedInThousands(groups, g, digitRun);
+                && !phoneGroupedInThousands(groups, g, digitRun);
         if (!lengthOk || !boundaries.onNumberEnd(end, PHONE_CONTINUATIONS)) {
           continue;
         }
@@ -501,10 +506,10 @@ public final class CursorPiiExtractor implements PiiExtractor {
   }
 
   /**
-   * Tests whether a domestic candidate is a number grouped in thousands, as amounts and
-   * counts are written in French, Polish or Russian text: a first group of 1 to 3 digits
-   * that does not start with {@code 0}, then groups of exactly 3 digits, separated by
-   * spaces only. {@code 1 234 567 890} is such a number, while {@code 0800 123 456},
+   * Tests whether a domestic phone candidate is a number grouped in thousands: only
+   * spaces separate its groups, without parentheses, and the groups have the layout
+   * {@link #groupedInThousands(List, int, CharSequence)} describes.
+   * {@code 1 234 567 890} is such a number, while {@code 0800 123 456},
    * {@code 1 234 567 8901} and {@code 1-234-567-890} stay phone candidates.
    *
    * @param groups The candidate cuts, one per separator and one for the complete run.
@@ -512,14 +517,29 @@ public final class CursorPiiExtractor implements PiiExtractor {
    * @param digitRun The digits of the run, from the first.
    * @return {@code true} if the candidate is rejected as a grouped number.
    */
-  private boolean groupedInThousands(List<int[]> groups, int cut, CharSequence digitRun) {
+  private boolean phoneGroupedInThousands(List<int[]> groups, int cut, CharSequence digitRun) {
     final int[] last = groups.get(cut);
-    final int first = groups.get(0)[1];
-    if (cut == 0 || last[3] != 0 || last[5] != 0 || first > 3 || digitRun.charAt(0) == '0') {
+    return last[3] == 0 && last[5] == 0 && groupedInThousands(groups, cut, digitRun);
+  }
+
+  /**
+   * Tests whether separated digit groups are a number grouped in thousands, as amounts and
+   * counts are written in French, Polish or Russian text: a first group of 1 to 3 digits
+   * that does not start with {@code 0}, then groups of exactly 3 digits. Phone and card
+   * numbers are printed in other groups.
+   *
+   * @param cuts The candidate cuts; element {@code 1} of each is the number of digits
+   *             before the cut.
+   * @param cut The index of the cut being tried; the candidate has {@code cut + 1} groups.
+   * @param digits The digits of the run, from the first.
+   * @return {@code true} for 2 or more groups in the thousands layout.
+   */
+  private static boolean groupedInThousands(List<int[]> cuts, int cut, CharSequence digits) {
+    if (cut == 0 || cuts.get(0)[1] > 3 || digits.charAt(0) == '0') {
       return false;
     }
     for (int g = 1; g <= cut; g++) {
-      if (groups.get(g)[1] - groups.get(g - 1)[1] != 3) {
+      if (cuts.get(g)[1] - cuts.get(g - 1)[1] != 3) {
         return false;
       }
     }

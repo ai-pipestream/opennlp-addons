@@ -514,6 +514,23 @@ public class CursorPiiExtractorTest {
         cards.get(0).span().getStart(), cards.get(0).span().getEnd()));
   }
 
+  /**
+   * Checks that a number grouped in thousands is not a card, even when its digits pass the
+   * Luhn check: card numbers are printed in groups of 4 to 6 digits, never as a first
+   * group of 1 to 3 digits followed by groups of 3.
+   *
+   * @param text The text to scan.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {
+      "Total: 4 222 222 222 222 EUR",
+      "Total 378 282 246 310 005 units",
+      "Total 4 111 111 111 111 111 units",
+      "Total 4\u202F222\u202F222\u202F222\u202F222 EUR"})
+  void testCardRejectsNumbersGroupedInThousands(String text) {
+    Assertions.assertTrue(extractor.extract(text).isEmpty(), text);
+  }
+
   /** Checks ordered retention of a contained phone and a later phone. */
   @Test
   void testOverlappingIbanAndPhoneAreRetainedInTextOrder() {
