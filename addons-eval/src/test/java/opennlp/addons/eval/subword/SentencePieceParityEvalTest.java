@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import opennlp.addons.eval.EvalReport;
 import opennlp.addons.eval.EvalRuns;
@@ -32,6 +33,7 @@ import opennlp.subword.sentencepiece.SentencePieceTokenizer;
 import opennlp.tools.tokenize.SubwordPiece;
 import opennlp.tools.util.StringUtil;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
@@ -64,7 +66,28 @@ class SentencePieceParityEvalTest {
 
   @Test
   void testRealModelParity() throws IOException {
-    final Path dataset = EvalRuns.assumeDirectory(EvalRuns.DATA.dataset(DATASET));
+    EvalRuns.finish(DATASET, evaluate(EvalRuns.assumeDirectory(EvalRuns.DATA.dataset(DATASET))));
+  }
+
+  @Test
+  void testFixtureModelHasFullParity(@TempDir Path root) throws IOException {
+    final String model = "tiny-unigram-identity.model";
+    assertEquals(List.of(
+        EvalReport.atLeast("fixtures", DATASET, model, 40, MIN_FIXTURES),
+        EvalReport.atLeast("piece.parity", DATASET, model, 1.0, 1.0),
+        EvalReport.atLeast("normalized.parity", DATASET, model, 1.0, 1.0)),
+        evaluate(EvalRuns.fixtures(root).dataset(DATASET)));
+  }
+
+  /**
+   * Checks every model in a directory against its fixtures.
+   *
+   * @param dataset The directory with the models and their fixture files.
+   * @return Three reports per model: the fixture count, the piece parity and the normalized
+   *         parity, models in file name order.
+   * @throws IOException Thrown if a model or fixture file cannot be read.
+   */
+  static List<EvalReport> evaluate(Path dataset) throws IOException {
     final List<Path> models = new ArrayList<>();
     try (Stream<Path> files = Files.list(dataset)) {
       files.filter(f -> f.getFileName().toString().endsWith(MODEL_SUFFIX)).sorted()
@@ -97,7 +120,7 @@ class SentencePieceParityEvalTest {
       reports.add(EvalReport.atLeast("normalized.parity", DATASET, name,
           share(normalizedMatches, fixtures.size()), 1.0));
     }
-    EvalRuns.finish(DATASET, reports);
+    return reports;
   }
 
   /** {@return the share of matches, {@code 0} when there are no fixtures} */
