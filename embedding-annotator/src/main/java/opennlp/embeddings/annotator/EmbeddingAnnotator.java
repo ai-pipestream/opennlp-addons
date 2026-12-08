@@ -26,8 +26,10 @@ import java.util.Set;
 import opennlp.tools.document.Annotation;
 import opennlp.tools.document.Document;
 import opennlp.tools.document.DocumentAnnotator;
+import opennlp.tools.document.DocumentAnnotators;
 import opennlp.tools.document.LayerKey;
 import opennlp.tools.embeddings.TextEmbedder;
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.Span;
 
 /**
@@ -77,12 +79,8 @@ public class EmbeddingAnnotator implements DocumentAnnotator {
    *         {@code source} is not positional.
    */
   public EmbeddingAnnotator(TextEmbedder embedder, LayerKey<String> source) {
-    if (embedder == null) {
-      throw new IllegalArgumentException("embedder must not be null");
-    }
-    if (source == null) {
-      throw new IllegalArgumentException("source must not be null");
-    }
+    ParamChecks.requireNonNullArg(embedder, "embedder");
+    ParamChecks.requireNonNullArg(source, "source");
     if (source.scope() != LayerKey.Scope.POSITIONAL) {
       throw new IllegalArgumentException("source must be a positional layer: " + source);
     }
@@ -111,14 +109,9 @@ public class EmbeddingAnnotator implements DocumentAnnotator {
    */
   @Override
   public Document annotate(Document document) {
-    if (document == null) {
-      throw new IllegalArgumentException("document must not be null");
-    }
-    if (!document.layers().contains(source)) {
-      throw new IllegalArgumentException("document lacks the required layer " + source);
-    }
+    DocumentAnnotators.requireLayers(document, source);
     if (document.layers().contains(layer)) {
-      throw new IllegalArgumentException("layer already present: " + layer);
+      throw new IllegalArgumentException("layer is already present: " + layer);
     }
     final CharSequence text = document.text();
     final List<Annotation<String>> annotations = document.get(source);
