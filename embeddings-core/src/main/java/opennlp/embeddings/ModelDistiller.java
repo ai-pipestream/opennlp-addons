@@ -31,6 +31,7 @@ import java.util.Set;
 
 import opennlp.embeddings.spi.TeacherEncoder;
 import opennlp.embeddings.spi.TeacherEncoderProvider;
+import opennlp.tools.embeddings.EmbeddingException;
 import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.ext.ProviderSpec;
 import opennlp.tools.util.ext.Providers;
@@ -62,9 +63,10 @@ import opennlp.tools.util.java.Experimental;
  * ONNX export every sentence-transformer ships on the Hugging Face hub); a local
  * {@code tokenizer_config.json} supplies the pad token when present.</p>
  *
- * <p>The teacher must produce a consistent vector length across batches. A change in length
- * causes an {@link opennlp.tools.embeddings.EmbeddingException} before output files are
- * written.</p>
+ * <p>The teacher must return one vector per sequence, all of the same length across batches.
+ * A missing or empty vector, a missing result, or a change in length causes an
+ * {@link EmbeddingException} before output files are written, whichever
+ * {@link TeacherEncoderProvider} made the teacher.</p>
  *
  * <p>Warning: Experimental new feature; the API might change in a later release.</p>
  */
@@ -79,6 +81,13 @@ public final class ModelDistiller {
 
   /** The fixed seed of the PCA range finder, so a distillation is reproducible. */
   private static final long PCA_SEED = 42;
+
+  /**
+   * The most values the table may hold: it is one {@code float[]}, and the largest array a JVM
+   * allocates reliably is a few elements short of {@link Integer#MAX_VALUE}, the limit
+   * {@link SafetensorsFile} reads a tensor back under.
+   */
+  private static final long MAX_TABLE_VALUES = Integer.MAX_VALUE - 8;
 
   /** Receives progress messages; the command-line tool prints them. */
   @FunctionalInterface
@@ -96,7 +105,10 @@ public final class ModelDistiller {
    * The outcome of a distillation: the family, size, and dimension of the verified model, plus
    * the variance the PCA kept.
    *
-   * @param family                  {@code "WordPiece"} or {@code "SentencePiece"}.
+   * @param family                  {@code "WordPiece"}, {@code "SentencePiece"} for a Unigram
+   *                                teacher whose trained {@code .model} file was copied, or
+   *                                {@code "Unigram"} for one that loads from its
+   *                                {@code tokenizer.json} alone.
    * @param vocabularySize          The number of subword rows in the distilled table.
    * @param termCount               The number of term rows appended after the subword rows.
    * @param teacherDimension        The teacher's hidden dimension.
@@ -213,8 +225,9 @@ public final class ModelDistiller {
    * longest-first before falling back to subword pieces.
    *
    * <p>Each term is normalized to lower-cased words joined by single spaces before use; terms
-   * that normalize to the same form are distilled once, and a term equal to a surviving
-   * vocabulary token is dropped, because its row would duplicate that token's. The terms are
+   * that normalize to the same form are distilled once, and a term that the teacher's tokenizer
+   * segments into a single surviving vocabulary token other than the unknown token is dropped,
+   * because its row would duplicate that token's. The terms are
    * written to the model directory as {@code terms.txt}, one per line in row order, and should
    * arrive sorted by descending corpus frequency: the Zipf weighting spans the subword rows and
    * the term rows as one ranking.</p>
@@ -228,11 +241,13 @@ public final class ModelDistiller {
    *                         {@code null} and must not contain {@code null}.
    * @return The distillation result, read back from the verified directory.
    * @throws IllegalArgumentException Thrown if an argument is {@code null} or invalid, a term
-   *     normalizes to nothing, the teacher and output are the same directory, or the teacher
-   *     directory lacks its files.
+   *     normalizes to nothing, the teacher and output are the same directory, the teacher
+   *     directory lacks its files, or the table of vocabulary and term rows times the teacher's
+   *     dimension holds more values than one Java array.
    * @throws opennlp.tools.util.ext.ProviderResolutionException Thrown if no available provider
    *     supports the teacher's ONNX file, or if several share the highest priority.
-   * @throws opennlp.tools.embeddings.EmbeddingException Thrown if the teacher fails to encode.
+   * @throws EmbeddingException Thrown if the teacher fails to encode, or returns other than one
+   *     non-empty vector per sequence, all of the first vector's length.
    * @throws IOException Thrown if reading or writing a file fails, including the teacher's ONNX
    *     file.
    */
@@ -257,22 +272,10 @@ public final class ModelDistiller {
         teacherDirectory.resolve(ModelFileNames.TOKENIZER_JSON),
         teacherDirectory.resolve(ModelFileNames.TOKENIZER_CONFIG));
     final int rows = tokenizer.vocabularySize();
-    final List<String> termList = new ArrayList<>(prepareTerms(terms));
-    if (!termList.isEmpty()) {
-      // A term equal to a surviving vocabulary token would encode to the same teacher sequence
-      // and duplicate that token's row, so it is dropped; matching then reaches the token's row
-      // through the subword fallback instead.
-      final Set<String> keptTokens = new HashSet<>(rows * 2);
-      for (int row = 0; row < rows; row++) {
-        keptTokens.add(tokenizer.rowToken(row));
-      }
-      final int requestedTerms = termList.size();
-      termList.removeIf(keptTokens::contains);
-      if (requestedTerms > termList.size()) {
-        report("Dropped " + (requestedTerms - termList.size())
-            + " terms already present as vocabulary tokens");
-      }
-    }
+    final SegmentedTerms segmented =
+        segmentTerms(prepareTerms(terms), tokenizer, teacherDirectory);
+    final List<String> termList = segmented.terms();
+    final long[][] termSequences = segmented.sequences();
     final int totalRows = rows + termList.size();
 
     report("Encoding " + rows + " vocabulary tokens of " + teacherDirectory
@@ -281,8 +284,13 @@ public final class ModelDistiller {
     final int teacherDimension;
     final ProviderSpec spec = ProviderSpec.of(onnxFile);
     try (TeacherEncoder encoder = encoders.select(spec).create(spec)) {
-      float[][] first = encoder.encodeBatch(new long[][] {tokenizer.inputSequence(0)});
+      final float[][] first = encode(encoder, new long[][] {tokenizer.inputSequence(0)}, -1);
       teacherDimension = first[0].length;
+      if ((long) totalRows * teacherDimension > MAX_TABLE_VALUES) {
+        throw new IllegalArgumentException("Teacher " + teacherDirectory + " gives a table of "
+            + totalRows + " rows of dimension " + teacherDimension + ", more values than one "
+            + "Java array holds (" + MAX_TABLE_VALUES + ")");
+      }
       embeddings = new float[totalRows * teacherDimension];
       System.arraycopy(first[0], 0, embeddings, 0, teacherDimension);
       int row = 1;
@@ -292,7 +300,7 @@ public final class ModelDistiller {
         for (int b = 0; b < batchSize; b++) {
           batch[b] = tokenizer.inputSequence(row + b);
         }
-        final float[][] pooled = encoder.encodeBatch(batch);
+        final float[][] pooled = encode(encoder, batch, teacherDimension);
         for (int b = 0; b < batchSize; b++) {
           System.arraycopy(pooled[b], 0, embeddings, (row + b) * teacherDimension,
               teacherDimension);
@@ -300,8 +308,7 @@ public final class ModelDistiller {
         row += batchSize;
         report("Encoded " + row + " / " + rows + " vocabulary tokens");
       }
-      encodeTerms(termList, tokenizer, teacherDirectory, encoder, embeddings, rows,
-          teacherDimension);
+      encodeTerms(termSequences, encoder, embeddings, rows, teacherDimension);
     }
     nonFiniteToZero(embeddings);
 
@@ -369,34 +376,78 @@ public final class ModelDistiller {
   }
 
   /**
-   * Encodes the term rows: each term is segmented by the teacher's own tokenizer, wrapped as a
-   * full input sequence, and mean-pooled through the teacher, filling the matrix rows after the
-   * vocabulary rows. Sequences vary in length and a batch must not be ragged, so equal-length
-   * sequences are batched together.
+   * The terms that get rows, with the teacher input sequence of each.
    *
-   * @param termList         The normalized terms, in row order.
+   * @param terms     The terms, in row order.
+   * @param sequences The teacher input sequence of each term, in the same order.
+   */
+  private record SegmentedTerms(List<String> terms, long[][] sequences) {
+  }
+
+  /**
+   * Segments each term with the teacher's own tokenizer and wraps it the way the teacher's
+   * post-processor wraps a sequence. This runs before the teacher encodes anything, so that a
+   * teacher that cannot segment terms fails before the forward pass.
+   *
+   * <p>A term the teacher segments into a single surviving vocabulary token would run through
+   * the teacher as exactly that token's sequence and duplicate its row, so it is dropped;
+   * matching then reaches the token's row through the subword fallback instead. This covers a
+   * SentencePiece token, which carries the word-start marker the term does not. A term that is a
+   * lone unknown piece is kept, as Model2Vec keeps it.</p>
+   *
+   * @param requested        The normalized terms, in row order.
    * @param tokenizer        The teacher's parsed tokenizer.
    * @param teacherDirectory The teacher's directory, for the segmenter.
+   * @return The terms that get rows and their input sequences; empty without terms.
+   * @throws IllegalArgumentException Thrown if the teacher's tokenizer cannot segment terms.
+   * @throws IOException Thrown if reading the teacher's SentencePiece file fails.
+   */
+  private SegmentedTerms segmentTerms(List<String> requested, TeacherTokenizer tokenizer,
+                                      Path teacherDirectory) throws IOException {
+    if (requested.isEmpty()) {
+      return new SegmentedTerms(List.of(), new long[0][]);
+    }
+    final TermSegmenter segmenter = TermSegmenter.forTeacher(tokenizer, teacherDirectory);
+    final Set<String> keptTokens = new HashSet<>(tokenizer.vocabularySize() * 2);
+    for (int row = 0; row < tokenizer.vocabularySize(); row++) {
+      keptTokens.add(tokenizer.rowToken(row));
+    }
+    final List<String> kept = new ArrayList<>(requested.size());
+    final List<long[]> sequences = new ArrayList<>(requested.size());
+    for (final String term : requested) {
+      final List<String> pieces = segmenter.pieces(term);
+      if (pieces.size() == 1 && keptTokens.contains(pieces.get(0))
+          && !pieces.get(0).equals(tokenizer.unkToken())) {
+        continue;
+      }
+      kept.add(term);
+      sequences.add(tokenizer.inputSequence(pieces));
+    }
+    if (kept.size() < requested.size()) {
+      report("Dropped " + (requested.size() - kept.size())
+          + " terms already present as vocabulary tokens");
+    }
+    return new SegmentedTerms(List.copyOf(kept), sequences.toArray(new long[0][]));
+  }
+
+  /**
+   * Encodes the term rows: each term's input sequence is mean-pooled through the teacher,
+   * filling the matrix rows after the vocabulary rows. Sequences vary in length and a batch must
+   * not be ragged, so equal-length sequences are batched together.
+   *
+   * @param sequences        The input sequence of each term, in row order.
    * @param encoder          The open teacher encoder.
    * @param embeddings       The matrix being filled, {@code totalRows * teacherDimension}.
    * @param vocabularyRows   The number of vocabulary rows preceding the term rows.
    * @param teacherDimension The teacher's hidden dimension.
-   * @throws IOException Thrown if reading the teacher's SentencePiece file fails.
    */
-  private void encodeTerms(List<String> termList, TeacherTokenizer tokenizer,
-                           Path teacherDirectory, TeacherEncoder encoder,
-                           float[] embeddings, int vocabularyRows, int teacherDimension)
-      throws IOException {
-    if (termList.isEmpty()) {
+  private void encodeTerms(long[][] sequences, TeacherEncoder encoder, float[] embeddings,
+                           int vocabularyRows, int teacherDimension) {
+    if (sequences.length == 0) {
       return;
     }
-    report("Encoding " + termList.size()
+    report("Encoding " + sequences.length
         + " terms through the teacher's own segmentation");
-    final TermSegmenter segmenter = TermSegmenter.forTeacher(tokenizer, teacherDirectory);
-    final long[][] sequences = new long[termList.size()][];
-    for (int t = 0; t < sequences.length; t++) {
-      sequences[t] = tokenizer.inputSequence(segmenter.pieces(termList.get(t)));
-    }
     final Integer[] byLength = new Integer[sequences.length];
     for (int t = 0; t < byLength.length; t++) {
       byLength[t] = t;
@@ -413,14 +464,55 @@ public final class ModelDistiller {
       for (int b = 0; b < batch.length; b++) {
         batch[b] = sequences[byLength[encoded + b]];
       }
-      final float[][] pooled = encoder.encodeBatch(batch);
+      final float[][] pooled = encode(encoder, batch, teacherDimension);
       for (int b = 0; b < batch.length; b++) {
         System.arraycopy(pooled[b], 0, embeddings,
             (vocabularyRows + byLength[encoded + b]) * teacherDimension, teacherDimension);
       }
       encoded = end;
-      report("Encoded " + encoded + " / " + termList.size() + " terms");
+      report("Encoded " + encoded + " / " + sequences.length + " terms");
     }
+  }
+
+  /**
+   * Runs one batch through the teacher and checks the result against the
+   * {@link TeacherEncoder#encodeBatch(long[][])} contract, so that a provider's mistake fails the
+   * distillation instead of corrupting or truncating rows.
+   *
+   * @param encoder   The open teacher encoder.
+   * @param batch     The id sequences.
+   * @param dimension The length every vector must have, or {@code -1} to take it from the first
+   *                  vector of this batch.
+   * @return The pooled vectors, one per sequence, in input order.
+   * @throws EmbeddingException Thrown if the teacher fails, returns no result, returns a number
+   *     of vectors other than the number of sequences, or returns a missing, empty, or
+   *     differently sized vector.
+   */
+  private float[][] encode(TeacherEncoder encoder, long[][] batch, int dimension) {
+    final float[][] pooled = encoder.encodeBatch(batch);
+    if (pooled == null || pooled.length != batch.length) {
+      throw new EmbeddingException("The teacher encoder returned "
+          + (pooled == null ? "no" : String.valueOf(pooled.length)) + " vectors for a batch of "
+          + batch.length + " sequences", null);
+    }
+    int expected = dimension;
+    for (int i = 0; i < pooled.length; i++) {
+      final String where = " for sequence " + i + " of a batch of " + batch.length;
+      if (pooled[i] == null) {
+        throw new EmbeddingException("The teacher encoder returned no vector" + where, null);
+      }
+      if (pooled[i].length == 0) {
+        throw new EmbeddingException("The teacher encoder returned an empty vector" + where,
+            null);
+      }
+      if (expected < 0) {
+        expected = pooled[i].length;
+      } else if (pooled[i].length != expected) {
+        throw new EmbeddingException("The teacher encoder returned a vector of dimension "
+            + pooled[i].length + where + "; the first vector had dimension " + expected, null);
+      }
+    }
+    return pooled;
   }
 
   /**

@@ -16,13 +16,15 @@
  */
 package opennlp.embeddings;
 
+import opennlp.tools.util.ParamChecks;
+
 /**
  * A seeded randomized Hadamard rotation: a deterministic random sign flip per coordinate followed
  * by the normalized fast Walsh-Hadamard transform. The transform reduces coordinate concentration
  * before {@link GaussianQuantizer} encodes each coordinate independently.
  *
  * <p>The transform is orthonormal, so it preserves norms and inner products within floating-point
- * rounding): two vectors rotated with the same instance have the same dot product as the
+ * rounding: two vectors rotated with the same instance have the same dot product as the
  * originals, which lets similarity calculations remain in rotated space without an inverse.
  * Writing {@code S} for the sign flip and {@code H} for the normalized Walsh-Hadamard matrix
  * (which is its own inverse), the rotation is {@code H·S} and its inverse is {@code S·H}: the
@@ -39,7 +41,7 @@ package opennlp.embeddings;
  */
 final class HadamardRotation {
 
-  private static final String DIMENSION_TOO_SMALL = "Dimension must be at least 1, got ";
+  private static final String DIMENSION_TOO_SMALL = "dimension must be at least 1, got ";
 
   private static final long SPLITMIX64_GOLDEN_GAMMA = 0x9E3779B97F4A7C15L;
 
@@ -85,7 +87,7 @@ final class HadamardRotation {
       throw new IllegalArgumentException(DIMENSION_TOO_SMALL + dimension);
     }
     if (dimension > 1 << 30) {
-      throw new IllegalArgumentException("Dimension must be at most " + (1 << 30)
+      throw new IllegalArgumentException("dimension must be at most " + (1 << 30)
           + " so the padded length stays an int power of two, got " + dimension);
     }
     final int highestOneBit = Integer.highestOneBit(dimension);
@@ -142,11 +144,9 @@ final class HadamardRotation {
    *     length.
    */
   private void requirePaddedLength(double[] vector) {
-    if (vector == null) {
-      throw new IllegalArgumentException("Vector must not be null");
-    }
+    ParamChecks.requireNonNullArg(vector, "vector");
     if (vector.length != paddedDimension) {
-      throw new IllegalArgumentException("Vector has length " + vector.length
+      throw new IllegalArgumentException("vector has length " + vector.length
           + " but this rotation transforms length " + paddedDimension);
     }
   }

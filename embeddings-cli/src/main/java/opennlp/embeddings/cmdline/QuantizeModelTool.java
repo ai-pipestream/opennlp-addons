@@ -20,15 +20,21 @@ import java.io.IOException;
 import java.util.Locale;
 
 import opennlp.embeddings.ModelQuantizer;
+import opennlp.tools.cmdline.ArgumentParser;
 import opennlp.tools.cmdline.BasicCmdLineTool;
 import opennlp.tools.cmdline.TerminateToolException;
 import opennlp.tools.util.InvalidFormatException;
 
 /**
- * Quantizes a static embedding model directory's matrix to 2-4 bits per dimension, writing
- * {@code model.quantized} next to the {@code model.safetensors}, and prints the sizes and the
- * measured reconstruction quality. Delete {@code model.safetensors} before loading the quantized
- * deployment; a model directory containing both matrix files is rejected.
+ * Quantizes a static embedding model directory's matrix to 2 to 4 bits per dimension through
+ * {@link ModelQuantizer}, writing {@code model.quantized} next to the {@code model.safetensors},
+ * and prints three lines: the row count, dimension and bit width; the two file sizes and their
+ * ratio; and the mean cosine between original and reconstructed rows, measured on the written
+ * file. Delete {@code model.safetensors} before loading the quantized deployment; a model
+ * directory containing both matrix files is rejected. A malformed source or an invalid argument
+ * ends the tool with exit code 1, a failed read or write with -1.
+ *
+ * @since 3.0.0
  */
 public class QuantizeModelTool extends BasicCmdLineTool {
 
@@ -39,13 +45,17 @@ public class QuantizeModelTool extends BasicCmdLineTool {
   /** {@inheritDoc} */
   @Override
   public String getShortDescription() {
-    return "Quantizes a static embedding model directory's matrix to 2-4 bits per dimension";
+    return "Quantizes a static embedding model directory's matrix to 2 to 4 bits per dimension";
   }
 
-  /** {@inheritDoc} */
+  /**
+   * {@inheritDoc}
+   *
+   * <p>The usage line names the {@code opennlp-embeddings} launcher that runs this tool.</p>
+   */
   @Override
   public String getHelp() {
-    return getBasicHelp(Params.class);
+    return "Usage: " + CLI.CMD + " " + getName() + " " + ArgumentParser.createUsage(Params.class);
   }
 
   /** {@inheritDoc} */
@@ -65,12 +75,20 @@ public class QuantizeModelTool extends BasicCmdLineTool {
     System.out.println("Quantized " + result.rowCount() + " rows of dimension "
         + result.dimension() + " to " + result.bits() + " bits"
         + (result.hasWeights() ? ", including the per-token weights" : ""));
+    final boolean smaller = result.quantizedBytes() <= result.safetensorsBytes();
     System.out.println(String.format(Locale.ROOT,
-        "Size: %,d bytes safetensors, %,d bytes quantized (%.1fx smaller)",
+        "Size: %,d bytes safetensors, %,d bytes quantized (%.1fx %s)",
         result.safetensorsBytes(), result.quantizedBytes(),
-        result.safetensorsBytes() / (double) result.quantizedBytes()));
-    System.out.println(String.format(Locale.ROOT,
-        "Verified from disk: mean cosine %.4f between original and reconstructed rows "
-            + "(%d sampled)", result.meanCosine(), result.sampledRows()));
+        smaller ? result.safetensorsBytes() / (double) result.quantizedBytes()
+            : result.quantizedBytes() / (double) result.safetensorsBytes(),
+        smaller ? "smaller" : "larger"));
+    if (Double.isNaN(result.meanCosine())) {
+      System.out.println("Verified from disk: every sampled row is zero, so no cosine was "
+          + "measured (" + result.sampledRows() + " sampled)");
+    } else {
+      System.out.println(String.format(Locale.ROOT,
+          "Verified from disk: mean cosine %.4f between original and reconstructed rows "
+              + "(%d sampled)", result.meanCosine(), result.sampledRows()));
+    }
   }
 }

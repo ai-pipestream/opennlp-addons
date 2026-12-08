@@ -51,5 +51,7 @@ if [ -z "$JAVACMD" ] ; then
   fi
 fi
 
-exec "$JAVACMD" -Xmx1024m -Dlog4j.configurationFile="$OPENNLP_HOME/conf/log4j2.xml" \
+# JAVA_HEAP sets the maximum heap, for example JAVA_HEAP=8g; without it the JVM default applies.
+exec "$JAVACMD" ${JAVA_HEAP:+"-Xmx$JAVA_HEAP"} \
+  -Dlog4j.configurationFile="$OPENNLP_HOME/conf/log4j2.xml" \
   -cp "$OPENNLP_HOME/lib/*" opennlp.embeddings.cmdline.CLI "$@"

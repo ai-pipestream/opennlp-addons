@@ -117,15 +117,20 @@ class TermSegmenterTest {
 
     final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
         () -> TermSegmenter.forTeacher(teacher, dir));
-    assertTrue(e.getMessage().contains("SentencePiece"), e.getMessage());
+    assertEquals("Teacher directory " + dir + " has no trained SentencePiece file (one of "
+        + String.join(", ", ModelFileNames.SENTENCEPIECE_MODELS) + "); distilling terms needs "
+        + "the teacher's own segmentation", e.getMessage());
   }
 
   @Test
   void testNullArgumentsAreRejected(@TempDir Path dir) throws IOException {
     final TeacherTokenizer teacher = wordpieceTeacher(dir);
-    assertThrows(IllegalArgumentException.class, () -> TermSegmenter.forTeacher(null, dir));
-    assertThrows(IllegalArgumentException.class, () -> TermSegmenter.forTeacher(teacher, null));
+    assertEquals("teacher must not be null", assertThrows(IllegalArgumentException.class,
+        () -> TermSegmenter.forTeacher(null, dir)).getMessage());
+    assertEquals("teacherDirectory must not be null", assertThrows(
+        IllegalArgumentException.class, () -> TermSegmenter.forTeacher(teacher, null)).getMessage());
     final TermSegmenter segmenter = TermSegmenter.forTeacher(teacher, dir);
-    assertThrows(IllegalArgumentException.class, () -> segmenter.pieces(null));
+    assertEquals("term must not be null", assertThrows(IllegalArgumentException.class,
+        () -> segmenter.pieces(null)).getMessage());
   }
 }

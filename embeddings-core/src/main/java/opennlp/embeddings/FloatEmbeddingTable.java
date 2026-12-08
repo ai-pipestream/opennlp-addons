@@ -18,37 +18,57 @@ package opennlp.embeddings;
 
 /**
  * A float, row-major {@link EmbeddingTable}. Its working space is the original vector space, and
- * row norms are computed when the table is constructed.
+ * row norms are computed when the table is constructed. A table with a token mapping keeps its
+ * rows as stored: model rows that map to the same stored row share its memory and its norm.
  */
 final class FloatEmbeddingTable implements EmbeddingTable {
 
+  // The stored rows, row-major; fewer than the model rows when a token mapping is present.
   private final float[] values;
+  // The stored row of every model row; null when model row i is stored row i.
+  private final int[] storedRows;
   private final int dimension;
   private final int rowCount;
-  private final double[] rowNorms;
+  // The L2 norm of every stored row.
+  private final double[] storedRowNorms;
 
   /**
-   * Wraps a flat row-major matrix. The array is used as given; the loaders that construct this
-   * table own it exclusively.
+   * Wraps a flat row-major matrix. The arrays are used as given; the loaders that construct this
+   * table own them exclusively.
    *
-   * @param values    The matrix, {@code rowCount * dimension} floats.
-   * @param dimension The row width.
-   * @param rowCount  The number of rows.
+   * @param values     The stored rows, a multiple of {@code dimension} floats.
+   * @param storedRows The stored row of every model row, each between 0 and the stored row
+   *                   count minus one, or {@code null} when model row {@code i} is stored row
+   *                   {@code i}.
+   * @param dimension  The row width.
+   * @param rowCount   The number of model rows: {@code storedRows.length} when a mapping is
+   *                   given, otherwise the stored row count.
    */
-  FloatEmbeddingTable(float[] values, int dimension, int rowCount) {
+  FloatEmbeddingTable(float[] values, int[] storedRows, int dimension, int rowCount) {
     this.values = values;
+    this.storedRows = storedRows;
     this.dimension = dimension;
     this.rowCount = rowCount;
-    this.rowNorms = new double[rowCount];
-    for (int row = 0; row < rowCount; row++) {
+    final int storedRowCount = values.length / dimension;
+    this.storedRowNorms = new double[storedRowCount];
+    for (int row = 0; row < storedRowCount; row++) {
       final int base = row * dimension;
       double sumOfSquares = 0;
       for (int d = 0; d < dimension; d++) {
         final float value = values[base + d];
         sumOfSquares += (double) value * value;
       }
-      rowNorms[row] = Math.sqrt(sumOfSquares);
+      storedRowNorms[row] = Math.sqrt(sumOfSquares);
     }
+  }
+
+  /**
+   * {@return the stored row that holds the vector of a model row}
+   *
+   * @param row The model row.
+   */
+  private int storedRow(int row) {
+    return storedRows == null ? row : storedRows[row];
   }
 
   /** {@inheritDoc} */
@@ -72,7 +92,7 @@ final class FloatEmbeddingTable implements EmbeddingTable {
   /** {@inheritDoc} */
   @Override
   public void addRow(int row, float weight, double[] sum) {
-    final int base = row * dimension;
+    final int base = storedRow(row) * dimension;
     if (weight == 1f) {
       for (int d = 0; d < dimension; d++) {
         sum[d] += values[base + d];
@@ -99,7 +119,7 @@ final class FloatEmbeddingTable implements EmbeddingTable {
   /** {@inheritDoc} */
   @Override
   public double dot(int row, double[] preparedQuery) {
-    final int base = row * dimension;
+    final int base = storedRow(row) * dimension;
     double dot0 = 0;
     double dot1 = 0;
     double dot2 = 0;
@@ -121,6 +141,6 @@ final class FloatEmbeddingTable implements EmbeddingTable {
   /** {@inheritDoc} */
   @Override
   public double rowNorm(int row) {
-    return rowNorms[row];
+    return storedRowNorms[storedRow(row)];
   }
 }

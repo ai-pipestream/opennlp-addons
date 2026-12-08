@@ -29,9 +29,8 @@
   </parent>
   <artifactId>embeddings-cli</artifactId>
   <name>Apache OpenNLP :: Ext :: Embeddings :: CLI</name>
-  <properties>
-    <jmh.version>1.37</jmh.version>
-  </properties>
+  <description>The DistillModel and AssembleModel command line tools for static embeddings, and
+    a binary archive with their launchers and runtime libraries.</description>
   <dependencies>
     <dependency>
       <groupId>org.apache.opennlp.addons</groupId>

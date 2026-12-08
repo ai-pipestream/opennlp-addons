@@ -19,8 +19,10 @@ package opennlp.embeddings;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 
 import opennlp.tools.util.InvalidFormatException;
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.java.Experimental;
 
 /**
@@ -37,6 +39,8 @@ import opennlp.tools.util.java.Experimental;
  * reconstruction quality actually on disk.</p>
  *
  * <p>Warning: Experimental new feature; the API might change in a later release.</p>
+ *
+ * @since 3.0.0
  */
 @Experimental
 public final class ModelQuantizer {
@@ -68,7 +72,9 @@ public final class ModelQuantizer {
   }
 
   /**
-   * Quantizes the model directory's matrix and writes {@code model.quantized}.
+   * Quantizes the model directory's matrix and writes {@code model.quantized}, replacing a
+   * {@code model.quantized} that is already there. The source is checked as the loader checks
+   * it before anything is written.
    *
    * @param modelDirectory The model directory. Must not be {@code null}, must be a directory,
    *                       and must hold a {@code model.safetensors}.
@@ -78,14 +84,14 @@ public final class ModelQuantizer {
    *                       file bytes.
    * @return Statistics for the written quantized matrix.
    * @throws IllegalArgumentException Thrown if an argument is invalid.
-   * @throws InvalidFormatException Thrown if the directory has no safetensors file or its
-   *     tensors do not have the required shapes.
+   * @throws InvalidFormatException Thrown if the directory has no safetensors file, the matrix
+   *     has no rows or no columns or holds a non-finite value, the mapping maps no token or
+   *     names a row outside the matrix, or the weights are not 1-D, have the wrong length or
+   *     hold a non-finite value.
    * @throws IOException Thrown if reading or writing fails.
    */
   public static Result quantize(Path modelDirectory, int bits, long seed) throws IOException {
-    if (modelDirectory == null) {
-      throw new IllegalArgumentException("ModelDirectory must not be null");
-    }
+    ParamChecks.requireNonNullArg(modelDirectory, "modelDirectory");
     if (!Files.isDirectory(modelDirectory)) {
       throw new IllegalArgumentException(
           "Model directory does not exist or is not a directory: " + modelDirectory);
@@ -97,37 +103,46 @@ public final class ModelQuantizer {
           + ModelFileNames.SAFETENSORS + " to quantize");
     }
     final SafetensorsFile tensors = SafetensorsFile.read(safetensorsFile);
-    final boolean hasWeights = tensors.tensorNames()
-        .contains(StaticEmbeddingModel.WEIGHTS_TENSOR_NAME);
-    if (hasWeights && tensors.tensorInfo(StaticEmbeddingModel.WEIGHTS_TENSOR_NAME)
-        .shape().length != 1) {
-      throw new InvalidFormatException("Tensor '"
-          + StaticEmbeddingModel.WEIGHTS_TENSOR_NAME + "' in " + safetensorsFile
-          + " must be 1-D");
-    }
+    final float[] weights = tensors.tensorNames()
+        .contains(StaticEmbeddingModel.WEIGHTS_TENSOR_NAME)
+        ? StaticEmbeddingModel.readWeights(tensors, safetensorsFile) : null;
     final String matrixName = tensors.singleMatrixTensorName();
     final TensorInfo matrixInfo = tensors.tensorInfo(matrixName);
     final int dimension = matrixInfo.shape()[1];
+    if (matrixInfo.shape()[0] < 1 || dimension < 1) {
+      throw new InvalidFormatException("Embedding matrix '" + matrixName + "' in "
+          + safetensorsFile + " has shape " + Arrays.toString(matrixInfo.shape())
+          + "; a quantized matrix needs at least one row and one column");
+    }
     final float[] storedMatrix = tensors.readFloats(matrixName);
+    StaticEmbeddingModel.requireFiniteMatrix(storedMatrix, dimension, matrixName,
+        safetensorsFile);
     // A Model2Vec token mapping shares stored rows between tokens; the quantized file holds one
     // row per token, as the loader expects.
-    final boolean mapped =
-        tensors.tensorNames().contains(StaticEmbeddingModel.MAPPING_TENSOR_NAME);
-    final int[] mapping =
-        mapped ? StaticEmbeddingModel.readMapping(tensors, safetensorsFile) : null;
-    final int rowCount = mapped ? mapping.length : matrixInfo.shape()[0];
-    final float[] matrix = mapped
-        ? StaticEmbeddingModel.expandMappedRows(mapping, storedMatrix, matrixName,
-            matrixInfo.shape()[0], dimension, safetensorsFile)
-        : storedMatrix;
-    float[] weights = null;
-    if (hasWeights) {
-      weights = tensors.readFloats(StaticEmbeddingModel.WEIGHTS_TENSOR_NAME);
+    final int rowCount;
+    final float[] matrix;
+    if (tensors.tensorNames().contains(StaticEmbeddingModel.MAPPING_TENSOR_NAME)) {
+      final int[] mapping = StaticEmbeddingModel.readMapping(tensors, safetensorsFile);
+      if (mapping.length == 0) {
+        throw new InvalidFormatException("Tensor '" + StaticEmbeddingModel.MAPPING_TENSOR_NAME
+            + "' in " + safetensorsFile + " maps no token; a quantized matrix needs at least "
+            + "one row");
+      }
+      StaticEmbeddingModel.requireMappedRowsInRange(mapping, matrixName, matrixInfo.shape()[0],
+          safetensorsFile);
+      rowCount = mapping.length;
+      matrix = expandMappedRows(mapping, storedMatrix, dimension, safetensorsFile);
+    } else {
+      rowCount = matrixInfo.shape()[0];
+      matrix = storedMatrix;
+    }
+    if (weights != null) {
       if (weights.length != rowCount) {
         throw new InvalidFormatException("Tensor '"
             + StaticEmbeddingModel.WEIGHTS_TENSOR_NAME + "' in " + safetensorsFile + " has "
             + weights.length + " elements but the matrix has " + rowCount + " rows");
       }
+      StaticEmbeddingModel.requireFiniteWeights(weights, safetensorsFile);
     }
     final Path quantizedFile = modelDirectory.resolve(ModelFileNames.QUANTIZED);
     QuantizedEmbeddingMatrix.quantize(matrix, rowCount, dimension, bits, seed)
@@ -152,6 +167,30 @@ public final class ModelQuantizer {
     return new Result(rowCount, dimension, bits, weights != null,
         Files.size(safetensorsFile), Files.size(quantizedFile), sampled,
         nonZero == 0 ? Double.NaN : cosineSum / nonZero);
+  }
+
+  /**
+   * Expands a matrix through a token mapping into one row per token.
+   *
+   * @param mapping         The matrix row of every token, each inside the matrix.
+   * @param matrix          The stored matrix, row-major.
+   * @param dimension       The matrix's column count.
+   * @param safetensorsFile The file, for error messages.
+   * @return The expanded matrix, row-major, {@code mapping.length} by {@code dimension}.
+   * @throws InvalidFormatException Thrown if the expanded matrix does not fit a Java array.
+   */
+  private static float[] expandMappedRows(int[] mapping, float[] matrix, int dimension,
+                                          Path safetensorsFile) throws InvalidFormatException {
+    if ((long) mapping.length * dimension > Integer.MAX_VALUE - 8) {
+      throw new InvalidFormatException("Tensor '" + StaticEmbeddingModel.MAPPING_TENSOR_NAME
+          + "' in " + safetensorsFile + " expands to " + mapping.length + " rows of dimension "
+          + dimension + ", more than a Java array can hold");
+    }
+    final float[] rows = new float[mapping.length * dimension];
+    for (int token = 0; token < mapping.length; token++) {
+      System.arraycopy(matrix, mapping[token] * dimension, rows, token * dimension, dimension);
+    }
+    return rows;
   }
 
   /**

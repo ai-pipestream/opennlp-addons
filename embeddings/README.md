@@ -209,14 +209,24 @@ statistic includes temporary objects, not just the retained model.
 opennlp-embeddings QuantizeModel -modelDir /path/to/model-directory -bits 4
 ```
 
-The command writes `model.quantized` and reports its size and sampled reconstruction cosine.
-Delete `model.safetensors` before loading the quantized model. A directory containing both matrix
-files is rejected. The tokenizer, configuration, and optional `terms.txt` stay unchanged.
+`-bits` defaults to 4 and `-seed`, which fixes the rotation, to 0; the same matrix, bit width, and
+seed write the same bytes. The command writes `model.quantized` and prints both file sizes and the
+mean cosine between original and decoded rows, measured by reading the written file back. Delete
+`model.safetensors` before loading the quantized model. A directory containing both matrix files is
+rejected. The tokenizer, configuration, and optional `terms.txt` stay unchanged. In Java,
+`ModelQuantizer.quantize(directory, 4, 0L)` does the same and returns these figures.
 
 The format uses a randomized Hadamard transform, a Gaussian Lloyd-Max grid, and a scale for each
 row. It is an MSE-oriented variant of
 [TurboQuant](https://arxiv.org/abs/2504.19874) and does not implement the paper's residual QJL
-estimator.
+estimator. Rows are padded to the next power of two, so 300 dimensions are stored as 512. For rows
+that the rotation spreads evenly over a few hundred dimensions, the mean cosine is about 0.94 at 2
+bits, 0.98 at 3 bits, and 0.995 at 4 bits. The Quantized Models section of the manual describes
+the accuracy, the matrix API, and the file format.
+[QuantizeModelToolTest](../embeddings-cli/src/test/java/opennlp/embeddings/QuantizeModelToolTest.java)
+runs the command above on a 2,000 by 256 table, and
+[QuantizedModelExampleTest](../embeddings-core/src/test/java/opennlp/embeddings/QuantizedModelExampleTest.java)
+runs the Java call.
 
 ## Usage
 
@@ -299,7 +309,7 @@ can exceed the coordinate savings. The manual includes a tested save-and-reload 
 
 ## Getting a model
 
-No model is bundled. Point the module at files you download, and the table's own license applies to the table. The Model2Vec distilled releases (for example potion-base-8M) publish the exact directory layout the one-argument `load` expects: download that release's `vocab.txt`, `model.safetensors`, `config.json`, and `tokenizer_config.json` into one directory and pass the directory to `load`. Or distill your own teacher with the module's `DistillModel` command (see `TRAINING.md`).
+No model is bundled. Point the module at files you download, and the table's own license applies to the table. The Model2Vec distilled releases (for example potion-base-8M) publish the exact directory layout the one-argument `load` expects: download that release's `vocab.txt`, `model.safetensors`, `config.json`, and `tokenizer_config.json` into one directory and pass the directory to `load`. Or distill your own teacher with the `DistillModel` command of `embeddings-cli` (see `TRAINING.md`).
 
 For a multilingual SentencePiece table (for example one distilled from a bge-m3 or XLM-RoBERTa teacher), the distillation output ships `tokenizer.json`, `model.safetensors`, and `config.json` but usually not the trained SentencePiece `.model` file. Copy `sentencepiece.bpe.model` from the teacher repository into the same directory. A missing file is reported during loading.
 

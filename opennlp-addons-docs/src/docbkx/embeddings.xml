@@ -20,19 +20,19 @@
 	<section xml:id="tools.embeddings.introduction">
 		<title>Introduction</title>
 		<para>
-			The <code>embeddings-core</code> module produces sentence and word
-			embedding vectors from a static (non-contextual) embedding table: a per-token vector
-				matrix plus WordPiece or SentencePiece tokenization. The module loads Model2Vec
-				layouts and can distill a sentence-transformer into the same flat-table form.
-				Embedding uses table lookups, mean pooling, and optional normalization, without a
-				model forward pass or native runtime.
+			The <code>embeddings-core</code> module produces sentence and word embedding vectors from
+			a static (non-contextual) embedding table: a vector per token, and the WordPiece, Unigram
+			or SentencePiece tokenizer that splits text into those tokens. It loads the
+			<link xlink:href="https://github.com/MinishLab/model2vec">Model2Vec</link> release
+			layout. Embedding looks up the rows of a text's tokens, averages them and optionally
+			L2-normalizes the result, without a model forward pass or a native runtime. Unigram and
 			SentencePiece support covers multilingual tables distilled from encoders of the
 			XLM-RoBERTa family, whose vectors embed different languages into the same space.
 		</para>
 		<para>
-				Use it for semantic similarity, deduplication, candidate retrieval, clustering, or
-				classifier features when a static table suits the task. Use a contextual model when
-				the task depends on distinguishing word senses in context.
+			Use it for semantic similarity, deduplication, candidate retrieval, clustering, or
+			classifier features when a static table suits the task. Use a contextual model when
+			the task depends on distinguishing word senses in context.
 		</para>
 		<para>
 			OpenNLP also supports contextual, ONNX-backed sentence vectors in the
@@ -47,12 +47,12 @@
 		</para>
 		<para>
 			The public API of this module
-			(<code>StaticEmbeddingModel</code>, <code>SafetensorsFile</code>,
-			<code>TensorInfo</code>, <code>Neighbor</code>, <code>ModelDistiller</code>, and
-			<code>ModelAssembler</code>, <code>VectorIndex</code>,
-			<code>FlatFloatIndex</code>, and <code>TurboQuantIndex</code>), together with the
-			<code>TextEmbedder</code> interface
-			in <code>opennlp-api</code>, is experimental and may change in a later release.
+			(<code>StaticEmbeddingModel</code>, <code>StaticTextEmbedderProvider</code>,
+			<code>Neighbor</code>, <code>SafetensorsFile</code>, <code>TensorInfo</code>,
+			<code>ModelDistiller</code>, <code>ModelAssembler</code>, <code>VectorIndex</code>,
+			<code>FlatFloatIndex</code> and <code>TurboQuantIndex</code>), together with the
+			<code>TextEmbedder</code> interface in <code>opennlp-api</code>, is experimental and
+			may change in a later release.
 		</para>
 	</section>
 
@@ -67,7 +67,10 @@
 			through a <code>TeacherEncoderProvider</code>, and <code>embeddings-onnx</code>
 			supplies the default one, built on ONNX Runtime. CLI commands and a self-contained
 			binary archive are in <code>embeddings-cli</code>; the embedding library does not
-			depend on CLI tooling.
+			depend on CLI tooling. <code>DefaultEmbeddingProvidersTest</code> checks the providers
+			<code>embeddings</code> installs and that it brings no command line tools, and
+			<code>EmbeddingDependencyIsolationTest</code> checks that <code>embeddings-core</code>
+			alone loads a static model without ONNX Runtime.
 		</para>
 		<programlisting language="xml"><![CDATA[<dependency>
   <groupId>org.apache.opennlp.addons</groupId>
@@ -78,8 +81,9 @@
 			Use <code>Providers.of(TextEmbedderProvider.class).select(spec).create(spec)</code>
 			with a <code>ProviderSpec</code> containing the model path and options. Discovery
 			uses the spec alone, without reading model files. The <code>static</code> provider
-			accepts local paths without an <code>.onnx</code> suffix and no options;
-			<code>create</code> checks the model directory and its configuration files.
+			accepts local paths without an <code>.onnx</code> suffix (in any letter case) and no
+			options; <code>create</code> loads the path as a model directory, as
+			<code>StaticEmbeddingModel.load(Path)</code> does.
 			The <code>onnx</code> provider accepts local <code>*.onnx</code> paths and its
 			vocabulary, casing, pooling, normalization and maximum-length options.
 			The highest-priority matching provider wins. The registry's
@@ -90,7 +94,16 @@
 			when finished. Direct <code>StaticEmbeddingModel.load</code> calls remain
 			available, including for directory names ending in <code>.onnx</code>, which
 			registry routing reserves for ONNX models.
+			<code>StaticEmbeddingUsageExampleTest.testProviderLookup</code> runs this example.
 		</para>
+		<programlisting language="java">
+			<![CDATA[
+ProviderSpec spec = ProviderSpec.of(Path.of("/path/to/model-directory"), Map.of());
+try (TextEmbedder embedder =
+         Providers.of(TextEmbedderProvider.class).select(spec).create(spec)) {
+  float[] vector = embedder.embed("king");
+}]]>
+		</programlisting>
 		<para>
 			Distillation uses <code>TeacherEncoderProvider</code>, whose encoders accept prepared
 			token ids and return mean-pooled vectors without L2 normalization.
@@ -108,41 +121,30 @@
 	<section xml:id="tools.embeddings.api">
 		<title>Embedding Text with the API</title>
 		<para>
-			A model directory loads with a single call, and the tokenizer family is detected from
-			the files present. A WordPiece model carries <code>vocab.txt</code>,
-			<code>model.safetensors</code>, <code>config.json</code>, and
-			<code>tokenizer_config.json</code>; a Model2Vec Unigram model carries
-			<code>tokenizer.json</code>, <code>model.safetensors</code>, and
-			<code>config.json</code>. Its JSON file contains the Unigram vocabulary, scores,
-			normalizer, and pre-tokenizer. Separate-file SentencePiece directories may also carry a
-			trained <code>.model</code> file. The tokenizer and pooling switches are read from the
-			model's own configuration files:
+			A model directory loads with a single call; the tokenizer family is detected from the
+			files present, and the tokenizer and pooling switches are read from the model's own
+			configuration files.
+			<code>StaticEmbeddingUsageExampleTest.testEmbedSimilarityNeighborsAndAnalogy</code>
+			runs this example on a two-column table in which <code>analogy</code> returns
+			<code>queen</code>.
 		</para>
 		<programlisting language="java">
 			<![CDATA[
 StaticEmbeddingModel model = StaticEmbeddingModel.load(Path.of("/path/to/model-directory"));
 
-float[] vector = model.embed("The quick brown fox");
-double similarity = model.similarity("coffee", "espresso");
-List<Neighbor> neighbors = model.mostSimilar("coffee", 5);
+float[] vector = model.embed("king");
+double similarity = model.similarity("king", "queen");
+List<Neighbor> neighbors = model.mostSimilar("king", 3);
 List<Neighbor> analogy = model.analogy("man", "king", "woman", 1);]]>
 		</programlisting>
-		<para>
-			Embedding pools at most <code>max_length</code> tokens from the model's
-			<code>config.json</code>, as Model2Vec does: 512 when the field is absent, and no limit
-			when it is <code>null</code>. Unknown tokens count toward the limit even though they are
-			not pooled, and a matched term counts as one token. Before tokenizing, the text is cut
-			to the limit times the median code point length of the vocabulary tokens.
-			<code>maxTokens()</code> reports the limit in effect.
-		</para>
 		<para>
 			For a model laid out differently, the explicit overloads take the data files and the
 			switches directly. The WordPiece overload takes whether the tokenizer lower-cases
 			(and strips accents) and whether embeddings are L2-normalized; both are properties of
 			the model, published in its configuration. The SentencePiece overload has no casing
 			switch, because the trained <code>.model</code> file carries the model's own text
-			normalizer. Models loaded through the explicit overloads use the default limit of 512
-			tokens.
+			normalizer. <code>StaticEmbeddingUsageExampleTest.testExplicitOverloads</code> runs
+			this example.
 		</para>
 		<programlisting language="java">
 			<![CDATA[
@@ -158,15 +160,221 @@ StaticEmbeddingModel multilingual = StaticEmbeddingModel.loadSentencePiece(
 ]]>
 		</programlisting>
 		<para>
-			Matrix rows are resolved by piece string, never by tokenizer id, because the two
-			files of a separate-file SentencePiece model may order and offset their ids differently.
-			A poolable piece with no matrix row is rejected during loading. A self-contained
-			Model2Vec Unigram layout loads directly from its <code>tokenizer.json</code>.
+			Instances are immutable and safe for concurrent use, so one loaded model can serve
+			every thread of an application. Each text is embedded alone: <code>embedAll</code>
+			gives every text of a batch the vector <code>embed</code> gives it, whatever the other
+			texts are. Malformed model files raise an <code>InvalidFormatException</code> that names
+			the file; a <code>null</code> argument or a missing file raises an
+			<code>IllegalArgumentException</code>.
+		</para>
+	</section>
+
+	<section xml:id="tools.embeddings.layouts">
+		<title>Model Directory Layouts</title>
+		<para>
+			<code>StaticEmbeddingModel.load(Path)</code> recognizes three layouts. When a directory
+			holds files of more than one, the first match in this list wins:
+		</para>
+		<itemizedlist>
+			<listitem>
+				<para>WordPiece: <code>vocab.txt</code> (one token per line, the line number is the
+				row), <code>model.safetensors</code>, <code>config.json</code> and
+				<code>tokenizer_config.json</code>. The vocabulary must contain <code>[UNK]</code>;
+				<code>[CLS]</code> and <code>[SEP]</code> may be missing, as in a Model2Vec table
+				that dropped them.</para>
+			</listitem>
+			<listitem>
+				<para>SentencePiece: a trained model (<code>sentencepiece.bpe.model</code>,
+				<code>spiece.model</code> or <code>tokenizer.model</code>, tried in that order), a
+				Unigram <code>tokenizer.json</code> that names the rows, <code>model.safetensors</code>
+				and <code>config.json</code>. The <code>.model</code> file normalizes and segments;
+				every piece it can emit, except its control and unknown pieces, must have a row.</para>
+			</listitem>
+			<listitem>
+				<para>Unigram: a self-contained <code>tokenizer.json</code>,
+				<code>model.safetensors</code> and <code>config.json</code>. The JSON file carries
+				the vocabulary, the scores, the normalizer and the pre-tokenizer.</para>
+			</listitem>
+		</itemizedlist>
+		<para>
+			A directory with none of these raises an <code>InvalidFormatException</code>. The rows
+			of a <code>tokenizer.json</code> are its <code>model.vocab</code> list in order, with
+			<code>added_tokens</code> laid over it: an added token at an existing id must agree
+			with the piece there, and in the SentencePiece layout one at the next id appends a
+			row. Rows are resolved by piece
+			string, never by tokenizer id, because the two files of a SentencePiece directory may
+			order and offset their ids differently.
 		</para>
 		<para>
-			Instances are immutable and safe for concurrent use, so one loaded model can serve
-			every thread of an application. Texts with no in-vocabulary tokens embed to a zero
-			vector, and <code>similarity</code> reports <code>0</code> for them.
+			The configuration files are read for these fields only:
+		</para>
+		<itemizedlist>
+			<listitem>
+				<para><code>config.json</code>: <code>normalize</code>, a required boolean that
+				selects L2 normalization; <code>pooling</code>, which may only be
+				<code>"mean"</code>; and <code>max_length</code>, the token limit described in
+				<xref linkend="tools.embeddings.pooling"/>.</para>
+			</listitem>
+			<listitem>
+				<para><code>tokenizer_config.json</code> (WordPiece only):
+				<code>do_lower_case</code>, a required boolean, and <code>strip_accents</code>,
+				which may be absent or <code>null</code> or must equal <code>do_lower_case</code>,
+				because one switch lower-cases and strips accents together. A model whose two
+				settings differ loads through the explicit overload after choosing one.</para>
+			</listitem>
+		</itemizedlist>
+		<para>
+			<code>model.safetensors</code> holds one 2-D matrix in <code>F32</code>,
+			<code>F16</code>, <code>BF16</code>, <code>F64</code> or <code>I8</code>, read as
+			described in <xref linkend="tools.embeddings.safetensors"/>. Its rows are the
+			vocabulary's tokens, then the terms of <code>terms.txt</code>. Two optional 1-D tensors
+			may accompany it: <code>weights</code>, one finite weight per row, and
+			<code>mapping</code>, the matrix row of every token when Model2Vec quantized the
+			vocabulary to fewer rows. A mapped table is kept as stored, so tokens that share a row
+			share its memory. A non-finite value in the matrix or the weights, a mapping that names
+			a row outside the matrix, or a row count that does not fit the vocabulary is rejected
+			during loading.
+		</para>
+		<para>
+			A self-contained Unigram <code>tokenizer.json</code> is read for the steps Model2Vec
+			writes, and any other step is rejected with an <code>InvalidFormatException</code>
+			that names it:
+		</para>
+		<itemizedlist>
+			<listitem>
+				<para>the normalizer: a <code>Precompiled</code> character map, alone or first in a
+				<code>Sequence</code>, followed by <code>Replace</code> steps that put spaces around
+				a literal string or collapse a run of whitespace (the patterns <code>\s+</code> and
+				<code>" {2,}"</code>) to one space, and <code>Strip</code>;</para>
+			</listitem>
+			<listitem>
+				<para>the pre-tokenizer: <code>Metaspace</code> with the replacement
+				<code>▁</code>, <code>prepend_scheme</code> <code>"always"</code> and
+				<code>split</code> <code>false</code>;</para>
+			</listitem>
+			<listitem>
+				<para>the model: <code>Unigram</code> with <code>unk_id</code>,
+				<code>byte_fallback</code> and <code>vocab</code>. The special added tokens other
+				than the unknown token are control pieces: they are never pooled.</para>
+			</listitem>
+		</itemizedlist>
+		<para>
+			<code>StaticEmbeddingModelTest</code>, <code>StaticEmbeddingModelUnigramTest</code>,
+			<code>StaticEmbeddingModelSentencePieceTest</code>,
+			<code>Model2VecUnigramTokenizerTest</code> and <code>TokenizerJsonVocabTest</code> pin
+			these rules and their messages.
+		</para>
+	</section>
+
+	<section xml:id="tools.embeddings.pooling">
+		<title>Pooling and the Token Limit</title>
+		<para>
+			A text's vector is the mean of the rows of its tokens. When the table has
+			<code>weights</code>, each row is multiplied by its token's weight first, and the sum is
+			still divided by the number of pooled tokens, not by the sum of the weights. Unknown
+			tokens are never pooled, for every tokenizer family, and neither are the WordPiece
+			<code>[CLS]</code> and <code>[SEP]</code> or a SentencePiece model's control pieces. A
+			text with no pooled token (an empty text, whitespace, or only unknown characters)
+			embeds to the zero vector, which stays zero under L2 normalization. Any other vector,
+			however short, is normalized to unit length.
+		</para>
+		<para>
+			Embedding pools at most <code>maxTokens()</code> tokens per text: the
+			<code>max_length</code> of the model's <code>config.json</code>, 512 when the field is
+			absent, and no limit when it is <code>null</code>. Before tokenizing, the text is cut
+			to the limit times the median length of the vocabulary's tokens in code points (for an
+			even count, the mean of the two middle lengths, rounded down), so a very long text costs
+			no more than its beginning. The limit then counts every token the tokenizer emits, in
+			text order: the unknown tokens count before they are dropped, and so does the
+			word-boundary marker <code>▁</code> that a Unigram or SentencePiece tokenizer emits as a
+			token of its own. A matched term counts as one token. The WordPiece
+			<code>[CLS]</code> and <code>[SEP]</code> around an encoding do not count.
+		</para>
+		<para>
+			The explicit overloads read no <code>config.json</code> and use the limit of 512.
+			<code>withMaxTokens</code> returns a model with another limit that shares the table,
+			the tokenizer and the terms of the model it comes from, so it costs no loading; pass
+			<code>Integer.MAX_VALUE</code> for no limit. It also overrides the limit of a model
+			directory. <code>StaticEmbeddingUsageExampleTest.testWithMaxTokens</code> runs this
+			example.
+		</para>
+		<programlisting language="java">
+			<![CDATA[
+StaticEmbeddingModel model = StaticEmbeddingModel.load(
+    Path.of("vocab.txt"), Path.of("model.safetensors"),
+    StaticEmbeddingModel.Casing.UNCASED,
+    StaticEmbeddingModel.Normalization.L2);
+StaticEmbeddingModel limited = model.withMaxTokens(256);]]>
+		</programlisting>
+		<para>
+			These rules differ from Model2Vec's own <code>StaticModel</code> (version 0.9) on
+			purpose, so that a vector depends on its text alone: the tokenizer file's padding and
+			truncation settings are never applied, the unknown token of a Unigram tokenizer is
+			dropped as a WordPiece one is, and the limit counts the tokens before the unknown ones
+			are dropped. Special tokens typed in the text, such as <code>&lt;s&gt;</code>, are
+			segmented as text and not matched as tokens.
+			<code>StaticEmbeddingModelTest</code> and <code>StaticEmbeddingModelUnigramTest</code>
+			pin these rules.
+		</para>
+	</section>
+
+	<section xml:id="tools.embeddings.terms">
+		<title>Term Tables</title>
+		<para>
+			A model directory may carry a <code>terms.txt</code>: whole words and multi-word
+			phrases that were distilled through the teacher as units, one per line. Each term owns
+			a row after the vocabulary rows, in file order, so the matrix holds the vocabulary's
+			size plus the term count rows; <code>termCount()</code> reports the terms. Embedding
+			matches the text against the terms first, greedily longest-first at each word, pools a
+			matched term's single row in place of the subword pieces of its words, and tokenizes
+			only the text between matches. A model without the file uses subword tokenization for
+			all text.
+		</para>
+		<para>
+			Terms are matched on word runs: a run starts at a letter or digit and goes on through
+			letters, digits and combining marks, so the vowel signs of a Devanagari word or an
+			accent written as a combining mark stay in their word. Each run is lower-cased with the
+			locale-independent <code>StringUtil.toLowerCase</code>, and other characters only
+			separate runs. A term is stored in this normalized form, its runs joined by single
+			spaces, so <code>Habeas-Corpus!</code> in a text matches the term
+			<code>habeas corpus</code>. A <code>terms.txt</code> line that is not in normalized
+			form, or a term that appears twice, is rejected during loading. Text is not brought to a
+			Unicode normalization form, so a precomposed letter and its decomposed form are
+			different words.
+			<code>StaticEmbeddingModelTermTest.testTermTableExample</code> runs this example on a
+			table with the terms <code>habeas corpus</code> and <code>replevin</code>.
+		</para>
+		<programlisting language="java">
+			<![CDATA[
+StaticEmbeddingModel model = StaticEmbeddingModel.load(Path.of("/path/to/model-directory"));
+
+int terms = model.termCount();
+float[] term = model.embed("Habeas-Corpus!");
+float[] mixed = model.embed("writ of habeas corpus law");]]>
+		</programlisting>
+	</section>
+
+	<section xml:id="tools.embeddings.neighbors">
+		<title>Similarity, Neighbors and Analogies</title>
+		<para>
+			<code>similarity</code> embeds two texts and returns the cosine of their vectors, in
+			<code>[-1, 1]</code>; it is <code>0</code> when either text embeds to the zero vector.
+			<code>mostSimilar</code> scans every row of the table, the terms included, and returns
+			up to <code>topK</code> <code>Neighbor</code> records, most similar first, with
+			equal scores in row order. It never returns a special token: the WordPiece
+			<code>[CLS]</code>, <code>[SEP]</code>, <code>[UNK]</code>, <code>[PAD]</code> and
+			<code>[MASK]</code>, the SentencePiece <code>&lt;s&gt;</code>,
+			<code>&lt;/s&gt;</code>, <code>&lt;pad&gt;</code>, <code>&lt;unk&gt;</code> and
+			<code>&lt;mask&gt;</code>, the special added tokens of a <code>tokenizer.json</code>,
+			and the unknown and control pieces of a SentencePiece or Unigram tokenizer. A query
+			that embeds to the zero vector has no neighbors.
+		</para>
+		<para>
+			<code>analogy(a, b, c, topK)</code> is the classic word2vec analogy, "a is to b as c
+			is to ?": it searches for the rows nearest <code>embed(b) - embed(a) + embed(c)</code>,
+			leaving out every row the three inputs pool, found the way <code>embed</code> finds
+			them, so on an uncased model a capitalized input still leaves out its lower-cased row.
+			<code>StaticEmbeddingModelSimilarityTest</code> pins these rules.
 		</para>
 	</section>
 
@@ -176,7 +384,8 @@ StaticEmbeddingModel multilingual = StaticEmbeddingModel.loadSentencePiece(
 			A common use case is ranking documents against a query by meaning rather than by
 			shared words. <code>similarity</code> embeds both texts and returns the cosine
 			similarity of their vectors, so a small document list ranks with one call per
-			document:
+			document. <code>StaticEmbeddingSearchExampleTest</code> runs this example and checks the
+			ranking.
 		</para>
 		<programlisting language="java">
 			<![CDATA[
@@ -262,12 +471,12 @@ double encodedBytesPerVector = loaded.bytesPerVector();]]></programlisting>
 		<title>Distilling a Static Model</title>
 		<para>
 			<code>ModelDistiller</code> compresses a sentence-transformer teacher into a static
-			embedding table in Java, following the Model2Vec recipe: it runs every cleaned
-			vocabulary token through the teacher, projects the vectors onto their top principal
-			components, scales each row by its Zipf weight, and writes a model directory that
-			<code>StaticEmbeddingModel.load</code> opens. The teacher is a Hugging Face model id or a
-			local directory holding the teacher's <code>tokenizer.json</code> and
-			<code>onnx/model.onnx</code>.
+			embedding table in Java, following the Model2Vec recipe, and writes a model directory
+			that <code>StaticEmbeddingModel.load</code> opens. No Python environment is needed.
+			The teacher is a local directory holding the teacher's <code>tokenizer.json</code> and
+			<code>onnx/model.onnx</code>, or a Hugging Face model id. Teachers with a WordPiece
+			tokenizer, such as BERT models, and teachers with a Unigram (SentencePiece)
+			tokenizer, such as XLM-RoBERTa models, are supported.
 		</para>
 		<para>
 			Java applications can distill a local teacher and load the saved table directly:
@@ -279,87 +488,293 @@ StaticEmbeddingModel model = StaticEmbeddingModel.load(output);
 float[] vector = model.embed("coffee espresso");
 List<Neighbor> related = model.mostSimilar("coffee espresso", 3);]]></programlisting>
 		<para>
-			This small example requests 2 PCA components. Select the dimension using
-			retrieval quality on application data. The executable
-			<code>ModelDistillerExampleTest</code> uses an original ONNX lookup table to
-			check inference, PCA, weighting, saved files and search. That test is not a
-			language-quality evaluation.
+			This small example requests 2 principal components; the Model2Vec default is 256.
+			Select the dimension using retrieval quality on application data. The executable
+			<code>ModelDistillerExampleTest</code> runs this listing and uses an original ONNX
+			lookup table to check inference, PCA, weighting, saved files and search. That test is
+			not a language-quality evaluation.
 		</para>
 		<para>
-			The teacher must return the same vector length for all batches, including
-			phrase batches with different sequence lengths. An inconsistent length causes
-			an <code>EmbeddingException</code> before output files are written.
+			The distillation runs these steps:
+		</para>
+		<orderedlist>
+			<listitem>
+				<para>
+					Vocabulary cleaning. Tokens of the form <code>[unusedN]</code> and the special
+					added tokens other than the unknown and pad tokens are dropped; the rest keep
+					their id order. The pad token is read from the teacher's
+					<code>tokenizer_config.json</code> when it has one.
+				</para>
+			</listitem>
+			<listitem>
+				<para>
+					Encoding. Each remaining token runs through the teacher between the start and
+					end tokens of the teacher's post-processor, <code>[CLS]</code> and
+					<code>[SEP]</code> for BERT, <code>&lt;s&gt;</code> and
+					<code>&lt;/s&gt;</code> for XLM-RoBERTa, in batches of 256. The token's vector
+					is the mean of the teacher's last hidden states over these positions, without
+					normalization. A value that is not finite becomes 0.
+				</para>
+			</listitem>
+			<listitem>
+				<para>
+					Principal components. The vectors are centered and projected onto their top
+					principal components by a randomized SVD with a fixed seed. The coordinate of
+					largest magnitude in each component is positive. A component count above the
+					teacher's dimension is lowered to that dimension. When the count would reach
+					the number of rows, the projection is skipped and the table keeps the teacher's
+					dimension.
+				</para>
+			</listitem>
+			<listitem>
+				<para>
+					Zipf weighting. Row <code>r</code>, counted from 0 over the vocabulary rows and
+					then the term rows, is multiplied by <code>sif / (sif + p(r))</code>, where
+					<code>sif</code> is 1e-4 and <code>p(r)</code> is the probability of rank
+					<code>r</code> under a Zipf distribution, proportional to
+					<code>1 / (r + 2)</code>. Early rows, the frequent tokens of most
+					vocabularies, weigh less.
+				</para>
+			</listitem>
+			<listitem>
+				<para>
+					Writing. The table is written as <code>model.safetensors</code>, one F32
+					matrix, next to the cleaned <code>tokenizer.json</code>, a
+					<code>config.json</code>, the teacher's trained SentencePiece
+					<code>.model</code> file when the teacher has one, and <code>terms.txt</code>
+					when terms were given. <code>ModelAssembler</code> then derives
+					<code>vocab.txt</code> and <code>tokenizer_config.json</code> for a WordPiece
+					teacher and loads the directory to verify it.
+				</para>
+			</listitem>
+		</orderedlist>
+		<para>
+			The <code>config.json</code> carries the fields Model2Vec writes, with
+			<code>"normalize": true</code> and, as in Model2Vec, no <code>max_length</code>. A
+			distilled model therefore pools at most 512 tokens, the default described in the
+			section on embedding text with the API. The field <code>tokenizer_name</code> holds
+			the name of the teacher directory, and a teacher downloaded from the hub adds
+			<code>teacher_revision</code>, the commit its files came from.
+		</para>
+		<para>
+			A distiller built with its own <code>Providers</code> lookup runs the teacher through
+			the providers that lookup finds, here those a plug-in class loader serves. The
+			listener receives progress lines as phases and batches complete, and the
+			<code>ModelDistiller.Result</code> holds the tokenizer family, the numbers of
+			vocabulary and term rows, the teacher's dimension, the table's dimension, and the
+			share of the variance the principal components keep:
+		</para>
+		<programlisting language="java"><![CDATA[Providers<TeacherEncoderProvider> encoders =
+    Providers.of(TeacherEncoderProvider.class, pluginLoader);
+List<String> messages = new ArrayList<>();
+ModelDistiller distiller = new ModelDistiller(256, messages::add, encoders);
+ModelDistiller.Result result = distiller.distill(teacher, output);
+int rows = result.vocabularySize() + result.termCount();
+double kept = result.explainedVarianceRatio();]]></programlisting>
+		<para>
+			<code>DistillationManualExamplesTest</code> runs this listing with a lookup teacher in
+			place of a transformer.
+		</para>
+		<para>
+			Given the same vectors from the teacher, two runs with the same terms and component
+			count write byte-identical files. The teacher must return one non-empty vector per
+			sequence, each as long as the first one it returned; otherwise the distillation fails
+			with an <code>EmbeddingException</code>, whichever provider made the teacher. The
+			table is one Java array, so its rows times the teacher's dimension may hold at most
+			2,147,483,639 values; a larger table fails with an
+			<code>IllegalArgumentException</code> after the first batch. Encoding and the
+			principal components finish before the first file is written, so a failing teacher
+			leaves the output directory unchanged. Writing replaces the files that a
+			distillation writes or derives, including those of an earlier run, and keeps
+			unrelated files.
+		</para>
+		<para>
+			A teacher given as a Hugging Face model id, <code>org/model</code>, or
+			<code>org/model@revision</code> to pin a branch, tag or commit, is downloaded on first
+			use into its own directory below <code>~/.cache/opennlp-embeddings</code>. The
+			reference is resolved to one commit, and every file must match the digest the hub
+			publishes for it. The download holds <code>tokenizer.json</code> and
+			<code>onnx/model.onnx</code>, and, when the repository has them,
+			<code>tokenizer_config.json</code>, the trained SentencePiece model and the external
+			weights of an ONNX export. A complete download is reused without contacting the hub,
+			also for a branch; delete its directory to fetch a newer commit. Concurrent runs for
+			one teacher wait for each other through a file lock.
 		</para>
 		<para>
 			The <code>distill</code> overloads that take a list of terms, and the
 			<code>-terms</code> option of the command line tool, add domain terms to the table.
-			Each term, a whole word or a multi-word phrase such as a domain vocabulary entry, is
-			segmented by the teacher's own tokenizer, encoded through the teacher as one
-			sequence, and appended to the table as an extra row, recorded in the model directory
-			as <code>terms.txt</code>. When such a model embeds text, it first matches the text
-			against its terms greedily longest-first, case-insensitively, and pools a matched
-			term's single row instead of the subword pieces of its words; text between matches
-			is tokenized as usual. A model without a term file uses subword pieces throughout.
-			Terms should arrive sorted by descending corpus frequency, because the Zipf
-			weighting treats the subword rows and the term rows as one frequency ranking. A
-			term that equals a vocabulary token is dropped as a duplicate row, and terms are
-			also returned by the similarity search of <code>mostSimilar</code> like any
-			vocabulary token.
+			Each term, a whole word or a multi-word phrase such as a domain vocabulary
+			entry, is normalized to lower-cased words joined by single spaces, segmented by the
+			teacher's own tokenizer, encoded through the teacher as one sequence, and appended to
+			the table as an extra row, recorded in the model directory as <code>terms.txt</code>.
+			Terms with the same normalized form are distilled once, and a term needs at least one
+			letter or digit. A term that the teacher's tokenizer segments into a single
+			vocabulary token other than the unknown token is dropped, because its row would
+			repeat that token's. Segmenting terms for a Unigram teacher needs the teacher's
+			trained SentencePiece <code>.model</code> file.
+		</para>
+		<para>
+			When such a model embeds text, it first matches the text against its terms greedily
+			longest-first, case-insensitively, and pools a matched term's single row instead of
+			the subword pieces of its words; text between matches is tokenized as usual. A model
+			without a term file uses subword pieces throughout. Terms should arrive sorted by
+			descending corpus frequency, because the Zipf weighting treats the subword rows and
+			the term rows as one frequency ranking. Terms are also returned by the similarity
+			search of <code>mostSimilar</code> like any vocabulary token.
+		</para>
+		<para>
+			<code>ModelAssembler</code> completes a directory that Model2Vec's
+			<code>save_pretrained</code> wrote, so that <code>StaticEmbeddingModel.load</code>
+			opens it. For a WordPiece model it derives <code>vocab.txt</code> from the vocabulary
+			of <code>tokenizer.json</code> in id order, and <code>tokenizer_config.json</code>
+			from the <code>lowercase</code> flag of its BERT normalizer, which lower-cases when
+			the flag is absent. A Unigram model loads from its <code>tokenizer.json</code> or from
+			a trained SentencePiece <code>.model</code> file beside it. Existing files are never
+			overwritten, and the assembler loads the directory to verify it:
+		</para>
+		<programlisting language="java"><![CDATA[Path directory = Path.of("model2vec-model");
+ModelAssembler.Result assembled = ModelAssembler.assemble(directory);
+StaticEmbeddingModel model = StaticEmbeddingModel.load(directory);]]></programlisting>
+		<para>
+			<code>DistillationManualExamplesTest</code> also runs this listing.
 		</para>
 	</section>
 
 	<section xml:id="tools.embeddings.cmdline">
 		<title>Command Line Tools</title>
 		<para>
-			The <code>embeddings-cli</code> module builds zip and tar.gz archives with runtime
-			dependencies, logging configuration and the <code>bin/opennlp-embeddings</code> launcher.
-			The shorter <code>bin/embeddings</code> name and Windows launchers are also included.
-			Invoked without arguments it lists
-			the available tools, and every tool prints its help when invoked with the
-			<code>help</code> parameter.
+			The <code>embeddings-cli</code> module builds zip and tar.gz archives that hold the
+			tools, their runtime libraries, the logging configuration <code>conf/log4j2.xml</code>
+			and the launcher <code>bin/opennlp-embeddings</code>, also named
+			<code>bin/embeddings</code>, with a <code>.bat</code> launcher of each name for
+			Windows. The launchers need Java 21 or later and use the one <code>JAVA_HOME</code>
+			names. <code>JAVA_HEAP</code> sets the maximum heap, for example
+			<code>JAVA_HEAP=8g</code>, as it does for the core <code>opennlp</code> launcher;
+			without it the JVM default applies. A distillation holds the teacher's whole table in
+			the heap before it computes the principal components: the 250,002 rows of 1024 floats
+			of bge-m3 take about 1 GB. The launchers find their libraries next to themselves and do
+			not read <code>OPENNLP_HOME</code>, which names the core distribution.
+		</para>
+		<para>
+			Invoked without arguments, the launcher lists the tools. A tool invoked without
+			arguments, or with <code>help</code> as its first argument, prints its help: the usage
+			line, with optional arguments in brackets, then a description of each argument. The
+			help of <code>AssembleModel</code> starts with this line, which
+			<code>CLITest</code> checks:
+		</para>
+		<screen>
+<![CDATA[$ bin/opennlp-embeddings AssembleModel help
+Usage: opennlp-embeddings AssembleModel -modelDir dir]]>
+		</screen>
+		<para>
+			A tool ends with one of these exit codes, and prints the error message before it
+			exits:
+		</para>
+		<itemizedlist>
+			<listitem>
+				<para><code>0</code>: the tool ran, or printed its help or the list of tools.</para>
+			</listitem>
+			<listitem>
+				<para><code>1</code>: an unknown tool; an argument error, such as a missing,
+				misspelled or non-numeric option, followed by the help; a teacher, model directory,
+				output directory or component count that cannot be used; a malformed or non-UTF-8
+				file; or a teacher that no installed provider supports.</para>
+			</listitem>
+			<listitem>
+				<para><code>-1</code>, which a POSIX shell reports as <code>255</code>: a term file
+				that does not exist or is a directory, a file that cannot be read, written or
+				downloaded, or a teacher that fails while it encodes.</para>
+			</listitem>
+		</itemizedlist>
+		<para>
+			<code>DistillModelToolTest</code> and <code>AssembleModelToolTest</code> pin the code
+			and message of each error, and <code>DistributionIT</code> runs the launchers of the
+			built archive from a directory whose path has spaces and checks their exit codes.
 		</para>
 		<section xml:id="tools.embeddings.cmdline.distill">
 			<title>Distill Model Tool</title>
 			<para>
 				The <code>DistillModel</code> tool compresses a sentence-transformer teacher into a
-				static embedding table. The teacher is either a Hugging Face model id
-				(<code>org/model</code>, or <code>org/model@revision</code> to pin a branch, tag, or
-				commit; the required files download once into a local cache) or a local directory
-				holding the teacher's <code>tokenizer.json</code> and <code>onnx/model.onnx</code>.
-				The following command distills a teacher into the directory given by
-				<code>-out</code>:
-				<screen>
+				static embedding table, as described in the section on
+				<link linkend="tools.embeddings.distill">distilling a static model</link>:
+			</para>
+			<screen>
 <![CDATA[$ bin/opennlp-embeddings DistillModel -teacher hf-id-or-path -out dir [-pcaDims num] [-terms file]]]>
-				</screen>
-				<code>-pcaDims</code> is the number of principal components to keep and defaults
-				to 256. The run ends by assembling the output directory and verifying it with
-				<code>StaticEmbeddingModel.load</code>, then prints a summary naming the tokenizer
-				family, row count, dimension reduction, and variance retained by PCA. The summary is
-				printed only after the directory loads successfully.
+			</screen>
+			<para>
+				<code>-teacher</code> is a local directory holding the teacher's
+				<code>tokenizer.json</code> and <code>onnx/model.onnx</code>, or a Hugging Face model
+				id, <code>org/model</code>, or <code>org/model@revision</code> to pin a branch, tag or
+				commit, whose files download once into a local cache. An existing directory is used
+				as a local teacher also when its relative path has a parent segment, such as
+				<code>../teacher</code>; a relative path of the form <code>org/model</code> that is
+				not a directory is read as a model id.
+				<code>-pcaDims</code> is the number of principal components to keep and defaults to
+				256; it must be positive, and a count above the teacher's dimension is lowered to it.
 			</para>
 			<para>
-				<code>-terms</code> names an optional term file with one term per line; text after a
-				tab is ignored, so a learned vocabulary TSV works unchanged. The section on
-				<link linkend="tools.embeddings.distill">distilling a static model</link> describes
-				how terms become rows of the table.
+				<code>-out</code> is the model directory to write, created when missing. A run
+				replaces the files an earlier distillation wrote there and keeps unrelated files; a
+				path that is a file, or the teacher's own directory, is an error. The run ends by
+				assembling the directory and loading it with
+				<code>StaticEmbeddingModel.load</code>, and only then prints its summary: the
+				tokenizer family, the vocabulary and term rows, the teacher's and the table's
+				dimension, and the share of the variance the principal components keep. Progress
+				lines for each phase and batch come before it.
+			</para>
+			<para>
+				<code>-terms</code> names a UTF-8 term file with one term per line. Text after the
+				first tab is ignored, so a learned vocabulary TSV of term, count and source works
+				unchanged. Unicode whitespace around a term is trimmed, blank lines are skipped and
+				a byte order mark at the start of the file is ignored. The file is checked before
+				the teacher is resolved, so a missing file fails before any download.
+			</para>
+			<para>
+				For a local teacher in the directory <code>teacher</code>, whose vocabulary keeps
+				six tokens after cleaning and whose hidden dimension is 4, and a file
+				<code>terms.tsv</code> whose two lines hold <code>coffee espresso</code> and
+				<code>tea history</code>, each followed by a tab, a count, a tab and a source, the
+				command below ends with this summary.
+				<code>DistillModelToolTest.testDistillsTermsAndPrintsTheSummaryLast</code> runs this
+				example with a teacher whose ONNX graph looks up a fixed vector for each token.
+			</para>
+			<screen>
+<![CDATA[$ bin/opennlp-embeddings DistillModel -teacher teacher -out static-model -pcaDims 2 -terms terms.tsv
+...
+Distilled and verified a WordPiece model: 6 rows plus 2 terms, 4d -> 2d, PCA kept 100.0% of the variance]]>
+			</screen>
+			<para>
+				The distillation of a multilingual teacher downloaded from the hub, such as
+				<code>JAVA_HEAP=8g bin/opennlp-embeddings DistillModel -teacher BAAI/bge-m3 -out
+				bge-m3-static</code>, is described in <code>embeddings/TRAINING.md</code>.
 			</para>
 		</section>
 		<section xml:id="tools.embeddings.cmdline.assemble">
 			<title>Assemble Model Tool</title>
 			<para>
 				The <code>AssembleModel</code> tool completes a downloaded distillation in place so
-				<code>StaticEmbeddingModel.load</code> can open it. A Model2Vec distillation writes
-				<code>model.safetensors</code>, <code>tokenizer.json</code>, and
+				<code>StaticEmbeddingModel.load</code> can open it, with
+				<code>ModelAssembler</code>. A Model2Vec distillation writes
+				<code>model.safetensors</code>, <code>tokenizer.json</code> and
 				<code>config.json</code>; for a WordPiece model the tool derives the missing
 				<code>vocab.txt</code> and <code>tokenizer_config.json</code> from
 				<code>tokenizer.json</code>, and for a SentencePiece model it checks that the
 				trained <code>.model</code> file copied from the teacher is present. A missing file is
-				reported with its expected name. The tool never overwrites an existing file.
-				<screen>
-<![CDATA[$ bin/opennlp-embeddings AssembleModel -modelDir dir]]>
-				</screen>
-				The tool then verifies the directory by loading it and prints the loaded model's
-				family, row count, and dimension, along with a line for every file it wrote.
+				reported with its expected name, and a tokenizer other than WordPiece or Unigram is
+				rejected. The tool never overwrites an existing file. It then verifies the directory
+				by loading it and prints a line for every file it wrote, then the loaded model's
+				family, rows and dimension:
+			</para>
+			<screen>
+<![CDATA[$ bin/opennlp-embeddings AssembleModel -modelDir model2vec-model
+Wrote vocab.txt derived from tokenizer.json
+Wrote tokenizer_config.json derived from tokenizer.json
+Assembled and verified a WordPiece model: 5 rows, dimension 3]]>
+			</screen>
+			<para>
+				<code>AssembleModelToolTest.testDerivesTheWordpieceFilesAndPrintsWhatItWrote</code>
+				runs this example on a WordPiece distillation of five rows. Run again on the same
+				directory, the tool prints the last line only.
 			</para>
 		</section>
 	</section>
@@ -380,22 +795,193 @@ List<Neighbor> related = model.mostSimilar("coffee espresso", 3);]]></programlis
 		<para>
 			The <code>QuantizeModel</code> tool quantizes a model directory's
 			<code>model.safetensors</code> in place, writing <code>model.quantized</code> next to
-			it and reporting the sizes and the reconstruction quality it measured from the written
-			file:
+			it:
 		</para>
-		<programlisting language="text">
-			<![CDATA[
-opennlp-embeddings QuantizeModel -modelDir /path/to/model-directory -bits 4]]>
-		</programlisting>
+		<screen>
+<![CDATA[$ bin/opennlp-embeddings QuantizeModel -modelDir dir [-bits num] [-seed num]]]>
+		</screen>
+		<para>
+			<code>-bits</code> defaults to 4 and <code>-seed</code>, which fixes the rotation, to
+			0; the same matrix, bit width, and seed always write the same bytes. The tool prints
+			the row count, dimension, and bit width, then both file sizes, then the mean cosine
+			between original and decoded rows, measured by reading the written file back over at
+			most 1,024 evenly spaced rows. For a table of 2,000 rows of 256 standard normal
+			values, <code>-bits 4</code> prints:
+		</para>
+		<screen>
+<![CDATA[Quantized 2000 rows of dimension 256 to 4 bits
+Size: 2,048,084 bytes safetensors, 288,093 bytes quantized (7.1x smaller)
+Verified from disk: mean cosine 0.9954 between original and reconstructed rows (1024 sampled)]]>
+		</screen>
+		<para>
+			<code>QuantizeModelToolTest.testQuantizesATableAsTheManualShows</code> runs this
+			command on that table. A malformed source or an invalid argument ends the tool with
+			exit code 1, and a failed read or write with -1.
+		</para>
 		<para>
 			A directory presents exactly one matrix file. After quantizing, delete the
 			<code>model.safetensors</code> to deploy the quantized matrix; the loader then reads
-			<code>model.quantized</code> with no code change, and any per-token pooling weights
-			are stored inside the quantized file. A directory that still contains both files is
-			rejected at load time, so the deployment must choose which matrix is authoritative.
-			Embedding, <code>similarity</code>, and <code>mostSimilar</code> use the same API as the
-			float model. Fewer bits reduce the file size and increase quantization error.
+			<code>model.quantized</code> with no code change. A directory that still contains both
+			files is rejected at load time, so the deployment must choose which matrix is
+			authoritative. Embedding, <code>similarity</code>, and <code>mostSimilar</code> use the
+			same API as the float model. Java code quantizes a directory with
+			<code>ModelQuantizer</code>:
 		</para>
+		<programlisting language="java"><![CDATA[ModelQuantizer.Result result = ModelQuantizer.quantize(modelDirectory, 4, 0L);
+Files.delete(modelDirectory.resolve("model.safetensors"));
+
+StaticEmbeddingModel model = StaticEmbeddingModel.load(modelDirectory);
+float[] vector = model.embed("espresso tea");]]></programlisting>
+		<para>
+			The result gives the row count, dimension, bit width, both file sizes, whether pooling
+			weights were stored, the number of sampled rows and their mean cosine.
+			<code>QuantizedModelExampleTest.testQuantizesAModelDirectory</code> runs this listing
+			and checks that the quantized model embeds like the float model.
+		</para>
+		<para>
+			The quantizer checks the source as the loader does before it writes anything. A matrix
+			with no rows or no columns or with a non-finite value, a <code>mapping</code> that maps
+			no token or names a row outside the matrix, and <code>weights</code> that are not 1-D,
+			have the wrong length, or hold a non-finite value raise an
+			<code>InvalidFormatException</code> that names the file. A Model2Vec
+			<code>mapping</code> is expanded: the quantized file holds one row for every token,
+			the row its mapping names, so a table that shares rows among many tokens grows.
+			Per-token pooling weights are stored unquantized, one float per row.
+			<code>ModelQuantizerTest</code> pins the source checks, and
+			<code>StaticEmbeddingModelQuantizedTest.testQuantizerExpandsATokenMapping</code> and
+			<code>testPoolingWeightsRideThroughTheQuantizedFile</code> the mapping and the weights.
+		</para>
+		<section xml:id="tools.embeddings.quantized.accuracy">
+			<title>Accuracy</title>
+			<para>
+				Each row is padded with zeros to the next power of two and rotated, then divided by
+				its norm and multiplied by the square root of the padded dimension, so its
+				coordinates are close to standard normal. Each coordinate is encoded to the nearest
+				level of the grid. The grid is the Lloyd-Max quantizer of the standard normal: it
+				is symmetric around zero and has no zero level and no zero point. A value exactly
+				between two levels takes the lower one, and a value beyond the outermost level takes
+				that level. The row's only free parameter is its scale, fitted by least squares, so
+				in rotated space the decoded row is the projection of the original row onto the
+				decoded direction. Dropping the padding can only shorten it, so a decoded row is
+				never longer than the original. A zero row decodes to zero.
+			</para>
+			<para>
+				For such near-normal rows the mean cosine between a row and its decoded row is the
+				square root of one minus the grid's mean squared error, which Max's table gives as
+				0.1175, 0.03454 and 0.009497: about 0.94 at 2 bits, 0.98 at 3 bits and 0.995 at 4
+				bits. The rotation is fixed by the seed and does not adapt to the data, so a row that
+				it maps onto a few coordinates reconstructs worse. A row of 256 dimensions that it
+				maps onto a single coordinate keeps a cosine of only about 0.20, 0.48 and 0.80 at 2,
+				3 and 4 bits. Such rows are improbable in a real table, and the cosine the tool
+				reports is measured on the file it wrote.
+				<code>QuantizedEmbeddingMatrixTest</code> pins these figures in
+				<code>testMeanCosineFollowsTheGridDistortion</code>,
+				<code>testDecodedRowIsTheLeastSquaresProjectionOfTheOriginal</code> and
+				<code>testRowRotatedOntoOneCoordinateIsTheWorstCase</code>, and
+				<code>GaussianQuantizerTest</code> checks the computed grid against Max's table.
+			</para>
+		</section>
+		<section xml:id="tools.embeddings.quantized.matrix">
+			<title>The Quantized Matrix</title>
+			<para>
+				<code>QuantizedEmbeddingMatrix</code> quantizes a row-major float array directly.
+				Its rows stay in rotated space: the rotation is orthonormal, so pooling and scoring
+				need no per-row inverse.
+			</para>
+			<programlisting language="java"><![CDATA[float[] rows = {
+    1f, 0f, 0f,
+    0f, 1f, 0f,
+    0.6f, 0.8f, 0f
+};
+QuantizedEmbeddingMatrix matrix = QuantizedEmbeddingMatrix.quantize(rows, 3, 3, 4, 0L);
+matrix.write(file);
+QuantizedEmbeddingMatrix read = QuantizedEmbeddingMatrix.read(file);
+
+// Pool rows 0 and 1: add them in rotated space, then map the sum back once.
+double[] sum = new double[read.paddedDimension()];
+read.addRowRotated(0, 1f, sum);
+read.addRowRotated(1, 1f, sum);
+double[] pooled = read.toOriginal(sum);
+
+// Score row 2 against a query without leaving rotated space.
+double[] query = read.rotate(new float[] {1f, 0f, 0f});
+double cosine = read.dotRotated(2, query) / read.rowNorm(2);]]></programlisting>
+			<para>
+				The three columns are padded to four. A one-hot row spreads evenly over the rotated
+				coordinates, so rows 0 and 1 decode exactly and <code>pooled</code> is
+				<code>(1, 1, 0)</code>. The rotated-space score equals the score of the decoded row.
+				Row 2 decodes to about <code>(0.63, 0.77, 0)</code>, so its score is 0.63 where
+				the float row scores 0.6: four coordinates leave little to average the rounding
+				over, and the figures of the accuracy section hold for rows of a few hundred
+				dimensions. <code>QuantizedModelExampleTest.testPoolsAndScoresInRotatedSpace</code>
+				runs this listing.
+			</para>
+		</section>
+		<section xml:id="tools.embeddings.quantized.format">
+			<title>The File Format</title>
+			<para>
+				A quantized file is big-endian and holds, in order:
+			</para>
+			<itemizedlist>
+				<listitem>
+					<para>the four ASCII bytes <code>ONQ2</code>, which name the format and its
+					version;</para>
+				</listitem>
+				<listitem>
+					<para>the row count, dimension, and bit width as 32-bit integers, the rotation
+					seed as a 64-bit integer, and the number of grid levels, two to the bit width, as
+					a 32-bit integer;</para>
+				</listitem>
+				<listitem>
+					<para>the grid levels as 32-bit floats, ascending;</para>
+				</listitem>
+				<listitem>
+					<para>one 64-bit float scale per row, then one 64-bit float decoded norm per
+					row;</para>
+				</listitem>
+				<listitem>
+					<para>a byte that is 1 when one 32-bit float pooling weight per row follows, and 0
+					otherwise;</para>
+				</listitem>
+				<listitem>
+					<para>the codes, row by row. A row takes the padded dimension times the bit width
+					in bits, rounded up to whole bytes, and codes are packed from the low bit of each
+					byte, so a 3-bit code can span two bytes.</para>
+				</listitem>
+			</itemizedlist>
+			<para>
+				Decoding uses the stored grid and seed, so it never depends on how the writer
+				computed them. <code>read</code> raises an <code>InvalidFormatException</code> that
+				names the file for:
+			</para>
+			<itemizedlist>
+				<listitem>
+					<para>another magic, a row count or dimension below 1, a bit width outside 2 to 4,
+					or a level count that does not match the bit width;</para>
+				</listitem>
+				<listitem>
+					<para>a declared size larger than the file, which is checked before anything
+					row-sized is allocated, a truncated file, and trailing bytes;</para>
+				</listitem>
+				<listitem>
+					<para>levels that are not finite and strictly ascending;</para>
+				</listitem>
+				<listitem>
+					<para>a scale that is negative, not finite, or large enough to overflow
+					decoding, a decoded norm that is negative, not finite, or larger than a float row
+					can have, and a zero scale with a positive norm;</para>
+				</listitem>
+				<listitem>
+					<para>a weight flag other than 0 or 1, and a weight that is not finite.</para>
+				</listitem>
+			</itemizedlist>
+			<para>
+				<code>QuantizedMatrixFormatTest</code> pins each of these rules and its message.
+				<code>QuantizedMatrixCompatibilityTest</code> reads a fixture of every bit width
+				written byte by byte, independently of the writer, and checks that writing it again
+				gives the same bytes.
+			</para>
+		</section>
 	</section>
 
 	<section xml:id="tools.embeddings.benchmarks">
@@ -418,22 +1004,110 @@ opennlp-embeddings QuantizeModel -modelDir /path/to/model-directory -bits 4]]>
 		</para>
 	</section>
 
-
 	<section xml:id="tools.embeddings.safetensors">
 		<title>The safetensors Reader</title>
 		<para>
-			Weights are read with a small reader for the safetensors format. It parses a JSON
-			header and raw tensor bytes without deserializing Java or Python objects. Only the
-			header is read eagerly; tensor data streams
+			Weights are read with a small reader for the safetensors format: an 8-byte
+			little-endian header length, a JSON header that gives the dtype, shape and byte range of
+			each tensor, then the tensor data. The reader parses the header without deserializing
+			Java or Python objects. Only the header is read eagerly; tensor data streams
 			directly into the decoded array, so the file size is not limited by Java's
 			int-indexed arrays. One decoded tensor is capped at the maximum Java array length
-			(about 2.1 billion float elements), checked explicitly.
+			(2,147,483,639 elements), checked explicitly.
 		</para>
 		<para>
 			<code>SafetensorsFile</code> is public, so applications can inspect or read the
-			tensors of any safetensors file. <code>F32</code>, <code>F16</code> and
-			<code>BF16</code> tensors decode to <code>float</code>; a malformed header or an
-			unsupported dtype raises an <code>InvalidFormatException</code>.
+			tensors of any safetensors file. <code>tensorNames()</code> lists the tensors in header
+			order, and <code>tensorInfo(name)</code> returns a <code>TensorInfo</code> with the
+			dtype as the header writes it, the shape, outermost dimension first, and the byte range.
+			<code>readFloats(name)</code> decodes <code>F32</code>, <code>F16</code> (IEEE half),
+			<code>BF16</code> (bfloat16), <code>F64</code> and <code>I8</code> tensors to
+			<code>float</code>. The 16-bit types and <code>I8</code> widen exactly;
+			<code>F64</code> rounds to the nearest <code>float</code>, so a value beyond the
+			<code>float</code> range becomes an infinity. An <code>I8</code> table is read
+			without a scale, as the rounded integers Model2Vec stores. <code>readInts(name)</code>
+			decodes <code>I32</code> and <code>I64</code> tensors to <code>int</code> and rejects
+			an <code>I64</code> value outside the <code>int</code> range. A tensor of any other
+			dtype is listed but not decoded: asking for it raises an
+			<code>InvalidFormatException</code> that names the dtypes the method accepts.
+		</para>
+		<para>
+			<code>read</code> checks the whole layout before it returns, as the reference reader
+			does, and raises an <code>InvalidFormatException</code> that names the file for:
+		</para>
+		<itemizedlist>
+			<listitem>
+				<para>a file shorter than the length prefix, or a header length that is negative,
+				over the limit of 100,000,000 bytes, or past the end of the file;</para>
+			</listitem>
+			<listitem>
+				<para>a header that is not UTF-8, or not a JSON object of tensor records and an
+				optional <code>__metadata__</code> map of strings. A syntax error gives its offset,
+				counted in characters from the start of the JSON header;</para>
+			</listitem>
+			<listitem>
+				<para>a tensor record that lacks or repeats <code>dtype</code>,
+				<code>shape</code> or <code>data_offsets</code>, a negative dimension or offset,
+				or a tensor name declared twice, also when an escape spells it differently;</para>
+			</listitem>
+			<listitem>
+				<para>byte ranges that overlap, leave a gap, or do not cover the data section
+				exactly;</para>
+			</listitem>
+			<listitem>
+				<para>a byte range that does not hold exactly the bytes its shape needs, for every
+				dtype the format defines, and a shape whose size overflows a <code>long</code>. A
+				dtype the reader does not know is listed with the byte range its header
+				gives.</para>
+			</listitem>
+		</itemizedlist>
+		<para>
+			Unknown fields in a tensor record are skipped, the header may be padded with trailing
+			spaces, and the data section does not have to start at an aligned offset. A
+			<code>__metadata__</code> of <code>null</code> reads as no metadata.
+			<code>SafetensorsFileTest</code> and <code>SafetensorsHeaderParserTest</code> pin each
+			of these rules and their messages.
+		</para>
+		<para>
+			A <code>SafetensorsFile</code> is immutable and safe for concurrent use: each decode
+			opens its own channel and fills a new array. The file must stay in place and unchanged
+			between <code>read</code> and a later decode; a file truncated in between makes the
+			decode raise an <code>EOFException</code>.
+		</para>
+		<para>
+			The add-ons that produce an embedding table write it in the same format: one
+			<code>F32</code> tensor named <code>embeddings</code> with the shape rows by columns,
+			and the header padded with spaces so the data starts at a multiple of 8 bytes, as the
+			reference writer does. <code>SafetensorsWriterTest</code> checks this layout byte for
+			byte.
+		</para>
+		<para>
+			To see what a file holds, list its tensors. A quantized Model2Vec table adds an
+			<code>I64</code> tensor named <code>mapping</code> that gives the matrix row of each
+			token id. <code>SafetensorsExampleTest.testListsTheTensorsAndReadsAMapping</code> runs
+			this example on such a file, where <code>summary</code> becomes
+			<code>[embeddings F32 [2, 3], mapping I64 [4]]</code>.
+		</para>
+		<programlisting language="java">
+			<![CDATA[
+SafetensorsFile file =
+    SafetensorsFile.read(Path.of("model.safetensors"));
+List<String> summary = new ArrayList<>();
+for (String name : file.tensorNames()) {
+  TensorInfo info = file.tensorInfo(name);
+  summary.add(name + " " + info.dtype() + " "
+      + Arrays.toString(info.shape()));
+}
+int[] rowOfToken = file.readInts("mapping");
+float[] table = file.readFloats("embeddings");]]>
+		</programlisting>
+		<para>
+			An embedding table is the one 2-D tensor that <code>readFloats</code> decodes, rows by
+			columns. <code>singleMatrixTensorName()</code> finds it without guessing from tensor
+			names; a file with no such tensor, or with more than one, raises an
+			<code>InvalidFormatException</code> that lists the tensors to choose from.
+			<code>SafetensorsExampleTest.testReadsTheSingleMatrix</code> runs this example on a 2 by
+			3 table.
 		</para>
 		<programlisting language="java">
 			<![CDATA[
