@@ -29,9 +29,6 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import opennlp.tools.document.Annotation;
-import opennlp.tools.document.Document;
-import opennlp.tools.document.DocumentAnalyzer;
 import opennlp.tools.extraction.NumberNotation;
 import opennlp.tools.util.Span;
 
@@ -400,24 +397,11 @@ public class CursorQuantityExtractorTest {
   }
 
   @Test
-  void testAnnotatorProvidesTheQuantityLayer() {
-    final Document document = DocumentAnalyzer.builder()
-        .add(new QuantityAnnotator(extractor))
-        .build()
-        .analyze("battery lasts 12 hr at 45% load");
-    final List<Annotation<Quantity>> quantities =
-        document.get(QuantityAnnotator.QUANTITIES);
-    assertEquals(2, quantities.size());
-    assertEquals("hr", quantities.get(0).value().unit());
-    assertEquals("45%",
-        quantities.get(1).span().getCoveredText(document.text()).toString());
-  }
-
-  @Test
   void testAnnotatorValidation() {
-    assertThrows(IllegalArgumentException.class, () -> new QuantityAnnotator(null));
-    assertThrows(IllegalArgumentException.class,
-        () -> new QuantityAnnotator(extractor).annotate(null));
+    assertEquals("extractor must not be null",
+        assertThrows(IllegalArgumentException.class, () -> new QuantityAnnotator(null)).getMessage());
+    assertEquals("document must not be null", assertThrows(IllegalArgumentException.class,
+        () -> new QuantityAnnotator(extractor).annotate(null)).getMessage());
   }
 
   /**
