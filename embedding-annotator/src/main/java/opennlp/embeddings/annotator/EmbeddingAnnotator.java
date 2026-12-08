@@ -185,4 +185,13 @@ public class EmbeddingAnnotator implements DocumentAnnotator {
   public Set<LayerKey<?>> provides() {
     return Set.of(layer);
   }
+
+  /**
+   * {@return the annotator's simple class name, which names it in pipeline validation
+   * messages}
+   */
+  @Override
+  public String toString() {
+    return getClass().getSimpleName();
+  }
 }
