@@ -529,12 +529,18 @@ List<MoneyAmount> mentions = new CursorMoneyExtractor()
 			Unit matching is case-sensitive. The built-in set excludes ambiguous words
 			such as <code>in</code>. A set passed to <code>CursorQuantityExtractor(Set)</code>
 			replaces the built-in units; percentage recognition is independent of that set.
-			Custom tokens contain letters only and are rejected at construction
-			time if they are empty or exceed six UTF-16 code units. A supplementary Unicode
-			letter occupies 2 code units. A letter, number,
-			combining mark, or identifier connector following a unit prevents a partial
-			match. For example, <code>5m²</code> is not reported as 5 meters; area units
-			are not supported. Combining marks on preceding text are classified with the
+			A unit token is one or more Unicode letters, optionally followed by a superscript
+			exponent: an optional superscript minus (U+207B) or plus (U+207A) and superscript
+			digits, as in <code>m²</code> or <code>cm³</code>. The built-in
+			set includes the area units <code>mm²</code>, <code>cm²</code>, <code>m²</code>,
+			<code>km²</code>, and <code>ft²</code> and the volume units <code>cm³</code> and
+			<code>m³</code>. Exponents written in ASCII digits, as in <code>m2</code>, and
+			compound units with a slash, as in <code>km/h</code>, are not read. Custom tokens
+			are rejected at construction time if they are empty, exceed six UTF-16 code units,
+			or are no unit token. A supplementary Unicode letter occupies 2 code units. A
+			letter, number, combining mark, or identifier connector following a unit prevents
+			a partial match: with only <code>m</code> in the set, <code>5m²</code> is not
+			reported as 5 meters. Combining marks on preceding text are classified with the
 			base character, so a quantity after an emoji remains valid.
 			<programlisting language="java"><![CDATA[
 Document document = DocumentAnalyzer.builder()

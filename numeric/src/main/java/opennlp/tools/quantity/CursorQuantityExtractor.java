@@ -32,6 +32,7 @@ import opennlp.tools.money.MoneyAmount;
 import opennlp.tools.money.MoneyExtractor;
 import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.Span;
+import opennlp.tools.util.StringUtil;
 
 /**
  * A model-free {@link QuantityExtractor} recognizing numbers with a percent marker or
@@ -61,7 +62,10 @@ import opennlp.tools.util.Span;
  * <p>Units are matched exactly, case-sensitively, against a curated default set of
  * common measurement tokens; ambiguous English words such as {@code in} are deliberately
  * excluded. Callers extend or replace the set through
- * {@link #CursorQuantityExtractor(Set)}. No unit conversion is performed.</p>
+ * {@link #CursorQuantityExtractor(Set)}. A unit token is Unicode letters, optionally
+ * followed by a superscript exponent, as in the default area unit {@code m\u00B2} or a
+ * custom {@code s\u207B\u00B9}; an exponent in ASCII digits, as in {@code m2}, is not
+ * read. No unit conversion is performed.</p>
  *
  * <p>Currency amounts recognized by {@link CursorMoneyExtractor} with the default symbol
  * table and the selected number notation take precedence over quantities, including
@@ -86,7 +90,9 @@ public final class CursorQuantityExtractor implements QuantityExtractor {
       "KB", "MB", "GB", "TB", "PB",
       "Hz", "kHz", "MHz", "GHz",
       "kW", "MW", "GW", "kWh",
-      "mph", "kph");
+      "mph", "kph",
+      "mm\u00B2", "cm\u00B2", "m\u00B2", "km\u00B2", "ft\u00B2",
+      "cm\u00B3", "m\u00B3");
 
   private static final String PERCENT = "%";
   private static final String PERCENT_WORD = "percent";
@@ -98,6 +104,12 @@ public final class CursorQuantityExtractor implements QuantityExtractor {
    * than {@link #PERCENT_WORD}, the longest token that is not a unit from the set.
    */
   private static final int MAX_TOKEN_LENGTH = 8;
+
+  /** The superscript minus, U+207B, which opens a negative unit exponent. */
+  private static final char SUPERSCRIPT_MINUS = '\u207B';
+
+  /** The superscript plus, U+207A. */
+  private static final char SUPERSCRIPT_PLUS = '\u207A';
 
   private final Set<String> units;
 
@@ -131,8 +143,8 @@ public final class CursorQuantityExtractor implements QuantityExtractor {
    *
    * @param units The unit tokens to recognize, matched exactly and case-sensitively.
    *              Must not be {@code null} or empty, and no token may be {@code null},
-   *              empty, longer than six UTF-16 code units, or contain anything but
-   *              Unicode letters.
+   *              empty, longer than six UTF-16 code units, or anything but Unicode
+   *              letters with an optional superscript exponent.
    * @throws IllegalArgumentException Thrown if the set is {@code null}, empty, or
    *         contains an invalid token.
    */
@@ -145,8 +157,8 @@ public final class CursorQuantityExtractor implements QuantityExtractor {
    *
    * @param units The unit tokens to recognize, matched exactly and case-sensitively.
    *              Must not be {@code null} or empty, and no token may be {@code null},
-   *              empty, longer than six UTF-16 code units, or contain anything but
-   *              Unicode letters.
+   *              empty, longer than six UTF-16 code units, or anything but Unicode
+   *              letters with an optional superscript exponent.
    * @param notation The written convention numbers group digits and mark fractions in.
    *                 Must not be {@code null}.
    * @throws IllegalArgumentException Thrown if the set is {@code null}, empty, contains
@@ -154,14 +166,14 @@ public final class CursorQuantityExtractor implements QuantityExtractor {
    */
   public CursorQuantityExtractor(Set<String> units, NumberNotation notation) {
     ParamChecks.requireNonEmpty(units, "units");
+    ParamChecks.requireNonNullArg(notation, "notation");
+    this.notation = notation;
+    this.scan = new NumberScan(notation);
     for (final String unit : units) {
       if (!validUnit(unit)) {
         throw new IllegalArgumentException("not a valid unit token: " + unit);
       }
     }
-    ParamChecks.requireNonNullArg(notation, "notation");
-    this.notation = notation;
-    this.scan = new NumberScan(notation);
     final Set<String> folded = new HashSet<>();
     for (final String unit : units) {
       folded.add(scan.foldWidths(unit).toString());
@@ -174,21 +186,59 @@ public final class CursorQuantityExtractor implements QuantityExtractor {
    * Checks whether a token can be consumed by the unit scanner.
    *
    * @param unit The candidate token, or {@code null}.
-   * @return {@code true} if the token is non-blank, no longer than the configured limit,
-   *         and consists only of letters representable by the scanner.
+   * @return {@code true} if the token is non-empty, no longer than the configured limit,
+   *         and one unit token as {@link #unitEnd(CharSequence, int)} reads it.
    */
   private boolean validUnit(String unit) {
-    if (unit == null || unit.isEmpty() || unit.length() > MAX_UNIT_LENGTH) {
-      return false;
+    return unit != null && !unit.isEmpty() && unit.length() <= MAX_UNIT_LENGTH
+        && unitEnd(unit, 0) == unit.length();
+  }
+
+  /**
+   * Scans a unit token: Unicode letters, optionally followed by a superscript exponent of
+   * an optional superscript minus or plus and superscript digits, as in {@code m\u00B2} or
+   * {@code s\u207B\u00B9}.
+   *
+   * @param text The text being scanned.
+   * @param start The offset of the first candidate letter.
+   * @return The exclusive end offset, or {@code -1} when no letter starts at
+   *         {@code start}, the letters run past {@link #MAX_TOKEN_LENGTH}, or a letter,
+   *         number, combining mark, or identifier connector follows the token.
+   */
+  private int unitEnd(CharSequence text, int start) {
+    int i = start;
+    while (Character.isLetter(scan.codePointAt(text, i)) && i - start < MAX_TOKEN_LENGTH) {
+      i += Character.charCount(scan.codePointAt(text, i));
     }
-    for (int i = 0; i < unit.length();) {
-      final int cp = unit.codePointAt(i);
-      if (!Character.isLetter(cp)) {
-        return false;
-      }
-      i += Character.charCount(cp);
+    if (i == start) {
+      return -1;
     }
-    return true;
+    final char sign = scan.charAt(text, i);
+    final int digits = sign == SUPERSCRIPT_MINUS || sign == SUPERSCRIPT_PLUS ? i + 1 : i;
+    int exponentEnd = digits;
+    while (superscriptDigit(scan.charAt(text, exponentEnd))) {
+      exponentEnd++;
+    }
+    if (exponentEnd > digits) {
+      i = exponentEnd;
+    }
+    return scan.boundaryAfter(text, i) ? i : -1;
+  }
+
+  /**
+   * Identifies the superscript digits of Unicode: {@code \u00B9}, {@code \u00B2}, and
+   * {@code \u00B3} in Latin-1, and U+2070 and U+2074 to U+2079 in the Superscripts and
+   * Subscripts block.
+   *
+   * @param c The character to classify.
+   * @return {@code true} if {@code c} is a superscript digit.
+   */
+  private boolean superscriptDigit(char c) {
+    return switch (c) {
+      case '\u00B9', '\u00B2', '\u00B3', '\u2070', '\u2074', '\u2075', '\u2076', '\u2077',
+          '\u2078', '\u2079' -> true;
+      default -> false;
+    };
   }
 
   /**
@@ -325,12 +375,12 @@ public final class CursorQuantityExtractor implements QuantityExtractor {
     if (scan.charAt(text, start) == '%') {
       return scan.boundaryAfter(text, start + 1) ? new Unit(PERCENT, start + 1) : null;
     }
-    final int end = scan.wordEnd(text, start, MAX_TOKEN_LENGTH);
+    final int end = unitEnd(text, start);
     if (end < 0) {
       return null;
     }
     final String word = text.subSequence(start, end).toString();
-    if (PERCENT_WORD.equalsIgnoreCase(word)) {
+    if (PERCENT_WORD.equals(StringUtil.toLowerCase(word))) {
       return new Unit(PERCENT, end);
     }
     return units.contains(word) ? new Unit(word, end) : null;

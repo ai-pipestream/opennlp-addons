@@ -18,12 +18,15 @@
 package opennlp.tools.quantity;
 
 import java.math.BigDecimal;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import opennlp.tools.document.Annotation;
@@ -200,20 +203,67 @@ public class CursorQuantityExtractorTest {
     assertTrue(custom.extract("80 kg").isEmpty());
   }
 
+  /**
+   * Verifies the area and volume units of the default set, written with a superscript
+   * exponent, and a custom unit with a negative exponent.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = ';', value = {
+      "120 m\u00B2; 120; m\u00B2",
+      "3.5km\u00B2; 3.5; km\u00B2",
+      "500 cm\u00B3; 500; cm\u00B3",
+      "2 m\u00B3; 2; m\u00B3"
+  })
+  void testSuperscriptUnits(String text, String value, String unit) {
+    final Quantity mention = single(text);
+    assertEquals(new Span(0, text.length()), mention.span(), text);
+    assertEquals(0, new BigDecimal(value).compareTo(mention.value()), text);
+    assertEquals(unit, mention.unit(), text);
+  }
+
+  /**
+   * Verifies that a custom unit may carry a signed superscript exponent, and that a unit
+   * without the exponent never matches the shorter token.
+   */
   @Test
-  void testCustomUnitValidation() {
-    assertThrows(IllegalArgumentException.class,
-        () -> new CursorQuantityExtractor((Set<String>) null));
-    assertThrows(IllegalArgumentException.class,
-        () -> new CursorQuantityExtractor(Set.of()));
-    assertThrows(IllegalArgumentException.class,
-        () -> new CursorQuantityExtractor(Set.of("toolongunit")));
-    assertThrows(IllegalArgumentException.class,
-        () -> new CursorQuantityExtractor(Set.of("m2")));
-    assertThrows(IllegalArgumentException.class,
-        () -> new CursorQuantityExtractor(Set.of("kg/m")));
-    assertThrows(IllegalArgumentException.class,
-        () -> new CursorQuantityExtractor(Set.of("\u00b0C")));
+  void testCustomUnitWithANegativeExponent() {
+    final CursorQuantityExtractor perSecond =
+        new CursorQuantityExtractor(Set.of("s\u207B\u00B9"));
+    final Quantity rate = perSecond.extract("decays at 0.5 s\u207B\u00B9 here").getFirst();
+    assertEquals(new Span(10, 17), rate.span());
+    assertEquals("s\u207B\u00B9", rate.unit());
+    assertTrue(perSecond.extract("0.5 s").isEmpty());
+    assertTrue(new CursorQuantityExtractor(Set.of("s")).extract("0.5 s\u207B\u00B9").isEmpty());
+  }
+
+  /** {@return invalid custom unit tokens} */
+  private static Stream<String> invalidUnits() {
+    return Stream.of("toolongunit", "m2", "kg/m", "\u00B0C", "\u00B2", "m\u207B",
+        "m\u00B2x", "", null);
+  }
+
+  /**
+   * Verifies that a custom unit that is no unit token is rejected and named.
+   *
+   * @param unit The invalid unit token.
+   */
+  @ParameterizedTest
+  @MethodSource("invalidUnits")
+  void testCustomUnitValidation(String unit) {
+    final Set<String> units = new HashSet<>();
+    units.add(unit);
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> new CursorQuantityExtractor(units));
+    assertEquals("not a valid unit token: " + unit, e.getMessage());
+  }
+
+  /** Verifies that a missing or empty unit set is rejected with the parameter name. */
+  @Test
+  void testUnitSetValidation() {
+    assertEquals("units must not be null or empty", assertThrows(IllegalArgumentException.class,
+        () -> new CursorQuantityExtractor((Set<String>) null)).getMessage());
+    assertEquals("units must not be null or empty", assertThrows(IllegalArgumentException.class,
+        () -> new CursorQuantityExtractor(Set.of())).getMessage());
   }
 
   /** Verifies that malformed repeated-decimal quantities fail closed in both notations. */

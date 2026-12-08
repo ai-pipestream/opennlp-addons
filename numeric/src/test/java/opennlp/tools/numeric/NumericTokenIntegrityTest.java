@@ -119,14 +119,15 @@ class NumericTokenIntegrityTest {
   }
 
   /**
-   * Numeric suffixes and identifier connectors cannot be dropped from a unit.
+   * Numeric suffixes and identifier connectors cannot be dropped from a unit: with only
+   * {@code m} in the set, {@code 5m\u00B2} is no length.
    *
    * @param suffix The continuation of the unit or identifier.
    */
   @ParameterizedTest
   @ValueSource(strings = {"\u00B2", "\u2163", "\u2460", "_item"})
   void testUnitContinuations(String suffix) {
-    Assertions.assertTrue(new CursorQuantityExtractor().extract("5m" + suffix).isEmpty());
+    Assertions.assertTrue(new CursorQuantityExtractor(Set.of("m")).extract("5m" + suffix).isEmpty());
   }
 
   /**
