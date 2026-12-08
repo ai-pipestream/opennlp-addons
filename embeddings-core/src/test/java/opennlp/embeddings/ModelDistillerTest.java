@@ -530,6 +530,36 @@ class ModelDistillerTest {
   }
 
   /**
+   * A Unigram teacher without its trained SentencePiece file still distills without terms when
+   * its {@code tokenizer.json} is self-contained, with the normalizer and pre-tokenizer the
+   * Model2Vec Unigram layout reads: the model loads from the written {@code tokenizer.json}.
+   */
+  @Test
+  void testDistillsAUnigramTeacherWithoutItsSentencePieceFile(@TempDir Path dir)
+      throws IOException {
+    final Path teacher = dir.resolve("teacher");
+    final List<String> vocabulary = DistillationFixtures.writeUnigramTeacher(teacher);
+    Files.delete(teacher.resolve(DistillationFixtures.SENTENCEPIECE_FILE));
+    final Path tokenizerJson = teacher.resolve(ModelFileNames.TOKENIZER_JSON);
+    Files.writeString(tokenizerJson, Files.readString(tokenizerJson).replace(
+        "{\"version\":\"1.0\",", "{\"version\":\"1.0\","
+            + "\"normalizer\":{\"type\":\"Precompiled\",\"precompiled_charsmap\":\"\"},"
+            + "\"pre_tokenizer\":{\"type\":\"Metaspace\",\"replacement\":\"\u2581\","
+            + "\"prepend_scheme\":\"always\",\"split\":false},"));
+    FakeTeacherEncoderProvider.install(teacher, new LookupTeacherEncoder(
+        DistillationFixtures.gaussianTable(vocabulary.size(), DIMENSION, 11)));
+    final Path output = dir.resolve("output");
+
+    final ModelDistiller.Result result = distiller(2, dir.resolve("scratch"))
+        .distill(teacher, output);
+
+    assertEquals("Unigram", result.family());
+    assertEquals(vocabulary.size(), result.vocabularySize());
+    assertFalse(Files.exists(output.resolve(DistillationFixtures.SENTENCEPIECE_FILE)));
+    assertEquals(2, StaticEmbeddingModel.load(output).dimension());
+  }
+
+  /**
    * A term that the teacher's tokenizer segments into one vocabulary token runs through the
    * teacher as exactly that token's sequence and would duplicate its row, so it is dropped. A
    * SentencePiece token carries the word-start marker, as {@code ▁water} does, so the term

@@ -105,7 +105,10 @@ public final class ModelDistiller {
    * The outcome of a distillation: the family, size, and dimension of the verified model, plus
    * the variance the PCA kept.
    *
-   * @param family                  {@code "WordPiece"} or {@code "SentencePiece"}.
+   * @param family                  {@code "WordPiece"}, {@code "SentencePiece"} for a Unigram
+   *                                teacher whose trained {@code .model} file was copied, or
+   *                                {@code "Unigram"} for one that loads from its
+   *                                {@code tokenizer.json} alone.
    * @param vocabularySize          The number of subword rows in the distilled table.
    * @param termCount               The number of term rows appended after the subword rows.
    * @param teacherDimension        The teacher's hidden dimension.
