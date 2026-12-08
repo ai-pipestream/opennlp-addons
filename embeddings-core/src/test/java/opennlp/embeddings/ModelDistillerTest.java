@@ -347,6 +347,22 @@ class ModelDistillerTest {
   }
 
   /**
+   * A word the teacher does not know segments into the unknown token alone. Model2Vec keeps such
+   * a term as a row of its own, and so does the distiller.
+   */
+  @Test
+  void testKeepsATermThatSegmentsToTheUnknownToken(@TempDir Path dir) throws IOException {
+    final LookupTeacherEncoder teacher = new LookupTeacherEncoder(UNIT_TABLE);
+    final Path output = dir.resolve("output");
+
+    final ModelDistiller.Result result = distiller(256, dir.resolve("scratch")).distill(
+        unitTeacher(dir.resolve("teacher"), teacher), output, List.of("zzz"));
+
+    assertEquals(1, result.termCount());
+    assertArrayEquals(new long[][] {{2, 1, 3}}, teacher.batches().get(2));
+  }
+
+  /**
    * Terms need the teacher's own segmentation, and a Unigram teacher segments through its trained
    * SentencePiece file. Without that file the distillation fails before the teacher encodes
    * anything, not after the whole vocabulary has run through it.

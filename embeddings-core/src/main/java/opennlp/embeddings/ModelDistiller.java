@@ -215,8 +215,9 @@ public final class ModelDistiller {
    * longest-first before falling back to subword pieces.
    *
    * <p>Each term is normalized to lower-cased words joined by single spaces before use; terms
-   * that normalize to the same form are distilled once, and a term equal to a surviving
-   * vocabulary token is dropped, because its row would duplicate that token's. The terms are
+   * that normalize to the same form are distilled once, and a term that the teacher's tokenizer
+   * segments into a single surviving vocabulary token other than the unknown token is dropped,
+   * because its row would duplicate that token's. The terms are
    * written to the model directory as {@code terms.txt}, one per line in row order, and should
    * arrive sorted by descending corpus frequency: the Zipf weighting spans the subword rows and
    * the term rows as one ranking.</p>
@@ -260,23 +261,10 @@ public final class ModelDistiller {
         teacherDirectory.resolve(ModelFileNames.TOKENIZER_JSON),
         teacherDirectory.resolve(ModelFileNames.TOKENIZER_CONFIG));
     final int rows = tokenizer.vocabularySize();
-    final List<String> termList = new ArrayList<>(prepareTerms(terms));
-    if (!termList.isEmpty()) {
-      // A term equal to a surviving vocabulary token would encode to the same teacher sequence
-      // and duplicate that token's row, so it is dropped; matching then reaches the token's row
-      // through the subword fallback instead.
-      final Set<String> keptTokens = new HashSet<>(rows * 2);
-      for (int row = 0; row < rows; row++) {
-        keptTokens.add(tokenizer.rowToken(row));
-      }
-      final int requestedTerms = termList.size();
-      termList.removeIf(keptTokens::contains);
-      if (requestedTerms > termList.size()) {
-        report("Dropped " + (requestedTerms - termList.size())
-            + " terms already present as vocabulary tokens");
-      }
-    }
-    final long[][] termSequences = segmentTerms(termList, tokenizer, teacherDirectory);
+    final SegmentedTerms segmented =
+        segmentTerms(prepareTerms(terms), tokenizer, teacherDirectory);
+    final List<String> termList = segmented.terms();
+    final long[][] termSequences = segmented.sequences();
     final int totalRows = rows + termList.size();
 
     report("Encoding " + rows + " vocabulary tokens of " + teacherDirectory
@@ -372,28 +360,58 @@ public final class ModelDistiller {
   }
 
   /**
+   * The terms that get rows, with the teacher input sequence of each.
+   *
+   * @param terms     The terms, in row order.
+   * @param sequences The teacher input sequence of each term, in the same order.
+   */
+  private record SegmentedTerms(List<String> terms, long[][] sequences) {
+  }
+
+  /**
    * Segments each term with the teacher's own tokenizer and wraps it the way the teacher's
    * post-processor wraps a sequence. This runs before the teacher encodes anything, so that a
    * teacher that cannot segment terms fails before the forward pass.
    *
-   * @param termList         The normalized terms, in row order.
+   * <p>A term the teacher segments into a single surviving vocabulary token would run through
+   * the teacher as exactly that token's sequence and duplicate its row, so it is dropped;
+   * matching then reaches the token's row through the subword fallback instead. This covers a
+   * SentencePiece token, which carries the word-start marker the term does not. A term that is a
+   * lone unknown piece is kept, as Model2Vec keeps it.</p>
+   *
+   * @param requested        The normalized terms, in row order.
    * @param tokenizer        The teacher's parsed tokenizer.
    * @param teacherDirectory The teacher's directory, for the segmenter.
-   * @return The teacher input sequence of each term, in row order; empty without terms.
+   * @return The terms that get rows and their input sequences; empty without terms.
    * @throws IllegalArgumentException Thrown if the teacher's tokenizer cannot segment terms.
    * @throws IOException Thrown if reading the teacher's SentencePiece file fails.
    */
-  private long[][] segmentTerms(List<String> termList, TeacherTokenizer tokenizer,
-                                Path teacherDirectory) throws IOException {
-    if (termList.isEmpty()) {
-      return new long[0][];
+  private SegmentedTerms segmentTerms(List<String> requested, TeacherTokenizer tokenizer,
+                                      Path teacherDirectory) throws IOException {
+    if (requested.isEmpty()) {
+      return new SegmentedTerms(List.of(), new long[0][]);
     }
     final TermSegmenter segmenter = TermSegmenter.forTeacher(tokenizer, teacherDirectory);
-    final long[][] sequences = new long[termList.size()][];
-    for (int t = 0; t < sequences.length; t++) {
-      sequences[t] = tokenizer.inputSequence(segmenter.pieces(termList.get(t)));
+    final Set<String> keptTokens = new HashSet<>(tokenizer.vocabularySize() * 2);
+    for (int row = 0; row < tokenizer.vocabularySize(); row++) {
+      keptTokens.add(tokenizer.rowToken(row));
     }
-    return sequences;
+    final List<String> kept = new ArrayList<>(requested.size());
+    final List<long[]> sequences = new ArrayList<>(requested.size());
+    for (final String term : requested) {
+      final List<String> pieces = segmenter.pieces(term);
+      if (pieces.size() == 1 && keptTokens.contains(pieces.get(0))
+          && !pieces.get(0).equals(tokenizer.unkToken())) {
+        continue;
+      }
+      kept.add(term);
+      sequences.add(tokenizer.inputSequence(pieces));
+    }
+    if (kept.size() < requested.size()) {
+      report("Dropped " + (requested.size() - kept.size())
+          + " terms already present as vocabulary tokens");
+    }
+    return new SegmentedTerms(List.copyOf(kept), sequences.toArray(new long[0][]));
   }
 
   /**
