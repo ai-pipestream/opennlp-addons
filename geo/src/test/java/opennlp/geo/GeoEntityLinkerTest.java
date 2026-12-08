@@ -229,6 +229,46 @@ class GeoEntityLinkerTest {
   }
 
   /**
+   * Verifies that a country name inside a longer mention is no country evidence:
+   * {@code Mexico} in {@code New Mexico} must not move Santa Fe to Mexico City.
+   */
+  @Test
+  void testCountryNameInsideALongerMentionIsNoEvidence() throws IOException {
+    final InMemoryGazetteer santaFes = InMemoryGazetteer.fromEntries(List.of(
+        place("5490263", "Santa Fe", 35.6870, -105.9378, "US",
+            List.of("New Mexico", "Santa Fe County"), 87_505),
+        place("3836277", "Santa Fe", -31.6333, -60.7000, "AR", List.of("Santa Fe"), 490_000),
+        place("3516109", "Santa Fe", 19.3667, -99.2667, "MX", List.of("Ciudad de Mexico"),
+            100_000)));
+    final String text = "Santa Fe, New Mexico";
+    final List<LinkedCandidate> santaFe = new GeoEntityLinker(santaFes)
+        .link(text, mentionsOf(text, "Santa Fe", "New Mexico")).get(0);
+    assertEquals("5490263", santaFe.get(0).entry().recordId());
+    for (final LinkedCandidate candidate : santaFe) {
+      assertEquals(0.5, candidate.countryScore(), candidate.toString());
+    }
+  }
+
+  /**
+   * Verifies that a region name inside a longer mention is no region evidence:
+   * {@code York} in {@code New York} is not the Ontario region around Newmarket.
+   */
+  @Test
+  void testRegionNameInsideALongerMentionIsNoEvidence() throws IOException {
+    final InMemoryGazetteer newmarkets = InMemoryGazetteer.fromEntries(List.of(
+        place("6087892", "Newmarket", 44.0501, -79.4663, "CA", List.of("Ontario", "York"),
+            87_942),
+        place("2641690", "Newmarket", 52.2446, 0.4053, "GB", List.of("England", "Suffolk"),
+            16_615)));
+    final String text = "From Newmarket the coach runs to New York.";
+    final List<LinkedCandidate> newmarket = new GeoEntityLinker(newmarkets)
+        .link(text, mentionsOf(text, "Newmarket", "New York")).get(0);
+    for (final LinkedCandidate candidate : newmarket) {
+      assertEquals(0.5, candidate.provinceScore(), candidate.toString());
+    }
+  }
+
+  /**
    * Verifies that a lone mention keeps the population prior: with no context, every
    * context score is neutral.
    */
