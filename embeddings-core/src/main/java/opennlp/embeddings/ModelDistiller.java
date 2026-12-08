@@ -82,6 +82,13 @@ public final class ModelDistiller {
   /** The fixed seed of the PCA range finder, so a distillation is reproducible. */
   private static final long PCA_SEED = 42;
 
+  /**
+   * The most values the table may hold: it is one {@code float[]}, and the largest array a JVM
+   * allocates reliably is a few elements short of {@link Integer#MAX_VALUE}, the limit
+   * {@link SafetensorsFile} reads a tensor back under.
+   */
+  private static final long MAX_TABLE_VALUES = Integer.MAX_VALUE - 8;
+
   /** Receives progress messages; the command-line tool prints them. */
   @FunctionalInterface
   public interface ProgressListener {
@@ -231,8 +238,9 @@ public final class ModelDistiller {
    *                         {@code null} and must not contain {@code null}.
    * @return The distillation result, read back from the verified directory.
    * @throws IllegalArgumentException Thrown if an argument is {@code null} or invalid, a term
-   *     normalizes to nothing, the teacher and output are the same directory, or the teacher
-   *     directory lacks its files.
+   *     normalizes to nothing, the teacher and output are the same directory, the teacher
+   *     directory lacks its files, or the table of vocabulary and term rows times the teacher's
+   *     dimension holds more values than one Java array.
    * @throws opennlp.tools.util.ext.ProviderResolutionException Thrown if no available provider
    *     supports the teacher's ONNX file, or if several share the highest priority.
    * @throws EmbeddingException Thrown if the teacher fails to encode, or returns other than one
@@ -275,6 +283,11 @@ public final class ModelDistiller {
     try (TeacherEncoder encoder = encoders.select(spec).create(spec)) {
       final float[][] first = encode(encoder, new long[][] {tokenizer.inputSequence(0)}, -1);
       teacherDimension = first[0].length;
+      if ((long) totalRows * teacherDimension > MAX_TABLE_VALUES) {
+        throw new IllegalArgumentException("Teacher " + teacherDirectory + " gives a table of "
+            + totalRows + " rows of dimension " + teacherDimension + ", more values than one "
+            + "Java array holds (" + MAX_TABLE_VALUES + ")");
+      }
       embeddings = new float[totalRows * teacherDimension];
       System.arraycopy(first[0], 0, embeddings, 0, teacherDimension);
       int row = 1;
