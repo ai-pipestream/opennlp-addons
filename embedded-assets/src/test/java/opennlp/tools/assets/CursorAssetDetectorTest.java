@@ -20,8 +20,14 @@ package opennlp.tools.assets;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
+import java.util.HexFormat;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
@@ -723,6 +729,70 @@ public class CursorAssetDetectorTest {
     for (final EmbeddedAsset asset : detector.detect(text)) {
       assertTrue(asset.span().getStart() > 0, "not a data URI: " + asset);
       assertTrue(asset.mediaType().indexOf(space) < 0, asset.mediaType());
+    }
+  }
+
+  /**
+   * Builds a text holding a data URI, a PEM envelope, a JWT, a bare run and a hex dump,
+   * some of them directly adjacent.
+   *
+   * @return The text.
+   */
+  private String mixedText() {
+    final String png = Base64.getEncoder().encodeToString(png(3, 4));
+    final String pem = "-----BEGIN PUBLIC KEY-----\n" + wrapped(new byte[48], 64)
+        + "\n-----END PUBLIC KEY-----";
+    final String jwt = AssetTestSupport.segment("{\"alg\":\"HS256\"}") + "."
+        + AssetTestSupport.segment("{\"sub\":\"1\"}") + ".AAAA";
+    final String hex = HexFormat.ofDelimiter(":").formatHex(png(1, 1));
+    // Padding closes a payload, so a second URI may follow without a separator.
+    final String padded = Base64.getEncoder().encodeToString(Arrays.copyOf(png(3, 4), 46));
+    return "<img src=\"data:image/png;base64," + png + "\">\n" + pem + "\n"
+        + "Authorization: Bearer " + jwt + "\n" + png + "\n" + hex + "\ndata:;base64,"
+        + padded + "data:;base64," + padded;
+  }
+
+  /**
+   * Assets of different kinds in one text are reported in order without overlap, each
+   * decoding to its own bytes.
+   */
+  @Test
+  void testMixedAssetsDoNotOverlap() {
+    final String text = mixedText();
+    final CursorAssetDetector all = detector.withHexDumps().withUnknownBase64()
+        .withSoftLineBreaks();
+
+    final List<EmbeddedAsset> assets = all.detect(text);
+
+    assertEquals(List.of("png", "pem-key", "jwt", "png", "png", "png", "png"),
+        assets.stream().map(EmbeddedAsset::format).toList());
+    int previousEnd = 0;
+    for (final EmbeddedAsset asset : assets) {
+      assertTrue(asset.span().getStart() >= previousEnd, asset.toString());
+      previousEnd = asset.span().getEnd();
+      assertEquals(asset.decodedLength(), asset.decode(text).length);
+    }
+    assertEquals(assets.get(5).span().getEnd(), assets.get(6).span().getStart());
+  }
+
+  /** One detector instance gives the same result to concurrent callers. */
+  @Test
+  void testConcurrentDetection() throws Exception {
+    final String text = mixedText();
+    final CursorAssetDetector all = detector.withHexDumps().withUnknownBase64()
+        .withSoftLineBreaks();
+    final List<EmbeddedAsset> expected = all.detect(text);
+    final ExecutorService pool = Executors.newFixedThreadPool(8);
+    try {
+      final List<Future<List<EmbeddedAsset>>> results = new ArrayList<>();
+      for (int i = 0; i < 64; i++) {
+        results.add(pool.submit(() -> all.detect(text)));
+      }
+      for (final Future<List<EmbeddedAsset>> result : results) {
+        assertEquals(expected, result.get());
+      }
+    } finally {
+      pool.shutdownNow();
     }
   }
 

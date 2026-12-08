@@ -88,7 +88,10 @@ public class EmbeddedAssetTest {
                 "png", " ", 3, -1, -1)),
         Arguments.of("decodedLength must not be negative",
             (Executable) () -> new EmbeddedAsset(new Span(4, 12), new Span(8, 12),
-                "png", "image/png", -1, -1, -1)));
+                "png", "image/png", -1, -1, -1)),
+        Arguments.of("encoding must not be null",
+            (Executable) () -> new EmbeddedAsset(new Span(4, 12), new Span(8, 12),
+                "png", "image/png", 3, -1, -1, null)));
   }
 
   /**

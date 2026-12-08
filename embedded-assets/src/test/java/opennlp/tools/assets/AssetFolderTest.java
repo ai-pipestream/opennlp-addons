@@ -162,4 +162,90 @@ public class AssetFolderTest {
         assertThrows(IllegalArgumentException.class,
             () -> new AssetFolder(annotation -> null).fold(document)).getMessage());
   }
+
+  /**
+   * Offsets are UTF-16 offsets: supplementary characters before, between and after the
+   * assets, and inside a replacement, keep every span mapped to its original text.
+   */
+  @Test
+  void testSupplementaryCharactersKeepOffsetsAligned() {
+    final String first = Base64.getEncoder().encodeToString(png(5, 7));
+    final String second = Base64.getEncoder().encodeToString(png(2, 3));
+    final String text = "\ud83d\udcf7 " + first + " \ud835\udc00\ud835\udc01 " + second
+        + " \ud83c\udf89";
+    final Document document = new AssetAnnotator().annotate(Document.of(text));
+    final AlignedText folded = new AssetFolder(annotation -> "\ud83d\uddbc").fold(document);
+    final String result = folded.normalizedString();
+
+    assertEquals("\ud83d\udcf7 \ud83d\uddbc \ud835\udc00\ud835\udc01 \ud83d\uddbc"
+        + " \ud83c\udf89", result);
+    final List<Annotation<EmbeddedAsset>> assets = document.get(AssetAnnotator.ASSETS);
+    final int secondImage = result.lastIndexOf("\ud83d\uddbc");
+    assertEquals(assets.get(0).span(), folded.toOriginalSpan(3, 5));
+    assertEquals(assets.get(1).span(), folded.toOriginalSpan(secondImage, secondImage + 2));
+    final int math = result.indexOf("\ud835\udc00");
+    assertEquals("\ud835\udc00\ud835\udc01",
+        folded.toOriginalSpan(math, math + 4).getCoveredText(text).toString());
+    final int party = result.indexOf("\ud83c\udf89");
+    assertEquals("\ud83c\udf89",
+        folded.toOriginalSpan(party, party + 2).getCoveredText(text).toString());
+  }
+
+  /**
+   * An empty replacement omits the asset; the text around it maps back unchanged, and an
+   * original span over the asset maps forward to the empty point where it stood.
+   */
+  @Test
+  void testEmptyReplacementOmitsTheAsset() {
+    final Document document = annotated();
+    final AlignedText folded = new AssetFolder(annotation -> "").fold(document);
+    final String result = folded.normalizedString();
+
+    assertEquals("Before the image.  After the image.", result);
+    final Span asset = document.get(AssetAnnotator.ASSETS).get(0).span();
+    assertEquals(new Span(18, 18), folded.toNormalizedSpan(asset.getStart(), asset.getEnd()));
+    final int after = result.indexOf("After");
+    assertEquals("After", folded.toOriginalSpan(after, after + 5)
+        .getCoveredText(document.text()).toString());
+  }
+
+  /** Assets at the start and end of the text fold without surrounding text. */
+  @Test
+  void testAssetsAtBothEndsOfTheText() {
+    final String encoded = Base64.getEncoder().encodeToString(png(5, 7));
+    final String text = encoded + " " + encoded;
+    final Document document = new AssetAnnotator().annotate(Document.of(text));
+
+    final AlignedText folded = new AssetFolder().fold(document);
+
+    assertEquals("[png 5x7, 45 bytes] [png 5x7, 45 bytes]", folded.normalizedString());
+    assertEquals(new Span(0, encoded.length()), folded.toOriginalSpan(0, 19));
+    assertEquals(new Span(encoded.length() + 1, text.length()), folded.toOriginalSpan(20, 39));
+  }
+
+  /** Assets whose spans overlap are rejected like assets out of order. */
+  @Test
+  void testOverlappingAssetSpansAreRejected() {
+    final String text = twoAssetText();
+    final EmbeddedAsset first = new CursorAssetDetector().detect(text).get(0);
+    final Span overlap = new Span(first.span().getEnd() - 1, first.span().getEnd() + 2);
+    final EmbeddedAsset second = new EmbeddedAsset(overlap, overlap, "png", "image/png",
+        1, -1, -1);
+    final Document document = Document.of(text).with(AssetAnnotator.ASSETS,
+        List.of(new Annotation<>(first.span(), first), new Annotation<>(overlap, second)));
+
+    assertEquals("asset spans must be in order and free of overlap",
+        assertThrows(IllegalArgumentException.class,
+            () -> new AssetFolder().fold(document)).getMessage());
+  }
+
+  /** The caption omits dimensions that are unknown and names the decoded length. */
+  @Test
+  void testCaptionWithoutDimensions() {
+    final Span span = new Span(0, 4);
+    final EmbeddedAsset asset = new EmbeddedAsset(span, span, "pdf", "application/pdf",
+        51200, -1, -1);
+
+    assertEquals("[pdf, 51200 bytes]", AssetFolder.caption().apply(new Annotation<>(span, asset)));
+  }
 }
