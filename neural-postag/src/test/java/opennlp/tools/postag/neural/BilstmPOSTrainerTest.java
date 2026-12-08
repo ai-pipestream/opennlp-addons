@@ -33,6 +33,7 @@ import opennlp.tools.util.ObjectStream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -177,6 +178,39 @@ class BilstmPOSTrainerTest {
       }
       throw e;
     }
+  }
+
+  /**
+   * Pins the default hyperparameters the user manual lists, both through
+   * {@link BilstmPOSTrainer.Settings#defaults()} and the named constants. The worker
+   * count is the number of available processors.
+   */
+  @Test
+  void testDefaultSettings() {
+    assertEquals(new BilstmPOSTrainer.Settings(100, 25, 50, 128, 20, 16, 1e-3d, 5.0d, 0.33d,
+        2, 40, 17L, Runtime.getRuntime().availableProcessors(), 0.0d, 0, false, 1, 0.0d,
+        0.0d, 1.0d, 0.0d, false), BilstmPOSTrainer.Settings.defaults());
+    assertEquals(100, BilstmPOSTrainer.Settings.DEFAULT_WORD_EMBEDDING_SIZE);
+    assertEquals(25, BilstmPOSTrainer.Settings.DEFAULT_CHAR_EMBEDDING_SIZE);
+    assertEquals(50, BilstmPOSTrainer.Settings.DEFAULT_CHAR_HIDDEN_SIZE);
+    assertEquals(128, BilstmPOSTrainer.Settings.DEFAULT_HIDDEN_SIZE);
+    assertEquals(20, BilstmPOSTrainer.Settings.DEFAULT_EPOCHS);
+    assertEquals(16, BilstmPOSTrainer.Settings.DEFAULT_BATCH_SIZE);
+    assertEquals(1e-3d, BilstmPOSTrainer.Settings.DEFAULT_LEARNING_RATE);
+    assertEquals(5.0d, BilstmPOSTrainer.Settings.DEFAULT_CLIP_NORM);
+    assertEquals(0.33d, BilstmPOSTrainer.Settings.DEFAULT_DROPOUT);
+    assertEquals(2, BilstmPOSTrainer.Settings.DEFAULT_WORD_CUTOFF);
+    assertEquals(40, BilstmPOSTrainer.Settings.DEFAULT_MAX_WORD_LENGTH);
+    assertEquals(17L, BilstmPOSTrainer.Settings.DEFAULT_SEED);
+    assertEquals(0.0d, BilstmPOSTrainer.Settings.DEFAULT_WORD_DROPOUT);
+    assertEquals(0, BilstmPOSTrainer.Settings.DEFAULT_LEARNING_RATE_HALF_LIFE);
+    assertFalse(BilstmPOSTrainer.Settings.DEFAULT_CRF);
+    assertEquals(1, BilstmPOSTrainer.Settings.DEFAULT_ENCODER_LAYERS);
+    assertEquals(0.0d, BilstmPOSTrainer.Settings.DEFAULT_PRETRAINED_DROPOUT);
+    assertEquals(0.0d, BilstmPOSTrainer.Settings.DEFAULT_ENCODER_DROPOUT);
+    assertEquals(1.0d, BilstmPOSTrainer.Settings.DEFAULT_AUX_LOSS_WEIGHT);
+    assertEquals(0.0d, BilstmPOSTrainer.Settings.DEFAULT_PRETRAINED_TUNING);
+    assertFalse(BilstmPOSTrainer.Settings.DEFAULT_PRETRAINED_ADAPTER);
   }
 
   @Test

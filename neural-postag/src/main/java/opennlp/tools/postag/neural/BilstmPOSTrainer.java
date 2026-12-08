@@ -131,6 +131,69 @@ public final class BilstmPOSTrainer {
       double pretrainedDropout, double encoderDropout, double auxLossWeight,
       double pretrainedTuning, boolean pretrainedAdapter) {
 
+    /** The default learned word embedding width of {@link #defaults()}. */
+    public static final int DEFAULT_WORD_EMBEDDING_SIZE = 100;
+
+    /** The default character embedding width of {@link #defaults()}. */
+    public static final int DEFAULT_CHAR_EMBEDDING_SIZE = 25;
+
+    /** The default character BiLSTM width per direction of {@link #defaults()}. */
+    public static final int DEFAULT_CHAR_HIDDEN_SIZE = 50;
+
+    /** The default sentence BiLSTM width per direction of {@link #defaults()}. */
+    public static final int DEFAULT_HIDDEN_SIZE = 128;
+
+    /** The default number of passes over the corpus of {@link #defaults()}. */
+    public static final int DEFAULT_EPOCHS = 20;
+
+    /** The default number of sentences per update of {@link #defaults()}. */
+    public static final int DEFAULT_BATCH_SIZE = 16;
+
+    /** The default Adam step size of {@link #defaults()}. */
+    public static final double DEFAULT_LEARNING_RATE = 1e-3d;
+
+    /** The default global gradient norm bound of {@link #defaults()}. */
+    public static final double DEFAULT_CLIP_NORM = 5.0d;
+
+    /** The default drop probability on word representations of {@link #defaults()}. */
+    public static final double DEFAULT_DROPOUT = 0.33d;
+
+    /** The default minimum count for an own word embedding of {@link #defaults()}. */
+    public static final int DEFAULT_WORD_CUTOFF = 2;
+
+    /** The default most code points read by the character BiLSTM of {@link #defaults()}. */
+    public static final int DEFAULT_MAX_WORD_LENGTH = 40;
+
+    /** The default random seed of {@link #defaults()}. */
+    public static final long DEFAULT_SEED = 17L;
+
+    /** The default word dropout of {@link #defaults()}: off. */
+    public static final double DEFAULT_WORD_DROPOUT = 0.0d;
+
+    /** The default learning-rate half-life of {@link #defaults()}: no decay. */
+    public static final int DEFAULT_LEARNING_RATE_HALF_LIFE = 0;
+
+    /** Whether {@link #defaults()} adds a CRF output layer: no. */
+    public static final boolean DEFAULT_CRF = false;
+
+    /** The default number of sentence encoder layers of {@link #defaults()}. */
+    public static final int DEFAULT_ENCODER_LAYERS = 1;
+
+    /** The default pretrained-block dropout of {@link #defaults()}: off. */
+    public static final double DEFAULT_PRETRAINED_DROPOUT = 0.0d;
+
+    /** The default encoder output dropout of {@link #defaults()}: off. */
+    public static final double DEFAULT_ENCODER_DROPOUT = 0.0d;
+
+    /** The default weight of the auxiliary multi-task losses of {@link #defaults()}. */
+    public static final double DEFAULT_AUX_LOSS_WEIGHT = 1.0d;
+
+    /** The default learning-rate multiplier of the vector table of {@link #defaults()}: frozen. */
+    public static final double DEFAULT_PRETRAINED_TUNING = 0.0d;
+
+    /** Whether {@link #defaults()} adds an adapter over the vector table: no. */
+    public static final boolean DEFAULT_PRETRAINED_ADAPTER = false;
+
     /**
      * Validates the hyperparameters.
      *
@@ -199,13 +262,21 @@ public final class BilstmPOSTrainer {
     }
 
     /**
-     * @return The default hyperparameters, with one worker per available processor.
-     *         Never {@code null}.
+     * {@return the default hyperparameters} Each value is the matching {@code DEFAULT_}
+     * constant of this record, except {@code threads}, which is the number of available
+     * processors. Since the worker count can change the last bits of the trained
+     * weights, set {@code threads} explicitly when models must be reproducible across
+     * machines.
      */
     public static Settings defaults() {
-      return new Settings(100, 25, 50, 128, 20, 16, 1e-3d, 5.0d, 0.33d, 2, 40, 17L,
-          Runtime.getRuntime().availableProcessors(), 0.0d, 0, false, 1, 0.0d, 0.0d,
-          1.0d, 0.0d, false);
+      return new Settings(DEFAULT_WORD_EMBEDDING_SIZE, DEFAULT_CHAR_EMBEDDING_SIZE,
+          DEFAULT_CHAR_HIDDEN_SIZE, DEFAULT_HIDDEN_SIZE, DEFAULT_EPOCHS,
+          DEFAULT_BATCH_SIZE, DEFAULT_LEARNING_RATE, DEFAULT_CLIP_NORM, DEFAULT_DROPOUT,
+          DEFAULT_WORD_CUTOFF, DEFAULT_MAX_WORD_LENGTH, DEFAULT_SEED,
+          Runtime.getRuntime().availableProcessors(), DEFAULT_WORD_DROPOUT,
+          DEFAULT_LEARNING_RATE_HALF_LIFE, DEFAULT_CRF, DEFAULT_ENCODER_LAYERS,
+          DEFAULT_PRETRAINED_DROPOUT, DEFAULT_ENCODER_DROPOUT, DEFAULT_AUX_LOSS_WEIGHT,
+          DEFAULT_PRETRAINED_TUNING, DEFAULT_PRETRAINED_ADAPTER);
     }
   }
 
