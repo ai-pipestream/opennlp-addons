@@ -297,6 +297,24 @@ class WnLmfExtensionTest {
   }
 
   /**
+   * Joins every definition of an ExternalSynset in document order, as for an ordinary synset,
+   * when they fill an empty base gloss.
+   *
+   * @throws IOException If the test document cannot be read.
+   */
+  @Test
+  void testExternalDefinitionsAreJoinedLikeSynsetDefinitions() throws IOException {
+    final String document = extension(
+        "<ExternalSynset id=\"ewn-90000001-n\">"
+        + "<Definition>a placeholder definition</Definition>"
+        + "<Definition>a second definition</Definition></ExternalSynset>");
+    final LexicalKnowledgeBase kb = compose(document, baseResolver()).knowledgeBase();
+
+    assertEquals("a placeholder definition; a second definition",
+        kb.synset(EMPTY_SYNSET_ID).orElseThrow().gloss());
+  }
+
+  /**
    * Selects only the requested base from a resource containing several lexicons.
    *
    * @throws IOException If the test document cannot be read.
