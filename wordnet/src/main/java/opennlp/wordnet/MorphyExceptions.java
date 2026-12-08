@@ -39,8 +39,9 @@ import opennlp.tools.wordnet.WordNetPOS;
  * <p>{@link #load(Path)} reads the four {@code *.exc} files ({@code noun.exc},
  * {@code verb.exc}, {@code adj.exc}, {@code adv.exc}), which must all be present, in the WNDB
  * format: one entry per line, the inflected form followed by one or more base forms, space
- * separated, with underscores standing for spaces in multiword entries. No exception data is
- * bundled; the caller supplies a directory.</p>
+ * separated, with underscores standing for spaces in multiword entries. The files are read as
+ * ISO-8859-1, the encoding the {@code wndb(5WN)} format defines. No exception data is bundled;
+ * the caller supplies a directory.</p>
  *
  * <p>Lookups apply the same lemma folding as the WordNet readers. Instances are immutable after
  * loading and safe for concurrent lookups.</p>
@@ -78,8 +79,8 @@ public final class MorphyExceptions {
    * @throws IllegalArgumentException Thrown if {@code directory} is {@code null} or not a
    *     directory.
    * @throws InvalidFormatException Thrown if one of the four files is missing or a line is
-   *     malformed (fewer than two forms, or a form made only of underscores); the message
-   *     names the file and line.
+   *     malformed (fewer than two forms, or a blank form made only of underscores and
+   *     whitespace); the message names the file and line.
    * @throws IOException Thrown if reading a file fails.
    */
   public static MorphyExceptions load(Path directory) throws IOException {
