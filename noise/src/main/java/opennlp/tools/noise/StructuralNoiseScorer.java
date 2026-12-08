@@ -66,7 +66,9 @@ import opennlp.tools.util.StringUtil;
  *
  * <p>Dictionary-accepted words are omitted. For remaining cores of at most 64 code points
  * with no other signal, an OCR substitution producing a dictionary word results in
- * {@link NoiseSpan#SEVERITY_MISSPELLED}. This category requires a dictionary.</p>
+ * {@link NoiseSpan#SEVERITY_MISSPELLED}. The substitutions are confusions of Latin letters
+ * and digits, such as {@code rn} read for {@code m} or {@code 0} for {@code o}, and apply
+ * in any script. This category requires a dictionary.</p>
  *
  * <p>Cores shaped like a URL or an e-mail address are skipped: a scheme followed by
  * {@code ://}, a {@code www.} prefix, or a dot-atom local part, a single {@code @} and a
@@ -84,10 +86,10 @@ import opennlp.tools.util.StringUtil;
  */
 public final class StructuralNoiseScorer implements NoiseScorer {
 
-  /** Minimum core length to examine. */
+  /** Minimum core length to examine, in code points. */
   private static final int MIN_CORE_LENGTH = 3;
 
-  /** Minimum length for a binary-content result. */
+  /** Minimum length for a binary-content result, in ASCII characters. */
   private static final int BINARYISH_MIN_LENGTH = 24;
 
   /** Core length corresponding to the maximum binary-content score. */
@@ -117,7 +119,7 @@ public final class StructuralNoiseScorer implements NoiseScorer {
   /** Minimum letter-digit transitions for a structural signal. */
   private static final int INTERLEAVE_SIGNAL = 4;
 
-  /** Minimum core length for the letter-digit transition test. */
+  /** Minimum core length for the letter-digit transition test, in code points. */
   private static final int INTERLEAVE_MIN_LENGTH = 8;
 
   /** Minimum structural signal count for the gibberish category. */
@@ -204,8 +206,10 @@ public final class StructuralNoiseScorer implements NoiseScorer {
   /**
    * Initializes the scorer with a dictionary.
    *
-   * @param dictionary Accepts the lowercase form of a known word. Must not be
-   *                   {@code null}.
+   * @param dictionary Accepts the lowercase form of a known word, as
+   *                   {@link StringUtil#toLowerCase(CharSequence)} maps it code point by
+   *                   code point: a Greek capital sigma becomes a medial sigma even at the
+   *                   end of a word. Must not be {@code null}.
    * @throws IllegalArgumentException Thrown if {@code dictionary} is {@code null}.
    */
   public StructuralNoiseScorer(Predicate<CharSequence> dictionary) {
@@ -353,8 +357,12 @@ public final class StructuralNoiseScorer implements NoiseScorer {
       final int codePoint = core.codePointAt(from);
       int to = from + Character.charCount(codePoint);
       length++;
-      while (to < core.length() && isAttached(core.codePointAt(to))) {
-        to += Character.charCount(core.codePointAt(to));
+      while (to < core.length()) {
+        final int follower = core.codePointAt(to);
+        if (!isAttached(follower)) {
+          break;
+        }
+        to += Character.charCount(follower);
         length++;
       }
       if (isAttached(codePoint)) {

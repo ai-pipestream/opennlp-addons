@@ -273,7 +273,8 @@ public class StructuralNoiseScorerTest {
    * Tokens are split and findings are merged by the Unicode White_Space property whatever
    * the active {@link WhitespaceMode}: U+0085 (next line) is not whitespace under the
    * legacy definition, but it still separates two tokens and still lets their findings
-   * merge, instead of forming one non-ASCII token that is never scored.
+   * merge, instead of joining them into one token. One token would raise all four
+   * structural signals and score 1.0; two tokens score 0.75 and 0.5 and merge at 0.75.
    */
   @Test
   @ResourceLock(WhitespaceMode.MODE_PROPERTY)
@@ -286,6 +287,7 @@ public class StructuralNoiseScorerTest {
       assertEquals(1, found.size());
       assertEquals(NoiseSpan.SEVERITY_GIBBERISH, found.get(0).severity());
       assertEquals(text, found.get(0).span().getCoveredText(text).toString());
+      assertEquals(0.75, found.get(0).score());
     } finally {
       WhitespaceMode.setActive(previous);
     }
