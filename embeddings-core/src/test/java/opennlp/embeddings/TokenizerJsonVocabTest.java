@@ -48,9 +48,12 @@ class TokenizerJsonVocabTest {
 
   @Test
   void testRejectsNullAndMissingFile() {
-    assertThrows(IllegalArgumentException.class, () -> TokenizerJsonVocab.rows(null));
-    assertThrows(IllegalArgumentException.class,
-        () -> TokenizerJsonVocab.rows(dir.resolve("absent.json")));
+    assertEquals("file must not be null", assertThrows(IllegalArgumentException.class,
+        () -> TokenizerJsonVocab.rows(null)).getMessage());
+    final Path absent = dir.resolve("absent.json");
+    assertEquals("File does not exist or is not a regular file: " + absent,
+        assertThrows(IllegalArgumentException.class, () -> TokenizerJsonVocab.rows(absent))
+            .getMessage());
   }
 
   @Test
@@ -80,7 +83,8 @@ class TokenizerJsonVocabTest {
         + "\"model\":{\"type\":\"Unigram\",\"vocab\":[[\"<pad>\",0.0],[\"a\",-1.0]]}}");
     final InvalidFormatException e = assertThrows(InvalidFormatException.class,
         () -> TokenizerJsonVocab.rows(contradicting));
-    assertTrue(e.getMessage().contains("contradicts"), e.getMessage());
+    assertEquals(contradicting + " declares added token '<s>' at id 0 but model.vocab holds "
+        + "'<pad>' there; the file contradicts itself", e.getMessage());
   }
 
   @Test
@@ -90,7 +94,8 @@ class TokenizerJsonVocabTest {
 
     final InvalidFormatException e = assertThrows(InvalidFormatException.class,
         () -> TokenizerJsonVocab.rows(file));
-    assertTrue(e.getMessage().contains("gap"), e.getMessage());
+    assertEquals(file + " declares added token '<mask>' at id 5 but the vocabulary only has 1 "
+        + "rows; the id space has a gap", e.getMessage());
   }
 
   @Test
@@ -133,7 +138,9 @@ class TokenizerJsonVocabTest {
 
     final InvalidFormatException e = assertThrows(InvalidFormatException.class,
         () -> TokenizerJsonVocab.rows(file));
-    assertTrue(e.getMessage().contains("BPE"), e.getMessage());
+    assertEquals(file + " has a 'BPE' tokenizer model; only the Unigram list layout maps pieces "
+        + "to matrix rows here. For a WordPiece model, load from its vocab.txt instead",
+        e.getMessage());
   }
 
   @Test
@@ -142,7 +149,8 @@ class TokenizerJsonVocabTest {
 
     final InvalidFormatException e = assertThrows(InvalidFormatException.class,
         () -> TokenizerJsonVocab.rows(file));
-    assertTrue(e.getMessage().contains("model.type"), e.getMessage());
+    assertEquals(file + " has no model.type; only a Unigram tokenizer maps pieces to matrix rows "
+        + "here", e.getMessage());
   }
 
   @Test
@@ -206,6 +214,7 @@ class TokenizerJsonVocabTest {
 
     final InvalidFormatException e = assertThrows(InvalidFormatException.class,
         () -> EmbeddingVocabulary.fromTokenizerJson(file));
-    assertTrue(e.getMessage().contains("more than once"), e.getMessage());
+    assertEquals("Vocabulary " + file + " declares token 'a' more than once, at rows 0 and 1",
+        e.getMessage());
   }
 }

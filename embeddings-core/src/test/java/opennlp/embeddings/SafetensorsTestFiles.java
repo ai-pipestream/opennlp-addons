@@ -87,21 +87,47 @@ final class SafetensorsTestFiles {
    * @throws IOException Thrown if writing the file fails.
    */
   static void writeWithMapping(Path file, float[][] matrix, long[] mapping) throws IOException {
+    writeWithMapping(file, matrix, new float[0], mapping);
+  }
+
+  /**
+   * Writes a quantized table with per-token weights the way Model2Vec saves one: an {@code F32}
+   * matrix named {@code embeddings}, an {@code F32} tensor named {@code weights} with one value
+   * per token id when {@code weights} is not empty, and an {@code I64} tensor named
+   * {@code mapping} that points each token id at a matrix row.
+   *
+   * @param file    The file to write.
+   * @param matrix  The table rows.
+   * @param weights The weight of every token id; empty for none.
+   * @param mapping The matrix row of every token id.
+   * @throws IOException Thrown if writing the file fails.
+   */
+  static void writeWithMapping(Path file, float[][] matrix, float[] weights, long[] mapping)
+      throws IOException {
     final Tensor table = matrix("embeddings", matrix);
     final int tableBytes = table.values().length * Float.BYTES;
+    final int weightBytes = weights.length * Float.BYTES;
     final int mappingBytes = mapping.length * Long.BYTES;
-    final ByteBuffer data =
-        ByteBuffer.allocate(tableBytes + mappingBytes).order(ByteOrder.LITTLE_ENDIAN);
+    final ByteBuffer data = ByteBuffer.allocate(tableBytes + weightBytes + mappingBytes)
+        .order(ByteOrder.LITTLE_ENDIAN);
     for (final float value : table.values()) {
+      data.putFloat(value);
+    }
+    for (final float value : weights) {
       data.putFloat(value);
     }
     for (final long value : mapping) {
       data.putLong(value);
     }
+    final int mappingStart = tableBytes + weightBytes;
+    final String weightsHeader = weights.length == 0 ? ""
+        : "\"weights\":{\"dtype\":\"F32\",\"shape\":[" + weights.length
+            + "],\"data_offsets\":[" + tableBytes + "," + mappingStart + "]},";
     final String header = "{\"embeddings\":{\"dtype\":\"F32\",\"shape\":[" + matrix.length
         + "," + matrix[0].length + "],\"data_offsets\":[0," + tableBytes + "]},"
+        + weightsHeader
         + "\"mapping\":{\"dtype\":\"I64\",\"shape\":[" + mapping.length
-        + "],\"data_offsets\":[" + tableBytes + "," + (tableBytes + mappingBytes) + "]}}";
+        + "],\"data_offsets\":[" + mappingStart + "," + (mappingStart + mappingBytes) + "]}}";
     final byte[] headerBytes = header.getBytes(StandardCharsets.UTF_8);
     final ByteBuffer out = ByteBuffer.allocate(8 + headerBytes.length + data.capacity())
         .order(ByteOrder.LITTLE_ENDIAN);

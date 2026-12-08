@@ -69,6 +69,33 @@ class TermTableTest {
     assertEquals(small + "x", TermTable.normalizeTerm(capital + "x"));
   }
 
+  /**
+   * A word keeps its combining marks: the Devanagari vowel signs and virama of "हिन्दी", the
+   * Arabic short vowels of "كِتَاب", and the decomposed diaeresis of "naïve" are marks, not letters,
+   * and none of them ends a word.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = ';', value = {
+      "\u0939\u093F\u0928\u094D\u0926\u0940 \u092D\u093E\u0937\u093E;"
+          + "\u0939\u093F\u0928\u094D\u0926\u0940 \u092D\u093E\u0937\u093E",
+      "\u0643\u0650\u062A\u064E\u0627\u0628;\u0643\u0650\u062A\u064E\u0627\u0628",
+      "Nai\u0308ve;nai\u0308ve"
+  })
+  void testNormalizeTermKeepsCombiningMarksInTheirWord(String raw, String expected) {
+    assertEquals(expected, TermTable.normalizeTerm(raw));
+  }
+
+  @Test
+  void testATermWithCombiningMarksMatchesTheWholeWord() throws InvalidFormatException {
+    final String hindi = "\u0939\u093F\u0928\u094D\u0926\u0940";
+    final TermTable table = table(hindi);
+    final String text = hindi + " \u092D\u093E\u0937\u093E";
+
+    assertEquals(List.of(new TermTable.Match(10, 0, hindi.length())), table.matches(text));
+    // The base letters alone, separated by spaces, are other words.
+    assertTrue(table.matches("\u0939 \u0928 \u0926").isEmpty());
+  }
+
   @Test
   void testRejectsATermThatIsNotNormalized() {
     final InvalidFormatException e =

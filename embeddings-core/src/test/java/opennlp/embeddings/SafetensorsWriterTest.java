@@ -64,6 +64,19 @@ class SafetensorsWriterTest {
   }
 
   @Test
+  void testRoundTripsTheBitsOfSpecialValues(@TempDir Path dir) throws IOException {
+    final float[] values = {Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY, -0.0f,
+        Float.MIN_VALUE, Float.MAX_VALUE};
+    final Path file = dir.resolve(SAFETENSORS);
+
+    SafetensorsWriter.writeMatrix(file, 3, 2, values);
+
+    // assertArrayEquals compares float bits, so NaN matches NaN and -0.0 does not match 0.0.
+    assertArrayEquals(values,
+        SafetensorsFile.read(file).readFloats(SafetensorsWriter.EMBEDDINGS_TENSOR));
+  }
+
+  @Test
   void testRoundTripsAMatrixSpanningSeveralWriteChunks(@TempDir Path dir) throws IOException {
     final float[] values = new float[MULTI_CHUNK_ROWS * MULTI_CHUNK_COLS];
     for (int i = 0; i < values.length; i++) {

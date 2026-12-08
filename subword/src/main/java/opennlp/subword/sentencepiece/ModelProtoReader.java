@@ -150,7 +150,7 @@ final class ModelProtoReader {
    * @param model The model to append to.
    * @param end   The exclusive end offset of the sub-message payload.
    * @throws InvalidFormatException Thrown if the sub-message is malformed or defines an empty
-   *     piece or a non-finite score.
+   *     piece, a non-finite score, or a type outside the six the format defines.
    */
   private void piece(RawModel model, int end) throws InvalidFormatException {
     String piece = null;
@@ -171,6 +171,10 @@ final class ModelProtoReader {
     }
     if (Float.isNaN(score) || Float.isInfinite(score)) {
       throw new InvalidFormatException("The score of piece '" + piece + "' is not finite.");
+    }
+    if (type < RawModel.TYPE_NORMAL || type > RawModel.TYPE_BYTE) {
+      throw new InvalidFormatException(
+          "The piece '" + piece + "' has the unknown type " + type + ".");
     }
     model.pieces.add(piece);
     model.scores.add(score);

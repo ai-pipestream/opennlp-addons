@@ -29,7 +29,6 @@ import opennlp.tools.util.InvalidFormatException;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * A model directory with a term table: term rows pool as single units where they match, the
@@ -80,6 +79,23 @@ class StaticEmbeddingModelTermTest {
       Files.write(dir.resolve("terms.txt"), List.of("habeas corpus", "replevin"));
     }
     return StaticEmbeddingModel.load(dir);
+  }
+
+  /** Runs the term table example of the manual on this class's table. */
+  @Test
+  void testTermTableExample(@TempDir Path dir) throws IOException {
+    model(dir, true);
+
+    StaticEmbeddingModel model = StaticEmbeddingModel.load(dir);
+
+    int terms = model.termCount();
+    float[] term = model.embed("Habeas-Corpus!");
+    float[] mixed = model.embed("writ of habeas corpus law");
+
+    assertEquals(2, terms);
+    assertArrayEquals(new float[] {10f, 10f}, term);
+    // writ, the term row and law: ([2,0] + [10,10] + [4,0]) / 3; "of" is unknown.
+    assertArrayEquals(new float[] {16f / 3, 10f / 3}, mixed);
   }
 
   @Test
@@ -149,7 +165,9 @@ class StaticEmbeddingModelTermTest {
 
     final InvalidFormatException e =
         assertThrows(InvalidFormatException.class, () -> StaticEmbeddingModel.load(dir));
-    assertTrue(e.getMessage().contains("plus 2 terms"), e.getMessage());
+    assertEquals("Vocabulary " + dir.resolve("vocab.txt") + " has 7 tokens plus 2 terms but "
+        + "embedding matrix 'embeddings' in " + dir.resolve("model.safetensors") + " has 7 rows; "
+        + "these files do not belong to the same model", e.getMessage());
   }
 
   @Test
@@ -165,7 +183,8 @@ class StaticEmbeddingModelTermTest {
 
     final InvalidFormatException e =
         assertThrows(InvalidFormatException.class, () -> StaticEmbeddingModel.load(dir));
-    assertTrue(e.getMessage().contains("normalized form"), e.getMessage());
+    assertEquals("Term 0 in " + dir.resolve("terms.txt") + " ('HABEAS CORPUS') is not in "
+        + "normalized form (lower-cased words joined by single spaces)", e.getMessage());
   }
 
   @Test
