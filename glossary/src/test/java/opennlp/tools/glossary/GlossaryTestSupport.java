@@ -17,12 +17,28 @@
 
 package opennlp.tools.glossary;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Function;
+
+import opennlp.tools.document.Annotation;
 import opennlp.tools.stemmer.snowball.SnowballStemmer;
 import opennlp.tools.stemmer.snowball.SnowballStemmerFactory;
+import opennlp.tools.util.Span;
+import opennlp.tools.util.StringUtil;
 import opennlp.tools.util.normalizer.TermAnalyzer;
 
-/** Shared analyzer setup for glossary tests. */
+/** Shared analyzer and token fixtures for glossary tests. */
 final class GlossaryTestSupport {
+
+  /** Splits a registered term on Unicode whitespace and lower-cases each word. */
+  static final Function<String, List<String>> WORDS = term -> {
+    final List<String> words = new ArrayList<>();
+    for (final String word : StringUtil.splitOnUnicodeWhitespace(term)) {
+      words.add(StringUtil.toLowerCase(word));
+    }
+    return words;
+  };
 
   /** Prevents construction of this test utility. */
   private GlossaryTestSupport() {
@@ -38,5 +54,29 @@ final class GlossaryTestSupport {
         .caseFold()
         .stem(new SnowballStemmerFactory(SnowballStemmer.ALGORITHM.ENGLISH))
         .build();
+  }
+
+  /**
+   * Builds one value annotation per whitespace-separated token of a text.
+   *
+   * @param text The source text.
+   * @param values The value of each token, in text order.
+   * @return The annotations, each covering its token in {@code text}.
+   */
+  static List<Annotation<String>> tokens(String text, String... values) {
+    final List<Annotation<String>> annotations = new ArrayList<>();
+    int start = 0;
+    for (final String value : values) {
+      while (StringUtil.isUnicodeWhitespace(text.codePointAt(start))) {
+        start += Character.charCount(text.codePointAt(start));
+      }
+      int end = start;
+      while (end < text.length() && !StringUtil.isUnicodeWhitespace(text.codePointAt(end))) {
+        end += Character.charCount(text.codePointAt(end));
+      }
+      annotations.add(new Annotation<>(new Span(start, end), value));
+      start = end;
+    }
+    return annotations;
   }
 }

@@ -37,7 +37,8 @@ import opennlp.tools.stemmer.Stemmer;
 import opennlp.tools.stemmer.StemmerAnnotator;
 import opennlp.tools.stemmer.snowball.SnowballStemmer;
 import opennlp.tools.util.Span;
-import opennlp.tools.util.StringUtil;
+
+import static opennlp.tools.glossary.GlossaryTestSupport.WORDS;
 
 /** Tests glossary annotation over a lemma or stem layer. */
 public class GlossaryAnnotatorTokenValueTest {
@@ -50,15 +51,6 @@ public class GlossaryAnnotatorTokenValueTest {
 
   /** A sentence with an irregular plural. */
   private static final String MICE = "Two computer mice";
-
-  /** Splits a registered term on Unicode whitespace and lower-cases each word. */
-  private static final Function<String, List<String>> WORDS = term -> {
-    final List<String> words = new ArrayList<>();
-    for (final String word : StringUtil.splitOnUnicodeWhitespace(term)) {
-      words.add(StringUtil.toLowerCase(word));
-    }
-    return words;
-  };
 
   /**
    * Builds an annotator that matches {@code computer mouse} on the lemma layer.

@@ -17,7 +17,6 @@
 
 package opennlp.tools.glossary;
 
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.function.Function;
@@ -29,43 +28,13 @@ import opennlp.tools.document.Annotation;
 import opennlp.tools.util.Span;
 import opennlp.tools.util.StringUtil;
 
+import static opennlp.tools.glossary.GlossaryTestSupport.WORDS;
+import static opennlp.tools.glossary.GlossaryTestSupport.tokens;
+
 /**
  * Tests glossary matching over per-token values such as lemmas and stems.
  */
 public class TokenValueGlossaryMatcherTest {
-
-  /** Splits a registered term on Unicode whitespace and lower-cases each word. */
-  private static final Function<String, List<String>> WORDS = term -> {
-    final List<String> words = new ArrayList<>();
-    for (final String word : StringUtil.splitOnUnicodeWhitespace(term)) {
-      words.add(StringUtil.toLowerCase(word));
-    }
-    return words;
-  };
-
-  /**
-   * Builds one value annotation per whitespace-separated token of a text.
-   *
-   * @param text The source text.
-   * @param values The value of each token, in text order.
-   * @return The annotations, each covering its token in {@code text}.
-   */
-  private static List<Annotation<String>> tokens(String text, String... values) {
-    final List<Annotation<String>> annotations = new ArrayList<>();
-    int start = 0;
-    for (final String value : values) {
-      while (StringUtil.isUnicodeWhitespace(text.charAt(start))) {
-        start++;
-      }
-      int end = start;
-      while (end < text.length() && !StringUtil.isUnicodeWhitespace(text.charAt(end))) {
-        end++;
-      }
-      annotations.add(new Annotation<>(new Span(start, end), value));
-      start = end;
-    }
-    return annotations;
-  }
 
   /**
    * Matches an irregular plural through its lemma and reports the source span.
