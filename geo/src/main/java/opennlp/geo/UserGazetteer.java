@@ -189,9 +189,6 @@ public final class UserGazetteer implements Gazetteer {
     int lineNumber = 0;
     while ((line = reader.readLine()) != null) {
       lineNumber++;
-      if (lineNumber == 1) {
-        line = StringUtil.stripByteOrderMark(line);
-      }
       if (StringUtil.isUnicodeBlank(line) || line.charAt(0) == '#') {
         continue;
       }

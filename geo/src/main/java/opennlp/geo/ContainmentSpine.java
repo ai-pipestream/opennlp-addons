@@ -19,6 +19,7 @@ package opennlp.geo;
 
 import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.Reader;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -175,7 +176,8 @@ public final class ContainmentSpine implements PlaceHierarchy {
      * {@code name}, {@code type} per line, empty parent for roots, {@code #} comment
      * lines skipped.
      *
-     * @param table The table file, UTF-8. Must not be {@code null}.
+     * @param table The table file, UTF-8, with or without a byte order mark. Must not be
+     *              {@code null}.
      * @return This builder.
      * @throws IOException Thrown if reading fails.
      * @throws InvalidFormatException Thrown if a line is malformed: not exactly four columns, or
@@ -223,7 +225,8 @@ public final class ContainmentSpine implements PlaceHierarchy {
      * starts. This includes short rows, empty required fields, invalid parent identifiers, and
      * unterminated quoted fields.</p>
      *
-     * @param metaCsv The meta CSV file, UTF-8. Must not be {@code null}.
+     * @param metaCsv The meta CSV file, UTF-8, with or without a byte order mark. Must not be
+     *                {@code null}.
      * @return This builder.
      * @throws IOException Thrown if reading fails.
      * @throws InvalidFormatException Thrown if the file is empty, a required column is
@@ -263,7 +266,8 @@ public final class ContainmentSpine implements PlaceHierarchy {
      */
     private List<String> readLines(Path file) throws IOException {
       final List<String> lines = new ArrayList<>();
-      try (BufferedReader reader = GazetteerIndex.utf8Reader(Files.newInputStream(file))) {
+      try (InputStream stream = Files.newInputStream(file);
+           BufferedReader reader = GazetteerIndex.utf8Reader(stream)) {
         String line;
         while ((line = reader.readLine()) != null) {
           lines.add(line);
@@ -290,7 +294,8 @@ public final class ContainmentSpine implements PlaceHierarchy {
      *         appears inside an unquoted field, or content follows a closing quote.
      */
     private void parseCsv(Path file, CsvRows consumer) throws IOException {
-      try (Reader in = GazetteerIndex.utf8Reader(Files.newInputStream(file))) {
+      try (InputStream stream = Files.newInputStream(file);
+           Reader in = GazetteerIndex.utf8Reader(stream)) {
         final StringBuilder field = new StringBuilder();
         List<String> fields = new ArrayList<>();
         boolean quoted = false;

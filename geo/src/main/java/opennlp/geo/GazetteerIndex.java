@@ -186,9 +186,6 @@ final class GazetteerIndex {
     int lineNumber = 0;
     while ((line = reader.readLine()) != null) {
       lineNumber++;
-      if (lineNumber == 1) {
-        line = StringUtil.stripByteOrderMark(line);
-      }
       if (StringUtil.isUnicodeBlank(line) || (skipComments && line.charAt(0) == '#')) {
         continue;
       }
@@ -296,18 +293,27 @@ final class GazetteerIndex {
   }
 
   /**
-   * Creates a reader that reports malformed UTF-8 instead of inserting replacement characters.
-   * Closing the reader closes the input stream.
+   * Creates a reader that reports malformed UTF-8 instead of inserting replacement characters
+   * and skips a byte order mark at the start of the content, so the mark is never part of the
+   * first line or field. Closing the reader closes the input stream.
    *
    * @param in The input stream. Must not be {@code null}.
-   * @return A buffered strict UTF-8 reader.
+   * @return A buffered strict UTF-8 reader positioned after a leading byte order mark.
+   * @throws IOException Thrown if reading the first character fails.
    * @throws IllegalArgumentException Thrown if {@code in} is {@code null}.
    */
-  static BufferedReader utf8Reader(InputStream in) {
+  static BufferedReader utf8Reader(InputStream in) throws IOException {
     ParamChecks.requireNonNullArg(in, "in");
-    return new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8.newDecoder()
-        .onMalformedInput(CodingErrorAction.REPORT)
-        .onUnmappableCharacter(CodingErrorAction.REPORT)));
+    final BufferedReader reader = new BufferedReader(new InputStreamReader(in,
+        StandardCharsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)));
+    reader.mark(1);
+    final int first = reader.read();
+    if (first < 0 || !StringUtil.startsWithByteOrderMark(Character.toString(first))) {
+      reader.reset();
+    }
+    return reader;
   }
 
   /** The composite identifier of one record; only (source, recordId) together are unique. */
