@@ -164,13 +164,28 @@ public class RegionAwareMoneyAnnotatorTest {
   }
 
   /**
+   * Verifies that the English locale of a country comes first: Canada installs
+   * {@code en-CA} and {@code fr-CA}, both writing the dollar as {@code $}, and the
+   * English one decides, so {@code $1,250.50} reads with a decimal point.
+   */
+  @Test
+  void testEnglishLocaleDecidesTheNotationOfABilingualCountry() {
+    final List<Annotation<MoneyAmount>> money = new RegionAwareMoneyAnnotator()
+        .annotate(RegionBallots.withBallot("the grant is $1,250.50", "CA"))
+        .get(MoneyAnnotator.MONEY);
+    assertEquals(1, money.size());
+    assertEquals("CAD", money.get(0).value().currency());
+    assertEquals(new BigDecimal("1250.50"), money.get(0).value().amount());
+  }
+
+  /**
    * Verifies that the installed-locale scan skips candidates whose currency symbol is
-   * not a single currency sign, using Guinea as the discriminating case in the JDK's
-   * locale data: {@code en-GN} and the lexicographically first Guinean locale
-   * ({@code ff-Adlm-GN}, which spells the franc {@code FG}) are both unusable, so only
-   * the symbol filter makes the scan pass them over for {@code nqo-GN}, whose
-   * single-sign spelling (U+07FF, the N'Ko taman sign) resolves {@code GNF}. The
-   * assumptions skip the test if the runtime's locale data changes shape.
+   * not a single currency sign, using Guinea as the discriminating case: {@code en-GN}
+   * and the lexicographically first Guinean locale ({@code ff-Adlm-GN}, which spells the
+   * franc {@code FG}) are both unusable, so only the symbol filter makes the scan pass
+   * them over for {@code nqo-GN}, whose single-sign spelling (U+07FF, the N'Ko taman
+   * sign) resolves {@code GNF}. The assumptions skip the test on a runtime whose locale
+   * data has no such N'Ko locale, as the JDK 21 data has none.
    */
   @Test
   void testLocaleScanSkipsUnusableSymbolCandidates() {
