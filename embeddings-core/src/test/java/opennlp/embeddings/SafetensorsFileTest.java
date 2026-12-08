@@ -368,6 +368,70 @@ class SafetensorsFileTest {
         e.getMessage());
   }
 
+  // The reference reader checks every tensor's byte count against its dtype and shape when it
+  // opens the file, for the types it does not decode as well.
+  @ParameterizedTest
+  @CsvSource(delimiter = ';', value = {
+      "F32;[2];4;8",
+      "F16;[3];4;6",
+      "BF16;[2, 2];10;8",
+      "F64;[1];4;8",
+      "I8;[2, 2];3;4",
+      "I32;[1];8;4",
+      "I64;[];4;8",
+      "U8;[5];4;5",
+      "BOOL;[3];4;3",
+      "U16;[2];2;4",
+      "U32;[1];2;4",
+      "U64;[1];4;8",
+      "C64;[1];4;8",
+      "F8_E4M3;[2];1;2",
+      "F4;[4];1;2",
+      "F6_E2M3;[4];4;3",
+      "F16;[0, 5];2;0"
+  })
+  void testReadRejectsAByteRangeThatDisagreesWithTheShape(String dtype, String shape,
+                                                          int dataBytes, int neededBytes,
+                                                          @TempDir Path dir) throws IOException {
+    final Path file = writeFile(dir, MODEL_FILE_NAME,
+        singleTensorHeader("w", dtype, shape, 0, dataBytes), new byte[dataBytes]);
+
+    final InvalidFormatException e =
+        assertThrows(InvalidFormatException.class, () -> SafetensorsFile.read(file));
+
+    assertEquals("File " + file + " tensor 'w' needs " + neededBytes + " bytes for shape "
+        + shape + " of " + dtype + " but its data range [0, " + dataBytes
+        + ") holds " + dataBytes + " bytes", e.getMessage());
+  }
+
+  @Test
+  void testReadRejectsSubByteElementsThatDoNotFillWholeBytes(@TempDir Path dir)
+      throws IOException {
+    final Path file = writeFile(dir, MODEL_FILE_NAME,
+        singleTensorHeader("w", "F4", "[3]", 0, 2), new byte[2]);
+
+    final InvalidFormatException e =
+        assertThrows(InvalidFormatException.class, () -> SafetensorsFile.read(file));
+
+    assertEquals("File " + file + " tensor 'w' has shape [3] of F4, which does not fill a "
+        + "whole number of bytes", e.getMessage());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"F32", "UNKNOWN"})
+  void testReadRejectsAShapeWhoseSizeOverflowsALong(String dtype, @TempDir Path dir)
+      throws IOException {
+    final String shape = "[2147483647,2147483647,2147483647]";
+    final Path file = writeFile(dir, MODEL_FILE_NAME,
+        singleTensorHeader("huge", dtype, shape, 0, 0), new byte[0]);
+
+    final InvalidFormatException e =
+        assertThrows(InvalidFormatException.class, () -> SafetensorsFile.read(file));
+
+    assertEquals("File " + file + " tensor 'huge' declares a shape [2147483647, 2147483647, "
+        + "2147483647] whose size overflows a long", e.getMessage());
+  }
+
   @Test
   void testTensorInfoShapeIsDefensivelyCopied() {
     final int[] shape = {2, 3};
