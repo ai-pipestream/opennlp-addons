@@ -72,6 +72,15 @@ class CLITest {
     assertTrue(tool.getHelp().contains(tool.getName()), tool.getHelp());
   }
 
+  /** The usage line names the launcher that runs the tool, so a user can copy it as it is. */
+  @ParameterizedTest
+  @MethodSource("tools")
+  void testHelpNamesTheEmbeddingsLauncher(BasicCmdLineTool tool) {
+    final String help = tool.getHelp();
+
+    assertTrue(help.startsWith("Usage: opennlp-embeddings " + tool.getName() + " -"), help);
+  }
+
   @Test
   void testDistillHelpNamesEveryParameter() {
     final String help = new DistillModelTool().getHelp();
@@ -100,9 +109,13 @@ class CLITest {
   }
 
   @Test
-  void testAssembleHelpNamesItsParameter() {
-    final String help = new AssembleModelTool().getHelp();
+  void testAssembleHelpIsTheUsageLineAndTheArgumentDescription() {
+    assertEquals("""
+        Usage: opennlp-embeddings AssembleModel -modelDir dir
 
-    assertTrue(help.contains("-modelDir dir"), help);
+        Arguments description:
+        \t-modelDir dir
+        \t\tThe distilled model directory to complete in place and verify.""",
+        new AssembleModelTool().getHelp());
   }
 }
