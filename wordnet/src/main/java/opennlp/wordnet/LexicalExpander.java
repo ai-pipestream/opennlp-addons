@@ -51,7 +51,7 @@ import opennlp.tools.wordnet.WordNetRelation;
  * it, its lemma; both are compared after the same case and underscore folding the lexicon applies.
  * Results are deduplicated
  * case-insensitively, keeping the highest weight, and ordered by weight descending, then kind,
- * then term, so output is stable across runs.</p>
+ * then term in code point order, so output is stable across runs.</p>
  *
  * <p>Instances are immutable and safe for concurrent use when the configured lexicon and
  * lemmatizer are.</p>
@@ -233,9 +233,32 @@ public final class LexicalExpander {
     final List<Expansion> ordered = new ArrayList<>(best.values());
     ordered.sort(Comparator.comparingDouble(Expansion::weight).reversed()
         .thenComparing(Expansion::kind)
-        .thenComparing(Expansion::term));
+        .thenComparing(Expansion::term, this::compareByCodePoint));
     return ordered.size() > maxExpansions ? List.copyOf(ordered.subList(0, maxExpansions))
         : List.copyOf(ordered);
+  }
+
+  /**
+   * Compares two terms code point by code point, so a supplementary character orders by its
+   * code point and not by its UTF-16 surrogates.
+   *
+   * @param term  The first term. Must not be {@code null}.
+   * @param other The second term. Must not be {@code null}.
+   * @return A negative number, zero, or a positive number as {@code term} orders before, with,
+   *     or after {@code other}.
+   */
+  private int compareByCodePoint(String term, String other) {
+    int i = 0;
+    while (i < term.length() && i < other.length()) {
+      final int codePoint = term.codePointAt(i);
+      final int otherCodePoint = other.codePointAt(i);
+      if (codePoint != otherCodePoint) {
+        return Integer.compare(codePoint, otherCodePoint);
+      }
+      // Equal code points take the same number of chars, so one index serves both terms.
+      i += Character.charCount(codePoint);
+    }
+    return Integer.compare(term.length(), other.length());
   }
 
   /**
