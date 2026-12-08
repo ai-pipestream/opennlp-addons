@@ -19,7 +19,9 @@ package opennlp.tools.relation;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import opennlp.tools.commons.ThreadSafe;
@@ -65,8 +67,11 @@ public final class RelationAnnotator implements DocumentAnnotator {
   public static final LayerKey<RelationMention> RELATIONS =
       Layers.key("relations", RelationMention.class);
 
-  private final List<RelationPattern> patterns;
-  private final List<List<String>> patternSteps;
+  /** The registered patterns grouped by their steps, each group in registration order. */
+  private final Map<List<String>, List<RelationPattern>> patternsBySteps;
+
+  /** The number of steps of the longest registered path. */
+  private final int longestPath;
 
   /**
    * Initializes the annotator.
@@ -78,17 +83,22 @@ public final class RelationAnnotator implements DocumentAnnotator {
    */
   public RelationAnnotator(Collection<RelationPattern> patterns) {
     ParamChecks.requireNonEmpty(patterns, "patterns");
+    final Map<List<String>, List<RelationPattern>> groups = new HashMap<>();
+    int longest = 0;
     for (final RelationPattern pattern : patterns) {
       if (pattern == null) {
         throw new IllegalArgumentException("patterns must not contain null");
       }
+      final List<String> steps = pattern.steps();
+      groups.computeIfAbsent(steps, key -> new ArrayList<>()).add(pattern);
+      longest = Math.max(longest, steps.size());
     }
-    this.patterns = List.copyOf(patterns);
-    final List<List<String>> steps = new ArrayList<>(this.patterns.size());
-    for (final RelationPattern pattern : this.patterns) {
-      steps.add(pattern.steps());
+    final Map<List<String>, List<RelationPattern>> frozen = new HashMap<>();
+    for (final Map.Entry<List<String>, List<RelationPattern>> group : groups.entrySet()) {
+      frozen.put(group.getKey(), List.copyOf(group.getValue()));
     }
-    this.patternSteps = List.copyOf(steps);
+    this.patternsBySteps = Map.copyOf(frozen);
+    this.longestPath = longest;
   }
 
   /**
@@ -98,7 +108,9 @@ public final class RelationAnnotator implements DocumentAnnotator {
    * <p>Pairs are visited in entity layer order and the patterns are applied in
    * registration order, so the extracted relations are in a stable order. A pair whose
    * entities share a head token, or whose heads are not connected in the dependency
-   * graph, contributes no relation.</p>
+   * graph, contributes no relation. Each pair's path is looked up among the registered
+   * paths, so only the patterns with exactly that path are checked against the pair,
+   * and a path longer than every registered path is not spelled out at all.</p>
    *
    * @param document The document to annotate. Must not be {@code null} and must carry
    *                 the {@link Layers#TOKENS}, {@link Layers#ENTITIES}, and
@@ -192,9 +204,10 @@ public final class RelationAnnotator implements DocumentAnnotator {
   }
 
   /**
-   * Matches all patterns against one ordered entity pair and collects the resulting
-   * relations. The pair contributes one relation per matching pattern, and nothing when
-   * the two chains do not meet.
+   * Matches the patterns whose steps equal the path of one ordered entity pair and
+   * collects the resulting relations. The pair contributes one relation per matching
+   * pattern, and nothing when the two chains do not meet or their path is longer than
+   * every registered path.
    *
    * @param tokens The token layer.
    * @param relations The relation label of each token's arc to its dependency head,
@@ -222,24 +235,26 @@ public final class RelationAnnotator implements DocumentAnnotator {
         }
       }
     }
-    if (pivotOnSubject < 0) {
+    if (pivotOnSubject < 0 || pivotOnSubject + pivotOnObject > longestPath) {
       return;
     }
 
-    final List<String> steps = new ArrayList<>();
+    final List<String> steps = new ArrayList<>(pivotOnSubject + pivotOnObject);
     for (int s = 0; s < pivotOnSubject; s++) {
       steps.add(RelationPattern.UP_STEP + relations[subjectChain[s]]);
     }
     for (int o = pivotOnObject - 1; o >= 0; o--) {
       steps.add(RelationPattern.DOWN_STEP + relations[objectChain[o]]);
     }
+    final List<RelationPattern> candidates = patternsBySteps.get(steps);
+    if (candidates == null) {
+      return;
+    }
     final int pivot = subjectChain[pivotOnSubject];
     final String pivotForm = StringUtil.toLowerCase(tokens.get(pivot).value());
 
-    for (int p = 0; p < patterns.size(); p++) {
-      final RelationPattern pattern = patterns.get(p);
-      if (patternSteps.get(p).equals(steps)
-          && (pattern.trigger() == null || pattern.trigger().equals(pivotForm))
+    for (final RelationPattern pattern : candidates) {
+      if ((pattern.trigger() == null || pattern.trigger().equals(pivotForm))
           && typeMatches(pattern.subjectType(), entities.get(subject))
           && typeMatches(pattern.objectType(), entities.get(object))) {
         final Span subjectSpan = entities.get(subject).span();
