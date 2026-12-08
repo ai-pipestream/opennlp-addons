@@ -210,6 +210,36 @@ public class DocumentRegionAnnotatorTest {
     assertEquals(1.0, ballot.get(0).value().share(), SHARE_DELTA);
   }
 
+  /**
+   * Verifies that country names fold by the rule the gazetteers of this module use for
+   * place names: a soft hyphen or word joiner left inside a word, a modifier letter
+   * apostrophe (U+02BC), a non-breaking hyphen (U+2011), punctuation that differs from
+   * the CLDR display name, and mathematical bold letters outside the Basic Multilingual
+   * Plane all match.
+   *
+   * @param mention The country mention as it appears in the text.
+   * @param expectedCountry The ISO 3166-1 alpha-2 code the mention must elect.
+   */
+  @ParameterizedTest
+  @CsvSource(quoteCharacter = '"', value = {
+      "Aus\u00ADtralia, AU",
+      "Ice\u2060land, IS",
+      "C\u00F4te d\u02BCIvoire, CI",
+      "Guinea\u2011Bissau, GW",
+      "St Kitts & Nevis, KN",
+      "\uD835\uDC00\uD835\uDC2E\uD835\uDC2C\uD835\uDC2D\uD835\uDC2B\uD835\uDC1A"
+          + "\uD835\uDC25\uD835\uDC22\uD835\uDC1A, AU"
+  })
+  void testCountryNamesFoldLikeGazetteerNames(String mention, String expectedCountry) {
+    final Document document = new DocumentRegionAnnotator(GeoTestUtil.tableGeocoder(Map.of()))
+        .annotate(GeoTestUtil.withLocations("new offices in " + mention + " opened", mention));
+
+    final List<Annotation<RegionVote>> ballot =
+        document.get(DocumentRegionAnnotator.REGIONS);
+    assertEquals(1, ballot.size());
+    assertEquals(expectedCountry, ballot.get(0).value().countryCode());
+  }
+
   @Test
   void testNoEvidenceMeansAnEmptyBallot() {
     final Geocoder geocoder = GeoTestUtil.tableGeocoder(Map.of());
