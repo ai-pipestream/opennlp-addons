@@ -108,6 +108,12 @@ class GapEvalTest {
   /** The F1 floor; the chapter's ranker figure is 0.461 on this split. */
   static final double MIN_F1 = 0.30;
 
+  /**
+   * The F1 of the rule-based annotator on the development split with the models above, as
+   * the coref README reports it and as this test measures it.
+   */
+  static final double RULES_DEVELOPMENT_F1 = 0.2431;
+
   /** The columns a GAP row must have: ID through B-coref; the trailing URL may be absent. */
   static final int REQUIRED_COLUMNS = 10;
 
@@ -214,6 +220,12 @@ class GapEvalTest {
             EvalRuns.RECORDED),
         EvalReport.atLeast("snippets", DATASET, model, 3, 1.0)),
         score(readSnippets(file), analyzer, model));
+  }
+
+  @Test
+  void testFloorAdmitsTheRuleBasedFigure() {
+    assertTrue(EvalReport.atLeast("f1", DATASET, "rules", RULES_DEVELOPMENT_F1, MIN_F1).pass(),
+        "the floor " + MIN_F1 + " is above the rule-based F1 " + RULES_DEVELOPMENT_F1);
   }
 
   @Test
