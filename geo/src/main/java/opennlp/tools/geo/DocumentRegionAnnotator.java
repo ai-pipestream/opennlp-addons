@@ -23,6 +23,7 @@ import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -54,7 +55,8 @@ import opennlp.tools.util.StringUtil;
  * the geocoder returns nothing for the mention or agrees with the name, the mention
  * casts the single name-table vote. A mention that resolves to nothing and names no
  * country does not vote, and a document without usable evidence gets an empty
- * layer.</p>
+ * layer. A mention votes once however many entity annotations of a location type cover
+ * its span.</p>
  *
  * <p>The annotator holds no per-call state and is as thread-safe as its geocoder.</p>
  *
@@ -137,23 +139,23 @@ public final class DocumentRegionAnnotator implements DocumentAnnotator {
     final CharSequence text = document.text();
     final Map<String, Double> weights = new HashMap<>();
     final Map<Span, String> nameVotes = new HashMap<>();
-    final List<Span> toGeocode = new ArrayList<>();
+    final Set<Span> toGeocode = new LinkedHashSet<>();
     for (final Annotation<String> entity : document.get(Layers.ENTITIES)) {
-      if (!locationTypes.contains(StringUtil.toLowerCase(entity.value()))) {
+      final Span span = entity.span();
+      if (!locationTypes.contains(StringUtil.toLowerCase(entity.value()))
+          || !toGeocode.add(span)) {
         continue;
       }
-      final Span span = entity.span();
       final String mention = text.subSequence(span.getStart(), span.getEnd()).toString();
       final String countryCode = countryCodeOf(mention);
       if (countryCode != null) {
         nameVotes.put(span, countryCode);
       }
-      toGeocode.add(span);
     }
     if (!toGeocode.isEmpty()) {
       final List<GeoResolution> resolutions;
       try {
-        resolutions = geocoder.resolve(text, toGeocode);
+        resolutions = geocoder.resolve(text, List.copyOf(toGeocode));
       } catch (IOException e) {
         throw new UncheckedIOException("Unable to geocode the document's location mentions", e);
       }
