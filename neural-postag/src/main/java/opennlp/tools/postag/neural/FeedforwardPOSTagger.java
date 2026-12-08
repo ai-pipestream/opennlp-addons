@@ -35,7 +35,7 @@ import opennlp.tools.util.Sequence;
  * @see FeedforwardPOSTrainer
  * @since 3.0.0
  */
-public class FeedforwardPOSTagger implements POSTagger {
+public final class FeedforwardPOSTagger implements POSTagger {
 
   private final FeedforwardPOSModel model;
   private final String[] tags;

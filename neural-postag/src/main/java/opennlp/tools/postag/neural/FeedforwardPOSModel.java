@@ -62,7 +62,7 @@ import opennlp.tools.util.StringUtil;
  * @see FeedforwardPOSTrainer
  * @since 3.0.0
  */
-public class FeedforwardPOSModel {
+public final class FeedforwardPOSModel {
 
   /** The format of models with only learned embeddings. */
   private static final String MAGIC = "ONLP-FFPT-1";
