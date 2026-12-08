@@ -575,20 +575,20 @@ class WnLmfExtensionTest {
   }
 
   /**
-   * Rejects invalid extension content with the relevant identifiers.
+   * Rejects invalid extension content with the exact message naming the relevant identifiers.
    *
-   * @param document The invalid XML.
-   * @param expectedMessageFragments The required error details.
+   * @param document The invalid one-line XML document.
+   * @param detail   The message after the resource name and line.
+   * @throws IOException If the base fixture cannot be read.
    */
   @ParameterizedTest
   @MethodSource("rejectedExtensionDocuments")
-  void testRejectsInvalidExtensionDocument(String document,
-      List<String> expectedMessageFragments) {
+  void testRejectsInvalidExtensionDocument(String document, String detail) throws IOException {
+    final CatalogResolver resolver = baseResolver();
     final InvalidFormatException e = assertThrows(InvalidFormatException.class,
-        () -> compose(document, baseResolver()));
-    for (final String fragment : expectedMessageFragments) {
-      assertMessageContains(e, fragment);
-    }
+        () -> compose(document, resolver));
+    assertEquals("Malformed WN-LMF document " + RESOURCE_NAME + " at line 1: " + detail,
+        e.getMessage());
   }
 
   /**
@@ -1001,47 +1001,47 @@ class WnLmfExtensionTest {
   /**
    * Supplies invalid extension documents and the expected error details.
    *
-   * @return The rejected documents and their expected message fragments.
+   * @return The rejected documents and their exact message details.
    */
   private static Stream<Arguments> rejectedExtensionDocuments() {
     return Stream.of(
         Arguments.of(Named.of("LexiconExtension without Extends",
             "<LexicalResource><LexiconExtension id=\"ext\" label=\"ext\" language=\"en\" "
                 + "version=\"1.0\"></LexiconExtension></LexicalResource>"),
-            List.of("Extends")),
+            "LexiconExtension ext is missing its Extends element"),
         Arguments.of(Named.of("Extends with an empty ref",
             "<LexicalResource><LexiconExtension id=\"ext\" label=\"ext\" language=\"en\" "
                 + "version=\"1.0\"><Extends ref=\"\" version=\"2020\"/>"
                 + "</LexiconExtension></LexicalResource>"),
-            List.of("ref")),
+            "Element Extends is missing required attribute ref"),
         Arguments.of(Named.of("Extends without a version",
             "<LexicalResource><LexiconExtension id=\"ext\" label=\"ext\" language=\"en\" "
                 + "version=\"1.0\"><Extends ref=\"ewn\"/>"
                 + "</LexiconExtension></LexicalResource>"),
-            List.of("version")),
+            "Element Extends is missing required attribute version"),
         Arguments.of(Named.of("repeated Extends",
             "<LexicalResource><LexiconExtension id=\"ext\" label=\"ext\" language=\"en\" "
                 + "version=\"1.0\"><Extends ref=\"ewn\" version=\"2020\"/>"
                 + "<Extends ref=\"ewn\" version=\"2020\"/></LexiconExtension></LexicalResource>"),
-            List.of("Extends")),
+            "Repeated Extends in LexiconExtension ext"),
         Arguments.of(Named.of("Extends inside an ordinary Lexicon",
             "<LexicalResource><Lexicon id=\"plain\" label=\"plain\" language=\"en\" "
                 + "version=\"1\"><Extends ref=\"ewn\" version=\"2020\"/>"
                 + "<LexicalEntry id=\"p-cat-n\"><Lemma writtenForm=\"cat\" partOfSpeech=\"n\"/>"
                 + "<Sense id=\"p-cat-n-1\" synset=\"p-1-n\"/></LexicalEntry>"
                 + "<Synset id=\"p-1-n\" partOfSpeech=\"n\"/></Lexicon></LexicalResource>"),
-            List.of("Extends")),
+            "Extends outside a LexiconExtension"),
         Arguments.of(Named.of("Extends outside any lexicon",
             "<LexicalResource><Extends ref=\"ewn\" version=\"2020\"/>"
                 + lexicon("plain", "1", "cat") + "</LexicalResource>"),
-            List.of("Extends")),
+            "Extends outside a LexiconExtension"),
         Arguments.of(Named.of("ExternalLexicalEntry inside an ordinary Lexicon",
             "<LexicalResource><Lexicon id=\"plain\" label=\"plain\" language=\"en\" "
                 + "version=\"1\"><ExternalLexicalEntry id=\"ewn-process-n\"/>"
                 + "<LexicalEntry id=\"p-cat-n\"><Lemma writtenForm=\"cat\" partOfSpeech=\"n\"/>"
                 + "<Sense id=\"p-cat-n-1\" synset=\"p-1-n\"/></LexicalEntry>"
                 + "<Synset id=\"p-1-n\" partOfSpeech=\"n\"/></Lexicon></LexicalResource>"),
-            List.of("ExternalLexicalEntry")),
+            "ExternalLexicalEntry outside a LexiconExtension"),
         Arguments.of(Named.of("ExternalSynset inside an ordinary Lexicon",
             "<LexicalResource><Lexicon id=\"plain\" label=\"plain\" language=\"en\" "
                 + "version=\"1\"><LexicalEntry id=\"p-cat-n\">"
@@ -1049,96 +1049,117 @@ class WnLmfExtensionTest {
                 + "<Sense id=\"p-cat-n-1\" synset=\"p-1-n\"/></LexicalEntry>"
                 + "<ExternalSynset id=\"ewn-08056231-n\"/>"
                 + "<Synset id=\"p-1-n\" partOfSpeech=\"n\"/></Lexicon></LexicalResource>"),
-            List.of("ExternalSynset")),
+            "ExternalSynset outside a LexiconExtension"),
         Arguments.of(Named.of("ExternalSense inside a new LexicalEntry",
             extension("<LexicalEntry id=\"ext-y-n\">"
                 + "<Lemma writtenForm=\"y\" partOfSpeech=\"n\"/>"
                 + "<ExternalSense id=\"ewn-process-n-08056231\"/></LexicalEntry>")),
-            List.of("ExternalSense")),
+            "ExternalSense outside an ExternalLexicalEntry"),
         Arguments.of(Named.of("ExternalSense outside an ExternalLexicalEntry",
             extension("<ExternalSense id=\"ewn-process-n-08056231\"/>")),
-            List.of("ExternalSense")),
+            "ExternalSense outside an ExternalLexicalEntry"),
         Arguments.of(Named.of("base declared before its extension in one document",
             "<LexicalResource>" + lexicon(BASE_REF, BASE_VERSION, "process")
                 + extensionElement("ext", "1.0", BASE_REF, BASE_VERSION, "")
                 + "</LexicalResource>"),
-            List.of("same document")),
+            "LexiconExtension ext extends ewn version 2020, which occurs in the same"
+                + " document; a base lexicon may not share a file with its extension"),
         Arguments.of(Named.of("extension declared before its base in one document",
             "<LexicalResource>" + extensionElement("ext", "1.0", BASE_REF, BASE_VERSION, "")
                 + lexicon(BASE_REF, BASE_VERSION, "process") + "</LexicalResource>"),
-            List.of("same document")),
+            "LexiconExtension ext extends ewn version 2020, which occurs in the same"
+                + " document; a base lexicon may not share a file with its extension"),
         Arguments.of(Named.of("new lexical entry id colliding with a base entry",
             extension("<LexicalEntry id=\"ewn-process-n\">"
                 + "<Lemma writtenForm=\"process\" partOfSpeech=\"n\"/>"
                 + "<Sense id=\"ext-p-n-1\" synset=\"ext-6-n\"/></LexicalEntry>"
                 + "<Synset id=\"ext-6-n\" partOfSpeech=\"n\"/>")),
-            List.of("ewn-process-n")),
+            "New lexical entry id ewn-process-n in extension ext collides with content of"
+                + " base ewn version 2020"),
         Arguments.of(Named.of("new sense id colliding with a base sense",
             extension("<LexicalEntry id=\"ext-q-n\">"
                 + "<Lemma writtenForm=\"q\" partOfSpeech=\"n\"/>"
                 + "<Sense id=\"ewn-process-n-08056231\" synset=\"ext-7-n\"/></LexicalEntry>"
                 + "<Synset id=\"ext-7-n\" partOfSpeech=\"n\"/>")),
-            List.of("ewn-process-n-08056231")),
+            "New sense id ewn-process-n-08056231 in extension ext collides with content of"
+                + " base ewn version 2020"),
         Arguments.of(Named.of("new synset id colliding with a base synset",
             extension("<LexicalEntry id=\"ext-r-n\">"
                 + "<Lemma writtenForm=\"r\" partOfSpeech=\"n\"/>"
                 + "<Sense id=\"ext-r-n-1\" synset=\"ewn-08056231-n\"/></LexicalEntry>"
                 + "<Synset id=\"ewn-08056231-n\" partOfSpeech=\"n\"/>")),
-            List.of(PROCESS_SYNSET_ID)),
+            "New synset id ewn-08056231-n in extension ext collides with content of base ewn"
+                + " version 2020"),
         Arguments.of(Named.of("ExternalLexicalEntry absent from the base",
             extension("<ExternalLexicalEntry id=\"ewn-missing-n\"/>")),
-            List.of("ewn-missing-n")),
+            "ExternalLexicalEntry ewn-missing-n does not resolve to a lexical entry in base"
+                + " ewn version 2020"),
         Arguments.of(Named.of("ExternalSynset naming a base sense",
             extension("<ExternalSynset id=\"ewn-process-n-08056231\"/>")),
-            List.of("ewn-process-n-08056231")),
+            "ExternalSynset ewn-process-n-08056231 does not resolve to a synset in base ewn"
+                + " version 2020; it names a sense"),
         Arguments.of(Named.of("ExternalLexicalEntry naming a base synset",
             extension("<ExternalLexicalEntry id=\"ewn-08056231-n\"/>")),
-            List.of(PROCESS_SYNSET_ID)),
+            "ExternalLexicalEntry ewn-08056231-n does not resolve to a lexical entry in base"
+                + " ewn version 2020; it names a synset"),
         Arguments.of(Named.of("ExternalSense naming a base lexical entry",
             extension("<ExternalLexicalEntry id=\"ewn-process-n\">"
+                + "<ExternalSense id=\"ewn-software-n\"/></ExternalLexicalEntry>")),
+            "ExternalSense ewn-software-n does not resolve to a sense in base ewn version 2020;"
+                + " it names a lexical entry"),
+        Arguments.of(Named.of("ExternalSense repeating its entry's id",
+            extension("<ExternalLexicalEntry id=\"ewn-process-n\">"
                 + "<ExternalSense id=\"ewn-process-n\"/></ExternalLexicalEntry>")),
-            List.of("ewn-process-n")),
+            "Duplicate external sense id ewn-process-n"),
         Arguments.of(Named.of("ExternalSense under the wrong ExternalLexicalEntry",
             extension("<ExternalLexicalEntry id=\"ewn-process-n\">"
                 + "<ExternalSense id=\"ewn-software-n-06581154\"/></ExternalLexicalEntry>")),
-            List.of("ewn-software-n-06581154", "ewn-process-n")),
+            "ExternalSense ewn-software-n-06581154 is not a sense of lexical entry"
+                + " ewn-process-n; it belongs to ewn-software-n"),
         Arguments.of(Named.of("new synset relation to an undeclared base synset",
             extension("<LexicalEntry id=\"ext-s-n\">"
                 + "<Lemma writtenForm=\"s\" partOfSpeech=\"n\"/>"
                 + "<Sense id=\"ext-s-n-1\" synset=\"ext-8-n\"/></LexicalEntry>"
                 + "<Synset id=\"ext-8-n\" partOfSpeech=\"n\">"
                 + "<SynsetRelation relType=\"hypernym\" target=\"ewn-90000001-n\"/></Synset>")),
-            List.of(EMPTY_SYNSET_ID)),
+            "Relation hypernym on synset ext-8-n references synset ewn-90000001-n, which is"
+                + " neither declared in the extension nor as an ExternalSynset"),
         Arguments.of(Named.of("new sense on an undeclared base synset",
             extension("<LexicalEntry id=\"ext-t-n\">"
                 + "<Lemma writtenForm=\"t\" partOfSpeech=\"n\"/>"
                 + "<Sense id=\"ext-t-n-1\" synset=\"ewn-90000001-n\"/></LexicalEntry>")),
-            List.of(EMPTY_SYNSET_ID)),
+            "Sense ext-t-n-1 references synset ewn-90000001-n, which is neither declared in"
+                + " the extension nor as an ExternalSynset"),
         Arguments.of(Named.of("added sense relation to a missing sense",
             extension("<ExternalLexicalEntry id=\"ewn-software-n\">"
                 + "<ExternalSense id=\"ewn-software-n-06581154\">"
                 + "<SenseRelation relType=\"derivation\" target=\"ewn-nowhere-n-1\"/>"
                 + "</ExternalSense></ExternalLexicalEntry>")),
-            List.of("ewn-nowhere-n-1")),
+            "SenseRelation derivation from sense ewn-software-n-06581154 references sense or"
+                + " synset ewn-nowhere-n-1, which is neither declared in the extension nor as an"
+                + " ExternalSense or ExternalSynset"),
         Arguments.of(Named.of("added sense relation to an undeclared base synset",
             extension("<ExternalLexicalEntry id=\"ewn-software-n\">"
                 + "<ExternalSense id=\"ewn-software-n-06581154\">"
                 + "<SenseRelation relType=\"domain_topic\" target=\"ewn-90000001-n\"/>"
                 + "</ExternalSense></ExternalLexicalEntry>")),
-            List.of(EMPTY_SYNSET_ID, "ExternalSynset")),
+            "SenseRelation domain_topic from sense ewn-software-n-06581154 references sense"
+                + " or synset ewn-90000001-n, which is neither declared in the extension nor as an"
+                + " ExternalSense or ExternalSynset"),
         Arguments.of(Named.of("new synset relation to a missing ID",
             extension("<LexicalEntry id=\"ext-u-n\">"
                 + "<Lemma writtenForm=\"u\" partOfSpeech=\"n\"/>"
                 + "<Sense id=\"ext-u-n-1\" synset=\"ext-9-n\"/></LexicalEntry>"
                 + "<Synset id=\"ext-9-n\" partOfSpeech=\"n\">"
                 + "<SynsetRelation relType=\"hypernym\" target=\"no-such-id\"/></Synset>")),
-            List.of("no-such-id")),
+            "Relation hypernym on synset ext-9-n references synset no-such-id, which is"
+                + " neither declared in the extension nor as an ExternalSynset"),
         Arguments.of(Named.of("entry and target synset have different parts of speech",
             extension("<LexicalEntry id=\"ext-v-v\">"
                 + "<Lemma writtenForm=\"vet\" partOfSpeech=\"v\"/>"
                 + "<Sense id=\"ext-v-v-1\" synset=\"ewn-08056231-n\"/></LexicalEntry>"
                 + "<ExternalSynset id=\"ewn-08056231-n\"/>")),
-            List.of("part of speech")));
+            "Sense ext-v-v-1 has part of speech VERB but synset ewn-08056231-n has NOUN"));
   }
 
   /**
