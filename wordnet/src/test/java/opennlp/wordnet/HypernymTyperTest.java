@@ -33,6 +33,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import opennlp.tools.util.WhitespaceMode;
+import opennlp.tools.wordnet.WordNetRelation;
 
 /**
  * Tests {@link HypernymTyper} against the taxonomy from {@link SynsetSimilarityTest}, and in
@@ -89,6 +90,32 @@ public class HypernymTyperTest {
     Assertions.assertEquals(Optional.of("scientist"), typer.type("scientist"));
     // An ancestor of an anchor cannot reach that anchor through an upward relation.
     Assertions.assertEquals(Optional.empty(), typer.type("organism"));
+  }
+
+  /**
+   * Breaks ties by the walk and the sense order: of two anchors at the same distance the one
+   * listed first among the hypernyms wins, of two senses at the same distance the earlier
+   * sense wins, and a nearer anchor of a later sense beats a farther one of an earlier sense.
+   */
+  @Test
+  void testTiesGoToTheFirstAnchorReached() {
+    final SynsetSimilarityTest.FixtureKnowledgeBase kb =
+        new SynsetSimilarityTest.FixtureKnowledgeBase();
+    kb.add("a", "a", WordNetRelation.HYPERNYM);
+    kb.add("b", "b", WordNetRelation.HYPERNYM);
+    kb.add("m", "m", WordNetRelation.HYPERNYM, "a");
+    kb.add("ab", "ab", WordNetRelation.HYPERNYM, "a", "b");
+    kb.add("ba", "ba", WordNetRelation.HYPERNYM, "b", "a");
+    kb.add("y1", "y", WordNetRelation.HYPERNYM, "a");
+    kb.add("y2", "y", WordNetRelation.HYPERNYM, "b");
+    kb.add("z1", "z", WordNetRelation.HYPERNYM, "m");
+    kb.add("z2", "z", WordNetRelation.HYPERNYM, "b");
+    final HypernymTyper typer = new HypernymTyper(kb, Map.of("a", "A", "b", "B"));
+
+    Assertions.assertEquals(Optional.of("A"), typer.type("ab"));
+    Assertions.assertEquals(Optional.of("B"), typer.type("ba"));
+    Assertions.assertEquals(Optional.of("A"), typer.type("y"));
+    Assertions.assertEquals(Optional.of("B"), typer.type("z"));
   }
 
   @Test

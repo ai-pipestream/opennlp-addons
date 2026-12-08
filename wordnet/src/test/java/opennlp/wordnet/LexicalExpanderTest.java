@@ -77,6 +77,7 @@ public class LexicalExpanderTest {
   // spelling U+20B9F U+308B and its halfwidth katakana spelling U+FF7C U+FF76 U+FF99.
   // sobaka: sense 1 = {sobaka, pyos} -> animal; sense 2 = {sobaka, pyos, shavka} -> animal,
   //      with the yo of pyos written as e and a combining diaeresis.
+  // paris: the instance {paris, city of light} of {city, metropolis}.
   // Lookups fold through LemmaFolding, exactly as the readers fold their keys at load time.
 
   /**
@@ -136,8 +137,13 @@ public class LexicalExpanderTest {
     final Synset r3 = new Synset("r3", WordNetPOS.NOUN, List.of(ZHIVOTNOE), "animal",
         Map.of());
 
+    final Synset i1 = new Synset("i1", WordNetPOS.NOUN, List.of("paris", "city of light"),
+        "capital of France", Map.of(WordNetRelation.INSTANCE_HYPERNYM, List.of("i2")));
+    final Synset i2 = new Synset("i2", WordNetPOS.NOUN, List.of("city", "metropolis"),
+        "large town", Map.of(WordNetRelation.INSTANCE_HYPONYM, List.of("i1")));
+
     for (final Synset synset : List.of(n1, n2, n3, n4, n5, n6, v1, m1, c1, c2,
-        p1, p2, p3, p4, b1, s1, s2, j1, r1, r2, r3)) {
+        p1, p2, p3, p4, b1, s1, s2, j1, r1, r2, r3, i1, i2)) {
       synsets.put(synset.id(), synset);
     }
     senses.put("dog|NOUN", List.of(n1, n5));
@@ -152,6 +158,8 @@ public class LexicalExpanderTest {
     senses.put("swim|VERB", List.of(s2));
     senses.put(SHIKARU + "|VERB", List.of(j1));
     senses.put(SOBAKA + "|NOUN", List.of(r1, r2));
+    senses.put("paris|NOUN", List.of(i1));
+    senses.put("city|NOUN", List.of(i2));
 
     return new LexicalKnowledgeBase() {
       @Override
@@ -235,7 +243,7 @@ public class LexicalExpanderTest {
   void testExcludesInputTerm() {
     for (final Expansion expansion :
         LexicalExpander.builder(lexicon()).build().expand("dog", WordNetPOS.NOUN)) {
-      assertFalse(expansion.term().equalsIgnoreCase("dog"), "got " + expansion);
+      assertFalse(LemmaFolding.fold(expansion.term()).equals("dog"), "got " + expansion);
     }
   }
 
@@ -257,6 +265,24 @@ public class LexicalExpanderTest {
     final Expansion puppy = find(expansions, "puppy");
     assertEquals(Kind.HYPONYM, puppy.kind());
     assertEquals(0.5, puppy.weight());
+  }
+
+  /** Follows the instance relations like the class relations, up and down. */
+  @Test
+  void testFollowsInstanceRelations() {
+    final LexicalExpander expander =
+        LexicalExpander.builder(lexicon()).includeHyponyms(true).build();
+
+    assertEquals(List.of(
+            new Expansion("city of light", Kind.SYNONYM, 0, 0, 1.0),
+            new Expansion("city", Kind.HYPERNYM, 1, 0, 0.5),
+            new Expansion("metropolis", Kind.HYPERNYM, 1, 0, 0.5)),
+        expander.expand("paris", WordNetPOS.NOUN));
+    assertEquals(List.of(
+            new Expansion("metropolis", Kind.SYNONYM, 0, 0, 1.0),
+            new Expansion("city of light", Kind.HYPONYM, 1, 0, 0.5),
+            new Expansion("paris", Kind.HYPONYM, 1, 0, 0.5)),
+        expander.expand("city", WordNetPOS.NOUN));
   }
 
   @Test
