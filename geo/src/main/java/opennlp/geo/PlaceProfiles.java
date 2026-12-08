@@ -136,9 +136,10 @@ public final class PlaceProfiles {
    * <p>Cells are stripped of surrounding Unicode {@code White_Space}, whatever the active
    * {@link opennlp.tools.util.WhitespaceMode}. Place identifiers and metric names must be
    * non-empty and unique; they are kept exactly as written otherwise, without case mapping
-   * or Unicode normalization. Each value must be a finite decimal number in the notation
-   * of {@link Double#parseDouble(String)}, with ASCII digits and an optional exponent;
-   * hexadecimal numbers and Java type suffixes are rejected.</p>
+   * or Unicode normalization. Each value must be a finite decimal number written with
+   * ASCII digits, an optional sign, decimal point and exponent, such as {@code -2.5e3};
+   * any other character, including a hexadecimal marker or a Java type suffix, is
+   * rejected.</p>
    *
    * @param tableStream The table content. Must not be {@code null}. Not closed.
    * @return The loaded profiles.
@@ -261,26 +262,19 @@ public final class PlaceProfiles {
     }
 
     /**
-     * Parses one metric cell, accepting only finite numbers. A Java float or double type
-     * suffix and a hexadecimal marker are rejected before parsing, since
-     * {@link Double#parseDouble(String)} would accept them.
+     * Parses one metric cell, accepting only finite numbers in decimal notation.
      *
      * @param text The cell content, stripped of surrounding whitespace.
      * @param column The one-based column of the cell.
      * @param metric The metric name of the column.
      * @return The parsed value, always finite.
-     * @throws InvalidFormatException Thrown if the cell is empty, not a number, has a Java
-     *         literal suffix, or is not finite.
+     * @throws InvalidFormatException Thrown if the cell is empty, not a decimal number, or
+     *         not finite.
      */
     private double metricValue(String text, int column, String metric)
         throws InvalidFormatException {
       if (text.isEmpty()) {
         throw cellFailure("empty value", column, metric, text);
-      }
-      final char last = text.charAt(text.length() - 1);
-      if (last == 'f' || last == 'F' || last == 'd' || last == 'D'
-          || text.indexOf('x') >= 0 || text.indexOf('X') >= 0) {
-        throw cellFailure(MALFORMED_VALUE, column, metric, text);
       }
       final double value;
       try {
@@ -293,7 +287,31 @@ public final class PlaceProfiles {
       if (!Double.isFinite(value)) {
         throw cellFailure("non-finite value", column, metric, text);
       }
+      if (!isDecimalNotation(text)) {
+        throw cellFailure(MALFORMED_VALUE, column, metric, text);
+      }
       return value;
+    }
+
+    /**
+     * Checks that a cell uses only the characters of decimal notation. This rejects what
+     * {@link Double#parseDouble(String)} reads beyond it: hexadecimal numbers, Java type
+     * suffixes, and control characters around the number, which it drops.
+     *
+     * @param text The cell content.
+     * @return {@code true} if every character is an ASCII digit, a point, a sign, or an
+     *         exponent marker.
+     */
+    private boolean isDecimalNotation(String text) {
+      // ASCII only: the decimal notation of Double.parseDouble defines these characters
+      for (int i = 0; i < text.length(); i++) {
+        final char c = text.charAt(i);
+        if (!StringUtil.isAsciiDigit(c) && c != '.' && c != '+' && c != '-'
+            && c != 'e' && c != 'E') {
+          return false;
+        }
+      }
+      return true;
     }
 
     /**
