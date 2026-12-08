@@ -148,4 +148,78 @@ public class AssetTransportValidationTest {
     assertEquals(EmbeddedAsset.FORMAT_JWT, assets.get(0).format());
     assertEquals(text.length(), assets.get(0).span().getEnd());
   }
+
+  /**
+   * Each JWT segment is bounded to 16 KiB of encoded text: a claims segment of 16384
+   * characters is accepted and one of 16386 characters is not.
+   *
+   * @param filler The length of the claim value, giving 16384 or 16386 encoded characters.
+   */
+  @ParameterizedTest
+  @ValueSource(ints = {12280, 12281})
+  void testJwtSegmentLengthBound(int filler) {
+    final String claims = AssetTestSupport.segment("{\"d\":\"" + "x".repeat(filler) + "\"}");
+    final String text = JWT_HEADER + "." + claims + ".AAAA";
+
+    final boolean reported = detector.detect(text).stream()
+        .anyMatch(asset -> EmbeddedAsset.FORMAT_JWT.equals(asset.format()));
+
+    assertEquals(claims.length() <= 16 * 1024, reported, String.valueOf(claims.length()));
+  }
+
+  /**
+   * Header JSON may carry whitespace around its members, which changes the first encoded
+   * character of the token.
+   *
+   * @param header The header JSON.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"{ \"alg\" : \"ES256\" }", "\n{\"alg\":\"RS256\"}\n",
+      "\t{\"alg\":\"PS256\",\"kid\":\"k1\"}", " {\"typ\":\"JWT\",\"alg\":\"EdDSA\"}"})
+  void testJwtHeaderWhitespace(String header) {
+    final String token = AssetTestSupport.segment(header) + "." + JWT_CLAIMS + ".AAAA";
+
+    final List<EmbeddedAsset> assets = detector.detect("Bearer " + token);
+
+    assertEquals(1, assets.size());
+    assertEquals(EmbeddedAsset.FORMAT_JWT, assets.get(0).format());
+  }
+
+  /**
+   * Tokens whose header or claims do not satisfy the structure checks are not reported.
+   *
+   * @param name The violation.
+   * @param text The token text.
+   */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("invalidTokens")
+  void testInvalidJwtStructureIsRejected(String name, String text) {
+    assertFalse(detector.detect(text).stream()
+        .anyMatch(asset -> EmbeddedAsset.FORMAT_JWT.equals(asset.format())), name);
+  }
+
+  /** @return Token texts with a structural violation each. */
+  static Stream<Arguments> invalidTokens() {
+    final String signature = ".AAAA";
+    return Stream.of(
+        Arguments.of("alg is a number",
+            AssetTestSupport.segment("{\"alg\":256}") + "." + JWT_CLAIMS + signature),
+        Arguments.of("alg appears twice",
+            AssetTestSupport.segment("{\"alg\":\"HS256\",\"alg\":\"none\"}") + "."
+                + JWT_CLAIMS + signature),
+        Arguments.of("alg only in a nested object",
+            AssetTestSupport.segment("{\"h\":{\"alg\":\"HS256\"}}") + "." + JWT_CLAIMS
+                + signature),
+        Arguments.of("claims are an array",
+            JWT_HEADER + "." + AssetTestSupport.segment("[1,2]") + signature),
+        Arguments.of("claims are not UTF-8",
+            JWT_HEADER + "." + AssetTestSupport.encode(new byte[] {'{', '"', (byte) 0xff,
+                '"', ':', '1', '}'}, "url") + signature),
+        Arguments.of("five segments of an encrypted token",
+            JWT_HEADER + "." + JWT_CLAIMS + ".AAAA.AAAA.AAAA"),
+        Arguments.of("padding after the signature", JWT_HEADER + "." + JWT_CLAIMS + ".AAAA="),
+        Arguments.of("dot before the token", "." + JWT_HEADER + "." + JWT_CLAIMS + signature),
+        Arguments.of("unsecured token with a signature",
+            AssetTestSupport.segment("{\"alg\":\"none\"}") + "." + JWT_CLAIMS + signature));
+  }
 }

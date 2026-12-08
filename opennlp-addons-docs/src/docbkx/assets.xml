@@ -22,26 +22,188 @@
 		<para>
 			Text can include encoded files: web pages inline images as <code>data:</code> URIs,
 			documents paste base64 payloads, mail wraps MIME bodies, and logs contain PEM
-			envelopes and JSON Web Tokens.
+			envelopes, JSON Web Tokens and hex dumps.
 			The package <code>opennlp.tools.assets</code> finds such assets as exact spans
 			over the original text, identifies their format, and can replace them with text
 			while keeping every offset mapped to the source.
 		</para>
 		<para>
-			<code>CursorAssetDetector</code> checks encoded prefixes and validates the payload
-			alphabet and padding. Format detection uses up to 24 decoded leading bytes,
-			36 bytes for JPEG 2000 or encoded PEM candidates, or 45 bytes for EMF candidates.
-			Calendar opening lines and XML root elements use the incremental checks below.
-			Bare runs need at least 32 encoded characters and a recognized file signature.
-			The signature table is derived from Apache Tika's media-type catalog. Recognized
-			PNG and GIF headers also provide image dimensions. A declared media type alone
-			does not provide dimensions. Both dimensions are -1 when either
-			is missing or invalid. PNG dimensions require a leading 13-byte
+			<code>AssetDetector</code> is the detection interface and
+			<code>CursorAssetDetector</code> its implementation. <code>detect</code> returns
+			the assets of a text as <code>EmbeddedAsset</code> records in text order. They
+			do not overlap: the scan resumes behind each asset it reports. Each record
+			carries the span of the asset, the span of its encoded payload inside it, a
+			format name, a media type, the decoded length, the pixel width and height when
+			the header gives them (-1 otherwise), and how the payload is written,
+			<code>BASE64</code> or <code>HEX</code>. Spans are UTF-16 offsets into the
+			original text, so a supplementary character before an asset counts as two.
+			The detector keeps no state between calls and is safe for concurrent use.
+			This text holds a data URI and a JSON Web Token:
+			<programlisting language="java"><![CDATA[
+String text = "Logo: data:image/png;base64,"
+    + "iVBORw0KGgoAAAANSUhEUgAAAAUAAAAHCAYAAAAAAAAAAAAAAAAAAAAAAAAA"
+    + "\nToken: eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.AAAA";
+
+List<EmbeddedAsset> assets = new CursorAssetDetector().detect(text);
+
+assertEquals(2, assets.size());
+assertEquals("png", assets.get(0).format());
+assertEquals(new Span(6, 88), assets.get(0).span());
+assertEquals("jwt", assets.get(1).format());
+assertEquals(text.length(), assets.get(1).span().getEnd());]]>
+			</programlisting>
+			This example runs as <code>AssetsManualExampleTest.testIntroduction</code>.
+		</para>
+		<para>
+			<code>EmbeddedAsset.decode</code> decodes the payload from the text the asset was
+			found in. For base64 it accepts CR and LF line breaks, spaces and tabs just
+			before a line break, and quoted-printable soft line breaks, and it rejects a
+			payload that mixes the standard and URL-safe alphabets or wraps a base64url
+			payload. For hex it reads the digit pairs and skips <code>0x</code> prefixes,
+			separators and line breaks. The bytes come from the payload alone;
+			<code>decodedLength()</code> is not consulted. The record checks its arguments:
+			both spans are required, the payload must lie inside the span, the format and
+			media type must not be blank, the decoded length must not be negative, each
+			dimension is positive or -1, and the encoding is required.
+			A signature match identifies a possible format. It does not establish that a
+			file is complete, valid, or safe to open.
+		</para>
+	</section>
+
+	<section xml:id="tools.assets.data-uris">
+		<title>Data URIs</title>
+		<para>
+			A <code>data:</code> URI from
+			<link xlink:href="https://www.rfc-editor.org/rfc/rfc2397.html">RFC 2397</link>
+			with the <code>;base64</code> extension is reported from the start of
+			<code>data:</code> to the end of its payload, and the payload span covers the
+			base64 text. The scheme and the extension are matched without regard to ASCII
+			letter case. The media type is the text between them. A comma ends it, as the
+			RFC defines, so a URI whose <code>;base64,</code> comes after a comma is not base64
+			encoded and is not reported. Whitespace, a quote, or a media type longer than
+			128 characters also means no URI starts there.
+		</para>
+		<para>
+			A declared media type is reported as written, parameters included, when it names
+			a type and a subtype made of the token characters of
+			<link xlink:href="https://www.rfc-editor.org/rfc/rfc9110.html#section-8.3.1">RFC
+			9110</link>. Otherwise the media type of a recognized signature is reported, and
+			a URI with neither, such as <code>data:;base64,AA==</code>, is not reported. The
+			format name comes from the recognized signature; without one it is the declared
+			subtype in lower case, without parameters. A declared media type does not change
+			a recognized format name, and it does not establish that the payload conforms
+			to that type.
+		</para>
+		<para>
+			Explicitly typed URIs accept non-empty payloads of any length, including one- and
+			two-byte values. The payload is standard base64 on one line: it ends at the first
+			character outside the alphabet, such as a line break or a percent sign, and a
+			payload with the URL-safe characters <code>-</code> or <code>_</code> is not
+			reported. Non-base64 data URIs are not supported. When an unpadded payload has a
+			length of 1 modulo 4, the final character is left out so the rest decodes; this
+			does not repair the underlying file. This example uses a 45-byte PNG header
+			fixture with dimensions 5 by 7:
+			<programlisting language="java"><![CDATA[
+String text = "An image data:image/png;base64,"
+    + "iVBORw0KGgoAAAANSUhEUgAAAAUAAAAHCAYAAAAAAAAAAAAAAAAAAAAAAAAA"
+    + " follows.";
+
+AssetDetector detector = new CursorAssetDetector();
+EmbeddedAsset asset = detector.detect(text).get(0);
+
+assertEquals("png", asset.format());
+assertEquals("image/png", asset.mediaType());
+assertEquals(5, asset.width());
+assertEquals(7, asset.height());
+assertEquals(45, asset.decodedLength());
+assertEquals(new Span(9, 91), asset.span());
+assertEquals(new Span(31, 91), asset.payload());
+byte[] bytes = asset.decode(text);
+assertEquals(45, bytes.length);
+assertEquals((byte) 0x89, bytes[0]);]]>
+			</programlisting>
+			This example runs as <code>AssetsManualExampleTest.testDataUris</code>.
+		</para>
+		<para>
+			A short text payload needs no file signature. Parameters stay in the media type,
+			and the format comes from the subtype:
+			<programlisting language="java"><![CDATA[
+String note = "data:Text/Plain;charset=UTF-8;base64,SGk=";
+
+EmbeddedAsset asset = new CursorAssetDetector().detect(note).get(0);
+
+assertEquals("Hi", new String(asset.decode(note), StandardCharsets.UTF_8));
+assertEquals("plain", asset.format());
+assertEquals("Text/Plain;charset=UTF-8", asset.mediaType());
+assertEquals(2, asset.decodedLength());]]>
+			</programlisting>
+			This example runs as <code>AssetsManualExampleTest.testDataUrisWithParameters</code>.
+		</para>
+	</section>
+
+	<section xml:id="tools.assets.bare-runs">
+		<title>Bare base64 runs</title>
+		<para>
+			Base64 pasted into text without a URI is a bare run. A run is reported when it
+			holds at least 32 encoded characters and starts with a recognized file
+			signature, which is checked against the decoded header. The asset span and the
+			payload span cover the same characters:
+			<programlisting language="java"><![CDATA[
+String text = "A report pastes "
+    + "iVBORw0KGgoAAAANSUhEUgAAAAUAAAAHCAYAAAAAAAAAAAAAAAAAAAAAAAAA"
+    + " into the body.";
+
+EmbeddedAsset asset = new CursorAssetDetector().detect(text).get(0);
+
+assertEquals("png", asset.format());
+assertEquals("image/png", asset.mediaType());
+assertEquals(5, asset.width());
+assertEquals(7, asset.height());
+assertEquals(45, asset.decodedLength());
+assertEquals(asset.payload(), asset.span());]]>
+			</programlisting>
+			This example runs as <code>AssetsManualExampleTest.testBareBase64Runs</code>.
+		</para>
+		<para>
+			Standard base64 runs may cross CRLF or LF line breaks when each continued line
+			has the 76-column MIME or 64-column PEM width; the final line may be shorter.
+			Unwrapped runs may use the URL-safe alphabet from
+			<link xlink:href="https://www.rfc-editor.org/rfc/rfc4648.html#section-5">RFC
+			4648 section 5</link> instead. A run that mixes the alphabets or has malformed
+			padding is not reported. An unpadded run with a length of 1 modulo 4 is
+			shortened by one character, together with any line break before that character,
+			to recover a decodable prefix. A MIME body is one run:
+			<programlisting language="java"><![CDATA[
+byte[] pdf = "%PDF-1.7\n%Fieldwork report, page one of one\n"
+    .repeat(3).getBytes(StandardCharsets.US_ASCII);
+String body = Base64.getMimeEncoder().encodeToString(pdf);
+String text = "Attachment:\r\n" + body + "\r\n-- end";
+
+EmbeddedAsset asset = new CursorAssetDetector().detect(text).get(0);
+
+assertTrue(body.contains("\r\n"));
+assertEquals("pdf", asset.format());
+assertEquals(new Span(13, 13 + body.length()), asset.span());
+assertArrayEquals(pdf, asset.decode(text));]]>
+			</programlisting>
+			This example runs as <code>AssetsManualExampleTest.testBareBase64RunsWrapped</code>.
+		</para>
+	</section>
+
+	<section xml:id="tools.assets.formats">
+		<title>Recognized formats</title>
+		<para>
+			The signature table is derived from Apache Tika's media-type catalog. Format
+			detection uses up to 24 decoded leading bytes, 36 bytes for JPEG 2000 or encoded
+			PEM candidates, or 45 bytes for EMF candidates. Calendar opening lines and XML
+			root elements are read incrementally, as described below. Recognized PNG and GIF
+			headers also provide image dimensions. A declared media type alone does not
+			provide dimensions. Both dimensions are -1 when either is missing or invalid.
+			PNG dimensions require a leading 13-byte
 			<ulink url="https://www.w3.org/TR/png-3/#11IHDR">IHDR chunk</ulink> and positive
 			values no greater than 2,147,483,647. GIF dimensions describe the logical screen.
-			A signature match does not establish that a file is complete, valid, or safe to open.
-			Inferred format names and media types come from the same signature. Formats such as
-			<code>xls</code> and <code>pem-parameters</code> can have several media types.
+			Inferred format names and media types come from the same signature. Formats such
+			as <code>xls</code> and <code>pem-parameters</code> can have several media types.
 		</para>
 		<para>
 			<ulink url="https://docs.oracle.com/cd/E19253-01/816-5174/6mbb98ucf/index.html">AU</ulink>
@@ -198,88 +360,23 @@
 			identifier chunk</ulink>, not just the <code>sNaPpY</code> text.
 		</para>
 		<para>
-			Explicitly typed, base64 <code>data:</code> URIs accept non-empty payloads,
-			including one- and two-byte values. The <code>data:</code> scheme and the
-			<code>;base64</code> extension are matched without regard to ASCII letter case. The media type retains parameters such as
-			<code>charset=UTF-8</code>; the format name excludes them. Non-base64 data URIs
-			and percent-encoded payload characters are not supported.
-			A media type supplied in the URI overrides the inferred media type without
-			changing a recognized format name. It does not establish that the payload
-			conforms to that type.
-		</para>
-		<para>
-			Malformed padding, mixed standard and URL-safe alphabets, and line-wrapped
-			URL-safe payloads are rejected. For an unpadded run with length 1 modulo 4,
-			the scanner omits the final character to recover a decodable prefix. This
-			recovery does not repair or validate the underlying file.
-		</para>
-	</section>
-
-	<section xml:id="tools.assets.detection">
-		<title>Detecting and decoding</title>
-		<para>
-			This example uses a 45-byte PNG header fixture with dimensions 5 by 7:
-			<programlisting language="java"><![CDATA[
-String text = "An image data:image/png;base64,"
-    + "iVBORw0KGgoAAAANSUhEUgAAAAUAAAAHCAYAAAAAAAAAAAAAAAAAAAAAAAAA"
-    + " follows.";
-
-AssetDetector detector = new CursorAssetDetector();
-EmbeddedAsset asset = detector.detect(text).get(0);
-// asset.format()        = "png"
-// asset.mediaType()     = "image/png"
-// asset.width()         = 5
-// asset.height()        = 7
-// asset.decodedLength() = 45
-byte[] bytes = asset.decode(text);  // the original 45 bytes]]>
-			</programlisting>
-			The asset span covers the URI and the payload span covers the base64 text.
-			<code>decode</code> returns the payload bytes from the original text.
-		</para>
-		<para>
-			Detection needs no <code>data:</code> URI: the same payload pasted bare into
-			prose is found by its magic prefix and verified against its decoded header:
-			<programlisting language="java"><![CDATA[
-String bare = "A report pastes "
-    + "iVBORw0KGgoAAAANSUhEUgAAAAUAAAAHCAYAAAAAAAAAAAAAAAAAAAAAAAAA"
-    + " into the body.";
-
-EmbeddedAsset found = new CursorAssetDetector().detect(bare).get(0);
-// found.format()        = "png", sniffed from the decoded header
-// found.mediaType()     = "image/png", derived from the format
-// found.width()         = 5
-// found.height()        = 7
-// found.decodedLength() = 45]]>
-			</programlisting>
-			For a bare run, the asset span and payload span cover the same characters.
-		</para>
-		<para>
-			A short text payload does not require a file signature:
-			<programlisting language="java"><![CDATA[
-String note = "data:text/plain;charset=UTF-8;base64,SGk=";
-EmbeddedAsset asset = new CursorAssetDetector().detect(note).get(0);
-String decoded = new String(asset.decode(note), StandardCharsets.UTF_8);
-// decoded = "Hi"
-// asset.format() = "plain"
-// asset.mediaType() = "text/plain;charset=UTF-8"]]>
-			</programlisting>
-		</para>
-		<para>
 			An MPX attachment can identify a program other than Microsoft Project. This
 			example contains an original file-creation record and a comment:
 			<programlisting language="java"><![CDATA[
 String project = "MPX;Fieldwork Planner;4.0;ANSI\r\n0;Survey schedule\r\n";
 String text = "data:;base64," + Base64.getEncoder().encodeToString(
     project.getBytes(StandardCharsets.US_ASCII));
+
 EmbeddedAsset asset = new CursorAssetDetector().detect(text).get(0);
-String decoded = new String(asset.decode(text), StandardCharsets.US_ASCII);
-// asset.format() = "mpx"
-// asset.mediaType() = "application/x-project"
-// decoded equals project]]>
+
+assertEquals("mpx", asset.format());
+assertEquals("application/x-project", asset.mediaType());
+assertEquals(project, new String(asset.decode(text), StandardCharsets.US_ASCII));]]>
 			</programlisting>
+			This example runs as <code>AssetsManualExampleTest.testRecognizedFormatsProject</code>.
 		</para>
 		<para>
-			A calendar attachment retains its original text, including letter case:
+			A calendar attachment keeps its original text, including letter case:
 			<programlisting language="java"><![CDATA[
 String calendar = "begin:vcalendar\r\n"
     + "PRODID:-//Fieldwork Planner//EN\r\n"
@@ -288,12 +385,14 @@ String calendar = "begin:vcalendar\r\n"
     + "SUMMARY:Survey schedule\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
 String text = "data:;base64," + Base64.getEncoder().encodeToString(
     calendar.getBytes(StandardCharsets.US_ASCII));
+
 EmbeddedAsset asset = new CursorAssetDetector().detect(text).get(0);
-String decoded = new String(asset.decode(text), StandardCharsets.US_ASCII);
-// asset.format() = "ics"
-// asset.mediaType() = "text/calendar"
-// decoded equals calendar]]>
+
+assertEquals("ics", asset.format());
+assertEquals("text/calendar", asset.mediaType());
+assertEquals(calendar, new String(asset.decode(text), StandardCharsets.US_ASCII));]]>
 			</programlisting>
+			This example runs as <code>AssetsManualExampleTest.testRecognizedFormatsCalendar</code>.
 		</para>
 		<para>
 			This SVG attachment contains an original circle image:
@@ -302,12 +401,14 @@ String svg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'>"
     + "<circle cx='5' cy='5' r='4'/></svg>";
 String text = "data:;base64," + Base64.getEncoder().encodeToString(
     svg.getBytes(StandardCharsets.UTF_8));
+
 EmbeddedAsset asset = new CursorAssetDetector().detect(text).get(0);
-String decoded = new String(asset.decode(text), StandardCharsets.UTF_8);
-// asset.format() = "svg"
-// asset.mediaType() = "image/svg+xml"
-// decoded equals svg]]>
+
+assertEquals("svg", asset.format());
+assertEquals("image/svg+xml", asset.mediaType());
+assertEquals(svg, new String(asset.decode(text), StandardCharsets.UTF_8));]]>
 			</programlisting>
+			This example runs as <code>AssetsManualExampleTest.testRecognizedFormatsSvg</code>.
 		</para>
 		<para>
 			A caption attachment without a supplied media type is identified by its header:
@@ -316,12 +417,14 @@ String captions = "\uFEFFWEBVTT\tTrail captions\n\n"
     + "00:00.000 --> 00:03.000\nTurn left at the bridge.\n";
 String text = "data:;base64,"
     + Base64.getEncoder().encodeToString(captions.getBytes(StandardCharsets.UTF_8));
+
 EmbeddedAsset asset = new CursorAssetDetector().detect(text).get(0);
-String decoded = new String(asset.decode(text), StandardCharsets.UTF_8);
-// asset.format() = "vtt"
-// asset.mediaType() = "text/vtt"
-// decoded equals captions, including the byte-order mark]]>
+
+assertEquals("vtt", asset.format());
+assertEquals("text/vtt", asset.mediaType());
+assertEquals(captions, new String(asset.decode(text), StandardCharsets.UTF_8));]]>
 			</programlisting>
+			This example runs as <code>AssetsManualExampleTest.testRecognizedFormatsCaptions</code>.
 		</para>
 		<para>
 			PEM text can also appear inside base64. This example uses public elliptic-curve
@@ -332,12 +435,14 @@ String parameters = "-----BEGIN EC PARAMETERS-----\n"
     + "-----END EC PARAMETERS-----\n";
 String encoded = Base64.getEncoder().encodeToString(
     parameters.getBytes(StandardCharsets.US_ASCII));
+
 EmbeddedAsset asset = new CursorAssetDetector().detect(encoded).get(0);
-String decoded = new String(asset.decode(encoded), StandardCharsets.US_ASCII);
-// asset.format() = "pem-parameters"
-// asset.mediaType() = "application/x-x509-ec-parameters"
-// decoded equals parameters]]>
+
+assertEquals("pem-parameters", asset.format());
+assertEquals("application/x-x509-ec-parameters", asset.mediaType());
+assertEquals(parameters, new String(asset.decode(encoded), StandardCharsets.US_ASCII));]]>
 			</programlisting>
+			This example runs as <code>AssetsManualExampleTest.testRecognizedFormatsEncodedPem</code>.
 			The media type distinguishes EC parameters from DSA parameters. Decoding the
 			outer base64 returns the PEM text. Encoded PEM detection requires a complete
 			supported <ulink url="https://www.rfc-editor.org/rfc/rfc7468.html#section-3">opening
@@ -346,134 +451,272 @@ String decoded = new String(asset.decode(encoded), StandardCharsets.US_ASCII);
 		</para>
 	</section>
 
-	<section xml:id="tools.assets.transport-forms">
-		<title>Wrapped base64, PEM, and JWT</title>
-		<para>
-			Bare standard-base64 payloads can cross LF or CRLF line separators when their
-			continued lines use the conventional 76-column MIME or 64-column PEM width.
-			The final line may be shorter. Unwrapped payloads may instead use the URL-safe
-			alphabet from
-			<link xlink:href="https://www.rfc-editor.org/rfc/rfc4648.html#section-5">RFC
-			4648 section 5</link>. The detector still requires a known and decoded file
-			magic before it reports either form as a bare asset.
-		</para>
+	<section xml:id="tools.assets.pem">
+		<title>PEM envelopes</title>
 		<para>
 			A textual envelope following
 			<link xlink:href="https://www.rfc-editor.org/rfc/rfc7468.html">RFC 7468</link>
-			is different: its verified, matching <code>BEGIN</code> and <code>END</code>
-			labels identify the content. The asset span covers the full envelope while the
-			payload span covers only its line-wrapped body, so <code>decode</code> returns
-			the DER bytes directly. Empty bodies, mismatched labels, lines longer than 64
-			characters, invalid padding, and non-base64 body characters fail closed.
+			is recognized by its <code>BEGIN</code> line, a body of base64 lines and the
+			matching <code>END</code> line. The label identifies the content:
+			<code>CERTIFICATE</code> and <code>X509 CERTIFICATE</code> give
+			<code>pem-cert</code>, <code>X509 CRL</code> gives <code>pem-crl</code>,
+			<code>CERTIFICATE REQUEST</code> and <code>NEW CERTIFICATE REQUEST</code> give
+			<code>pem-request</code>, <code>PKCS7</code> gives <code>pem-pkcs7</code>,
+			<code>CMS</code> gives <code>pem-cms</code>, <code>ATTRIBUTE CERTIFICATE</code>
+			gives <code>pem-attribute-cert</code>, the <code>DSA</code>, <code>EC</code> and
+			<code>DH PARAMETERS</code> labels give <code>pem-parameters</code>, and the
+			private and public key labels (<code>PRIVATE KEY</code>,
+			<code>ENCRYPTED PRIVATE KEY</code>, <code>RSA</code>, <code>DSA</code> and
+			<code>EC PRIVATE KEY</code>, <code>PUBLIC KEY</code> and
+			<code>RSA PUBLIC KEY</code>) give <code>pem-key</code>, each with its media type.
+			The asset span covers the envelope from <code>BEGIN</code> to the closing hyphens
+			of the <code>END</code> line. The payload span covers the body, so
+			<code>decode</code> returns the DER bytes directly:
+			<programlisting language="java"><![CDATA[
+String text = "Curve parameters:\n"
+    + "-----BEGIN EC PARAMETERS-----\n"
+    + "BggqhkjOPQMBBw==\n"
+    + "-----END EC PARAMETERS-----\n";
+
+EmbeddedAsset asset = new CursorAssetDetector().detect(text).get(0);
+
+assertEquals("pem-parameters", asset.format());
+assertEquals("application/x-x509-ec-parameters", asset.mediaType());
+assertEquals(new Span(18, 92), asset.span());
+assertEquals("BggqhkjOPQMBBw==", asset.payload().getCoveredText(text).toString());
+assertEquals("06082a8648ce3d030107", HexFormat.of().formatHex(asset.decode(text)));]]>
+			</programlisting>
+			This example runs as <code>AssetsManualExampleTest.testPemEnvelopes</code>.
 		</para>
+		<para>
+			The envelope follows the <code>textualmsg</code> grammar of
+			<link xlink:href="https://www.rfc-editor.org/rfc/rfc7468.html#section-3">RFC 7468
+			section 3</link>: the <code>BEGIN</code> line starts a line, lines end in CRLF or
+			LF, boundary and body lines may end in spaces or tabs, blank lines may come before
+			the body, and each body line holds at most 64 base64 characters, with padding only
+			at the end. An empty body, a blank line inside the body, a mismatched label, a
+			longer line, other text on a boundary line, a CR alone as a line break, invalid
+			padding and non-base64 body characters each reject the envelope. Explanatory text
+			on the lines before and after it is allowed. Detection does not parse the DER
+			content or validate cryptographic data.
+		</para>
+	</section>
+
+	<section xml:id="tools.assets.jwt">
+		<title>JSON Web Tokens</title>
 		<para>
 			Compact JSON Web Tokens from
 			<link xlink:href="https://www.rfc-editor.org/rfc/rfc7519.html">RFC 7519</link>
 			are recognized as three base64url segments. The header and claims must decode
 			as UTF-8 JSON objects, the header must carry a non-empty string-valued
-			<code>alg</code>, and each segment is bounded to 16 KiB. For an unsecured token,
+			<code>alg</code>, and each segment is limited to 16 KiB. For an unsecured token,
 			<code>alg</code> must be <code>none</code> and the signature segment must be empty;
 			all other algorithms require a non-empty signature segment with valid unpadded
-			base64url encoding. The full token is
-			the asset span and the claims segment is the payload:
+			base64url encoding. No base64url character or dot may come right before the
+			token, and no base64url character, dot or <code>=</code> right after it. When the
+			header segment ends a longer base64 run, as in a URL path, the token is found
+			behind the run's last <code>/</code> or <code>+</code>. The full token is the
+			asset span and the claims segment is the payload:
 			<programlisting language="java"><![CDATA[
 String jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9"
     + ".eyJzdWIiOiIxMjMifQ.AAAA";
+String text = "GET /callback/" + jwt + "?state=1";
 
-EmbeddedAsset token = new CursorAssetDetector().detect(jwt).get(0);
-// token.format()    = "jwt"
-// token.mediaType() = "application/jwt"
-// new String(token.decode(jwt), StandardCharsets.UTF_8) = "{\"sub\":\"123\"}"]]>
+EmbeddedAsset token = new CursorAssetDetector().detect(text).get(0);
+
+assertEquals("jwt", token.format());
+assertEquals("application/jwt", token.mediaType());
+assertEquals(jwt, token.span().getCoveredText(text).toString());
+assertEquals("{\"sub\":\"123\"}", new String(token.decode(text), StandardCharsets.UTF_8));]]>
 			</programlisting>
-			Detection validates structure only. It does not verify a JWT signature, trust a
+			This example runs as <code>AssetsManualExampleTest.testJsonWebTokens</code>.
+			Detection checks structure only. It does not verify a JWT signature, trust a
 			key, or make an authorization decision.
 		</para>
 	</section>
 
-	<section xml:id="tools.assets.optional">
-		<title>Optional detections</title>
+	<section xml:id="tools.assets.hex">
+		<title>Hex dumps</title>
 		<para>
-			Three detections are off by default, so the default output stays the same.
-			Each <code>with</code> method of <code>CursorAssetDetector</code> returns a new
-			detector:
-			<itemizedlist>
-				<listitem>
-					<para>
-						<code>withHexDumps()</code> reads runs of hexadecimal byte pairs
-						written back to back or separated by one space, colon, comma, or
-						comma and space, with a <code>0x</code> prefix on every pair or on
-						none, possibly continued on following lines. The first gap fixes the
-						separator for its line, and no ASCII letter, digit or
-						<code>_</code> may touch the run. A dump is reported only when it
-						holds at least 32 bytes whose start is a known binary signature, so
-						hashes and identifiers written in hex stay unreported. Its
-						<code>encoding()</code> is <code>HEX</code>, and
-						<code>decode</code> reads the pairs back.
-					</para>
-				</listitem>
-				<listitem>
-					<para>
-						<code>withUnknownBase64()</code> reports bare base64 runs without a
-						known signature as format <code>unknown</code> with media type
-						<code>application/octet-stream</code>. A run qualifies with at least
-						32 characters without padding, an upper case letter, a lower case
-						letter and a digit, and at least 45 percent of its adjacent
-						characters changing class among upper case, lower case, digit and
-						symbol. Encoded binary data changes class about two times in three;
-						words, identifiers, paths and single-case hex strings change far
-						less often.
-					</para>
-				</listitem>
-				<listitem>
-					<para>
-						<code>withSoftLineBreaks()</code> skips a quoted-printable soft line
-						break, an <code>=</code> before CRLF or LF, inside a base64 payload
-						when more payload follows, as in mail bodies encoded twice.
-					</para>
-				</listitem>
-			</itemizedlist>
+			Three detections are off by default, so the default output stays the same. Each
+			<code>with</code> method of <code>CursorAssetDetector</code> returns a new detector
+			and leaves the original unchanged, and the methods combine.
+		</para>
+		<para>
+			<code>withHexDumps()</code> reads runs of hexadecimal byte pairs written back to
+			back or separated by one space, colon, comma, or comma and space, with a
+			<code>0x</code> prefix on every pair or on none, possibly continued on following
+			lines after CRLF or LF and optional indentation. The first gap fixes the
+			separator for its line, and no ASCII letter, digit or <code>_</code> may touch
+			the run. A following line whose pairs run into a word, such as
+			<code>faded</code>, is text, and the dump ends with the line before it. A dump is
+			reported only when it holds at least 32 bytes and its decoded bytes start with a
+			recognized binary signature, so hashes and identifiers written in hex are not
+			reported. A run is judged from its first pair: when it is not reported, a
+			signature further inside the run does not start a dump. Its
+			<code>encoding()</code> is <code>HEX</code>, and <code>decode</code> reads the
+			pairs back:
 			<programlisting language="java"><![CDATA[
-String dump = "png = 89504e470d0a1a0a0000000d4948445200000280000001e00806000000e9bd4d2b;";
-EmbeddedAsset image = new CursorAssetDetector().withHexDumps().detect(dump).get(0);
-// image.format()   = "png"
-// image.encoding() = HEX
-// image.width()    = 640, image.height() = 480
-// image.decode(dump).length = 33]]>
+String dump = "png = 89 50 4e 47 0d 0a 1a 0a 00 00 00 0d 49 48 44 52\n"
+    + "      00 00 02 80 00 00 01 e0 08 06 00 00 00 e9 bd 4d 2b\n"
+    + "faded scan, see above";
+
+CursorAssetDetector detector = new CursorAssetDetector().withHexDumps();
+EmbeddedAsset image = detector.detect(dump).get(0);
+
+assertEquals("png", image.format());
+assertEquals(EmbeddedAsset.Encoding.HEX, image.encoding());
+assertEquals(640, image.width());
+assertEquals(480, image.height());
+assertEquals(new Span(6, 110), image.span());
+assertEquals(33, image.decode(dump).length);
+assertTrue(new CursorAssetDetector().detect(dump).isEmpty());]]>
 			</programlisting>
+			This example runs as <code>AssetsManualExampleTest.testHexDumps</code>.
+		</para>
+	</section>
+
+	<section xml:id="tools.assets.unknown-base64">
+		<title>Unknown base64</title>
+		<para>
+			<code>withUnknownBase64()</code> reports bare base64 runs without a known
+			signature as format <code>unknown</code> with media type
+			<code>application/octet-stream</code>. A run qualifies with at least 32
+			characters without padding, an upper case letter, a lower case letter and a
+			digit, and at least 45 percent of its adjacent character pairs changing class
+			among upper case, lower case, digit and symbol. Encoded binary data changes class
+			about two times in three; words, identifiers, paths and single-case hex strings
+			change far less often. Base64 of random values such as hashes, keys and nonces
+			qualifies as well, since it cannot be told apart from encoded data:
+			<programlisting language="java"><![CDATA[
+String text = "key TiVEFzOv61+I6OuQyA1wCMQ7dFnIkpih9bz0zsJ/ExI= and the class"
+    + " AbstractSingletonProxyFactoryBean2";
+
+List<EmbeddedAsset> assets = new CursorAssetDetector().withUnknownBase64().detect(text);
+
+assertEquals(1, assets.size());
+assertEquals("unknown", assets.get(0).format());
+assertEquals("application/octet-stream", assets.get(0).mediaType());
+assertEquals(new Span(4, 48), assets.get(0).span());
+assertEquals(32, assets.get(0).decodedLength());
+assertTrue(new CursorAssetDetector().detect(text).isEmpty());]]>
+			</programlisting>
+			This example runs as <code>AssetsManualExampleTest.testUnknownBase64</code>.
+		</para>
+	</section>
+
+	<section xml:id="tools.assets.soft-line-breaks">
+		<title>Soft line breaks</title>
+		<para>
+			<code>withSoftLineBreaks()</code> reads a quoted-printable soft line break, an
+			<code>=</code> before CRLF or LF, inside a base64 payload when more payload
+			follows it, as in mail bodies encoded twice. The break is part of the payload
+			span and <code>decode</code> skips it. This applies to bare runs and data URIs.
+			With the option on, a single <code>=</code> of padding at the end of a line
+			that another payload follows is read as a soft break as well, so leave it off
+			for text that does not hold quoted-printable content. Without it, the
+			<code>=</code> below is padding and the text holds no asset:
+			<programlisting language="java"><![CDATA[
+String text = "iVBORw0KGgoAAAANSUhEUgAAAAUAAA=\r\n"
+    + "AHCAYAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+EmbeddedAsset asset = new CursorAssetDetector().withSoftLineBreaks().detect(text).get(0);
+
+assertEquals("png", asset.format());
+assertEquals(new Span(0, text.length()), asset.span());
+assertEquals(45, asset.decode(text).length);
+assertTrue(new CursorAssetDetector().detect(text).isEmpty());]]>
+			</programlisting>
+			This example runs as <code>AssetsManualExampleTest.testSoftLineBreaks</code>.
+		</para>
+	</section>
+
+	<section xml:id="tools.assets.layer">
+		<title>The assets layer</title>
+		<para>
+			<code>AssetAnnotator</code> runs a detector over a <code>Document</code> and
+			returns the document with the <code>opennlp:assets</code> layer,
+			<code>AssetAnnotator.ASSETS</code>: one annotation for each asset, with the
+			asset's span and the <code>EmbeddedAsset</code> as its value. A document without
+			assets gets an empty layer. The no-argument constructor uses a default
+			<code>CursorAssetDetector</code>; the other constructor takes any
+			<code>AssetDetector</code>, such as one with optional detections on. The
+			annotator checks a custom detector's result: a <code>null</code> list, a
+			<code>null</code> asset, or an asset whose span ends past the text is rejected
+			with an <code>IllegalArgumentException</code>.
+			<programlisting language="java"><![CDATA[
+String text = "An image data:image/png;base64,"
+    + "iVBORw0KGgoAAAANSUhEUgAAAAUAAAAHCAYAAAAAAAAAAAAAAAAAAAAAAAAA"
+    + " follows.";
+
+Document document = new AssetAnnotator().annotate(Document.of(text));
+List<Annotation<EmbeddedAsset>> assets = document.get(AssetAnnotator.ASSETS);
+
+assertEquals("opennlp:assets", AssetAnnotator.ASSETS.id());
+assertEquals(1, assets.size());
+assertEquals(new Span(9, 91), assets.get(0).span());
+assertEquals("png", assets.get(0).value().format());
+
+AssetAnnotator hexAware = new AssetAnnotator(new CursorAssetDetector().withHexDumps());
+assertEquals(1, hexAware.annotate(Document.of(text)).get(AssetAnnotator.ASSETS).size());]]>
+			</programlisting>
+			This example runs as <code>AssetsManualExampleTest.testTheAssetsLayer</code>.
 		</para>
 	</section>
 
 	<section xml:id="tools.assets.fold">
 		<title>Folding assets into text</title>
 		<para>
-			<code>AssetAnnotator</code> provides the <code>opennlp:assets</code> layer, and
-			<code>AssetFolder</code> replaces every asset with text. The result is an
-			<code>AlignedText</code>: spans over the folded text map back to exact original
-			offsets, so downstream findings over the cleaned text still locate in the raw
-			input. A folder is constructed with its replacement function; the default
-			folder renders a caption from the asset's own metadata:
+			<code>AssetFolder</code> replaces every asset of the <code>opennlp:assets</code>
+			layer with text. The result is an <code>AlignedText</code>: spans over the folded
+			text map back to exact original offsets, so findings over the cleaned text still
+			locate in the raw input, and the text around the assets maps back unchanged.
+			The default folder renders <code>AssetFolder.caption()</code>: the format, the
+			dimensions when known, and the decoded length, as in
+			<code>[png 5x7, 45 bytes]</code> or <code>[pdf, 51200 bytes]</code>. The other
+			constructor takes the replacement function, and an empty replacement leaves the
+			asset out. The document must carry the assets layer with spans in order and free
+			of overlap, and the replacement must not return <code>null</code>. Mapping the
+			caption back recovers the span of the data URI:
 			<programlisting language="java"><![CDATA[
+String text = "An image data:image/png;base64,"
+    + "iVBORw0KGgoAAAANSUhEUgAAAAUAAAAHCAYAAAAAAAAAAAAAAAAAAAAAAAAA"
+    + " follows.";
 Document document = new AssetAnnotator().annotate(Document.of(text));
+
 AlignedText folded = new AssetFolder().fold(document);
-// folded.normalizedString() = "An image [png 5x7, 45 bytes] follows."]]>
+
+assertEquals("An image [png 5x7, 45 bytes] follows.", folded.normalizedString());
+assertEquals(new Span(9, 91), folded.toOriginalSpan(9, 28));
+assertEquals("follows", folded.toOriginalSpan(29, 36).getCoveredText(text).toString());]]>
 			</programlisting>
-			Mapping the caption back recovers the asset's exact span in the original:
-			<code>folded.toOriginalSpan(9, 28)</code>, the caption's offsets in the folded
-			text, returns the span of the whole data URI.
+			This example runs as <code>AssetsManualExampleTest.testFoldingAssetsIntoText</code>.
 		</para>
+	</section>
+
+	<section xml:id="tools.assets.describer">
+		<title>Describing binary content</title>
 		<para>
-			What replaces an asset is the caller's choice through the replacement
-			function passed to the constructor. A <code>BinaryContentDescriber</code> can
-			extract document text or generate an image description:
+			<code>BinaryContentDescriber</code> turns decoded bytes and their media type into
+			text, for example an image caption or the text of a document. It plugs into the
+			folder as the replacement function. OpenNLP ships no implementation:
+			applications provide the extraction or captioning service, and thread safety is
+			up to the implementation. This describer only names the media type and length:
 			<programlisting language="java"><![CDATA[
-BinaryContentDescriber describer = ...;  // supplied by the caller
+String text = "An image data:image/png;base64,"
+    + "iVBORw0KGgoAAAANSUhEUgAAAAUAAAAHCAYAAAAAAAAAAAAAAAAAAAAAAAAA"
+    + " follows.";
+Document document = new AssetAnnotator().annotate(Document.of(text));
+BinaryContentDescriber describer =
+    (content, mediaType) -> "(" + mediaType + ", " + content.length + " bytes)";
 
 AlignedText described = new AssetFolder(annotation ->
     describer.describe(annotation.value().decode(text),
-        annotation.value().mediaType())).fold(document);]]>
+        annotation.value().mediaType())).fold(document);
+
+assertEquals("An image (image/png, 45 bytes) follows.", described.normalizedString());]]>
 			</programlisting>
-			The interface takes bytes and a media type and returns text. OpenNLP ships no
-			implementation. Applications provide the extraction or captioning service.
+			This example runs as <code>AssetsManualExampleTest.testDescribingBinaryContent</code>.
 		</para>
 	</section>
 </chapter>

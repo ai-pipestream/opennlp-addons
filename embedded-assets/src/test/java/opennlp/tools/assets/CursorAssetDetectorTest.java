@@ -20,15 +20,24 @@ package opennlp.tools.assets;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
+import java.util.HexFormat;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
+
+import opennlp.tools.util.Span;
 
 import static opennlp.tools.assets.AssetTestSupport.gif;
 import static opennlp.tools.assets.AssetTestSupport.png;
@@ -282,6 +291,30 @@ public class CursorAssetDetectorTest {
     assertTrue(detector.detect("x" + validHeader + "." + claims + "." + signature).isEmpty());
   }
 
+  /**
+   * A token after a slash or plus sign, as in a URL path, is found: those characters are
+   * standard base64 but not base64url, so they bound the token although the scan reads them
+   * as part of a standard base64 run.
+   *
+   * @param before The text the token follows.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"https://example.com/verify/", "/", "a/b/", "x+", "auth-link/",
+      "line\nnext/"})
+  void testJsonWebTokenAfterSlashOrPlus(String before) {
+    final String token = AssetTestSupport.segment("{\"alg\":\"HS256\"}") + "."
+        + AssetTestSupport.segment("{\"sub\":\"123\"}") + "."
+        + AssetTestSupport.encode(new byte[32], "url");
+    final String text = before + token + " ok";
+
+    final List<EmbeddedAsset> assets = detector.detect(text);
+
+    assertEquals(1, assets.size());
+    assertEquals(EmbeddedAsset.FORMAT_JWT, assets.get(0).format());
+    assertEquals(new Span(before.length(), before.length() + token.length()),
+        assets.get(0).span());
+  }
+
   /** PEM envelopes fail closed on mismatched labels and malformed body characters. */
   @Test
   void testPemEnvelopeNearMisses() {
@@ -527,6 +560,27 @@ public class CursorAssetDetectorTest {
   }
 
   /**
+   * A wrapped payload whose last line holds a single character ends behind the last full
+   * line: the dropped character takes its line break along, so the span ends at a payload
+   * character and the payload decodes.
+   */
+  @Test
+  void testDroppedLastCharacterTakesItsLineBreakAlong() {
+    final byte[] bytes = new byte[114];
+    System.arraycopy(png(4, 4), 0, bytes, 0, 45);
+    final String encoded = wrapped(bytes, 76);
+    final String text = "x " + encoded + "\r\nA end";
+
+    final List<EmbeddedAsset> assets = detector.detect(text);
+
+    assertEquals(1, assets.size());
+    assertEquals(encoded, assets.get(0).span().getCoveredText(text).toString());
+    assertEquals(encoded, assets.get(0).payload().getCoveredText(text).toString());
+    assertEquals(bytes.length, assets.get(0).decodedLength());
+    assertArrayEquals(bytes, assets.get(0).decode(text));
+  }
+
+  /**
    * A data URI declaring GIF but carrying a PNG payload: the sniffed format wins over
    * the declaration, while the media type stays as declared.
    */
@@ -597,6 +651,70 @@ public class CursorAssetDetectorTest {
   }
 
   /**
+   * A declared media type is kept when it names a type and a subtype made of token
+   * characters before any parameter; otherwise the media type of the recognized header is
+   * reported.
+   *
+   * @param declared The media type written in the URI.
+   * @param mediaType The reported media type.
+   */
+  @ParameterizedTest
+  @CsvSource({
+      "image/png, image/png",
+      "image/png;name=a.png, image/png;name=a.png",
+      "image/svg+xml, image/svg+xml",
+      "application/vnd.ms-excel, application/vnd.ms-excel",
+      "IMAGE/PNG, IMAGE/PNG",
+      "image/, image/png",
+      "/png, image/png",
+      "image/p{ng, image/png",
+      "text;x=a/b, image/png",
+      ";charset=UTF-8, image/png"})
+  void testDeclaredMediaTypeNeedsTypeAndSubtype(String declared, String mediaType) {
+    final String text = "data:" + declared + ";base64,"
+        + Base64.getEncoder().encodeToString(png(2, 3));
+
+    final List<EmbeddedAsset> assets = detector.detect(text);
+
+    assertEquals(1, assets.size());
+    assertEquals(EmbeddedAsset.FORMAT_PNG, assets.get(0).format());
+    assertEquals(mediaType, assets.get(0).mediaType());
+    assertEquals(new Span(0, text.length()), assets.get(0).span());
+  }
+
+  /**
+   * A URI whose payload has no recognized header is reported only with a declared type and
+   * subtype, and its format is the subtype in lower case, since media types are compared
+   * without regard to case.
+   */
+  @Test
+  void testDeclaredSubtypeIsTheFormatInLowerCase() {
+    final String upper = "data:TEXT/PLAIN;base64,SGVsbG8=";
+    final List<EmbeddedAsset> assets = detector.detect(upper);
+    assertEquals(1, assets.size());
+    assertEquals("plain", assets.get(0).format());
+    assertEquals("TEXT/PLAIN", assets.get(0).mediaType());
+
+    assertEquals(List.of(), detector.detect("data:text;x=a/b;base64,SGVsbG8="));
+    assertEquals(List.of(), detector.detect("data:text/;base64,SGVsbG8="));
+  }
+
+  /**
+   * RFC 2397 ends the media type at the first comma, so a later {@code ;base64,} belongs to
+   * the data of a URI that is not base64 encoded.
+   */
+  @Test
+  void testCommaEndsTheDataUriMediaType() {
+    assertEquals(List.of(), detector.detect("data:text/plain,see;base64,SGVsbG8="));
+    final String png = Base64.getEncoder().encodeToString(png(2, 3));
+    final String text = "data:text/plain,see;base64," + png;
+    final List<EmbeddedAsset> assets = detector.detect(text);
+    assertEquals(1, assets.size());
+    assertEquals(text.indexOf(png), assets.get(0).span().getStart());
+    assertEquals("image/png", assets.get(0).mediaType());
+  }
+
+  /**
    * A data URI media type cannot contain whitespace, so a Unicode space between
    * {@code data:} and {@code ;base64,} means the text is not a data URI, the same as
    * an ASCII space.
@@ -611,6 +729,70 @@ public class CursorAssetDetectorTest {
     for (final EmbeddedAsset asset : detector.detect(text)) {
       assertTrue(asset.span().getStart() > 0, "not a data URI: " + asset);
       assertTrue(asset.mediaType().indexOf(space) < 0, asset.mediaType());
+    }
+  }
+
+  /**
+   * Builds a text holding a data URI, a PEM envelope, a JWT, a bare run and a hex dump,
+   * some of them directly adjacent.
+   *
+   * @return The text.
+   */
+  private String mixedText() {
+    final String png = Base64.getEncoder().encodeToString(png(3, 4));
+    final String pem = "-----BEGIN PUBLIC KEY-----\n" + wrapped(new byte[48], 64)
+        + "\n-----END PUBLIC KEY-----";
+    final String jwt = AssetTestSupport.segment("{\"alg\":\"HS256\"}") + "."
+        + AssetTestSupport.segment("{\"sub\":\"1\"}") + ".AAAA";
+    final String hex = HexFormat.ofDelimiter(":").formatHex(png(1, 1));
+    // Padding closes a payload, so a second URI may follow without a separator.
+    final String padded = Base64.getEncoder().encodeToString(Arrays.copyOf(png(3, 4), 46));
+    return "<img src=\"data:image/png;base64," + png + "\">\n" + pem + "\n"
+        + "Authorization: Bearer " + jwt + "\n" + png + "\n" + hex + "\ndata:;base64,"
+        + padded + "data:;base64," + padded;
+  }
+
+  /**
+   * Assets of different kinds in one text are reported in order without overlap, each
+   * decoding to its own bytes.
+   */
+  @Test
+  void testMixedAssetsDoNotOverlap() {
+    final String text = mixedText();
+    final CursorAssetDetector all = detector.withHexDumps().withUnknownBase64()
+        .withSoftLineBreaks();
+
+    final List<EmbeddedAsset> assets = all.detect(text);
+
+    assertEquals(List.of("png", "pem-key", "jwt", "png", "png", "png", "png"),
+        assets.stream().map(EmbeddedAsset::format).toList());
+    int previousEnd = 0;
+    for (final EmbeddedAsset asset : assets) {
+      assertTrue(asset.span().getStart() >= previousEnd, asset.toString());
+      previousEnd = asset.span().getEnd();
+      assertEquals(asset.decodedLength(), asset.decode(text).length);
+    }
+    assertEquals(assets.get(5).span().getEnd(), assets.get(6).span().getStart());
+  }
+
+  /** One detector instance gives the same result to concurrent callers. */
+  @Test
+  void testConcurrentDetection() throws Exception {
+    final String text = mixedText();
+    final CursorAssetDetector all = detector.withHexDumps().withUnknownBase64()
+        .withSoftLineBreaks();
+    final List<EmbeddedAsset> expected = all.detect(text);
+    final ExecutorService pool = Executors.newFixedThreadPool(8);
+    try {
+      final List<Future<List<EmbeddedAsset>>> results = new ArrayList<>();
+      for (int i = 0; i < 64; i++) {
+        results.add(pool.submit(() -> all.detect(text)));
+      }
+      for (final Future<List<EmbeddedAsset>> result : results) {
+        assertEquals(expected, result.get());
+      }
+    } finally {
+      pool.shutdownNow();
     }
   }
 

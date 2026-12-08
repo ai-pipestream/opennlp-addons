@@ -88,7 +88,10 @@ public class EmbeddedAssetTest {
                 "png", " ", 3, -1, -1)),
         Arguments.of("decodedLength must not be negative",
             (Executable) () -> new EmbeddedAsset(new Span(4, 12), new Span(8, 12),
-                "png", "image/png", -1, -1, -1)));
+                "png", "image/png", -1, -1, -1)),
+        Arguments.of("encoding must not be null",
+            (Executable) () -> new EmbeddedAsset(new Span(4, 12), new Span(8, 12),
+                "png", "image/png", 3, -1, -1, null)));
   }
 
   /**
@@ -199,6 +202,16 @@ public class EmbeddedAssetTest {
     assertArrayEquals("ABCDEF".getBytes(StandardCharsets.US_ASCII), asset.decode(encoded));
   }
 
+  /** Spaces and tabs at the end of a wrapped line, as RFC 7468 permits, are skipped. */
+  @Test
+  void testDecodeSkipsSpacesBeforeALineBreak() {
+    final String encoded = "QUJD \t \r\nREVG\t\nR0hJ";
+    final EmbeddedAsset asset = new EmbeddedAsset(new Span(0, encoded.length()),
+        new Span(0, encoded.length()), "bin", "application/octet-stream", 9, -1, -1);
+
+    assertArrayEquals("ABCDEFGHI".getBytes(StandardCharsets.US_ASCII), asset.decode(encoded));
+  }
+
   /** Unpadded base64url decodes without conversion to the standard alphabet. */
   @Test
   void testDecodeAcceptsUnpaddedBase64Url() {
@@ -211,6 +224,68 @@ public class EmbeddedAssetTest {
   }
 
   /**
+   * Builds a hex asset whose payload fills the text.
+   *
+   * @param payload The payload text.
+   * @param decodedLength The recorded decoded length.
+   * @return The asset.
+   */
+  private EmbeddedAsset hex(String payload, long decodedLength) {
+    final Span span = new Span(0, payload.length());
+    return new EmbeddedAsset(span, span, "png", "image/png", decodedLength, -1, -1,
+        EmbeddedAsset.Encoding.HEX);
+  }
+
+  /**
+   * A hex payload decodes to the bytes it encodes, with its separators, line breaks and
+   * {@code 0x} prefixes skipped.
+   *
+   * @param payload The payload text for the bytes 89 50 4e 47.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"89504e47", "89 50 4e 47", "89:50:4E:47", "0x89, 0x50, 0x4e, 0X47",
+      "89 50\n  4e 47", "89,50,\r\n\t4e,47"})
+  void testDecodeReadsHexPairs(String payload) {
+    assertArrayEquals(new byte[] {(byte) 0x89, 'P', 'N', 'G'}, hex(payload, 4).decode(payload));
+  }
+
+  /**
+   * A hex payload decodes to the bytes it holds whatever decoded length the record states,
+   * as a base64 payload does, instead of sizing a buffer from that length.
+   *
+   * @param decodedLength A recorded length that does not match the four payload bytes.
+   */
+  @ParameterizedTest
+  @ValueSource(longs = {0, 1, 5, Integer.MAX_VALUE + 1L, Long.MAX_VALUE})
+  void testDecodeHexIgnoresTheRecordedLength(long decodedLength) {
+    assertArrayEquals(new byte[] {(byte) 0x89, 'P', 'N', 'G'},
+        hex("89504e47", decodedLength).decode("89504e47"));
+  }
+
+  /**
+   * Hex payloads with an odd digit or a character outside the dump syntax are rejected.
+   *
+   * @param payload The payload text.
+   * @param message The expected message.
+   */
+  @ParameterizedTest
+  @MethodSource("rejectedHexPayloads")
+  void testDecodeRejectsMalformedHex(String payload, String message) {
+    assertEquals(message, assertThrows(IllegalArgumentException.class,
+        () -> hex(payload, 2).decode(payload)).getMessage());
+  }
+
+  /** @return Malformed hex payloads and their messages. */
+  private static Stream<Arguments> rejectedHexPayloads() {
+    return Stream.of(
+        Arguments.of("895", "payload contains an unpaired hex digit"),
+        Arguments.of("89 5", "payload contains an unpaired hex digit"),
+        Arguments.of("8g", "payload contains a non-hex character"),
+        Arguments.of("89;50", "payload contains a non-hex character"),
+        Arguments.of("89\u00a050", "payload contains a non-hex character"));
+  }
+
+  /**
    * The payload characters the decoder rejects, each with its documented message.
    *
    * @return The payload text and the expected message.
@@ -220,6 +295,8 @@ public class EmbeddedAssetTest {
         Arguments.of("+_AA", "payload mixes base64 and base64url alphabets"),
         Arguments.of("-_\r\nAA", "wrapped base64url payloads are not supported"),
         Arguments.of("AA A", "payload contains a non-base64 character"),
+        Arguments.of("QUJD ", "payload contains a non-base64 character"),
+        Arguments.of("QU \tJD\n", "payload contains a non-base64 character"),
         Arguments.of("AA\u00e9A", "payload contains a non-base64 character"));
   }
 

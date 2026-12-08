@@ -39,22 +39,31 @@ import opennlp.tools.util.StringUtil;
  * <p>Bare runs require at least 32 encoded characters and a recognized file signature
  * in the decoded header. Explicitly typed {@code data:} URIs accept non-empty payloads
  * of any length; the scheme and the {@code ;base64} extension are matched without
- * regard to ASCII letter case. Format detection uses the decoded header when recognized; otherwise,
- * the declared media subtype is used. File signatures identify possible formats, not
- * complete or safe files.</p>
+ * regard to ASCII letter case, and a comma before {@code ;base64,} ends the media type
+ * of a URI that is not base64 encoded. A declared media type is reported when it names a
+ * type and a subtype of token characters; otherwise the media type of the recognized
+ * signature is reported, and a URI with neither is not reported. Format detection uses
+ * the decoded header when recognized; otherwise, the declared subtype in lower case is
+ * the format. A data URI payload is standard base64 on one line. File signatures
+ * identify possible formats, not complete or safe files.</p>
  *
  * <p>Bare standard-base64 payloads may use the 76-column MIME or 64-column PEM line
  * width with CRLF or LF separators. The
  * <a href="https://www.rfc-editor.org/rfc/rfc4648.html#section-5">base64url</a>
  * alphabet is accepted for unwrapped payloads. PEM labels and end boundaries are
- * verified before an envelope is reported.
+ * verified before an envelope is reported. Envelope lines end in CRLF or LF, boundary
+ * and body lines may end in spaces or tabs, blank lines may precede the body, and body
+ * lines hold at most 64 characters.
  * A compact JWT is reported only when it has three base64url segments, a UTF-8 JSON
  * object header with a non-empty {@code alg} member, and a UTF-8 JSON object claims
  * set. Signature encoding must be unpadded base64url; cryptographic signatures are
- * not verified.</p>
+ * not verified. No base64url character or dot may precede the token, and no base64url
+ * character, dot or {@code =} may follow it, so a token in a URL path after {@code /}
+ * is found.</p>
  *
- * <p>Malformed padding and mixed base64 alphabets are rejected. An unpadded bare run
- * of length 1 modulo 4 is shortened by one character to recover a decodable prefix.</p>
+ * <p>Malformed padding and mixed base64 alphabets are rejected. An unpadded bare run or
+ * data URI payload of length 1 modulo 4 is shortened by one character, with any line
+ * break before it, to recover a decodable prefix.</p>
  *
  * <p>Three detections are off by default, so the default output is unchanged:
  * {@link #withHexDumps()} reads hexadecimal byte dumps, {@link #withUnknownBase64()}
@@ -221,11 +230,13 @@ public final class CursorAssetDetector implements AssetDetector {
    * <p>A dump is a run of hexadecimal byte pairs written back to back or separated by
    * one space, colon, comma, or comma and space, with a {@code 0x} prefix on every pair
    * or on none, possibly continued on following lines. The first gap fixes the separator
-   * for its line. No ASCII letter, digit or {@code _} may touch the run. A dump is
+   * for its line. No ASCII letter, digit or {@code _} may touch the run; a following line
+   * whose pairs run into a word, such as {@code faded text}, ends the dump. A dump is
    * reported only when it holds at least 32 bytes and its decoded bytes start with a
    * recognized binary signature, so hashes and identifiers written in hex are not
-   * reported. Its {@link EmbeddedAsset#encoding() encoding} is
-   * {@link EmbeddedAsset.Encoding#HEX}.</p>
+   * reported. A run is judged from its first pair: when it is not reported, a signature
+   * further inside the run does not start a dump. Its
+   * {@link EmbeddedAsset#encoding() encoding} is {@link EmbeddedAsset.Encoding#HEX}.</p>
    *
    * @return The new detector.
    */
@@ -272,6 +283,9 @@ public final class CursorAssetDetector implements AssetDetector {
     ParamChecks.requireNonNullArg(text, "text");
     final List<EmbeddedAsset> assets = new ArrayList<>();
     final int length = text.length();
+    // Hex dumps are judged from their first pair, so the scan does not start a dump again
+    // inside a run it has already read.
+    int hexResume = 0;
     int i = 0;
     while (i < length) {
       final int uriEnd = tryDataUri(text, i, assets);
@@ -289,17 +303,18 @@ public final class CursorAssetDetector implements AssetDetector {
         i = jwtEnd;
         continue;
       }
-      if (hexDumps && HexDumpScanner.hexValue(text.charAt(i)) >= 0) {
-        final int hexEnd = tryHexDump(text, i, assets);
-        if (hexEnd > i) {
-          i = hexEnd;
+      if (hexDumps && i >= hexResume && HexDumpScanner.hexValue(text.charAt(i)) >= 0) {
+        final HexDumpScanner dump = new HexDumpScanner(text, i);
+        hexResume = dump.scannedEnd();
+        if (tryHexDump(text, dump, assets)) {
+          i = dump.end();
           continue;
         }
       }
       if (isAnyBase64Char(text.charAt(i))) {
         final Payload payload = payload(text, i, true);
-        tryBareRun(text, payload, assets);
-        i = Math.max(payload.end(), i + 1);
+        final int runEnd = Math.max(payload.end(), i + 1);
+        i = tryBareRun(text, payload, assets) ? runEnd : tryJwtInsideRun(text, i, runEnd, assets);
         continue;
       }
       i++;
@@ -324,10 +339,11 @@ public final class CursorAssetDetector implements AssetDetector {
     final int length = text.length();
     while (i < length && !matchesIgnoringAsciiCase(text, i, BASE64_MARKER)) {
       final char c = text.charAt(i);
-      // A media type with optional parameters; anything else, including any Unicode
-      // whitespace, means this is not a base64 data URI and the scheme text is left to
+      // A media type with optional parameters. A comma ends the media type of RFC 2397,
+      // so a later ;base64, belongs to the data of a URI that is not base64 encoded.
+      // Whitespace and quotes mean this is not a data URI; the scheme text is left to
       // ordinary scanning.
-      if (c <= ' ' || StringUtil.isUnicodeWhitespace(c) || c == '"' || c == '\''
+      if (c <= ' ' || c == ',' || StringUtil.isUnicodeWhitespace(c) || c == '"' || c == '\''
           || i - mediaTypeStart > 127) {
         return start;
       }
@@ -348,7 +364,7 @@ public final class CursorAssetDetector implements AssetDetector {
     }
     final KnownMagics.Format sniffed = formatOf(header, text, payload);
     final String inferredType = sniffed == null ? null : sniffed.mediaType();
-    final String mediaType = declared.indexOf('/') > 0 ? declared : inferredType;
+    final String mediaType = hasTypeAndSubtype(declared) ? declared : inferredType;
     if (mediaType == null) {
       return start;
     }
@@ -364,10 +380,11 @@ public final class CursorAssetDetector implements AssetDetector {
    * @param text The text.
    * @param payload The scanned payload.
    * @param assets The list to add a finding to.
+   * @return {@code true} if the run was reported.
    */
-  private void tryBareRun(CharSequence text, Payload payload, List<EmbeddedAsset> assets) {
+  private boolean tryBareRun(CharSequence text, Payload payload, List<EmbeddedAsset> assets) {
     if (payload.encodedLength() < MIN_BARE_PAYLOAD) {
-      return;
+      return false;
     }
     boolean magic = matchesBase64Prefix(text, payload.start(), RIFF_PREFIX)
         || startsWithSequence(text, payload.start()) || startsWithCalendar(text, payload.start())
@@ -382,16 +399,43 @@ public final class CursorAssetDetector implements AssetDetector {
     }
     final byte[] header = decodeHeader(text, payload);
     if (header == null) {
-      return;
+      return false;
     }
     final KnownMagics.Format format = magic ? formatOf(header, text, payload) : null;
     if (format != null) {
       assets.add(asset(payload.start(), payload.end(), payload,
           format.name(), format.mediaType(), header));
-    } else if (unknownBase64 && looksEncoded(text, payload)) {
+      return true;
+    }
+    if (unknownBase64 && looksEncoded(text, payload)) {
       assets.add(asset(payload.start(), payload.end(), payload,
           EmbeddedAsset.FORMAT_UNKNOWN, UNKNOWN_MEDIA_TYPE, header));
+      return true;
     }
+    return false;
+  }
+
+  /**
+   * Looks for a compact JWT behind the last {@code /} or {@code +} of a run that was not
+   * reported, as in a URL path. These characters are standard base64 but not base64url,
+   * so they bound a token although the run includes them. A token header ends at a dot,
+   * which ends the run, so only the last such character can precede one.
+   *
+   * @param text The text.
+   * @param start The run start.
+   * @param end The index the scan resumes at when no token is found.
+   * @param assets The list to add a finding to.
+   * @return The token end when a token was recognized, or {@code end}.
+   */
+  private int tryJwtInsideRun(CharSequence text, int start, int end, List<EmbeddedAsset> assets) {
+    for (int at = end - 1; at > start; at--) {
+      final char c = text.charAt(at - 1);
+      if (c == '/' || c == '+') {
+        final int jwtEnd = tryJwt(text, at, assets);
+        return jwtEnd > at ? jwtEnd : end;
+      }
+    }
+    return end;
   }
 
   /**
@@ -450,36 +494,39 @@ public final class CursorAssetDetector implements AssetDetector {
   }
 
   /**
-   * Recognizes a hex dump with a recognized binary signature starting at an index.
+   * Reports a scanned hex dump when it holds enough bytes and starts with a recognized
+   * binary signature.
    *
    * @param text The text.
-   * @param start The candidate start.
+   * @param dump The dump scanned from the candidate start.
    * @param assets The list to add a finding to.
-   * @return The index after the dump when one was recognized, or {@code start}.
+   * @return {@code true} if the dump was reported.
    */
-  private int tryHexDump(CharSequence text, int start, List<EmbeddedAsset> assets) {
-    final HexDumpScanner dump = new HexDumpScanner(text, start);
-    if (dump.end() == start || dump.bytes() < MIN_BARE_PAYLOAD) {
-      return start;
+  private boolean tryHexDump(CharSequence text, HexDumpScanner dump, List<EmbeddedAsset> assets) {
+    if (dump.end() == dump.start() || dump.bytes() < MIN_BARE_PAYLOAD) {
+      return false;
     }
     final byte[] header = dump.header();
     final KnownMagics.Format format = formatOf(header, text, null);
     if (format == null) {
-      return start;
+      return false;
     }
-    final Span span = new Span(start, dump.end());
+    final Span span = new Span(dump.start(), dump.end());
     assets.add(asset(span, span, format.name(), format.mediaType(), dump.bytes(), header,
         EmbeddedAsset.Encoding.HEX));
-    return dump.end();
+    return true;
   }
 
   /**
-   * Recognizes one RFC 7468 textual envelope with a supported label.
+   * Recognizes one RFC 7468 textual envelope with a supported label. The boundary lines
+   * and the body lines may end in spaces or tabs, and blank lines may precede the body, as
+   * the {@code textualmsg} grammar permits.
    *
    * @param text The text being scanned.
    * @param start The candidate boundary marker start.
    * @param assets The list to add a finding to.
    * @return The end of the envelope, or {@code start} when none begins here.
+   * @see <a href="https://www.rfc-editor.org/rfc/rfc7468.html#section-3">RFC 7468 section 3</a>
    */
   private int tryPem(CharSequence text, int start, List<EmbeddedAsset> assets) {
     if (!lineBoundaryBefore(text, start)) {
@@ -489,10 +536,11 @@ public final class CursorAssetDetector implements AssetDetector {
       if (!matches(text, start, type.begin())) {
         continue;
       }
-      final int bodyStart = lineBreakEnd(text, start + type.begin().length());
-      if (bodyStart == start + type.begin().length()) {
+      final int beginEnd = skipSpacesAndTabs(text, start + type.begin().length());
+      if (lineBreakEnd(text, beginEnd) == beginEnd) {
         return start;
       }
+      final int bodyStart = skipBlankLines(text, beginEnd);
       int i = bodyStart;
       int encodedLength = 0;
       int padding = 0;
@@ -501,7 +549,7 @@ public final class CursorAssetDetector implements AssetDetector {
       while (i < text.length()) {
         if (matches(text, i, type.end())) {
           final int spanEnd = i + type.end().length();
-          if (!sawBody || !lineBoundaryAfter(text, spanEnd)
+          if (!sawBody || !lineBoundaryAfter(text, skipSpacesAndTabs(text, spanEnd))
               || encodedLength % 4 != 0) {
             return start;
           }
@@ -519,12 +567,16 @@ public final class CursorAssetDetector implements AssetDetector {
           return start;
         }
         final int lineEnd = lineEnd(text, i);
-        final int lineLength = lineEnd - i;
+        int contentEnd = lineEnd;
+        while (contentEnd > i && isSpaceOrTab(text.charAt(contentEnd - 1))) {
+          contentEnd--;
+        }
+        final int lineLength = contentEnd - i;
         if (lineLength == 0 || lineLength > 64) {
           return start;
         }
         boolean paddedLine = false;
-        for (int at = i; at < lineEnd; at++) {
+        for (int at = i; at < contentEnd; at++) {
           final char c = text.charAt(at);
           if (isBase64Char(c) && !paddedLine) {
             encodedLength++;
@@ -537,7 +589,7 @@ public final class CursorAssetDetector implements AssetDetector {
           }
         }
         sawBody = true;
-        payloadEnd = lineEnd;
+        payloadEnd = contentEnd;
         final int next = lineBreakEnd(text, lineEnd);
         if (next == lineEnd || (paddedLine && !matches(text, next, type.end()))) {
           return start;
@@ -547,6 +599,50 @@ public final class CursorAssetDetector implements AssetDetector {
       return start;
     }
     return start;
+  }
+
+  /**
+   * Skips spaces and tabs.
+   *
+   * @param text The text.
+   * @param at The index to start at.
+   * @return The index of the first other character, or the text length.
+   */
+  private int skipSpacesAndTabs(CharSequence text, int at) {
+    int i = at;
+    while (i < text.length() && isSpaceOrTab(text.charAt(i))) {
+      i++;
+    }
+    return i;
+  }
+
+  /**
+   * Skips the line break that ends a PEM begin line and any blank lines after it, made of
+   * spaces, tabs and CRLF or LF line breaks.
+   *
+   * @param text The text.
+   * @param at The index of the line break that ends the begin line.
+   * @return The index of the first character of the body.
+   */
+  private int skipBlankLines(CharSequence text, int at) {
+    int i = at;
+    while (true) {
+      final int next = skipSpacesAndTabs(text, lineBreakEnd(text, i));
+      if (next == i) {
+        return i;
+      }
+      i = next;
+    }
+  }
+
+  /**
+   * Whether the character is a space or a tab, the {@code WSP} of RFC 5234.
+   *
+   * @param c The character.
+   * @return {@code true} for a space or a tab.
+   */
+  private boolean isSpaceOrTab(char c) {
+    return c == ' ' || c == '\t';
   }
 
   /**
@@ -728,6 +824,9 @@ public final class CursorAssetDetector implements AssetDetector {
     int lineLength = 0;
     int wrapWidth = 0;
     int padding = 0;
+    // The payload ends behind its last character; beforeLast is where it ends without it.
+    int lastEnd = start;
+    int beforeLast = start;
     boolean urlSafe = false;
     boolean standardOnly = false;
     while (i < length) {
@@ -745,7 +844,9 @@ public final class CursorAssetDetector implements AssetDetector {
         standardOnly |= c == '+' || c == '/';
         encodedLength++;
         lineLength++;
+        beforeLast = lastEnd;
         i++;
+        lastEnd = i;
         continue;
       }
       if (c == '=' && padding < 2) {
@@ -767,14 +868,16 @@ public final class CursorAssetDetector implements AssetDetector {
       }
       break;
     }
+    final boolean thirdPadding = i < length && text.charAt(i) == '=';
     if (encodedLength % 4 == 1 && padding == 0) {
-      i--;
+      // No base64 text ends here: drop the last character with any line break before it.
+      i = beforeLast;
       encodedLength--;
     }
     final boolean valid = encodedLength >= 2
         && !(urlSafe && (standardOnly || wrapWidth > 0))
         && (padding == 0 || encodedLength % 4 == 0)
-        && (i == length || text.charAt(i) != '=');
+        && !thirdPadding;
     return new Payload(start, i, encodedLength, padding, urlSafe, valid);
   }
 
@@ -1159,17 +1262,56 @@ public final class CursorAssetDetector implements AssetDetector {
   }
 
   /**
-   * Takes the subtype of a media type as the format name for a declared type the
-   * header does not identify.
+   * Takes the subtype of a declared media type, in lower case, as the format name when
+   * the header does not identify the format. Media types are compared without regard to
+   * case, as <a href="https://www.rfc-editor.org/rfc/rfc2045.html#section-5.1">RFC 2045</a>
+   * specifies.
    *
-   * @param mediaType The media type.
-   * @return The subtype.
+   * @param mediaType The declared media type, checked by {@link #hasTypeAndSubtype(String)}.
+   * @return The subtype in lower case.
    */
   private String subtype(String mediaType) {
     final int slash = mediaType.indexOf('/');
     final int parameter = mediaType.indexOf(';', slash + 1);
     final int end = parameter >= 0 ? parameter : mediaType.length();
-    return slash >= 0 && slash + 1 < end ? mediaType.substring(slash + 1, end) : mediaType;
+    return StringUtil.toLowerCase(mediaType.substring(slash + 1, end));
+  }
+
+  /**
+   * Tests whether a declared media type starts with a type and a subtype, each a
+   * non-empty run of
+   * <a href="https://www.rfc-editor.org/rfc/rfc9110.html#section-5.6.2">token characters</a>,
+   * before any parameter.
+   *
+   * @param mediaType The media type written in a data URI.
+   * @return {@code true} if the media type names a type and a subtype.
+   */
+  private boolean hasTypeAndSubtype(String mediaType) {
+    final int parameter = mediaType.indexOf(';');
+    final int end = parameter >= 0 ? parameter : mediaType.length();
+    final int slash = mediaType.indexOf('/');
+    if (slash <= 0 || slash + 1 >= end) {
+      return false;
+    }
+    for (int i = 0; i < end; i++) {
+      if (i != slash && !isTokenChar(mediaType.charAt(i))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Whether a character is an RFC 9110 {@code tchar}.
+   *
+   * @param c The character.
+   * @return {@code true} for an ASCII letter, digit or one of {@code !#$%&'*+-.^_`|~}.
+   */
+  private boolean isTokenChar(char c) {
+    return StringUtil.isAsciiLetter(c) || StringUtil.isAsciiDigit(c) || switch (c) {
+      case '!', '#', '$', '%', '&', '\'', '*', '+', '-', '.', '^', '_', '`', '|', '~' -> true;
+      default -> false;
+    };
   }
 
   /**

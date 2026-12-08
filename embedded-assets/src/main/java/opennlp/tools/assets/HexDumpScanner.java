@@ -31,7 +31,9 @@ import opennlp.tools.util.StringUtil;
  * none does. The first gap fixes the separator for its line. A dump may continue on the
  * next line after a CRLF or LF, optionally preceded by the separator and followed by
  * spaces or tabs. The run must stand alone: no ASCII letter, digit or {@code _} may
- * touch its first or last pair.</p>
+ * touch its first or last pair. A continuation line whose last pair touches one is prose
+ * that starts with hex letters, such as {@code faded}, and the dump ends with the line
+ * before it.</p>
  */
 final class HexDumpScanner {
 
@@ -39,9 +41,11 @@ final class HexDumpScanner {
   static final int HEADER_BYTES = 64;
 
   private final CharSequence text;
+  private final int start;
   private final byte[] header = new byte[HEADER_BYTES];
   private int bytes;
   private int end;
+  private int scannedEnd;
 
   /**
    * Scans the dump starting at an index.
@@ -51,8 +55,30 @@ final class HexDumpScanner {
    */
   HexDumpScanner(CharSequence text, int start) {
     this.text = text;
+    this.start = start;
     this.end = start;
-    scan(start);
+    this.scannedEnd = start;
+    scan();
+  }
+
+  /**
+   * Returns the index the scan started at.
+   *
+   * @return The start of the dump, when there is one.
+   */
+  int start() {
+    return start;
+  }
+
+  /**
+   * Returns the end of the last pair the scan read, whether or not it found a dump. A dump
+   * that starts at a later pair of the same run is a part of this run, not a dump of its
+   * own.
+   *
+   * @return The end of the run read, equal to the start when no pair starts there.
+   */
+  int scannedEnd() {
+    return scannedEnd;
   }
 
   /**
@@ -82,7 +108,8 @@ final class HexDumpScanner {
     return Arrays.copyOf(header, Math.min(bytes, HEADER_BYTES));
   }
 
-  private void scan(int start) {
+  /** Reads the run of pairs at the start index. */
+  private void scan() {
     if (start > 0 && touches(text.charAt(start - 1))) {
       return;
     }
@@ -93,10 +120,14 @@ final class HexDumpScanner {
     }
     add(p);
     int last = p;
+    int lineEnd = -1;
+    int lineBytes = 0;
     String separator = null;
     while (true) {
       final int lineNext = nextLine(p, separator, prefixed);
       if (lineNext >= 0) {
+        lineEnd = last;
+        lineBytes = bytes;
         separator = null;
         p = lineNext;
         add(p);
@@ -116,9 +147,15 @@ final class HexDumpScanner {
       add(p);
       last = p;
     }
+    scannedEnd = last;
     if (last < text.length() && touches(text.charAt(last))) {
-      bytes = 0;
-      return;
+      if (lineEnd < 0) {
+        bytes = 0;
+        return;
+      }
+      // The last line runs into a word, so it is prose: the dump ends with the line before.
+      last = lineEnd;
+      bytes = lineBytes;
     }
     end = last;
   }

@@ -91,10 +91,29 @@ public class AssetAnnotatorTest {
     assertEquals(message, e.getMessage());
   }
 
+  /**
+   * An asset may end exactly at the end of the text, and the annotations keep the order
+   * and spans the detector returned, overlaps included.
+   */
+  @Test
+  void testKeepsAssetsThatEndAtTheEndOfTheText() {
+    final EmbeddedAsset whole = new EmbeddedAsset(new Span(0, 10), new Span(0, 10), "png",
+        "image/png", 7, -1, -1);
+    final EmbeddedAsset inner = new EmbeddedAsset(new Span(6, 10), new Span(6, 10), "png",
+        "image/png", 3, -1, -1);
+
+    final List<Annotation<EmbeddedAsset>> assets = new AssetAnnotator(text -> List.of(whole,
+        inner)).annotate(Document.of("short text")).get(AssetAnnotator.ASSETS);
+
+    assertEquals(2, assets.size());
+    assertEquals(whole, assets.get(0).value());
+    assertEquals(new Span(6, 10), assets.get(1).span());
+  }
+
   /** @return Detector results that violate the {@link AssetDetector} contract. */
   private static Stream<Arguments> misbehavingDetectors() {
-    final EmbeddedAsset outside = new EmbeddedAsset(new Span(4, 20), new Span(4, 20), "png",
-        "image/png", 12, -1, -1);
+    final EmbeddedAsset outside = new EmbeddedAsset(new Span(4, 11), new Span(4, 11), "png",
+        "image/png", 5, -1, -1);
     final List<EmbeddedAsset> holdsNull = new ArrayList<>();
     holdsNull.add(null);
     return Stream.of(
