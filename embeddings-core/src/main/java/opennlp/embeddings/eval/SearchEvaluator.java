@@ -326,8 +326,9 @@ public final class SearchEvaluator {
    *
    * @param model      The embedding model. Must not be {@code null}.
    * @param passages   The passages to index and query. Must not be {@code null} or empty, must
-   *                   contain no {@code null} elements, and must have unique ids. At least one
-   *                   passage text must produce a usable embedding.
+   *                   contain no {@code null} elements, and must have unique ids without a
+   *                   carriage return or line feed. At least one passage text must produce a
+   *                   usable embedding.
    * @param dictionary The dictionary entries for the definition-to-headword evaluation. Must
    *                   not be {@code null}, must contain no {@code null} elements, and must have
    *                   unique headwords. It may be empty, which skips that evaluation's queries.
@@ -510,8 +511,8 @@ public final class SearchEvaluator {
    *
    * @param passages The passage inputs.
    * @param dictionary The dictionary inputs.
-   * @throws IllegalArgumentException Thrown if an element is {@code null} or an identifier
-   *     repeats.
+   * @throws IllegalArgumentException Thrown if an element is {@code null}, a passage id holds a
+   *     carriage return or line feed, or an identifier repeats.
    */
   static void validateInputs(List<CasePassage> passages,
                              List<DictionaryEntry> dictionary) {
@@ -520,6 +521,10 @@ public final class SearchEvaluator {
       final CasePassage passage = passages.get(i);
       if (passage == null) {
         throw new IllegalArgumentException("passages must not contain null at index " + i);
+      }
+      if (passage.id().indexOf('\n') >= 0 || passage.id().indexOf('\r') >= 0) {
+        throw new IllegalArgumentException(
+            "passage id must not contain a carriage return or line feed at index " + i);
       }
       if (!passageIds.add(passage.id())) {
         throw new IllegalArgumentException("passage id must be unique: " + passage.id());
