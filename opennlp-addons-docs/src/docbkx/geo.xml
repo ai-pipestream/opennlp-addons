@@ -587,7 +587,8 @@ List<GeoResolution> resolutions = geocoder.resolve(text, mentions);
 			A mention votes once, however many location annotations cover its span.
 			A resolution at confidence zero, an entry without a country code, and a
 			mention that resolves to nothing and names no country cast no vote; a
-			document without any vote gets an empty layer. An
+			document without any vote gets an empty layer. A document that already
+			carries the layer is rejected before the geocoder runs, and an
 			<code>IOException</code> of the geocoder surfaces as an
 			<code>UncheckedIOException</code>. The annotator holds no per-call state
 			and is as thread-safe as its geocoder. The example is checked by

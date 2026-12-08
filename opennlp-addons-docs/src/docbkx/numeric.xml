@@ -566,8 +566,10 @@ List<MoneyAmount> mentions = new CursorMoneyExtractor()
 			below the margin, a winning code outside the ISO 3166-1 list of the JDK, or
 			a country without a qualifying locale, such as Switzerland, whose franc is
 			written <code>CHF</code>, keeps the default extractor: the default symbol
-			table and the <code>LATIN_US</code> notation. The extractor of each country
-			is built once and cached, and one annotator can be shared between threads.
+			table and the <code>LATIN_US</code> notation. The layer is added through a
+			<code>MoneyAnnotator</code> over the chosen extractor, with the contract of
+			<xref linkend="tools.numeric.annotators"/>. The extractor of each country is
+			built once and cached, and one annotator can be shared between threads.
 		</para>
 		<para>
 			The listings below are checked by
