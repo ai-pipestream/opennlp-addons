@@ -37,7 +37,10 @@ A gazetteer maps place names to place records. The module provides:
   [README-geocode-annotator.md](README-geocode-annotator.md);
 - `DocumentRegionAnnotator`, which turns the geocoded locations of a document into
   a ballot of the countries it is about, described in
-  [README-region-vote.md](README-region-vote.md).
+  [README-region-vote.md](README-region-vote.md);
+- `HierarchyAnnotator`, which expands each geocoded location into the places that
+  contain it through a place hierarchy, described in
+  [README-hierarchy-annotator.md](README-hierarchy-annotator.md).
 
 Every gazetteer matches names by one Unicode rule: NFKC, full case folding without
 a locale, accent folding, typographic apostrophes and invisible characters
