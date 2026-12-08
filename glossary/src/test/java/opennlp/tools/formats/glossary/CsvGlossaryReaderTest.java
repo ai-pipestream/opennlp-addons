@@ -23,6 +23,8 @@ import java.util.List;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import opennlp.tools.glossary.GlossaryEntry;
 import opennlp.tools.util.InvalidFormatException;
@@ -106,6 +108,22 @@ public class CsvGlossaryReaderTest {
 
     Assertions.assertEquals(2, entries.size());
     Assertions.assertEquals("Q2", entries.get(1).id());
+  }
+
+  /**
+   * Skips lines made only of Unicode whitespace, like empty lines, anywhere in the input.
+   *
+   * @param blank The content of the blank line.
+   * @throws IOException If reading fails.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {" ", "  \t", "\u00A0", "\u3000", "\u2028"})
+  void testWhitespaceOnlyLinesAreSkipped(String blank) throws IOException {
+    final List<GlossaryEntry> entries = new CsvGlossaryReader()
+        .read(utf8(blank + "\nQ1,hot dog\n" + blank + "\r\nQ2,New York City\n" + blank));
+
+    Assertions.assertEquals(List.of(new GlossaryEntry("Q1", "hot dog"),
+        new GlossaryEntry("Q2", "New York City")), entries);
   }
 
   /**
