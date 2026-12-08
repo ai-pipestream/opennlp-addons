@@ -142,6 +142,27 @@ public class ConlluCorefDocumentStreamTest {
     }
   }
 
+  /**
+   * A UTF-8 file may open with a byte order mark; the reader drops it, so the first line
+   * is read as the comment or word line it is.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {
+      "\uFEFF# newdoc id = d1\n1\tAcme\tAcme\tPROPN\tNNP\t_\t0\troot\t_\tEntity=(3)\n",
+      "\uFEFF1\tAcme\tAcme\tPROPN\tNNP\t_\t0\troot\t_\tEntity=(3)\n"
+  })
+  void testIgnoresLeadingByteOrderMark(String conllu) throws IOException {
+    try (ConlluCorefDocumentStream stream = stream(conllu, ConlluTagset.X)) {
+      final Document document = stream.read();
+      Assertions.assertEquals("Acme", document.text());
+      Assertions.assertEquals(List.of(new Span(0, 4)),
+          document.get(CorefAnnotator.GOLD_CHAINS).stream().map(Annotation::span).toList());
+      Assertions.assertNull(stream.read());
+      stream.reset();
+      Assertions.assertEquals("Acme", stream.read().text());
+    }
+  }
+
   @Test
   void testRejectsEmptyEntityAttribute() throws IOException {
     final String conllu = "1\tAcme\tAcme\tPROPN\tNNP\t_\t0\troot\t_\tEntity=\n";
