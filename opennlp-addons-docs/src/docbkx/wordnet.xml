@@ -219,8 +219,10 @@ lexicon.synset(hypernymId).orElseThrow().lemmas();  // ["software"], a base syns
 			pronunciations, examples, and counts stay outside
 			the <code>LexicalKnowledgeBase</code> contract, in extensions exactly as
 			in ordinary lexicons. Because a <code>Synset</code> carries one gloss, a
-			base gloss always wins; the first external definition only fills a base gloss
-			that is empty.
+			base gloss always wins. The definitions of an <code>ExternalSynset</code>,
+			joined with <code>"; "</code> in document order as for an ordinary synset,
+			only fill a base gloss that is empty; in a chain, the first extension that
+			fills it wins.
 		</para>
 	</section>
 

@@ -792,10 +792,7 @@ public final class WnLmfReader {
           if (currentSynset != null) {
             currentSynset.definitions.add(reader.getElementText());
           } else {
-            final String definition = reader.getElementText();
-            if (currentExternalSynset.definition == null) {
-              currentExternalSynset.definition = definition;
-            }
+            currentExternalSynset.definitions.add(reader.getElementText());
           }
         }
         case "SynsetRelation" -> {
@@ -897,9 +894,10 @@ public final class WnLmfReader {
         }
         case EXTERNAL_SYNSET_ELEMENT -> {
           if (currentExternalSynset != null) {
+            final List<String> definitions = currentExternalSynset.definitions;
             externalSynsets.add(new RawExternalSynset(currentExternalSynset.id,
-                currentExternalSynset.definition, currentExternalSynset.relations,
-                currentExternalSynset.line));
+                definitions.isEmpty() ? null : String.join("; ", definitions),
+                currentExternalSynset.relations, currentExternalSynset.line));
           }
           currentExternalSynset = null;
         }
@@ -1226,7 +1224,7 @@ public final class WnLmfReader {
       private final String id;
       private final int line;
       private final List<RawRelation> relations = new ArrayList<>(2);
-      private String definition;
+      private final List<String> definitions = new ArrayList<>(1);
 
       /**
        * Records an external synset before reading added content.

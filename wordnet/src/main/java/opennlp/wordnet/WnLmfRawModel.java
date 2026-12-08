@@ -215,7 +215,8 @@ final class WnLmfRawModel {
    * One parsed {@code ExternalSynset}: a reference to a base synset plus added content.
    *
    * @param id         The base synset id this declaration targets.
-   * @param definition The first nested definition, or {@code null} when there is none.
+   * @param definition The nested definitions joined with {@code "; "} in document order, or
+   *                   {@code null} when there is none.
    * @param relations  The added synset relations in source order.
    * @param line       The line the element started on.
    */
