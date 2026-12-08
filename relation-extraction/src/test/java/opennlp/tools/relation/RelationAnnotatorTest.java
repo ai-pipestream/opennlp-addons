@@ -244,27 +244,34 @@ public class RelationAnnotatorTest {
     Assertions.assertEquals("RelationAnnotator", annotator.toString());
   }
 
-  @Test
-  void testInvalidDependencyLayersAreRejected() {
+  static Stream<Arguments> malformedDependencyLayers() {
+    return Stream.of(
+        Arguments.of(List.of(new DependencyArc(DependencyArc.ROOT_HEAD, 0, "root")),
+            "document needs aligned " + Layers.TOKENS + " and "
+                + DependencyAnnotator.DEPENDENCIES + " layers"),
+        Arguments.of(List.of(
+            new DependencyArc(1, 0, "dep"),
+            new DependencyArc(DependencyArc.ROOT_HEAD, 0, "root")),
+            "token 0 has more than one dependency arc"),
+        Arguments.of(List.of(
+            new DependencyArc(2, 0, "dep"),
+            new DependencyArc(DependencyArc.ROOT_HEAD, 1, "root")),
+            "dependency arc of token 0 has head 2 outside the token layer of 2 tokens"),
+        Arguments.of(List.of(
+            new DependencyArc(DependencyArc.ROOT_HEAD, 0, "root"),
+            new DependencyArc(0, 5, "dep")),
+            "dependency arc names token 5 outside the token layer of 2 tokens"));
+  }
+
+  @ParameterizedTest
+  @MethodSource("malformedDependencyLayers")
+  void testMalformedDependencyLayerIsRejected(List<DependencyArc> arcs, String message) {
     final RelationAnnotator annotator = new RelationAnnotator(List.of(
         new RelationPattern("t", "<dep", null)));
 
-    final Document missingArc = twoEntityDocument(List.of(
-        new DependencyArc(DependencyArc.ROOT_HEAD, 0, "root")));
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> annotator.annotate(missingArc));
-
-    final Document duplicateDependent = twoEntityDocument(List.of(
-        new DependencyArc(1, 0, "dep"),
-        new DependencyArc(DependencyArc.ROOT_HEAD, 0, "root")));
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> annotator.annotate(duplicateDependent));
-
-    final Document headOutOfRange = twoEntityDocument(List.of(
-        new DependencyArc(2, 0, "dep"),
-        new DependencyArc(DependencyArc.ROOT_HEAD, 1, "root")));
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> annotator.annotate(headOutOfRange));
+    final IllegalArgumentException e = Assertions.assertThrows(
+        IllegalArgumentException.class, () -> annotator.annotate(twoEntityDocument(arcs)));
+    Assertions.assertEquals(message, e.getMessage());
   }
 
   @Test
