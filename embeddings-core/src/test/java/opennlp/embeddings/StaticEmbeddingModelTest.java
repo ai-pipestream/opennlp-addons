@@ -744,11 +744,10 @@ class StaticEmbeddingModelTest {
         e.getMessage());
   }
 
-  // Model2Vec reads max_length from config.json (512 when absent, no limit when null), cuts
-  // the text to max_length times the median vocabulary token length in code points before
-  // tokenizing, and keeps the first max_length tokens, unknown tokens included, before it
-  // drops the unknown ones. Every fixture token is 5 code points long except "cat", so the
-  // median is 5.
+  // max_length comes from config.json (512 when absent, no limit when null). The text is cut
+  // to max_length times the median vocabulary token length in code points before tokenizing,
+  // and the first max_length tokens are kept, unknown tokens included, before the unknown ones
+  // are dropped. Every fixture token is 5 code points long except "cat", so the median is 5.
   private StaticEmbeddingModel loadWithMaxLength(Path dir, String maxLength) throws IOException {
     writeVocab(dir);
     writeSafetensors(dir, false);

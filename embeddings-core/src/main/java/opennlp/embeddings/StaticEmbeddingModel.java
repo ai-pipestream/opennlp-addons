@@ -68,8 +68,9 @@ import opennlp.tools.util.java.Experimental;
  *
  * <p>Embedding pools at most {@link #maxTokens()} tokens per text, the {@code max_length} of a
  * model directory's {@code config.json} as Model2Vec reads it: 512 when the field is absent,
- * no limit when it is JSON {@code null}. Unknown pieces count toward the limit although they
- * are not pooled. The text is first cut to the limit times the median code point length of the
+ * no limit when it is JSON {@code null}. Every token the tokenizer emits counts toward the
+ * limit, unknown pieces included although they are not pooled, and a matched term counts as
+ * one. The text is first cut to the limit times the median code point length of the
  * vocabulary tokens. The explicit file loaders use the default of 512;
  * {@link #withMaxTokens(int)} gives a model with another limit.</p>
  *
@@ -1004,10 +1005,10 @@ public final class StaticEmbeddingModel implements TextEmbedder {
   /**
    * Feeds the matrix row of every poolable subword piece of a text to the action, while the
    * token budget lasts. Every piece the tokenizer emits spends one token, unknown pieces and a
-   * word-boundary marker that covers no character included, as Model2Vec truncates before it
-   * drops unknown tokens. Only the frame pieces a WordPiece encoder adds around an encoding,
-   * which cover no character and are never pooled, spend nothing: Model2Vec encodes without
-   * them.
+   * word-boundary marker that covers no character included: the limit is applied before the
+   * unknown pieces are dropped, the same way for every tokenizer family. Only the frame pieces
+   * a WordPiece encoder adds around an encoding, which cover no character and are never pooled,
+   * spend nothing: Model2Vec encodes without them.
    *
    * @param text   The text to tokenize.
    * @param action Receives each piece's row.

@@ -20,19 +20,19 @@
 	<section xml:id="tools.embeddings.introduction">
 		<title>Introduction</title>
 		<para>
-			The <code>embeddings-core</code> module produces sentence and word
-			embedding vectors from a static (non-contextual) embedding table: a per-token vector
-				matrix plus WordPiece or SentencePiece tokenization. The module loads Model2Vec
-				layouts.
-				Embedding uses table lookups, mean pooling, and optional normalization, without a
-				model forward pass or native runtime.
+			The <code>embeddings-core</code> module produces sentence and word embedding vectors from
+			a static (non-contextual) embedding table: a vector per token, and the WordPiece, Unigram
+			or SentencePiece tokenizer that splits text into those tokens. It loads the
+			<link xlink:href="https://github.com/MinishLab/model2vec">Model2Vec</link> release
+			layout. Embedding looks up the rows of a text's tokens, averages them and optionally
+			L2-normalizes the result, without a model forward pass or a native runtime. Unigram and
 			SentencePiece support covers multilingual tables distilled from encoders of the
 			XLM-RoBERTa family, whose vectors embed different languages into the same space.
 		</para>
 		<para>
-				Use it for semantic similarity, deduplication, candidate retrieval, clustering, or
-				classifier features when a static table suits the task. Use a contextual model when
-				the task depends on distinguishing word senses in context.
+			Use it for semantic similarity, deduplication, candidate retrieval, clustering, or
+			classifier features when a static table suits the task. Use a contextual model when
+			the task depends on distinguishing word senses in context.
 		</para>
 		<para>
 			OpenNLP also supports contextual, ONNX-backed sentence vectors in the
@@ -47,10 +47,10 @@
 		</para>
 		<para>
 			The public API of this module
-			(<code>StaticEmbeddingModel</code>, <code>SafetensorsFile</code>,
-			<code>TensorInfo</code>, and <code>Neighbor</code>), together with the
-			<code>TextEmbedder</code> interface
-			in <code>opennlp-api</code>, is experimental and may change in a later release.
+			(<code>StaticEmbeddingModel</code>, <code>StaticTextEmbedderProvider</code>,
+			<code>Neighbor</code>, <code>SafetensorsFile</code> and <code>TensorInfo</code>),
+			together with the <code>TextEmbedder</code> interface in <code>opennlp-api</code>, is
+			experimental and may change in a later release.
 		</para>
 	</section>
 
@@ -69,8 +69,9 @@
 			Use <code>Providers.of(TextEmbedderProvider.class).select(spec).create(spec)</code>
 			with a <code>ProviderSpec</code> containing the model path and options. Discovery
 			uses the spec alone, without reading model files. The <code>static</code> provider
-			accepts local paths without an <code>.onnx</code> suffix and no options;
-			<code>create</code> checks the model directory and its configuration files.
+			accepts local paths without an <code>.onnx</code> suffix (in any letter case) and no
+			options; <code>create</code> loads the path as a model directory, as
+			<code>StaticEmbeddingModel.load(Path)</code> does.
 			The <code>onnx</code> provider accepts local <code>*.onnx</code> paths and its
 			vocabulary, casing, pooling, normalization and maximum-length options.
 			The highest-priority matching provider wins. The registry's
@@ -81,47 +82,45 @@
 			when finished. Direct <code>StaticEmbeddingModel.load</code> calls remain
 			available, including for directory names ending in <code>.onnx</code>, which
 			registry routing reserves for ONNX models.
+			<code>StaticEmbeddingUsageExampleTest.testProviderLookup</code> runs this example.
 		</para>
+		<programlisting language="java">
+			<![CDATA[
+ProviderSpec spec = ProviderSpec.of(Path.of("/path/to/model-directory"), Map.of());
+try (TextEmbedder embedder =
+         Providers.of(TextEmbedderProvider.class).select(spec).create(spec)) {
+  float[] vector = embedder.embed("king");
+}]]>
+		</programlisting>
 	</section>
 
 	<section xml:id="tools.embeddings.api">
 		<title>Embedding Text with the API</title>
 		<para>
-			A model directory loads with a single call, and the tokenizer family is detected from
-			the files present. A WordPiece model carries <code>vocab.txt</code>,
-			<code>model.safetensors</code>, <code>config.json</code>, and
-			<code>tokenizer_config.json</code>; a Model2Vec Unigram model carries
-			<code>tokenizer.json</code>, <code>model.safetensors</code>, and
-			<code>config.json</code>. Its JSON file contains the Unigram vocabulary, scores,
-			normalizer, and pre-tokenizer. Separate-file SentencePiece directories may also carry a
-			trained <code>.model</code> file. The tokenizer and pooling switches are read from the
-			model's own configuration files:
+			A model directory loads with a single call; the tokenizer family is detected from the
+			files present, and the tokenizer and pooling switches are read from the model's own
+			configuration files.
+			<code>StaticEmbeddingUsageExampleTest.testEmbedSimilarityNeighborsAndAnalogy</code>
+			runs this example on a two-column table in which <code>analogy</code> returns
+			<code>queen</code>.
 		</para>
 		<programlisting language="java">
 			<![CDATA[
 StaticEmbeddingModel model = StaticEmbeddingModel.load(Path.of("/path/to/model-directory"));
 
-float[] vector = model.embed("The quick brown fox");
-double similarity = model.similarity("coffee", "espresso");
-List<Neighbor> neighbors = model.mostSimilar("coffee", 5);
+float[] vector = model.embed("king");
+double similarity = model.similarity("king", "queen");
+List<Neighbor> neighbors = model.mostSimilar("king", 3);
 List<Neighbor> analogy = model.analogy("man", "king", "woman", 1);]]>
 		</programlisting>
-		<para>
-			Embedding pools at most <code>max_length</code> tokens from the model's
-			<code>config.json</code>, as Model2Vec does: 512 when the field is absent, and no limit
-			when it is <code>null</code>. Unknown tokens count toward the limit even though they are
-			not pooled, and a matched term counts as one token. Before tokenizing, the text is cut
-			to the limit times the median code point length of the vocabulary tokens.
-			<code>maxTokens()</code> reports the limit in effect.
-		</para>
 		<para>
 			For a model laid out differently, the explicit overloads take the data files and the
 			switches directly. The WordPiece overload takes whether the tokenizer lower-cases
 			(and strips accents) and whether embeddings are L2-normalized; both are properties of
 			the model, published in its configuration. The SentencePiece overload has no casing
 			switch, because the trained <code>.model</code> file carries the model's own text
-			normalizer. Models loaded through the explicit overloads use the default limit of 512
-			tokens.
+			normalizer. <code>StaticEmbeddingUsageExampleTest.testExplicitOverloads</code> runs
+			this example.
 		</para>
 		<programlisting language="java">
 			<![CDATA[
@@ -137,15 +136,221 @@ StaticEmbeddingModel multilingual = StaticEmbeddingModel.loadSentencePiece(
 ]]>
 		</programlisting>
 		<para>
-			Matrix rows are resolved by piece string, never by tokenizer id, because the two
-			files of a separate-file SentencePiece model may order and offset their ids differently.
-			A poolable piece with no matrix row is rejected during loading. A self-contained
-			Model2Vec Unigram layout loads directly from its <code>tokenizer.json</code>.
+			Instances are immutable and safe for concurrent use, so one loaded model can serve
+			every thread of an application. Each text is embedded alone: <code>embedAll</code>
+			gives every text of a batch the vector <code>embed</code> gives it, whatever the other
+			texts are. Malformed model files raise an <code>InvalidFormatException</code> that names
+			the file; a <code>null</code> argument or a missing file raises an
+			<code>IllegalArgumentException</code>.
+		</para>
+	</section>
+
+	<section xml:id="tools.embeddings.layouts">
+		<title>Model Directory Layouts</title>
+		<para>
+			<code>StaticEmbeddingModel.load(Path)</code> recognizes three layouts. When a directory
+			holds files of more than one, the first match in this list wins:
+		</para>
+		<itemizedlist>
+			<listitem>
+				<para>WordPiece: <code>vocab.txt</code> (one token per line, the line number is the
+				row), <code>model.safetensors</code>, <code>config.json</code> and
+				<code>tokenizer_config.json</code>. The vocabulary must contain <code>[UNK]</code>;
+				<code>[CLS]</code> and <code>[SEP]</code> may be missing, as in a Model2Vec table
+				that dropped them.</para>
+			</listitem>
+			<listitem>
+				<para>SentencePiece: a trained model (<code>sentencepiece.bpe.model</code>,
+				<code>spiece.model</code> or <code>tokenizer.model</code>, tried in that order), a
+				Unigram <code>tokenizer.json</code> that names the rows, <code>model.safetensors</code>
+				and <code>config.json</code>. The <code>.model</code> file normalizes and segments;
+				every piece it can emit, except its control and unknown pieces, must have a row.</para>
+			</listitem>
+			<listitem>
+				<para>Unigram: a self-contained <code>tokenizer.json</code>,
+				<code>model.safetensors</code> and <code>config.json</code>. The JSON file carries
+				the vocabulary, the scores, the normalizer and the pre-tokenizer.</para>
+			</listitem>
+		</itemizedlist>
+		<para>
+			A directory with none of these raises an <code>InvalidFormatException</code>. The rows
+			of a <code>tokenizer.json</code> are its <code>model.vocab</code> list in order, with
+			<code>added_tokens</code> laid over it: an added token at an existing id must agree
+			with the piece there, and in the SentencePiece layout one at the next id appends a
+			row. Rows are resolved by piece
+			string, never by tokenizer id, because the two files of a SentencePiece directory may
+			order and offset their ids differently.
 		</para>
 		<para>
-			Instances are immutable and safe for concurrent use, so one loaded model can serve
-			every thread of an application. Texts with no in-vocabulary tokens embed to a zero
-			vector, and <code>similarity</code> reports <code>0</code> for them.
+			The configuration files are read for these fields only:
+		</para>
+		<itemizedlist>
+			<listitem>
+				<para><code>config.json</code>: <code>normalize</code>, a required boolean that
+				selects L2 normalization; <code>pooling</code>, which may only be
+				<code>"mean"</code>; and <code>max_length</code>, the token limit described in
+				<xref linkend="tools.embeddings.pooling"/>.</para>
+			</listitem>
+			<listitem>
+				<para><code>tokenizer_config.json</code> (WordPiece only):
+				<code>do_lower_case</code>, a required boolean, and <code>strip_accents</code>,
+				which may be absent or <code>null</code> or must equal <code>do_lower_case</code>,
+				because one switch lower-cases and strips accents together. A model whose two
+				settings differ loads through the explicit overload after choosing one.</para>
+			</listitem>
+		</itemizedlist>
+		<para>
+			<code>model.safetensors</code> holds one 2-D matrix in <code>F32</code>,
+			<code>F16</code>, <code>BF16</code>, <code>F64</code> or <code>I8</code>, read as
+			described in <xref linkend="tools.embeddings.safetensors"/>. Its rows are the
+			vocabulary's tokens, then the terms of <code>terms.txt</code>. Two optional 1-D tensors
+			may accompany it: <code>weights</code>, one finite weight per row, and
+			<code>mapping</code>, the matrix row of every token when Model2Vec quantized the
+			vocabulary to fewer rows. A mapped table is kept as stored, so tokens that share a row
+			share its memory. A non-finite value in the matrix or the weights, a mapping that names
+			a row outside the matrix, or a row count that does not fit the vocabulary is rejected
+			during loading.
+		</para>
+		<para>
+			A self-contained Unigram <code>tokenizer.json</code> is read for the steps Model2Vec
+			writes, and any other step is rejected with an <code>InvalidFormatException</code>
+			that names it:
+		</para>
+		<itemizedlist>
+			<listitem>
+				<para>the normalizer: a <code>Precompiled</code> character map, alone or first in a
+				<code>Sequence</code>, followed by <code>Replace</code> steps that put spaces around
+				a literal string or collapse a run of whitespace (the patterns <code>\s+</code> and
+				<code>" {2,}"</code>) to one space, and <code>Strip</code>;</para>
+			</listitem>
+			<listitem>
+				<para>the pre-tokenizer: <code>Metaspace</code> with the replacement
+				<code>▁</code>, <code>prepend_scheme</code> <code>"always"</code> and
+				<code>split</code> <code>false</code>;</para>
+			</listitem>
+			<listitem>
+				<para>the model: <code>Unigram</code> with <code>unk_id</code>,
+				<code>byte_fallback</code> and <code>vocab</code>. The special added tokens other
+				than the unknown token are control pieces: they are never pooled.</para>
+			</listitem>
+		</itemizedlist>
+		<para>
+			<code>StaticEmbeddingModelTest</code>, <code>StaticEmbeddingModelUnigramTest</code>,
+			<code>StaticEmbeddingModelSentencePieceTest</code>,
+			<code>Model2VecUnigramTokenizerTest</code> and <code>TokenizerJsonVocabTest</code> pin
+			these rules and their messages.
+		</para>
+	</section>
+
+	<section xml:id="tools.embeddings.pooling">
+		<title>Pooling and the Token Limit</title>
+		<para>
+			A text's vector is the mean of the rows of its tokens. When the table has
+			<code>weights</code>, each row is multiplied by its token's weight first, and the sum is
+			still divided by the number of pooled tokens, not by the sum of the weights. Unknown
+			tokens are never pooled, for every tokenizer family, and neither are the WordPiece
+			<code>[CLS]</code> and <code>[SEP]</code> or a SentencePiece model's control pieces. A
+			text with no pooled token (an empty text, whitespace, or only unknown characters)
+			embeds to the zero vector, which stays zero under L2 normalization. Any other vector,
+			however short, is normalized to unit length.
+		</para>
+		<para>
+			Embedding pools at most <code>maxTokens()</code> tokens per text: the
+			<code>max_length</code> of the model's <code>config.json</code>, 512 when the field is
+			absent, and no limit when it is <code>null</code>. Before tokenizing, the text is cut
+			to the limit times the median length of the vocabulary's tokens in code points (for an
+			even count, the mean of the two middle lengths, rounded down), so a very long text costs
+			no more than its beginning. The limit then counts every token the tokenizer emits, in
+			text order: the unknown tokens count before they are dropped, and so does the
+			word-boundary marker <code>▁</code> that a Unigram or SentencePiece tokenizer emits as a
+			token of its own. A matched term counts as one token. The WordPiece
+			<code>[CLS]</code> and <code>[SEP]</code> around an encoding do not count.
+		</para>
+		<para>
+			The explicit overloads read no <code>config.json</code> and use the limit of 512.
+			<code>withMaxTokens</code> returns a model with another limit that shares the table,
+			the tokenizer and the terms of the model it comes from, so it costs no loading; pass
+			<code>Integer.MAX_VALUE</code> for no limit. It also overrides the limit of a model
+			directory. <code>StaticEmbeddingUsageExampleTest.testWithMaxTokens</code> runs this
+			example.
+		</para>
+		<programlisting language="java">
+			<![CDATA[
+StaticEmbeddingModel model = StaticEmbeddingModel.load(
+    Path.of("vocab.txt"), Path.of("model.safetensors"),
+    StaticEmbeddingModel.Casing.UNCASED,
+    StaticEmbeddingModel.Normalization.L2);
+StaticEmbeddingModel limited = model.withMaxTokens(256);]]>
+		</programlisting>
+		<para>
+			These rules differ from Model2Vec's own <code>StaticModel</code> (version 0.9) on
+			purpose, so that a vector depends on its text alone: the tokenizer file's padding and
+			truncation settings are never applied, the unknown token of a Unigram tokenizer is
+			dropped as a WordPiece one is, and the limit counts the tokens before the unknown ones
+			are dropped. Special tokens typed in the text, such as <code>&lt;s&gt;</code>, are
+			segmented as text and not matched as tokens.
+			<code>StaticEmbeddingModelTest</code> and <code>StaticEmbeddingModelUnigramTest</code>
+			pin these rules.
+		</para>
+	</section>
+
+	<section xml:id="tools.embeddings.terms">
+		<title>Term Tables</title>
+		<para>
+			A model directory may carry a <code>terms.txt</code>: whole words and multi-word
+			phrases that were distilled through the teacher as units, one per line. Each term owns
+			a row after the vocabulary rows, in file order, so the matrix holds the vocabulary's
+			size plus the term count rows; <code>termCount()</code> reports the terms. Embedding
+			matches the text against the terms first, greedily longest-first at each word, pools a
+			matched term's single row in place of the subword pieces of its words, and tokenizes
+			only the text between matches. A model without the file uses subword tokenization for
+			all text.
+		</para>
+		<para>
+			Terms are matched on word runs: a run starts at a letter or digit and goes on through
+			letters, digits and combining marks, so the vowel signs of a Devanagari word or an
+			accent written as a combining mark stay in their word. Each run is lower-cased with the
+			locale-independent <code>StringUtil.toLowerCase</code>, and other characters only
+			separate runs. A term is stored in this normalized form, its runs joined by single
+			spaces, so <code>Habeas-Corpus!</code> in a text matches the term
+			<code>habeas corpus</code>. A <code>terms.txt</code> line that is not in normalized
+			form, or a term that appears twice, is rejected during loading. Text is not brought to a
+			Unicode normalization form, so a precomposed letter and its decomposed form are
+			different words.
+			<code>StaticEmbeddingModelTermTest.testTermTableExample</code> runs this example on a
+			table with the terms <code>habeas corpus</code> and <code>replevin</code>.
+		</para>
+		<programlisting language="java">
+			<![CDATA[
+StaticEmbeddingModel model = StaticEmbeddingModel.load(Path.of("/path/to/model-directory"));
+
+int terms = model.termCount();
+float[] term = model.embed("Habeas-Corpus!");
+float[] mixed = model.embed("writ of habeas corpus law");]]>
+		</programlisting>
+	</section>
+
+	<section xml:id="tools.embeddings.neighbors">
+		<title>Similarity, Neighbors and Analogies</title>
+		<para>
+			<code>similarity</code> embeds two texts and returns the cosine of their vectors, in
+			<code>[-1, 1]</code>; it is <code>0</code> when either text embeds to the zero vector.
+			<code>mostSimilar</code> scans every row of the table, the terms included, and returns
+			up to <code>topK</code> <code>Neighbor</code> records, most similar first, with
+			equal scores in row order. It never returns a special token: the WordPiece
+			<code>[CLS]</code>, <code>[SEP]</code>, <code>[UNK]</code>, <code>[PAD]</code> and
+			<code>[MASK]</code>, the SentencePiece <code>&lt;s&gt;</code>,
+			<code>&lt;/s&gt;</code>, <code>&lt;pad&gt;</code>, <code>&lt;unk&gt;</code> and
+			<code>&lt;mask&gt;</code>, the special added tokens of a <code>tokenizer.json</code>,
+			and the unknown and control pieces of a SentencePiece or Unigram tokenizer. A query
+			that embeds to the zero vector has no neighbors.
+		</para>
+		<para>
+			<code>analogy(a, b, c, topK)</code> is the classic word2vec analogy, "a is to b as c
+			is to ?": it searches for the rows nearest <code>embed(b) - embed(a) + embed(c)</code>,
+			leaving out every row the three inputs pool, found the way <code>embed</code> finds
+			them, so on an uncased model a capitalized input still leaves out its lower-cased row.
+			<code>StaticEmbeddingModelSimilarityTest</code> pins these rules.
 		</para>
 	</section>
 
@@ -155,7 +360,8 @@ StaticEmbeddingModel multilingual = StaticEmbeddingModel.loadSentencePiece(
 			A common use case is ranking documents against a query by meaning rather than by
 			shared words. <code>similarity</code> embeds both texts and returns the cosine
 			similarity of their vectors, so a small document list ranks with one call per
-			document:
+			document. <code>StaticEmbeddingSearchExampleTest</code> runs this example and checks the
+			ranking.
 		</para>
 		<programlisting language="java">
 			<![CDATA[
