@@ -82,21 +82,21 @@ class LightStemmerContractTest {
   @ParameterizedTest(name = "{0}: {1} -> {2}")
   @CsvSource({
       "en-minimal, PONIES, pony",
-      "en-minimal, 𝐱s, 𝐱s",
+      "en-minimal, \uD835\uDC31s, \uD835\uDC31s",
       "de-light, HÄUSERN, haus",
-      "de-light, Häusern, haus",
+      "de-light, Ha\u0308usern, haus",
       "de-minimal, HÄUSER, haus",
       "es-light, CHICAS, chic",
-      "es-minimal, ANÁLISIS, analisis",
+      "es-minimal, ANA\u0301LISIS, analisis",
       "fi-light, TALOISSA, talo",
-      "fi-light, 𝐱𝐲a, 𝐱𝐲a",
+      "fi-light, \uD835\uDC31\uD835\uDC32a, \uD835\uDC31\uD835\uDC32a",
       "fr-light, CHEVAUX, cheval",
-      "fr-minimal, 𝐱𝐲es, 𝐱𝐲es",
-      "hu-light, házakban, haz",
+      "fr-minimal, \uD835\uDC31\uD835\uDC32es, \uD835\uDC31\uD835\uDC32es",
+      "hu-light, ha\u0301zakban, haz",
       "it-light, RAGAZZI, ragazz",
       "no-light-bokmaal, HEMMELIGHETEN, hemmelig",
       "no-minimal-nynorsk, GUTAR, gut",
-      "pt-light, BOTÕES, bota",
+      "pt-light, BOTO\u0303ES, bota",
       "ru-light, КНИГАМИ, книг",
       "sv-light, FLICKORNA, flick",
       "sv-minimal, FLICKORNA, flick"
@@ -108,7 +108,7 @@ class LightStemmerContractTest {
   @ParameterizedTest(name = "{0}")
   @MethodSource(FIXTURES)
   void testSupplementaryPrefixRemainsIntact(String fixture, Stemmer stemmer) {
-    final String result = stemmer.stem("😀tests").toString();
+    final String result = stemmer.stem("\uD83D\uDE00tests").toString();
     assertTrue(result.length() >= 2);
     assertEquals(0x1F600, result.codePointAt(0));
   }
@@ -123,9 +123,9 @@ class LightStemmerContractTest {
   @ParameterizedTest(name = "{0}")
   @MethodSource(FIXTURES)
   void testSurrogatePairsStayWhole(String fixture, Stemmer stemmer) {
-    for (final String word : List.of("tests😀", "te😀sts",
-        "häu𝐱ern", "𝐱𝐱𝐱𝐱a",
-        "maison😀😀s", "𐐨𐐨𐐨𐐨es")) {
+    for (final String word : List.of("tests\uD83D\uDE00", "te\uD83D\uDE00sts",
+        "häu\uD835\uDC31ern", "\uD835\uDC31\uD835\uDC31\uD835\uDC31\uD835\uDC31a",
+        "maison\uD83D\uDE00\uD83D\uDE00s", "\uD801\uDC28\uD801\uDC28\uD801\uDC28\uD801\uDC28es")) {
       final String stem = stemmer.stem(word).toString();
       assertTrue(stem.codePoints().noneMatch(StringUtil::isUnpairedSurrogate),
           fixture + " split a surrogate pair of <" + word + ">: <" + stem + ">");
