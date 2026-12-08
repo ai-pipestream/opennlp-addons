@@ -197,7 +197,7 @@ public class WordNetUsageExampleTest {
     final InvalidFormatException e = assertThrows(InvalidFormatException.class,
         () -> WnLmfReader.read(
             new ByteArrayInputStream(document.getBytes(StandardCharsets.UTF_8)), "cats.xml"));
-    assertEquals("Malformed WN-LMF document cats.xml: Sense ex-cat-n-1 at line 5 references "
+    assertEquals("Malformed WN-LMF document cats.xml at line 5: Sense ex-cat-n-1 references "
         + "undeclared synset ex-feline", e.getMessage());
   }
 

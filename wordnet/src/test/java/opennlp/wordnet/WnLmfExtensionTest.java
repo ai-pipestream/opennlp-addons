@@ -591,6 +591,23 @@ class WnLmfExtensionTest {
     }
   }
 
+  /**
+   * Reports every located format error in one shape, with the line before the detail,
+   * whether the parser, the lexicon checks or the composition finds it.
+   *
+   * @param document The rejected document.
+   * @param message  The exact message.
+   * @throws IOException If the base fixture cannot be read.
+   */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("locatedFormatErrors")
+  void testFormatErrorsPutTheLineBeforeTheDetail(String document, String message)
+      throws IOException {
+    final CatalogResolver resolver = baseResolver();
+    assertEquals(message, assertThrows(InvalidFormatException.class,
+        () -> compose(document, resolver)).getMessage());
+  }
+
   /** Reports the requested base identity when resolution fails. */
   @Test
   void testBaseAbsentFromTheResolverFailsWithTheRequestedIdAndVersion() {
@@ -897,6 +914,88 @@ class WnLmfExtensionTest {
    */
   private static InputStream emptyStream() {
     return new ByteArrayInputStream(new byte[0]);
+  }
+
+  /**
+   * Supplies documents whose format error sits on a known line, one per kind of check.
+   *
+   * @return The documents and their exact messages.
+   */
+  private static Stream<Arguments> locatedFormatErrors() {
+    final String prefix = "Malformed WN-LMF document " + RESOURCE_NAME + " at line ";
+    return Stream.of(
+        Arguments.of(Named.of("blank lemma, found while parsing", """
+            <LexicalResource>
+              <LexiconExtension id="ext" label="ext" language="en" version="1.0">
+                <Extends ref="ewn" version="2020"/>
+                <LexicalEntry id="ext-blank-n">
+                  <Lemma writtenForm="_ _" partOfSpeech="n"/>
+                </LexicalEntry>
+              </LexiconExtension>
+            </LexicalResource>
+            """), prefix + "5: Lemma writtenForm is blank in LexicalEntry ext-blank-n"),
+        Arguments.of(Named.of("missing Extends, found when the extension closes", """
+            <LexicalResource>
+              <LexiconExtension id="ext" label="ext" language="en" version="1.0">
+              </LexiconExtension>
+            </LexicalResource>
+            """), prefix + "2: LexiconExtension ext is missing its Extends element"),
+        Arguments.of(Named.of("undeclared synset, found by the lexicon checks", """
+            <LexicalResource>
+              <Lexicon id="plain" label="plain" language="en" version="1">
+                <LexicalEntry id="plain-cat-n">
+                  <Lemma writtenForm="cat" partOfSpeech="n"/>
+                  <Sense id="plain-cat-n-1" synset="plain-feline"/>
+                </LexicalEntry>
+              </Lexicon>
+            </LexicalResource>
+            """), prefix + "5: Sense plain-cat-n-1 references undeclared synset plain-feline"),
+        Arguments.of(Named.of("unknown relation type, found by the lexicon checks", """
+            <LexicalResource>
+              <Lexicon id="plain" label="plain" language="en" version="1">
+                <LexicalEntry id="plain-cat-n">
+                  <Lemma writtenForm="cat" partOfSpeech="n"/>
+                  <Sense id="plain-cat-n-1" synset="plain-1-n"/>
+                </LexicalEntry>
+                <Synset id="plain-1-n" partOfSpeech="n">
+                  <SynsetRelation relType="quasi_synonym" target="plain-1-n"/>
+                </Synset>
+              </Lexicon>
+            </LexicalResource>
+            """), prefix + "8: Unknown relation type quasi_synonym"),
+        Arguments.of(Named.of("ExternalSynset absent from the base, found by composition", """
+            <LexicalResource>
+              <LexiconExtension id="ext" label="ext" language="en" version="1.0">
+                <Extends ref="ewn" version="2020"/>
+                <ExternalSynset id="ewn-missing-n"/>
+              </LexiconExtension>
+            </LexicalResource>
+            """), prefix + "4: ExternalSynset ewn-missing-n does not resolve to a synset in base"
+            + " ewn version 2020"),
+        Arguments.of(Named.of("new id colliding with the base, found by composition", """
+            <LexicalResource>
+              <LexiconExtension id="ext" label="ext" language="en" version="1.0">
+                <Extends ref="ewn" version="2020"/>
+                <Synset id="ewn-08056231-n" partOfSpeech="n"/>
+              </LexiconExtension>
+            </LexicalResource>
+            """), prefix + "4: New synset id ewn-08056231-n in extension ext collides with"
+            + " content of base ewn version 2020"),
+        Arguments.of(Named.of("base in the extension's document, found before composition", """
+            <LexicalResource>
+              <Lexicon id="ewn" label="ewn" language="en" version="2020">
+                <LexicalEntry id="ewn-cat-n">
+                  <Lemma writtenForm="cat" partOfSpeech="n"/>
+                  <Sense id="ewn-cat-n-1" synset="ewn-1-n"/>
+                </LexicalEntry>
+                <Synset id="ewn-1-n" partOfSpeech="n"/>
+              </Lexicon>
+              <LexiconExtension id="ext" label="ext" language="en" version="1.0">
+                <Extends ref="ewn" version="2020"/>
+              </LexiconExtension>
+            </LexicalResource>
+            """), prefix + "9: LexiconExtension ext extends ewn version 2020, which occurs in"
+            + " the same document; a base lexicon may not share a file with its extension"));
   }
 
   /**

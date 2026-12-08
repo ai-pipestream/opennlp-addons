@@ -403,8 +403,8 @@ try {
   WnLmfReader.read(inputStream, "cats.xml");
 } catch (InvalidFormatException e) {
   e.getMessage();
-  // "Malformed WN-LMF document cats.xml: Sense ex-cat-n-1
-  //  at line 5 references undeclared synset ex-feline"
+  // "Malformed WN-LMF document cats.xml at line 5:
+  //  Sense ex-cat-n-1 references undeclared synset ex-feline"
 }]]>
 			</programlisting>
 			The example is checked by <code>WordNetUsageExampleTest</code>.

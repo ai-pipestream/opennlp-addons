@@ -219,6 +219,9 @@ public final class WnLmfReader {
   /** The opening of every malformed-document message, before the resource name. */
   private static final String MALFORMED_PREFIX = "Malformed WN-LMF document ";
 
+  /** The line of a failure that no single source line locates. */
+  private static final int UNKNOWN_LINE = -1;
+
   /** Not instantiable. */
   private WnLmfReader() {
   }
@@ -453,7 +456,8 @@ public final class WnLmfReader {
         if (other != extension
             && other.id().equals(extension.extendsRef().ref())
             && other.version().equals(extension.extendsRef().version())) {
-          throw malformed(resourceName, -1, "LexiconExtension " + extension.id() + " extends "
+          throw malformed(resourceName, extension.line(), "LexiconExtension " + extension.id()
+              + " extends "
               + other.id() + " version " + other.version() + ", which occurs in the same"
               + " document; a base lexicon may not share a file with its extension", null);
         }
@@ -532,17 +536,19 @@ public final class WnLmfReader {
   }
 
   /**
-   * Builds a malformed-document exception naming the resource and, when known, the line.
+   * Builds a malformed-document exception naming the resource and, when known, the line, as
+   * {@code Malformed WN-LMF document <resource> at line <line>: <message>}.
    *
    * @param resourceName The resource name.
-   * @param line         The line number, or {@code -1} when unknown.
+   * @param line         The line number, or {@link #UNKNOWN_LINE} or any other value below 1
+   *                     when no line is known.
    * @param message      The failure detail.
    * @param cause        The underlying cause, or {@code null}.
    * @return The exception to throw.
    */
   private static InvalidFormatException malformed(String resourceName, int line, String message,
       Throwable cause) {
-    final String prefix = line < 0 ? MALFORMED_PREFIX + resourceName + ": "
+    final String prefix = line < 1 ? MALFORMED_PREFIX + resourceName + ": "
         : MALFORMED_PREFIX + resourceName + " at line " + line + ": ";
     return cause == null ? new InvalidFormatException(prefix + message)
         : new InvalidFormatException(prefix + message, cause);
@@ -552,10 +558,10 @@ public final class WnLmfReader {
    * Extracts a line number from a parser location.
    *
    * @param location The location, or {@code null}.
-   * @return The line number, or {@code -1} when unknown.
+   * @return The line number, or {@link #UNKNOWN_LINE}.
    */
   private static int line(Location location) {
-    return location == null ? -1 : location.getLineNumber();
+    return location == null ? UNKNOWN_LINE : location.getLineNumber();
   }
 
   /** Streams one document into raw lexicons; performs no cross-lexicon resolution. */
@@ -952,7 +958,7 @@ public final class WnLmfReader {
         return;
       }
       if (currentKind == Kind.EXTENSION && currentExtends == null) {
-        throw malformedAt(null,
+        throw malformed(resourceName, currentLexiconLine,
             "LexiconExtension " + currentLexiconId + " is missing its Extends element", null);
       }
       try {
@@ -1315,14 +1321,13 @@ public final class WnLmfReader {
       for (final RawSense sense : lexicon.senses().values()) {
         final RawSynset synset = lexicon.synsets().get(sense.synsetId());
         if (synset == null) {
-          throw fail("Sense " + sense.id() + " at line " + sense.line()
-              + " references undeclared synset " + sense.synsetId());
+          throw fail(sense.line(),
+              "Sense " + sense.id() + " references undeclared synset " + sense.synsetId());
         }
         final RawEntry entry = entry(sense);
         if (entry.pos() != synset.pos()) {
-          throw fail("Sense " + sense.id() + " at line " + sense.line()
-              + " has part of speech " + entry.pos() + " but synset " + synset.id()
-              + " has " + synset.pos());
+          throw fail(sense.line(), "Sense " + sense.id() + " has part of speech " + entry.pos()
+              + " but synset " + synset.id() + " has " + synset.pos());
         }
         sensesBySynset.computeIfAbsent(synset.id(), unused -> new ArrayList<>(2)).add(sense);
       }
@@ -1376,7 +1381,7 @@ public final class WnLmfReader {
           } else if (lexicon.synsets().containsKey(relation.target())) {
             targetSynsetId = relation.target();
           } else {
-            throw fail("SenseRelation at line " + relation.line() + " from sense "
+            throw fail(relation.line(), "SenseRelation " + relation.relType() + " from sense "
                 + sense.id() + " references undeclared sense or synset " + relation.target());
           }
           combined.add(new LiftableRelation(relation.relType(), targetSynsetId,
@@ -1389,9 +1394,8 @@ public final class WnLmfReader {
             relation.relType(), raw.pos(), relation.line(), relation.senseRelation());
         final RawSynset target = lexicon.synsets().get(relation.target());
         if (target == null) {
-          throw fail("Relation " + relation.relType() + " at line " + relation.line()
-              + " on synset " + raw.id() + " references undeclared synset "
-              + relation.target());
+          throw fail(relation.line(), "Relation " + relation.relType() + " on synset "
+              + raw.id() + " references undeclared synset " + relation.target());
         }
         // Share the synset table's id instance so only one copy of each id is retained.
         typed.computeIfAbsent(type, unused -> new LinkedHashSet<>()).add(target.id());
@@ -1437,19 +1441,18 @@ public final class WnLmfReader {
       for (final String memberId : memberIds) {
         final RawSense sense = lexicon.senses().get(memberId);
         if (sense != null && !sense.synsetId().equals(raw.id())) {
-          throw fail("Synset " + raw.id() + " at line " + raw.line()
-              + " lists member sense " + memberId + " assigned to synset " + sense.synsetId());
+          throw fail(raw.line(), "Synset " + raw.id() + " lists member sense " + memberId
+              + " assigned to synset " + sense.synsetId());
         }
         final String entryId = sense == null ? memberId : sense.entryId();
         final RawEntry entry = lexicon.entries().get(entryId);
         if (entry == null) {
-          throw fail("Synset " + raw.id() + " at line " + raw.line()
-              + " lists undeclared member sense or entry " + memberId);
+          throw fail(raw.line(),
+              "Synset " + raw.id() + " lists undeclared member sense or entry " + memberId);
         }
         if (raw.pos() != entry.pos()) {
-          throw fail("Synset " + raw.id() + " at line " + raw.line()
-              + " has part of speech " + raw.pos() + " but member entry " + entry.id()
-              + " has " + entry.pos());
+          throw fail(raw.line(), "Synset " + raw.id() + " has part of speech " + raw.pos()
+              + " but member entry " + entry.id() + " has " + entry.pos());
         }
         if (!lemmas.contains(entry.lemma())) {
           lemmas.add(entry.lemma());
@@ -1459,8 +1462,8 @@ public final class WnLmfReader {
       for (final RawSense sense : senses) {
         final RawEntry entry = entry(sense);
         if (!foldedLemmas.contains(LemmaFolding.fold(entry.lemma()))) {
-          throw fail("Sense " + sense.id() + " at line " + sense.line() + " has lemma "
-              + entry.lemma() + " missing from members of synset " + raw.id());
+          throw fail(sense.line(), "Sense " + sense.id() + " has lemma " + entry.lemma()
+              + " missing from members of synset " + raw.id());
         }
       }
       return lemmas;
@@ -1482,12 +1485,10 @@ public final class WnLmfReader {
                                           boolean senseRelation)
         throws InvalidFormatException {
       if (senseRelation && SYNSET_ONLY_RELATIONS.contains(relType)) {
-        throw fail("Relation type " + relType
-            + " is not legal on SenseRelation at line " + line);
+        throw fail(line, "Relation type " + relType + " is not legal on SenseRelation");
       }
       if (!senseRelation && SENSE_ONLY_RELATIONS.contains(relType)) {
-        throw fail("Relation type " + relType
-            + " is not legal on SynsetRelation at line " + line);
+        throw fail(line, "Relation type " + relType + " is not legal on SynsetRelation");
       }
       if ("similar".equals(relType)) {
         return !senseRelation && sourcePos == WordNetPOS.VERB ? WordNetRelation.VERB_GROUP
@@ -1495,19 +1496,20 @@ public final class WnLmfReader {
       }
       final WordNetRelation relation = RELATION_NAMES.get(relType);
       if (relation == null) {
-        throw fail("Unknown relation type " + relType + " at line " + line);
+        throw fail(line, "Unknown relation type " + relType);
       }
       return relation;
     }
 
     /**
-     * Builds a materialization failure naming the resource.
+     * Builds a materialization failure naming the resource and the line.
      *
+     * @param line    The source line of the failing element.
      * @param message The failure detail.
      * @return The exception to throw.
      */
-    private InvalidFormatException fail(String message) {
-      return malformed(resourceName, -1, message, null);
+    private InvalidFormatException fail(int line, String message) {
+      return malformed(resourceName, line, message, null);
     }
 
     /** One relation ready for typing: a synset relation or a lifted sense relation. */
@@ -1595,7 +1597,7 @@ public final class WnLmfReader {
         }
       }
       if (match == null) {
-        throw malformed(resourceName, -1, "Resolved resource " + sourceName
+        throw malformed(resourceName, UNKNOWN_LINE, "Resolved resource " + sourceName
             + " does not contain lexicon " + reference.ref() + " version "
             + reference.version(), null);
       }
@@ -1618,11 +1620,11 @@ public final class WnLmfReader {
       for (int i = 0; i < extensionPath.size(); i++) {
         final ResolutionKey key = extensionPath.get(i);
         if (stack.contains(key)) {
-          throw fail(resourceName,
+          throw fail(resourceName, UNKNOWN_LINE,
               "Extension dependency cycle: " + path(extensionPath.subList(0, i + 1)));
         }
         if (stack.size() + i >= MAX_EXTENSION_DEPTH) {
-          throw fail(resourceName, "Extension chain at " + key
+          throw fail(resourceName, UNKNOWN_LINE, "Extension chain at " + key
               + " exceeds the maximum composition depth of " + MAX_EXTENSION_DEPTH);
         }
       }
@@ -1654,7 +1656,7 @@ public final class WnLmfReader {
       final Map<String, RawExternalSynset> externalSynsets = new LinkedHashMap<>();
       for (final RawExternalSynset external : extension.externalSynsets()) {
         if (!base.synsets().containsKey(external.id())) {
-          throw fail(resourceName, "ExternalSynset " + external.id() + " at line " + external.line()
+          throw fail(resourceName, external.line(), "ExternalSynset " + external.id()
               + " does not resolve to a synset in base " + base.id() + " version "
               + base.version() + kindHint(base, external.id()));
         }
@@ -1667,8 +1669,7 @@ public final class WnLmfReader {
       final Map<String, List<RawSenseRelation>> addedSenseRelations = new LinkedHashMap<>();
       for (final RawExternalEntry external : extension.externalEntries()) {
         if (!base.entries().containsKey(external.id())) {
-          throw fail(resourceName, "ExternalLexicalEntry " + external.id() + " at line "
-              + external.line()
+          throw fail(resourceName, external.line(), "ExternalLexicalEntry " + external.id()
               + " does not resolve to a lexical entry in base " + base.id() + " version "
               + base.version() + kindHint(base, external.id()));
         }
@@ -1676,14 +1677,14 @@ public final class WnLmfReader {
         for (final RawExternalSense externalSense : external.externalSenses()) {
           final RawSense baseSense = base.senses().get(externalSense.id());
           if (baseSense == null) {
-            throw fail(resourceName, "ExternalSense " + externalSense.id() + " at line "
-                + externalSense.line() + " does not resolve to a sense in base " + base.id()
-                + " version " + base.version() + kindHint(base, externalSense.id()));
+            throw fail(resourceName, externalSense.line(), "ExternalSense " + externalSense.id()
+                + " does not resolve to a sense in base " + base.id() + " version "
+                + base.version() + kindHint(base, externalSense.id()));
           }
           if (!baseSense.entryId().equals(external.id())) {
-            throw fail(resourceName, "ExternalSense " + externalSense.id() + " at line "
-                + externalSense.line() + " is not a sense of lexical entry " + external.id()
-                + "; it belongs to " + baseSense.entryId());
+            throw fail(resourceName, externalSense.line(), "ExternalSense " + externalSense.id()
+                + " is not a sense of lexical entry " + external.id() + "; it belongs to "
+                + baseSense.entryId());
           }
           declaredExternalSenses.add(externalSense.id());
           addedSenseRelations
@@ -1792,9 +1793,9 @@ public final class WnLmfReader {
         throws InvalidFormatException {
       if (base.entries().containsKey(id) || base.senses().containsKey(id)
           || base.synsets().containsKey(id)) {
-        throw fail(resourceName, "New " + kind + " id " + id + " at line " + line
-            + " in extension " + extension.id()
-            + " collides with content of base " + base.id() + " version " + base.version());
+        throw fail(resourceName, line, "New " + kind + " id " + id + " in extension "
+            + extension.id() + " collides with content of base " + base.id() + " version "
+            + base.version());
       }
     }
 
@@ -1814,7 +1815,7 @@ public final class WnLmfReader {
         String resourceName)
         throws InvalidFormatException {
       if (!extension.synsets().containsKey(target) && !externalSynsets.containsKey(target)) {
-        throw fail(resourceName, what + " at line " + line + " references synset " + target
+        throw fail(resourceName, line, what + " references synset " + target
             + ", which is neither declared in the extension nor as an ExternalSynset");
       }
     }
@@ -1842,8 +1843,7 @@ public final class WnLmfReader {
         final String target = relation.target();
         if (!extension.senses().containsKey(target) && !declaredExternalSenses.contains(target)
             && !extension.synsets().containsKey(target) && !externalSynsets.containsKey(target)) {
-          throw fail(resourceName, "SenseRelation " + relation.relType() + " at line "
-              + relation.line()
+          throw fail(resourceName, relation.line(), "SenseRelation " + relation.relType()
               + " from sense " + sourceId + " references sense or synset " + target
               + ", which is neither declared in the extension nor as an ExternalSense or"
               + " ExternalSynset");
@@ -1870,7 +1870,7 @@ public final class WnLmfReader {
       for (final String member : LemmaFolding.splitOnSpaces(synset.members())) {
         if (!extension.entries().containsKey(member) && !extension.senses().containsKey(member)
             && !externalEntries.contains(member) && !externalSenses.contains(member)) {
-          throw fail(resourceName, "Synset " + synset.id() + " at line " + synset.line()
+          throw fail(resourceName, synset.line(), "Synset " + synset.id()
               + " lists member " + member + ", which needs a sense or entry declaration"
               + " in the extension, or an ExternalSense or ExternalLexicalEntry");
         }
@@ -1916,14 +1916,16 @@ public final class WnLmfReader {
     }
 
     /**
-     * Builds a composition failure naming the source document.
+     * Builds a composition failure naming the source document and, when known, the line.
      *
      * @param resourceName The document containing the invalid content or reference.
-     * @param message The failure detail.
+     * @param line         The source line of the failing declaration, or
+     *                     {@link #UNKNOWN_LINE}.
+     * @param message      The failure detail.
      * @return The exception to throw.
      */
-    private InvalidFormatException fail(String resourceName, String message) {
-      return malformed(resourceName, -1, message, null);
+    private InvalidFormatException fail(String resourceName, int line, String message) {
+      return malformed(resourceName, line, message, null);
     }
 
     /** Composed content and ordered extension identifiers, excluding the plain base. */
