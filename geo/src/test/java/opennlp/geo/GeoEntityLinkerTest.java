@@ -161,6 +161,42 @@ class GeoEntityLinkerTest {
   }
 
   /**
+   * Verifies that a region name written with an apostrophe is found in the text:
+   * {@code Provence-Alpes-Côte d’Azur} next to the mention moves Orange to Vaucluse,
+   * although Orange, California is larger.
+   */
+  @Test
+  void testRegionNameWithAnApostropheIsFound() throws IOException {
+    final InMemoryGazetteer oranges = InMemoryGazetteer.fromEntries(List.of(
+        place("2989317", "Orange", 44.1381, 4.8075, "FR",
+            List.of("Provence-Alpes-Côte d'Azur", "Vaucluse"), 28_500),
+        place("5379513", "Orange", 33.7879, -117.8531, "US",
+            List.of("California", "Orange County"), 139_000)));
+    final String text = "Orange, in Provence-Alpes-Côte d’Azur, keeps a Roman theatre.";
+    final List<LinkedCandidate> orange =
+        new GeoEntityLinker(oranges).link(text, List.of(mentionOf(text, "Orange"))).get(0);
+    assertEquals("2989317", orange.get(0).entry().recordId());
+    assertTrue(orange.get(0).provinceScore() > 0.95, orange.get(0).toString());
+  }
+
+  /**
+   * Verifies that a region name of a script written without spaces is found in the text:
+   * the prefecture 広島県 in the sentence moves 府中市 (Fuchū) to Hiroshima, although
+   * Fuchū in Tokyo is larger.
+   */
+  @Test
+  void testRegionNameInJapaneseTextIsFound() throws IOException {
+    final InMemoryGazetteer fuchu = InMemoryGazetteer.fromEntries(List.of(
+        place("1863905", "府中市", 35.6689, 139.4776, "JP", List.of("東京都"), 260_000),
+        place("1863904", "府中市", 34.5683, 133.2364, "JP", List.of("広島県"), 37_000)));
+    final String text = "府中市は広島県の南東部にある。";
+    final List<LinkedCandidate> linked =
+        new GeoEntityLinker(fuchu).link(text, List.of(mentionOf(text, "府中市"))).get(0);
+    assertEquals("1863904", linked.get(0).entry().recordId());
+    assertTrue(linked.get(0).provinceScore() > 0.95, linked.get(0).toString());
+  }
+
+  /**
    * Verifies that a lone mention keeps the population prior: with no context, every
    * context score is neutral.
    */
