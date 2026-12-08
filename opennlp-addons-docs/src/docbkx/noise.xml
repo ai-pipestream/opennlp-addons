@@ -20,67 +20,293 @@
 	<section xml:id="tools.noise.introduction">
 		<title>Introduction</title>
 		<para>
-			The package <code>opennlp.tools.noise</code> detects possible optical character
-			recognition (OCR) errors, repetitive text, and encoded binary data. Annotations
-			on the <code>opennlp:noise</code> layer use these severities in increasing order:
-			<code>misspelled</code>, <code>damaged</code>, <code>gibberish</code>, and
-			<code>binaryish</code>. A score in <code>(0, 1]</code> indicates the strength of
-			the evidence within that severity. It is not a probability. Scores from
-			different severities are not comparable. Scoring does not change the text.
+			The package <code>opennlp.tools.noise</code>, published as
+			<code>org.apache.opennlp.addons:noise</code>, detects possible optical character
+			recognition (OCR) errors, damaged or random letter sequences, and encoded binary
+			data in text of any script. Annotations on the <code>opennlp:noise</code> layer
+			use these severities in increasing order: <code>misspelled</code>,
+			<code>damaged</code>, <code>gibberish</code>, and <code>binaryish</code>. A score
+			in <code>(0, 1]</code> indicates the strength of the evidence within that
+			severity. It is not a probability. Scores from different severities are not
+			comparable. Scoring does not change the text.
 		</para>
 		<para>
-			<code>StructuralNoiseScorer</code> uses rules and includes no model or dictionary.
-			It examines whitespace-delimited tokens after trimming surrounding punctuation:
-			ASCII sentence marks, quotes and brackets, and any quote, bracket or other
-			punctuation outside ASCII, such as curly quotes or guillemets.
-			Cores shorter than 3 characters or containing non-ASCII characters are skipped,
-			and so are cores shaped like a URL or an e-mail address, whose random-looking
-			paths and local parts are not damaged text: a scheme followed by
-			<code>://</code>, a <code>www.</code> prefix, or a local part, a single
-			<code>@</code> and a dotted domain, optionally after <code>mailto:</code> or in
-			angle brackets.
-			The rules count consonant runs, repeated letters, vowel proportions, and
-			letter-digit transitions. Repeated digits are not a signal, so round numbers
-			such as <code>10000</code> stay clean. Binary-content detection also checks
-			length and case changes. A digit in a long identifier is insufficient for that
-			category.
+			<code>NoiseScorer</code> is the scoring interface and
+			<code>StructuralNoiseScorer</code> its implementation: rules over the characters
+			of each word, with no model, and an optional dictionary. <code>NoiseStats</code>
+			measures a whole document, and <code>NoiseAnnotator</code> writes the results to
+			a document layer, leaving out the assets that the embedded-assets module finds.
+			This text holds one random letter sequence:
+			<programlisting language="java"><![CDATA[
+NoiseScorer scorer = new StructuralNoiseScorer();
+String text = "The scan reads zxkcvbnmsdfg here.";
+
+List<NoiseSpan> noise = scorer.score(text, List.of());
+
+assertEquals(1, noise.size());
+assertEquals(NoiseSpan.SEVERITY_GIBBERISH, noise.get(0).severity());
+assertEquals(new Span(15, 27), noise.get(0).span());
+assertEquals(0.5, noise.get(0).score());]]>
+			</programlisting>
+			This example runs as <code>NoiseManualExampleTest.testIntroduction</code>.
 		</para>
 		<para>
-			These heuristics can mark technical identifiers or unfamiliar words as noise
-			and miss damaged text with ordinary letter patterns. An empty result is not a
-			quality guarantee. The rules have no published accuracy benchmark.
+			These heuristics can mark technical identifiers, acronyms such as
+			<code>HTTPS</code>, or unfamiliar words as noise, and miss damaged text with
+			ordinary letter patterns. An empty result is not a quality guarantee. The rules
+			have no published accuracy benchmark.
 		</para>
 	</section>
 
 	<section xml:id="tools.noise.scoring">
 		<title>Scoring text</title>
 		<para>
-			The scorer accepts text and spans to exclude. A dictionary predicate accepts
-			lowercase words. Recognized words are omitted from the results. Otherwise, a
-			token with no structural or binary-content signal is reported as misspelled
-			when a single OCR substitution produces a dictionary word:
-			<programlisting language="java">
-<![CDATA[Set<String> words = Set.of("modern", "times");
-NoiseScorer scorer = new StructuralNoiseScorer(words::contains);
-
-String text = "rnodern tirnes and zxkcvbnmsdfg";
-for (NoiseSpan noise : scorer.score(text, List.of())) {
-    System.out.println(noise.severity() + " " + noise.span());
-}]]>
-			</programlisting>
-			The substitution <code>rn</code> to <code>m</code> produces the dictionary
-			words <code>modern times</code>. Consecutive results separated by whitespace
-			are merged:
-			<programlisting>
-<![CDATA[misspelled [0..14)
-gibberish [19..31)]]>
-			</programlisting>
-			Without a dictionary, this example reports only the gibberish span.
+			<code>score</code> splits the text into tokens at Unicode
+			<code>White_Space</code>, whatever the active <code>WhitespaceMode</code>, and
+			trims surrounding punctuation from each token: the ASCII sentence marks, quotes
+			and brackets, but not the base64 characters <code>+</code>, <code>/</code> and
+			<code>=</code>, and outside ASCII every opening, closing, quote and other
+			punctuation code point, such as curly quotes, guillemets, CJK corner brackets or
+			the Devanagari danda. The rest is the core of the token. Cores shorter than 3
+			code points are skipped, and so are URLs and e-mail addresses.
 		</para>
 		<para>
-			Exclusions must fit within the text. Empty exclusions have no effect. A token
-			that overlaps an exclusion is omitted, and results are not merged across
-			excluded whitespace. Returned spans use UTF-16 offsets into the original text.
+			The second argument lists spans to exclude, such as assets found by another
+			component. Exclusions must fit within the text, may overlap and may come in any
+			order; empty ones have no effect. A token that overlaps an exclusion is omitted.
+			Results separated only by whitespace are merged into one span with the highest
+			severity, keeping the higher score when both have that severity, but not across
+			excluded whitespace. Returned spans are UTF-16 offsets into the original text,
+			in text order. The scorer keeps no state besides its dictionary and is safe for
+			concurrent use when the dictionary is:
+			<programlisting language="java"><![CDATA[
+NoiseScorer scorer = new StructuralNoiseScorer();
+String text = "rnodern tirnes and zxkcvbnmsdfg bcdfg";
+
+List<NoiseSpan> noise = scorer.score(text, List.of());
+List<NoiseSpan> excluded = scorer.score(text, List.of(new Span(19, 31)));
+
+assertEquals(List.of(new NoiseSpan(new Span(19, 37), NoiseSpan.SEVERITY_GIBBERISH, 0.5)),
+    noise);
+assertEquals(List.of(new NoiseSpan(new Span(32, 37), NoiseSpan.SEVERITY_DAMAGED, 0.5)),
+    excluded);]]>
+			</programlisting>
+			This example runs as <code>NoiseManualExampleTest.testScoringText</code>.
+		</para>
+	</section>
+
+	<section xml:id="tools.noise.rules">
+		<title>Structural rules</title>
+		<para>
+			Each core is read in lowercase. These structural signals are counted:
+		</para>
+		<itemizedlist>
+			<listitem><para>no vowel among 5 or more letters;</para></listitem>
+			<listitem><para>a vowel share of at most 0.10 among 8 or more letters;</para></listitem>
+			<listitem><para>7 or more consonants in a row;</para></listitem>
+			<listitem><para>4 or more equal letters in a row;</para></listitem>
+			<listitem><para>4 or more changes between a letter and a digit in a core of at
+				least 8 code points;</para></listitem>
+			<listitem><para>a Latin letter next to a Cyrillic letter; and</para></listitem>
+			<listitem><para>U+FFFD REPLACEMENT CHARACTER.</para></listitem>
+		</itemizedlist>
+		<para>
+			One signal makes the core <code>damaged</code> with score 0.5. Two or more make
+			it <code>gibberish</code> with score 0.5 for two, 0.75 for three and 1.0 for four
+			or more. The vowels are a, e, i, o, u and y with their accented forms. Repeated
+			digits are not a signal, so round numbers such as <code>10000</code> stay clean:
+			<programlisting language="java"><![CDATA[
+NoiseScorer scorer = new StructuralNoiseScorer();
+
+assertEquals(NoiseSpan.SEVERITY_DAMAGED, scorer.score("bcdfg", List.of()).get(0).severity());
+assertEquals(NoiseSpan.SEVERITY_DAMAGED, scorer.score("aaaab", List.of()).get(0).severity());
+assertEquals(NoiseSpan.SEVERITY_DAMAGED, scorer.score("c0mput3r", List.of()).get(0).severity());
+NoiseSpan repeated = scorer.score("xxxxxxxx", List.of()).get(0);
+assertEquals(NoiseSpan.SEVERITY_GIBBERISH, repeated.severity());
+assertEquals(0.75, repeated.score());
+assertEquals(List.of(), scorer.score("strengths rhythms 10000", List.of()));]]>
+			</programlisting>
+			This example runs as <code>NoiseManualExampleTest.testStructuralRules</code>.
+			The next sections describe how the rules read other scripts and the last two
+			signals.
+		</para>
+	</section>
+
+	<section xml:id="tools.noise.scripts">
+		<title>Other scripts</title>
+		<para>
+			The rules read each core by code point. Letters are the code points that
+			<code>Character.isLetter</code> accepts and digits those that
+			<code>Character.isDigit</code> accepts, so Arabic-Indic and Devanagari digits are
+			digits. Case mapping goes through <code>StringUtil.toLowerCase</code>, so runs of
+			equal letters compare letters of any case. A combining mark belongs to the letter
+			before it: it is not a letter and does not end a run, and a letter with a mark
+			differs from the same letter without one, so composed and decomposed text score
+			alike. Format characters, such as the soft hyphen and the zero width non-joiner,
+			and the Arabic tatweel, which stretches the joint between letters, are skipped.
+		</para>
+		<para>
+			The vowel signals, which are the first three of the list, apply only to cores
+			whose letters are all Latin, Greek or Cyrillic. A letter of these scripts is a
+			vowel when its compatibility decomposition starts with a vowel letter: the Latin
+			vowels with y, the vowel letters of the International Phonetic Alphabet with the
+			dotless i, æ, ø and œ, the Greek vowels, and the Cyrillic vowels including the
+			Ukrainian, Belarusian and Kazakh ones. Accented, fullwidth and decomposed vowels
+			therefore count, and so do the Cyrillic й and ў, as y does in Latin. Abjads such
+			as Arabic and Hebrew, abugidas such as Devanagari and Thai, Han, kana, Hangul,
+			and all other scripts, Georgian and Armenian included, get no vowel signal, and
+			neither does a core that mixes one of them with Latin, such as a Latin acronym
+			inside Chinese text.
+		</para>
+		<para>
+			The run signal applies to all scripts. Where a character stands for a syllable,
+			a laugh written as 哈哈哈哈 or ㅋㅋㅋㅋ is therefore a run and is reported as
+			damaged. The letter-digit signal skips cores with a letter of a script written
+			without spaces between words, Han, Hiragana, Katakana, Thai, Lao, Khmer, Myanmar
+			or Tibetan, since there a token holds a whole clause and dates such as
+			2024年5月3日 put digits between letters:
+			<programlisting language="java"><![CDATA[
+NoiseScorer scorer = new StructuralNoiseScorer();
+
+assertEquals(List.of(), scorer.score("Мы встретились в Москве в четверг.", List.of()));
+assertEquals(List.of(), scorer.score("Η Ελλάδα είναι μια όμορφη χώρα.", List.of()));
+assertEquals(List.of(), scorer.score("Strč prst skrz krk.", List.of()));
+assertEquals(List.of(), scorer.score("2024年5月3日我们开会。", List.of()));
+assertEquals(List.of(), scorer.score("გვფრცქვნი", List.of()));
+assertEquals(NoiseSpan.SEVERITY_GIBBERISH, scorer.score("бвгджзк", List.of()).get(0).severity());
+assertEquals(NoiseSpan.SEVERITY_DAMAGED, scorer.score("ب١ت٢ث٣ج٤", List.of()).get(0).severity());
+assertEquals(NoiseSpan.SEVERITY_DAMAGED, scorer.score("ㅋㅋㅋㅋ", List.of()).get(0).severity());]]>
+			</programlisting>
+			This example runs as <code>NoiseManualExampleTest.testOtherScripts</code>. Words
+			built on syllabic consonants, such as the Czech <code>čtvrt</code>, and long
+			acronyms are vowelless and are reported, as they are in English.
+		</para>
+	</section>
+
+	<section xml:id="tools.noise.mixed">
+		<title>Mixed alphabets and replacement characters</title>
+		<para>
+			OCR engines and keyboard layout slips put look-alike letters of the other
+			alphabet into Latin and Cyrillic words. A Latin letter directly next to a
+			Cyrillic letter, combining marks aside, is a structural signal. Letters joined by
+			a hyphen, a slash or an apostrophe, as in <code>IT-компания</code>, are not next
+			to each other. Latin next to Greek is not a signal, since scientific names such
+			as <code>TGFβ1</code> write it, and neither is Latin or Cyrillic next to Han or
+			kana:
+			<programlisting language="java"><![CDATA[
+NoiseScorer scorer = new StructuralNoiseScorer();
+// A Latin P followed by Cyrillic letters.
+String mixed = "P\u043E\u0441\u0441\u0438\u044F";
+
+assertEquals(NoiseSpan.SEVERITY_DAMAGED, scorer.score(mixed, List.of()).get(0).severity());
+assertEquals(List.of(), scorer.score("IT-компания TGFβ1 iPhone手机", List.of()));]]>
+			</programlisting>
+			This example runs as <code>NoiseManualExampleTest.testMixedAlphabets</code>.
+		</para>
+		<para>
+			Decoders write U+FFFD REPLACEMENT CHARACTER for bytes they cannot read, so a core
+			that contains it has lost characters and raises a signal:
+			<programlisting language="java"><![CDATA[
+NoiseScorer scorer = new StructuralNoiseScorer();
+
+List<NoiseSpan> noise = scorer.score("Die Stra\uFFFD\uFFFDe ist lang.", List.of());
+
+assertEquals(List.of(new NoiseSpan(new Span(4, 11), NoiseSpan.SEVERITY_DAMAGED, 0.5)),
+    noise);]]>
+			</programlisting>
+			This example runs as
+			<code>NoiseManualExampleTest.testMixedAlphabetsReplacementCharacters</code>.
+		</para>
+	</section>
+
+	<section xml:id="tools.noise.binary">
+		<title>Encoded binary data</title>
+		<para>
+			A core of 24 or more characters from the base64 alphabet of RFC 4648, ASCII
+			letters, digits, <code>+</code>, <code>/</code> and <code>=</code>, is
+			<code>binaryish</code> when it contains <code>+</code>, <code>/</code> or
+			<code>=</code>, changes between upper and lower case at least 12 times, or
+			contains a digit and changes case at least 8 times. The score is the core length
+			divided by 48, up to 1.0. This test runs before the structural signals, and a
+			core with a character outside that alphabet is never <code>binaryish</code>.
+			Long identifiers in camel case change case too rarely:
+			<programlisting language="java"><![CDATA[
+NoiseScorer scorer = new StructuralNoiseScorer();
+String text = "payload (QWxhZGRpbjpvcGVuIHNlc2FtZQ==).";
+
+NoiseSpan payload = scorer.score(text, List.of()).get(0);
+
+assertEquals(NoiseSpan.SEVERITY_BINARYISH, payload.severity());
+assertEquals(new Span(9, 37), payload.span());
+assertEquals(28 / 48.0, payload.score());
+assertEquals(List.of(), scorer.score("AbstractSingletonProxyFactoryBean", List.of()));]]>
+			</programlisting>
+			This example runs as <code>NoiseManualExampleTest.testEncodedBinaryData</code>.
+			Assets that the embedded-assets module detects, such as data URIs and PEM
+			blocks, are better excluded than scored; see the section on document
+			annotations.
+		</para>
+	</section>
+
+	<section xml:id="tools.noise.dictionary">
+		<title>Dictionary repairs</title>
+		<para>
+			The constructor that takes a dictionary predicate asks it about the lowercase
+			core, mapped code point by code point with <code>StringUtil.toLowerCase</code>,
+			so a Greek capital sigma becomes a medial sigma even at the end of a word. A core
+			the dictionary accepts is not reported at all. A core of at most 64 code points
+			with no other finding is reported as <code>misspelled</code>, with score 0.9,
+			when one OCR substitution at one place produces a dictionary word. The
+			substitutions are <code>rn</code> and <code>m</code> both ways, <code>vv</code>
+			and <code>w</code> both ways, <code>cl</code> to <code>d</code>, <code>1</code>
+			and <code>l</code> both ways, <code>0</code> and <code>o</code> both ways, and
+			<code>5</code> to <code>s</code>. They are Latin letters and digits but apply in
+			any script. Without a dictionary no core is <code>misspelled</code>. An
+			exception the dictionary throws reaches the caller:
+			<programlisting language="java"><![CDATA[
+Set<String> words = Set.of("modern", "times", "möglich");
+NoiseScorer scorer = new StructuralNoiseScorer(words::contains);
+String text = "rnodern tirnes and zxkcvbnmsdfg";
+
+List<NoiseSpan> noise = scorer.score(text, List.of());
+
+assertEquals(2, noise.size());
+assertEquals("misspelled [0..14)", noise.get(0).severity() + " " + noise.get(0).span());
+assertEquals("gibberish [19..31)", noise.get(1).severity() + " " + noise.get(1).span());
+assertEquals(0.9, noise.get(0).score());
+assertEquals(NoiseSpan.SEVERITY_MISSPELLED,
+    scorer.score("rnöglich", List.of()).get(0).severity());
+assertEquals(List.of(), scorer.score("Modern Times", List.of()));]]>
+			</programlisting>
+			This example runs as <code>NoiseManualExampleTest.testDictionaryRepairs</code>.
+			The substitution <code>rn</code> to <code>m</code> produces the dictionary words
+			<code>modern times</code>, and the two neighboring results merge.
+		</para>
+	</section>
+
+	<section xml:id="tools.noise.addresses">
+		<title>URLs and e-mail addresses</title>
+		<para>
+			The paths of URLs and the local parts of e-mail addresses often look random, so
+			such cores are skipped, also inside angle brackets as RFC 3986 Appendix C
+			recommends. A core is a URL when it starts with an RFC 3986 scheme followed by
+			<code>://</code> and at least one more character, or with <code>www.</code> in
+			any case and at least one more character. It is an e-mail address when it has an
+			RFC 5322 dot-atom local part, optionally after <code>mailto:</code>, a single
+			<code>@</code>, and a domain of two or more labels of letters, digits, combining
+			marks and hyphens. As RFC 6531 allows, the local part may contain any non-ASCII
+			character, and domain labels may use any script, as internationalized domain
+			names do:
+			<programlisting language="java"><![CDATA[
+String text = "see https://example.com/aB3dE5fG7hJ9kL1mN3pQ5, "
+    + "x9k2m4p7q3@münchen.de or zxkcvbnmsdfg";
+
+List<NoiseSpan> noise = new StructuralNoiseScorer().score(text, List.of());
+
+assertEquals(1, noise.size());
+assertEquals("zxkcvbnmsdfg", noise.get(0).span().getCoveredText(text).toString());]]>
+			</programlisting>
+			This example runs as <code>NoiseManualExampleTest.testUrlsAndEmailAddresses</code>.
 		</para>
 	</section>
 
@@ -94,12 +320,16 @@ gibberish [19..31)]]>
 			Text-to-Text Transformer"). It counts code points, words, non-blank lines,
 			<code>#</code> and ellipsis symbols, lines that end in terminal punctuation, and
 			lines that repeat an earlier line exactly:
-			<programlisting language="java">
-<![CDATA[NoiseStats stats = NoiseStats.of("Buy now!\nBuy now!\nRead the report.\nThanks");
-System.out.println(stats.lines() + " lines, " + stats.duplicateLineFraction()
-    + " repeated, " + stats.terminalPunctuationFraction() + " terminal");]]>
+			<programlisting language="java"><![CDATA[
+NoiseStats stats = NoiseStats.of("Buy now!\nBuy now!\nRead the report.\nThanks");
+String printed = stats.lines() + " lines, " + stats.duplicateLineFraction()
+    + " repeated, " + stats.terminalPunctuationFraction() + " terminal";
+
+assertEquals("4 lines, 0.25 repeated, 0.75 terminal", printed);
+assertEquals(8, stats.words());
+assertEquals(31.0 / 8, stats.meanWordLength());]]>
 			</programlisting>
-			This prints <code>4 lines, 0.25 repeated, 0.75 terminal</code>.
+			This example runs as <code>NoiseManualExampleTest.testDocumentStatistics</code>.
 		</para>
 		<para>
 			No threshold is applied. For reference, Gopher drops documents whose mean word
@@ -107,12 +337,35 @@ System.out.println(stats.lines() + " lines, " + stats.duplicateLineFraction()
 			repeated lines hold more than 20 percent of the characters, and C4 keeps only
 			lines that end in terminal punctuation. Gopher applies the symbol ratio to the
 			number sign and the ellipsis separately, while <code>symbols()</code> counts
-			both. Words are whitespace-delimited tokens with a non-empty core, as the scorer
-			trims them, and lines end at the mandatory breaks of Unicode Standard Annex #14.
-			Terminal punctuation includes common non-ASCII forms such as the ideographic
-			full stop, the right guillemet and the Devanagari danda. The record keeps the
-			counts, so results can be stored and compared, and the ratio methods return 0
-			when their denominator is 0.
+			both; an ellipsis is U+2026 or a run of three or more full stops, counted once.
+			Words are whitespace-delimited tokens with a non-empty core, as the scorer trims
+			them, and lines end at the mandatory breaks of Unicode Standard Annex #14 and are
+			trimmed of whitespace. The ratio methods return 0 when their denominator is 0.
+		</para>
+		<para>
+			C4 counts a line as terminal when it ends in <code>.</code>, <code>!</code>,
+			<code>?</code> or <code>"</code>. <code>NoiseStats</code> also counts the
+			apostrophe, every quotation mark of Unicode general category Pi or Pf, since
+			languages differ in which of them closes a quotation, the CJK corner brackets
+			that close quotations, the horizontal ellipsis, the double exclamation and
+			question marks, and the sentence-final marks of other scripts, such as the
+			ideographic full stop, the Arabic question mark, the Armenian and Ethiopic full
+			stops and the Devanagari danda:
+			<programlisting language="java"><![CDATA[
+NoiseStats stats = NoiseStats.of("「はい、そうです。」\n„Ja, gern.“\nԲարեւ ձեզ։\nUntitled");
+
+assertEquals(4, stats.lines());
+assertEquals(0.75, stats.terminalPunctuationFraction());]]>
+			</programlisting>
+			This example runs as
+			<code>NoiseManualExampleTest.testDocumentStatisticsOtherScripts</code>.
+		</para>
+		<para>
+			The record keeps the counts, so results can be stored and compared. Its
+			constructor rejects counts that no text produces: a negative count, more words
+			than word characters or more word characters than code points, more lines or
+			symbols than code points, more terminal lines than lines, and repeated lines
+			that are not fewer than all lines or exceed their code points.
 		</para>
 	</section>
 
@@ -120,23 +373,40 @@ System.out.println(stats.lines() + " lines, " + stats.duplicateLineFraction()
 		<title>Document annotations</title>
 		<para>
 			<code>NoiseAnnotator</code> provides <code>opennlp:noise</code>. In its
-			default mode it requires <code>opennlp:assets</code> and excludes those spans
-			from scoring. Run the asset annotator first:
-			<programlisting language="java">
-<![CDATA[String text = "The scan contains zxkcvbnmsdfg here.";
+			default mode it uses the built-in scorer without a dictionary, requires
+			<code>opennlp:assets</code>, and excludes those spans from scoring, so an
+			encoded file is reported once, as an asset. Run the asset annotator first:
+			<programlisting language="java"><![CDATA[
+String text = "The scan contains zxkcvbnmsdfg here.";
 Document document = new AssetAnnotator().annotate(Document.of(text));
 document = new NoiseAnnotator().annotate(document);
 
-List<Annotation<NoiseSpan>> noise = document.get(NoiseAnnotator.NOISE);]]>
+List<Annotation<NoiseSpan>> noise = document.get(NoiseAnnotator.NOISE);
+assertEquals(1, noise.size());
+assertEquals("zxkcvbnmsdfg", noise.get(0).span().getCoveredText(text).toString());
+assertEquals(NoiseSpan.SEVERITY_GIBBERISH, noise.get(0).value().severity());
+assertEquals(List.of(), document.get(AssetAnnotator.ASSETS));]]>
 			</programlisting>
-			This produces a gibberish annotation for <code>zxkcvbnmsdfg</code>. The asset
-			layer may be empty, but it must be present. To scan without asset detection,
-			select standalone mode:
-			<programlisting language="java">
-<![CDATA[Document document = new NoiseAnnotator(new StructuralNoiseScorer(), false)
+			This example runs as <code>NoiseManualExampleTest.testDocumentAnnotations</code>.
+			The asset layer may be empty, but it must be present. To scan without asset
+			detection, select standalone mode:
+			<programlisting language="java"><![CDATA[
+Document document = new NoiseAnnotator(new StructuralNoiseScorer(), false)
     .annotate(Document.of("The scan contains zxkcvbnmsdfg here."));
-List<Annotation<NoiseSpan>> noise = document.get(NoiseAnnotator.NOISE);]]>
+List<Annotation<NoiseSpan>> noise = document.get(NoiseAnnotator.NOISE);
+
+assertEquals(1, noise.size());
+assertEquals("zxkcvbnmsdfg", noise.get(0).span().getCoveredText(document.text()).toString());
+assertEquals(NoiseSpan.SEVERITY_GIBBERISH, noise.get(0).value().severity());]]>
 			</programlisting>
+			This example runs as
+			<code>NoiseManualExampleTest.testDocumentAnnotationsStandalone</code>.
+		</para>
+		<para>
+			The annotator accepts any <code>NoiseScorer</code>. It checks the results of a
+			custom scorer before writing the layer and throws
+			<code>IllegalArgumentException</code> for a <code>null</code> list, a
+			<code>null</code> entry, or a span that ends behind the text.
 		</para>
 	</section>
 </chapter>

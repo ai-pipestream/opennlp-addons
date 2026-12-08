@@ -30,9 +30,18 @@ snapshots; Maven version ranges may select branch snapshots ahead of releases.
 
 ## Contents
 
-`StructuralNoiseScorer` scores whitespace-delimited ASCII tokens for OCR damage,
-gibberish, repeated letters and base64-shaped runs, with an optional dictionary
-predicate for misspelled words. `NoiseAnnotator` writes the `opennlp:noise` layer
-and, in its default mode, excludes the spans of the `opennlp:assets` layer written
-by the embedded-assets module. The manual chapter "Noise Scoring" describes the
-severities and the rules.
+`StructuralNoiseScorer` scores whitespace-delimited tokens of any script for OCR
+damage, gibberish, repeated letters, Latin letters mixed into Cyrillic words,
+replacement characters and base64-shaped runs, with an optional dictionary predicate
+for misspelled words. Lengths count code points, and combining marks stay with the
+letter before them. The vowel rules apply to Latin, Greek and Cyrillic only; tokens
+of other scripts get the script-independent rules. URLs and e-mail addresses,
+including internationalized ones, are skipped.
+
+`NoiseStats` measures a whole document: line, word and symbol counts, repeated
+lines, and the share of lines that end in terminal punctuation of any script.
+
+`NoiseAnnotator` writes the `opennlp:noise` layer and, in its default mode, excludes
+the spans of the `opennlp:assets` layer written by the embedded-assets module. The
+manual chapter "Noise Scoring" describes the severities, the rules and their limits
+per script.
