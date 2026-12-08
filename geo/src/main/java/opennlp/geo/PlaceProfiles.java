@@ -423,12 +423,14 @@ public final class PlaceProfiles {
   /**
    * Finds the places most similar to one place.
    *
-   * <p>Equal scores are ordered by ascending identifier, including at the result limit.</p>
+   * <p>Equal scores are ordered by identifier in ascending code point order, including at
+   * the result limit.</p>
    *
    * @param id The query place identifier. Must not be {@code null} and must be listed.
    * @param count The maximum number of neighbors. Must be positive.
    * @return At most {@code count} results, excluding the query place, ordered by
-   *         descending similarity and then ascending identifier. The list is immutable.
+   *         descending similarity and then by identifier in code point order. The list is
+   *         immutable.
    * @throws IllegalArgumentException Thrown if {@code id} is {@code null} or not
    *         listed, or {@code count} is not positive.
    */
@@ -444,8 +446,30 @@ public final class PlaceProfiles {
       }
     }
     neighbors.sort(Comparator.comparingDouble(Neighbor::similarity).reversed()
-        .thenComparing(Neighbor::id));
+        .thenComparing(Neighbor::id, this::compareCodePoints));
     return List.copyOf(neighbors.subList(0, Math.min(count, neighbors.size())));
+  }
+
+  /**
+   * Compares two identifiers by code point, so a supplementary character sorts after every
+   * character of the Basic Multilingual Plane, unlike in {@link String#compareTo(String)}.
+   *
+   * @param first The first identifier.
+   * @param second The second identifier.
+   * @return A negative number, zero, or a positive number as {@code first} sorts before,
+   *         equal to, or after {@code second}.
+   */
+  private int compareCodePoints(String first, String second) {
+    int i = 0;
+    while (i < first.length() && i < second.length()) {
+      final int a = first.codePointAt(i);
+      final int b = second.codePointAt(i);
+      if (a != b) {
+        return Integer.compare(a, b);
+      }
+      i += Character.charCount(a);
+    }
+    return Integer.compare(first.length(), second.length());
   }
 
   /**
