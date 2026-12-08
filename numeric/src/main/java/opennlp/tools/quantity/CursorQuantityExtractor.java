@@ -39,7 +39,7 @@ import opennlp.tools.util.Span;
  * <p>Recognized forms: percentages as {@code 50%}, {@code 3.5 %}, or {@code 50 percent}
  * (all reported with the unit {@code %}); unit quantities with the unit immediately
  * attached ({@code 2.5km}) or separated by one whitespace character ({@code 80 kg});
- * and an optional leading minus. Digit grouping follows the shared strict rule. A number
+ * and an optional leading minus, a hyphen-minus or the minus sign U+2212. Digit grouping follows the shared strict rule. A number
  * grouped in a way the scanner cannot parse, for example {@code 1,2345} in the US
  * notation, is rejected entirely rather than truncated to a wrong value, and the
  * separator-adjoined tail of such a number never seeds a mention of its own. A bare
@@ -226,7 +226,7 @@ public final class CursorQuantityExtractor implements QuantityExtractor {
   private Quantity matchAt(CharSequence text, int start) {
     int i = start;
     boolean negative = false;
-    if (scan.charAt(text, i) == '-') {
+    if (scan.minusAt(text, i)) {
       negative = true;
       i++;
     }

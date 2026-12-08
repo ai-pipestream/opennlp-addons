@@ -184,7 +184,7 @@ final class PoundWeight {
    */
   private static String wordBefore(NumberScan scan, CharSequence text, int digitStart) {
     int i = digitStart;
-    if (i > 0 && text.charAt(i - 1) == '-') {
+    if (scan.minusAt(text, i - 1)) {
       i--;
     }
     if (i == 0 || !scan.whitespaceAt(text, i - 1)) {

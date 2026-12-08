@@ -44,7 +44,7 @@ import opennlp.tools.util.StringUtil;
  * {@code 50\u20AC}), an ISO 4217 code before or after the number ({@code USD 100},
  * {@code 100 USD}), a spelled-out currency word after the number
  * ({@code 1.2 million dollars}), an optional leading minus ({@code -$5},
- * {@code -USD 5}), and scale
+ * {@code -USD 5}), written as a hyphen-minus or as the minus sign U+2212, and scale
  * markers, either
  * an immediate suffix ({@code $1.2M}, {@code \u00A32.5k}, {@code $3bn}) or a following word
  * ({@code $3 billion}). Digit grouping is validated: once a group separator appears, every
@@ -355,7 +355,7 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
 
   /**
    * Tries the three mention shapes at one position: symbol first, ISO code first,
-   * number first. A leading {@code -} counts as a minus sign only at a left boundary,
+   * number first. A leading minus, {@code -} or U+2212, counts only at a left boundary,
    * on every path alike, so {@code -USD 5} is negative while the hyphen in a range
    * such as {@code $100-$200} or {@code USD 10-USD 20} never negates the second
    * amount. A digit that
@@ -373,7 +373,7 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
   private MoneyAmount matchAt(CharSequence text, int start) {
     int i = start;
     boolean negative = false;
-    if (scan.charAt(text, i) == '-') {
+    if (scan.minusAt(text, i)) {
       negative = true;
       i++;
     }

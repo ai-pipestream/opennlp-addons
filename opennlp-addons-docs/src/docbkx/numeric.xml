@@ -432,7 +432,9 @@ List<MoneyAmount> rejected = new CursorMoneyExtractor().extract("$1\u202F23");
 			An amount names its currency with a symbol before or after the number, an ISO 4217
 			code before or after it, or a spelled-out word after it. A minus sign before a
 			symbol or a code negates the amount, so <code>-$5</code> and <code>-USD 5</code>
-			are both minus five dollars. A hyphen behind a digit or a letter is prose, as in
+			are both minus five dollars. The minus may be the ASCII hyphen-minus or the
+			Unicode minus sign U+2212, which Swedish and other locales write; quantities
+			and exponents accept both as well. A hyphen behind a digit or a letter is prose, as in
 			the range <code>USD 10-USD 20</code>.
 		</para>
 		<para>

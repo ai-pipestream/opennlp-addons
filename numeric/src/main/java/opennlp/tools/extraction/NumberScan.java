@@ -49,8 +49,9 @@ import opennlp.tools.util.StringUtil;
  * notation, a repeated decimal separator, or a European {@code 1.234,56} read in
  * {@link NumberNotation#LATIN_US}. One Unicode whitespace character separates a number
  * from a following scale word. A scientific-notation exponent, {@code e} or {@code E} with
- * an optional sign and at most three digits, scales the value by a power of ten, as in
- * {@code 2.5e-3}; no scale marker may follow it, and a separator before the marker or a
+ * an optional sign ({@code +}, {@code -}, or the minus sign U+2212) and at most three
+ * digits, scales the value by a power of ten, as in {@code 2.5e-3}; no scale marker may
+ * follow it, and a separator before the marker or a
  * second exponent rejects the scan. With scaling enabled, an immediate suffix
  * ({@code k}, {@code m}, {@code b}, {@code bn}) or a following word ({@code thousand} to
  * {@code trillion}) multiplies the value, and an immediate letter that is no scale marker
@@ -69,6 +70,9 @@ public final class NumberScan {
 
   /** The Arabic thousands separator, U+066C. */
   private static final char ARABIC_GROUP_SEPARATOR = '\u066C';
+
+  /** The Unicode minus sign, U+2212, which some locales write before negative numbers. */
+  private static final char MINUS_SIGN = '\u2212';
 
   /** The most digits an exponent may have, which bounds the size of the value. */
   private static final int MAX_EXPONENT_DIGITS = 3;
@@ -196,8 +200,8 @@ public final class NumberScan {
   private Result exponent(CharSequence text, int marker, BigDecimal mantissa,
       boolean applyScale) {
     int i = marker + 1;
-    final boolean negative = charAt(text, i) == '-';
-    if (charAt(text, i) == '+' || negative) {
+    final boolean negative = minusAt(text, i);
+    if (negative || charAt(text, i) == '+') {
       i++;
     }
     final StringBuilder digits = new StringBuilder();
@@ -225,7 +229,7 @@ public final class NumberScan {
     if (numericSeparator(before) && digitBefore(text, index - 1)) {
       return true;
     }
-    final int exponent = index - (before == '+' || before == '-' ? 2 : 1);
+    final int exponent = index - (before == '+' || minusAt(text, index - 1) ? 2 : 1);
     final char marker = charAt(text, exponent);
     if (marker != 'e' && marker != 'E') {
       return false;
@@ -280,8 +284,8 @@ public final class NumberScan {
     if (marker != 'e' && marker != 'E') {
       return false;
     }
-    final char sign = charAt(text, start + 1);
-    return Character.isDigit(codePointAt(text, start + (sign == '+' || sign == '-' ? 2 : 1)));
+    final boolean signed = charAt(text, start + 1) == '+' || minusAt(text, start + 1);
+    return Character.isDigit(codePointAt(text, start + (signed ? 2 : 1)));
   }
 
   /**
@@ -437,6 +441,19 @@ public final class NumberScan {
    */
   public boolean boundaryBefore(CharSequence text, int index) {
     return !wordContinuation(baseCodePointBefore(text, index));
+  }
+
+  /**
+   * Checks for a minus sign at a position: the ASCII hyphen-minus or the Unicode minus
+   * sign U+2212.
+   *
+   * @param text The text. Must not be {@code null}.
+   * @param index The offset to read.
+   * @return {@code true} if a minus sign is at {@code index}.
+   */
+  public boolean minusAt(CharSequence text, int index) {
+    final char c = charAt(text, index);
+    return c == '-' || c == MINUS_SIGN;
   }
 
   /**
