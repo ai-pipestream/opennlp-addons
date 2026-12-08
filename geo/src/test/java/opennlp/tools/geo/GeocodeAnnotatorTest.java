@@ -283,13 +283,20 @@ public class GeocodeAnnotatorTest {
     assertEquals("gazetteer offline", thrown.getCause().getMessage());
   }
 
+  /**
+   * Verifies that a document already carrying the locations layer is rejected before the
+   * geocoder is consulted, so a pipeline that runs the stage twice costs no gazetteer or
+   * service call.
+   */
   @Test
-  void testAnnotatingTwiceRejectsTheDuplicateLayer() {
-    final Geocoder geocoder = GeoTestUtil.tableGeocoder(Map.of(), 0.5);
-    final GeocodeAnnotator annotator = new GeocodeAnnotator(geocoder);
-    final Document once = annotator
-        .annotate(Document.of("plain text").with(Layers.ENTITIES, List.of()));
-    assertThrows(IllegalArgumentException.class, () -> annotator.annotate(once));
+  void testPresentLocationsLayerIsRejectedBeforeGeocoding() {
+    final Document located = GeoTestUtil.withLocationEntities("a dispatch from Bilbao", "Bilbao")
+        .with(GeocodeAnnotator.LOCATIONS, List.of());
+    final GeocodeAnnotator annotator = new GeocodeAnnotator(GeoTestUtil.unreachableGeocoder());
+
+    final IllegalArgumentException e =
+        assertThrows(IllegalArgumentException.class, () -> annotator.annotate(located));
+    assertEquals("layer is already present: opennlp:locations<GeoResolution>", e.getMessage());
   }
 
   @Test
