@@ -98,6 +98,23 @@ final class FsaTestData {
   /** Croatian for Jakarta, spelled with the title-case digraph U+01C5. */
   static final String DZAKARTA = "\u01c5akarta";
 
+  /**
+   * An FSA5 trie (SUFFIX encoder, '+' separator, UTF-8) of can't+A+MD and office+A+NN, spelled
+   * with ASCII only, for the input conversion of {@link #CONVERSION_INFO}.
+   */
+  static final String CONVERSION_DICTIONARY_BASE64 =
+      "XGZzYQVfKwIAAgBe+gFEAwBNMgArSgBBYgAregB0kgAnqgBuwgBh2gBOAwBOCgErIgFBOgErUgFlagFj"
+          + "ggFpmgFmsgFmygFj8ABv4gE=";
+
+  /**
+   * The {@code .info} metadata of {@link #CONVERSION_DICTIONARY_BASE64}: it expands the
+   * ligature U+FB03 to ffi and turns the apostrophe U+2019 into an ASCII apostrophe.
+   */
+  static final String CONVERSION_INFO = "fsa.dict.separator=+\n"
+      + "fsa.dict.encoding=UTF-8\n"
+      + "fsa.dict.encoder=SUFFIX\n"
+      + "fsa.dict.input-conversion=\\uFB03 ffi, \\u2019 '\n";
+
   /** The {@code .info} metadata of {@link #LATIN2_DICTIONARY_BASE64}. */
   static final String LATIN2_INFO =
       "fsa.dict.separator=+\nfsa.dict.encoding=ISO-8859-2\nfsa.dict.encoder=SUFFIX\n";

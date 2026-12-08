@@ -30,10 +30,9 @@ import org.junit.jupiter.api.Test;
 import opennlp.tools.lemmatizer.DictionaryLemmatizer;
 
 /**
- * Runs the manual's PoliMorf reader examples (docbkx {@code lemmatizer.xml}) over a small
- * illustrative dictionary in PoliMorf's {@code surfaceForm\tlemma\ttag} format. It is a
- * hand-built fixture, not the PoliMorf distribution; every value the chapter states is asserted
- * here, so a change breaking this test breaks the manual.
+ * Runs the PoliMorf example of the manual chapter {@code morfologik-fsa.xml} and covers the
+ * reader over small illustrative tables in PoliMorf's {@code surfaceForm\tlemma\ttag} format.
+ * They are hand-built fixtures, not the PoliMorf distribution.
  */
 public class PoliMorfDictionaryReaderUsageExampleTest {
 
@@ -59,6 +58,26 @@ public class PoliMorfDictionaryReaderUsageExampleTest {
 
   private static DictionaryLemmatizer fixture() throws IOException {
     return PoliMorfDictionaryReader.read(dictionary(String.join("\n", ROWS) + "\n"));
+  }
+
+  /**
+   * The chapter's example, as it is printed there.
+   *
+   * @throws IOException Thrown if the table cannot be read.
+   */
+  @Test
+  void testManualExample() throws IOException {
+    // surfaceForm<TAB>lemma<TAB>tag, one row per entry
+    final String table = "psa\tpies\tsubst:sg:gen:m2\n"
+        + "psy\tpies\tsubst:pl:nom:m2\n"
+        + "kota\tkot\tsubst:sg:gen:m2\n";
+
+    final DictionaryLemmatizer lemmatizer = PoliMorfDictionaryReader.read(
+        new ByteArrayInputStream(table.getBytes(StandardCharsets.UTF_8)));
+
+    Assertions.assertArrayEquals(new String[] {"pies", "pies", "O"},
+        lemmatizer.lemmatize(new String[] {"psa", "Psa", "psa"},
+            new String[] {"subst:sg:gen:m2", "subst:sg:gen:m2", "adj:sg:nom:m2:pos"}));
   }
 
   /** A form and its tag resolve to the base form; a homograph tag or unknown form yields "O". */
