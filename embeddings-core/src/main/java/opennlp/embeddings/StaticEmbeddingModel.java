@@ -1146,16 +1146,16 @@ public final class StaticEmbeddingModel implements TextEmbedder {
   }
 
   /**
-   * {@return the vocabulary rows the given terms tokenize to, ascending and duplicate-free}
-   * Folding the terms through the model's own tokenizer keeps the exclusion case- and
-   * accent-insensitive on models that normalize.
+   * {@return the rows the given terms pool, ascending and duplicate-free} The terms are cut and
+   * folded through the model's own tokenizer exactly as {@link #embed(String)} does, which keeps
+   * the exclusion case- and accent-insensitive on models that normalize.
    *
    * @param queryTerms The terms to fold and exclude.
    */
   private int[] excludedRows(String... queryTerms) {
     final SortedSet<Integer> rows = new TreeSet<>();
     for (final String queryTerm : queryTerms) {
-      forEachPooledRow(queryTerm, rows::add);
+      forEachPooledRow(truncated(queryTerm), rows::add);
     }
     final int[] sorted = new int[rows.size()];
     int i = 0;
