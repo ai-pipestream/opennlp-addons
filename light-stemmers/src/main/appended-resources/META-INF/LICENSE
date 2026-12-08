@@ -1,8 +1,6 @@
 The light and minimal stemmers in opennlp.tools.stemmer.light, except
 EnglishMinimalStemmer and SpanishMinimalStemmer, include code by Jacques Savoy
-under the BSD license below. Adapted from Apache Lucene at revision
-4965e8d4d960445a0522fae512c60c6d8f11fc29:
-https://github.com/apache/lucene/tree/4965e8d4d960445a0522fae512c60c6d8f11fc29/lucene/analysis/common
+under the BSD license below.
 
 Copyright (c) 2005, Jacques Savoy
 All rights reserved.
