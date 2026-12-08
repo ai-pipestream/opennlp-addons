@@ -107,7 +107,6 @@ public final class StaticEmbeddingModel implements TextEmbedder {
     NONE
   }
 
-  private static final float NORMALIZE_EPSILON = 1e-12f;
   private static final String WEIGHTS_TENSOR_NAME = "weights";
   // Model2Vec's vocabulary quantization: the matrix row of every token id.
   private static final String MAPPING_TENSOR_NAME = "mapping";
@@ -882,9 +881,13 @@ public final class StaticEmbeddingModel implements TextEmbedder {
       for (final double value : sum) {
         sumOfSquares += value * value;
       }
-      final double norm = Math.max(Math.sqrt(sumOfSquares), NORMALIZE_EPSILON);
-      for (int d = 0; d < dimension; d++) {
-        pooledVector[d] = (float) (sum[d] / norm);
+      // Only the zero vector has no direction; it stays zero. The squares of float values
+      // never underflow a double, so any other vector has a positive norm.
+      final double norm = Math.sqrt(sumOfSquares);
+      if (norm > 0) {
+        for (int d = 0; d < dimension; d++) {
+          pooledVector[d] = (float) (sum[d] / norm);
+        }
       }
     } else {
       for (int d = 0; d < dimension; d++) {
@@ -1125,7 +1128,7 @@ public final class StaticEmbeddingModel implements TextEmbedder {
    */
   private List<Neighbor> nearestNeighbors(double[] query, int topK, int[] sortedExcludedRows) {
     final double queryNorm = norm(query);
-    if (queryNorm < NORMALIZE_EPSILON) {
+    if (queryNorm == 0) {
       return List.of();
     }
     final int rowCount = rowNorms.length;
@@ -1141,7 +1144,7 @@ public final class StaticEmbeddingModel implements TextEmbedder {
         continue;
       }
       final double rowNorm = rowNorms[row];
-      if (rowNorm < NORMALIZE_EPSILON) {
+      if (rowNorm == 0) {
         // A zero row has no direction; scored 0 rather than NaN from a 0/0 division.
         best.offer(row, 0.0);
         continue;
@@ -1199,7 +1202,7 @@ public final class StaticEmbeddingModel implements TextEmbedder {
       normBSquared += (double) b[d] * b[d];
     }
     final double denominator = Math.sqrt(normASquared) * Math.sqrt(normBSquared);
-    return denominator < NORMALIZE_EPSILON ? 0.0 : boundedCosine(dot / denominator);
+    return denominator == 0 ? 0.0 : boundedCosine(dot / denominator);
   }
 
   /**
