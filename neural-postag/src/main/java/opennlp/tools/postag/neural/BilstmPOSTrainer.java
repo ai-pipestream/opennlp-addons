@@ -39,6 +39,7 @@ import org.slf4j.LoggerFactory;
 
 import opennlp.tools.postag.POSSample;
 import opennlp.tools.util.ObjectStream;
+import opennlp.tools.util.ParamChecks;
 
 /**
  * Trains the bidirectional LSTM POS tagger: character-level BiLSTM word
@@ -136,59 +137,64 @@ public final class BilstmPOSTrainer {
      * @throws IllegalArgumentException Thrown if a value is out of range or not finite.
      */
     public Settings {
-      if (wordEmbeddingSize <= 0 || charEmbeddingSize <= 0 || charHiddenSize <= 0
-          || hiddenSize <= 0) {
-        throw new IllegalArgumentException("sizes must be positive");
-      }
-      if (charHiddenSize > LstmLayer.MAX_HIDDEN_SIZE) {
-        throw new IllegalArgumentException(
-            "charHiddenSize must not exceed " + LstmLayer.MAX_HIDDEN_SIZE);
-      }
-      if (hiddenSize > LstmLayer.MAX_HIDDEN_SIZE) {
-        throw new IllegalArgumentException(
-            "hiddenSize must not exceed " + LstmLayer.MAX_HIDDEN_SIZE);
-      }
+      ParamChecks.requirePositive(wordEmbeddingSize, "wordEmbeddingSize");
+      ParamChecks.requirePositive(charEmbeddingSize, "charEmbeddingSize");
+      ParamChecks.requirePositive(charHiddenSize, "charHiddenSize");
+      ParamChecks.requirePositive(hiddenSize, "hiddenSize");
+      requireAtMost(charHiddenSize, LstmLayer.MAX_HIDDEN_SIZE, "charHiddenSize");
+      requireAtMost(hiddenSize, LstmLayer.MAX_HIDDEN_SIZE, "hiddenSize");
       wordRepresentationSize(wordEmbeddingSize, charHiddenSize, 0);
-      if (epochs <= 0 || batchSize <= 0) {
-        throw new IllegalArgumentException("epochs and batchSize must be positive");
-      }
-      if (!Double.isFinite(learningRate) || !Double.isFinite(clipNorm)
-          || learningRate <= 0.0d || clipNorm <= 0.0d) {
-        throw new IllegalArgumentException("learningRate and clipNorm must be positive and finite");
-      }
-      if (!Double.isFinite(dropout) || dropout < 0.0d || dropout >= 1.0d) {
-        throw new IllegalArgumentException("dropout must be in [0, 1)");
-      }
-      if (wordCutoff <= 0 || maxWordLength <= 0) {
-        throw new IllegalArgumentException("wordCutoff and maxWordLength must be positive");
-      }
-      if (threads <= 0) {
-        throw new IllegalArgumentException("threads must be positive");
-      }
-      if (!Double.isFinite(wordDropout) || wordDropout < 0.0d || wordDropout >= 1.0d) {
-        throw new IllegalArgumentException("wordDropout must be in [0, 1)");
-      }
-      if (learningRateHalfLife < 0) {
-        throw new IllegalArgumentException("learningRateHalfLife must not be negative");
-      }
+      ParamChecks.requirePositive(epochs, "epochs");
+      ParamChecks.requirePositive(batchSize, "batchSize");
+      ParamChecks.requireFinite(learningRate, "learningRate");
+      ParamChecks.requirePositive(learningRate, "learningRate");
+      ParamChecks.requireFinite(clipNorm, "clipNorm");
+      ParamChecks.requirePositive(clipNorm, "clipNorm");
+      requireProbability(dropout, "dropout");
+      ParamChecks.requirePositive(wordCutoff, "wordCutoff");
+      ParamChecks.requirePositive(maxWordLength, "maxWordLength");
+      ParamChecks.requirePositive(threads, "threads");
+      requireProbability(wordDropout, "wordDropout");
+      ParamChecks.requireNonNegative(learningRateHalfLife, "learningRateHalfLife");
       if (encoderLayers < 1 || encoderLayers > 2) {
         throw new IllegalArgumentException("encoderLayers must be 1 or 2");
       }
-      if (!Double.isFinite(pretrainedDropout) || pretrainedDropout < 0.0d || pretrainedDropout >= 1.0d) {
-        throw new IllegalArgumentException("pretrainedDropout must be in [0, 1)");
-      }
-      if (!Double.isFinite(encoderDropout) || encoderDropout < 0.0d || encoderDropout >= 1.0d) {
-        throw new IllegalArgumentException("encoderDropout must be in [0, 1)");
-      }
-      if (!Double.isFinite(auxLossWeight) || auxLossWeight < 0.0d) {
-        throw new IllegalArgumentException("auxLossWeight must be finite and non-negative");
-      }
-      if (!Double.isFinite(pretrainedTuning) || pretrainedTuning < 0.0d) {
-        throw new IllegalArgumentException("pretrainedTuning must be finite and non-negative");
-      }
+      requireProbability(pretrainedDropout, "pretrainedDropout");
+      requireProbability(encoderDropout, "encoderDropout");
+      ParamChecks.requireFinite(auxLossWeight, "auxLossWeight");
+      ParamChecks.requireNonNegative(auxLossWeight, "auxLossWeight");
+      ParamChecks.requireFinite(pretrainedTuning, "pretrainedTuning");
+      ParamChecks.requireNonNegative(pretrainedTuning, "pretrainedTuning");
       if (pretrainedAdapter && pretrainedTuning > 0.0d) {
         throw new IllegalArgumentException(
             "pretrainedAdapter and pretrainedTuning must not be combined");
+      }
+    }
+
+    /**
+     * Checks a drop probability.
+     *
+     * @param value The probability.
+     * @param name The setting name used in the message.
+     * @throws IllegalArgumentException Thrown if {@code value} is not in {@code [0, 1)}.
+     */
+    private static void requireProbability(double value, String name) {
+      if (!(value >= 0.0d && value < 1.0d)) {
+        throw new IllegalArgumentException(name + " must be in [0, 1)");
+      }
+    }
+
+    /**
+     * Checks an upper bound on a width.
+     *
+     * @param value The width.
+     * @param maximum The largest valid width.
+     * @param name The setting name used in the message.
+     * @throws IllegalArgumentException Thrown if {@code value} exceeds {@code maximum}.
+     */
+    private static void requireAtMost(int value, int maximum, String name) {
+      if (value > maximum) {
+        throw new IllegalArgumentException(name + " must not exceed " + maximum);
       }
     }
 
