@@ -148,14 +148,18 @@ public final class GeocodeAnnotator implements DocumentAnnotator {
    * @return A new {@link Document} with the {@link #LOCATIONS} layer added. Never
    *         {@code null}.
    * @throws IllegalArgumentException Thrown if {@code document} is {@code null}, lacks
-   *         the entity layer, already carries the {@link #LOCATIONS} layer, or the
-   *         geocoder returns a resolution whose mention span matches none of the spans
-   *         it was given by character offsets.
+   *         the entity layer, or already carries the {@link #LOCATIONS} layer, in which
+   *         cases the geocoder is not called, or if the geocoder returns a resolution
+   *         whose mention span matches none of the spans it was given by character
+   *         offsets.
    * @throws UncheckedIOException Thrown if the geocoder fails with an I/O error.
    */
   @Override
   public Document annotate(Document document) {
     DocumentAnnotators.requireLayers(document, Layers.ENTITIES);
+    if (document.layers().contains(LOCATIONS)) {
+      throw new IllegalArgumentException("layer is already present: " + LOCATIONS);
+    }
     final List<Span> mentions = new ArrayList<>();
     for (final Annotation<String> entity : document.get(Layers.ENTITIES)) {
       if (locationTypes.contains(StringUtil.toLowerCase(entity.value()))
