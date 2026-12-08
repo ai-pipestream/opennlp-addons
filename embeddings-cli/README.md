@@ -26,9 +26,51 @@ bin/opennlp-embeddings DistillModel help
 bin/opennlp-embeddings AssembleModel help
 ```
 
-Windows launchers use the same names with `.bat`. The shorter `embeddings`
-launcher is also included. Use `JAVA_HOME` to choose the Java installation.
-The launchers read `conf/log4j2.xml` for console logging configuration.
+Without arguments the launcher lists the tools; a tool prints its help when it
+gets no arguments or `help`. Windows launchers use the same names with `.bat`.
+The shorter `embeddings` launcher is also included. The launchers load the
+libraries next to them and do not read `OPENNLP_HOME`, which names the core
+OpenNLP distribution.
+
+- `JAVA_HOME` chooses the Java installation.
+- `JAVA_HEAP` sets the maximum heap, for example `JAVA_HEAP=8g`; without it the
+  JVM default applies. A distillation keeps the teacher's whole table in the
+  heap: bge-m3, 250,002 rows of 1024 floats, takes about 1 GB before the
+  principal components are computed.
+- `conf/log4j2.xml` configures the console logging.
+
+## Tools
+
+`DistillModel` distills a sentence-transformer teacher, a local directory or a
+Hugging Face model id, into a static embedding model, then assembles and loads
+the output to verify it:
+
+```sh
+JAVA_HEAP=8g bin/opennlp-embeddings DistillModel -teacher BAAI/bge-m3 -out bge-m3-static
+bin/opennlp-embeddings DistillModel -teacher teacher -out static-model -pcaDims 2 -terms terms.tsv
+```
+
+`-pcaDims` defaults to 256. `-terms` names a UTF-8 file with one term per line;
+text after a tab is ignored, so a learned vocabulary TSV works unchanged.
+
+`AssembleModel` completes a downloaded distillation in place, deriving the
+missing WordPiece files, and loads it to verify it:
+
+```sh
+bin/opennlp-embeddings AssembleModel -modelDir model2vec-model
+```
+
+The training guide, `embeddings/TRAINING.md`, walks through a distillation, and
+the manual chapter on static embeddings describes every option and the printed
+output.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | The tool ran, or printed its help or the list of tools. |
+| 1 | An unknown tool, an argument error (followed by the help), a teacher, model or output directory that cannot be used, a malformed file, or a teacher no provider supports. |
+| -1, 255 in a POSIX shell | A term file that does not exist, a file that cannot be read, written or downloaded, or a teacher that fails while it encodes. |
 
 ## Build from source
 
@@ -38,10 +80,12 @@ From the addons repository root, with the selected core snapshot available:
 mvn -pl embeddings-cli -am verify -Dopennlp.forkCount=1
 ```
 
-The archives are written to `embeddings-cli/target/`. The build checks the Linux
-and macOS shell launchers by extracting the archive into a path with spaces and
-running command listing, help and invalid-command cases. Windows execution
-requires a separate Windows check.
+The archives are written to `embeddings-cli/target/`. The build extracts the
+archive into a path with spaces and runs the Linux and macOS shell launchers:
+the tool listing, help, exit codes, `JAVA_HEAP`, a distillation of a small ONNX
+teacher and the assembly of a SentencePiece model, with only the libraries the
+archive ships. The same test runs the Windows launchers when the build runs on
+Windows.
 
 The library README and training guide are in `embeddings/`. Developer tools are
 in `dev/embeddings/`; the ONNX fixture generator is included at its source path.

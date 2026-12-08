@@ -66,7 +66,10 @@
 			through a <code>TeacherEncoderProvider</code>, and <code>embeddings-onnx</code>
 			supplies the default one, built on ONNX Runtime. CLI commands and a self-contained
 			binary archive are in <code>embeddings-cli</code>; the embedding library does not
-			depend on CLI tooling.
+			depend on CLI tooling. <code>DefaultEmbeddingProvidersTest</code> checks the providers
+			<code>embeddings</code> installs and that it brings no command line tools, and
+			<code>EmbeddingDependencyIsolationTest</code> checks that <code>embeddings-core</code>
+			alone loads a static model without ONNX Runtime.
 		</para>
 		<programlisting language="xml"><![CDATA[<dependency>
   <groupId>org.apache.opennlp.addons</groupId>
@@ -542,7 +545,8 @@ double kept = result.explainedVarianceRatio();]]></programlisting>
 		</para>
 		<para>
 			The <code>distill</code> overloads that take a list of terms, and the
-			<code>-terms</code> option of the command line tool, add domain terms to the table. Each term, a whole word or a multi-word phrase such as a domain vocabulary
+			<code>-terms</code> option of the command line tool, add domain terms to the table.
+			Each term, a whole word or a multi-word phrase such as a domain vocabulary
 			entry, is normalized to lower-cased words joined by single spaces, segmented by the
 			teacher's own tokenizer, encoded through the teacher as one sequence, and appended to
 			the table as an extra row, recorded in the model directory as <code>terms.txt</code>.

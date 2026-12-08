@@ -22,7 +22,7 @@
 The Java CLI provides the worked example from [TRAINING.md](../../embeddings/TRAINING.md):
 
 ```sh
-opennlp-embeddings DistillModel -teacher BAAI/bge-m3 -out bge-m3-static -pcaDims 256
+JAVA_HEAP=8g opennlp-embeddings DistillModel -teacher BAAI/bge-m3 -out bge-m3-static -pcaDims 256
 ```
 
 It downloads the ONNX teacher, distills its vocabulary, assembles the model and
