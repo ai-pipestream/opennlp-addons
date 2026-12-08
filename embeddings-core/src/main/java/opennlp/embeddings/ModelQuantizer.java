@@ -117,6 +117,11 @@ public final class ModelQuantizer {
     final float[] matrix;
     if (tensors.tensorNames().contains(StaticEmbeddingModel.MAPPING_TENSOR_NAME)) {
       final int[] mapping = StaticEmbeddingModel.readMapping(tensors, safetensorsFile);
+      if (mapping.length == 0) {
+        throw new InvalidFormatException("Tensor '" + StaticEmbeddingModel.MAPPING_TENSOR_NAME
+            + "' in " + safetensorsFile + " maps no token; a quantized matrix needs at least "
+            + "one row");
+      }
       StaticEmbeddingModel.requireMappedRowsInRange(mapping, matrixName, matrixInfo.shape()[0],
           safetensorsFile);
       rowCount = mapping.length;
