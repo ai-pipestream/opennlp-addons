@@ -19,6 +19,7 @@ package opennlp.tools.geo;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -27,6 +28,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import opennlp.tools.document.Annotation;
 import opennlp.tools.document.Document;
 import opennlp.tools.document.Layers;
+import opennlp.tools.util.Span;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -258,6 +260,34 @@ public class DocumentRegionBallotEdgeCaseTest {
     assertEquals(1, ballot.size());
     assertEquals("AU", ballot.get(0).value().countryCode());
     assertEquals(1.0, ballot.get(0).value().share(), 0.0);
+  }
+
+  /**
+   * Verifies that a mention votes once however many entity annotations cover its span:
+   * an ensemble of name finders may label {@code Sydney} both {@code location} and
+   * {@code gpe}, and with both labels treated as locations the city still counts once,
+   * so it ties with {@code Auckland} instead of outvoting it two to one.
+   */
+  @Test
+  void testMentionLabeledTwiceVotesOnce() {
+    final Geocoder geocoder = GeoTestUtil.tableGeocoder(
+        Map.of("Sydney", "AU", "Auckland", "NZ"), 0.8);
+    final String text = "Sydney and Auckland";
+    final Span sydney = new Span(0, "Sydney".length());
+    final int auckland = text.indexOf("Auckland");
+    final Document document = Document.of(text).with(Layers.ENTITIES, List.of(
+        new Annotation<>(sydney, GeoTestUtil.LOCATION),
+        new Annotation<>(sydney, "gpe"),
+        new Annotation<>(new Span(auckland, text.length()), GeoTestUtil.LOCATION)));
+
+    final List<Annotation<RegionVote>> ballot =
+        new DocumentRegionAnnotator(geocoder, Set.of(GeoTestUtil.LOCATION, "gpe"))
+            .annotate(document).get(DocumentRegionAnnotator.REGIONS);
+    assertEquals(2, ballot.size());
+    assertEquals("AU", ballot.get(0).value().countryCode());
+    assertEquals(0.5, ballot.get(0).value().share(), 0.0);
+    assertEquals("NZ", ballot.get(1).value().countryCode());
+    assertEquals(0.5, ballot.get(1).value().share(), 0.0);
   }
 
   /**
