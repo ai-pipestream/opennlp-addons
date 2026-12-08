@@ -511,6 +511,88 @@ public class PredicateAnnotatorsTest {
             (Executable) () -> new FilterAnnotator<>(WORDS, LONG_WORDS, a -> true).annotate(null)));
   }
 
+  /**
+   * A delegate whose layer sets break the {@link DocumentAnnotator} contract.
+   *
+   * @param requires What {@code requires()} returns.
+   * @param provides What {@code provides()} returns.
+   * @return The delegate, which must never run.
+   */
+  private static DocumentAnnotator declaring(Set<LayerKey<?>> requires,
+      Set<LayerKey<?>> provides) {
+    return new DocumentAnnotator() {
+      /** {@inheritDoc} */
+      @Override
+      public Document annotate(Document document) {
+        throw new AssertionError("a rejected delegate must not run");
+      }
+
+      /** {@inheritDoc} */
+      @Override
+      public Set<LayerKey<?>> requires() {
+        return requires;
+      }
+
+      /** {@inheritDoc} */
+      @Override
+      public Set<LayerKey<?>> provides() {
+        return provides;
+      }
+    };
+  }
+
+  /**
+   * @return Delegates with a {@code null} layer set or a {@code null} layer, with the
+   *         expected messages.
+   */
+  private static Stream<Arguments> delegateContractViolations() {
+    final Set<LayerKey<?>> nullLayer = Collections.singleton(null);
+    final Set<LayerKey<?>> words = Set.of(WORDS);
+    return Stream.of(
+        Arguments.of("delegate requires null", "delegate.requires() must not be null",
+            (Executable) () -> new ConditionalAnnotator(d -> true, declaring(null, words))),
+        Arguments.of("delegate provides null", "delegate.provides() must not be null",
+            (Executable) () -> new ConditionalAnnotator(d -> true, declaring(Set.of(), null))),
+        Arguments.of("delegate requires a null layer",
+            "delegate.requires() must not contain null",
+            (Executable) () -> new ConditionalAnnotator(d -> true, declaring(nullLayer, words))),
+        Arguments.of("delegate provides a null layer",
+            "delegate.provides() must not contain null",
+            (Executable) () -> new ConditionalAnnotator(d -> true,
+                declaring(Set.of(), nullLayer))),
+        Arguments.of("true branch provides null", "whenTrue.provides() must not be null",
+            (Executable) () -> new ConditionalAnnotator(d -> true, declaring(Set.of(), null),
+                PRODUCER)),
+        Arguments.of("false branch provides a null layer",
+            "whenFalse.provides() must not contain null",
+            (Executable) () -> new ConditionalAnnotator(d -> true, PRODUCER,
+                declaring(Set.of(), nullLayer))),
+        Arguments.of("true branch requires a null layer",
+            "whenTrue.requires() must not contain null",
+            (Executable) () -> new ConditionalAnnotator(d -> true, declaring(nullLayer, words),
+                PRODUCER)),
+        Arguments.of("false branch requires null", "whenFalse.requires() must not be null",
+            (Executable) () -> new ConditionalAnnotator(d -> true, PRODUCER,
+                declaring(null, words))));
+  }
+
+  /**
+   * A conditional checks the layer sets of its delegates when it is built, so a broken
+   * delegate fails with a message naming it instead of a {@link NullPointerException}.
+   *
+   * @param violation The case name.
+   * @param expectedMessage The expected exception message.
+   * @param call The constructor call.
+   */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("delegateContractViolations")
+  void testRejectsDelegatesThatBreakTheLayerContract(String violation, String expectedMessage,
+      Executable call) {
+    final IllegalArgumentException error =
+        assertThrows(IllegalArgumentException.class, call, violation);
+    assertEquals(expectedMessage, error.getMessage());
+  }
+
   @ParameterizedTest(name = "{0}")
   @MethodSource("contractViolations")
   void testRejectsContractViolations(String violation, String expectedMessage, Executable call) {
