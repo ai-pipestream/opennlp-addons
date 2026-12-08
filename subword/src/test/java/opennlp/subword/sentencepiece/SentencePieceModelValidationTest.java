@@ -79,14 +79,20 @@ class SentencePieceModelValidationTest {
         () -> SentencePieceTokenizer.load(new ByteArrayInputStream(truncated)));
   }
 
-  @Test
-  void testUnsupportedModelTypeIsRejected() {
-    // A minimal well-formed model claiming the WORD algorithm (model_type = 3).
-    final byte[] model = minimalModel(3);
+  /**
+   * Verifies that only the unigram (1) and BPE (2) algorithms load: the word (3) and character (4)
+   * models the reference also runs are refused, and so are values the format does not define.
+   *
+   * @param modelType The model type.
+   */
+  @ParameterizedTest
+  @ValueSource(ints = {3, 4, 0, 5})
+  void testUnsupportedModelTypeIsRejected(int modelType) {
+    final byte[] model = minimalModel(modelType);
     final InvalidFormatException e = assertThrows(InvalidFormatException.class,
         () -> SentencePieceTokenizer.load(new ByteArrayInputStream(model)));
-    assertEquals("The model type 3 is not supported; only the unigram and BPE algorithms are.",
-        e.getMessage());
+    assertEquals("The model type " + modelType
+        + " is not supported; only the unigram and BPE algorithms are.", e.getMessage());
   }
 
   @Test
