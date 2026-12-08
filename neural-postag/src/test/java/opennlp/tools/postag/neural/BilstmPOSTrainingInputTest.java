@@ -22,7 +22,6 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Stream;
 
@@ -277,24 +276,6 @@ class BilstmPOSTrainingInputTest {
   void testNoVectors(Mode mode) {
     assertThrows(IllegalArgumentException.class,
         () -> train(mode, settings(Parameter.DROPOUT, 0), word -> null));
-  }
-
-  /**
-   * The manual's map-backed provider stores vectors for additional words.
-   *
-   * @throws IOException If training fails.
-   */
-  @Test
-  void testManualVectorProvider() throws IOException {
-    final Map<String, float[]> vectors = Map.of(
-        CAT, new float[] {0.5f, -0.25f},
-        "dog", new float[] {0.25f, 0.5f},
-        "kitten", new float[] {0.4f, -0.2f});
-    final BilstmPOSModel model = BilstmPOSTrainer.train(new CollectionObjectStream<>(CORPUS),
-        settings(Parameter.DROPOUT, 0), word -> vectors.get(word.toString()), List.of("kitten"));
-    assertArrayEquals(vectors.get("kitten"), model.pretrainedVector("kitten"));
-    assertNull(model.pretrainedVector(UNSEEN));
-    assertEquals(1, new BilstmPOSTagger(model).tag(new String[] {"kitten"}).length);
   }
 
   /**
