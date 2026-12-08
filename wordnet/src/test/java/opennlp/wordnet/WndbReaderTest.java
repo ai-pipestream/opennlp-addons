@@ -166,6 +166,23 @@ public class WndbReaderTest {
         lexicon.related("wndb-" + off2 + "-v", WordNetRelation.VERB_GROUP));
   }
 
+  /**
+   * WNDB files are ISO-8859-1, so a Latin-1 lemma is read from its single byte and found from
+   * a capitalized or decomposed query.
+   */
+  @Test
+  void testReadsLatin1Lemma(@TempDir Path tempDir) throws IOException {
+    writeEmptyDb(tempDir, "verb", "adj", "adv");
+    Files.writeString(tempDir.resolve("data.noun"),
+        "00000000 06 n 01 caf\u00e9 0 000 | a small restaurant\n", StandardCharsets.ISO_8859_1);
+    Files.writeString(tempDir.resolve("index.noun"), "caf\u00e9 n 1 0 1 0 00000000\n",
+        StandardCharsets.ISO_8859_1);
+    final LexicalKnowledgeBase lexicon = WndbReader.read(tempDir);
+    for (final String query : List.of("CAF\u00c9", "cafe\u0301")) {
+      assertEquals(List.of("caf\u00e9"), lexicon.lookup(query, WordNetPOS.NOUN).get(0).lemmas());
+    }
+  }
+
   @Test
   void testUnknownLemmaOrSynsetIsEmpty() {
     final LexicalKnowledgeBase lexicon = fixture();
@@ -175,9 +192,12 @@ public class WndbReaderTest {
 
   @Test
   void testRejectsNullAndMissingDirectory(@TempDir Path tempDir) {
-    assertThrows(IllegalArgumentException.class, () -> WndbReader.read(null));
-    assertThrows(IllegalArgumentException.class,
-        () -> WndbReader.read(tempDir.resolve("absent")));
+    assertEquals("directory must not be null", assertThrows(IllegalArgumentException.class,
+        () -> WndbReader.read(null)).getMessage());
+    final Path absent = tempDir.resolve("absent");
+    assertEquals("directory does not exist or is not a directory: " + absent,
+        assertThrows(IllegalArgumentException.class, () -> WndbReader.read(absent))
+            .getMessage());
   }
 
   @Test
@@ -280,6 +300,7 @@ public class WndbReaderTest {
       "data.verb, 01 + 02 00 |, 01 + 02 xx |, w_num must be a 2-digit base-16 integer",
       "data.verb, 01 + 02 00 |, 01 + 02 02 |, Verb frame word 2 exceeds word count 1",
       "data.noun, | a domesticated canid, ! a domesticated canid, Expected the | gloss separator",
+      "data.noun, n 01 box 0, n 01 ___ 0, Blank word field: ___",
       "data.adj, short(p), short(x), Unknown syntactic marker on word: short(x)",
       "data.noun, dog 0, dog(p) 0, Syntactic marker (p) is only valid in data.adj",
       "index.noun, berry n 1, berry v 1, Index pos v does not belong in",
@@ -293,6 +314,8 @@ public class WndbReaderTest {
       "index.noun, berry n 1 0 1 0, berry n 1 0 1 2, Tagged-sense count 2 exceeds sense count 1",
       "index.noun, berry n 1 0 1 0, berry n 2147483647 0 2147483647 0, "
           + "Synset count 2147483647 exceeds the available offset fields",
+      "index.noun, berry n 1 0 1 0 00001564, berry n 1 0 1 0 00001503, "
+          + "Lemma berry references offset 00001503 whose data.noun line does not list it",
       "index.noun, 00001427 00001669, 00001427 00001427, Duplicate synset offset 00001427",
       "index.noun, 00001564  , 00001564 extra , Unexpected field after synset offsets: extra",
   })

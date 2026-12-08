@@ -40,6 +40,7 @@ import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.XMLStreamReader;
 
 import opennlp.tools.util.InvalidFormatException;
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.model.UncloseableInputStream;
 import opennlp.tools.wordnet.LexicalKnowledgeBase;
 import opennlp.tools.wordnet.Synset;
@@ -54,21 +55,26 @@ import opennlp.tools.wordnet.WordNetRelation;
  *
  * <p>It reads lexical entries, synsets with their definitions, every typed synset relation in
  * WN-LMF 1.4, and sense relations, which are represented at the synset level as documented on
- * {@link WordNetRelation}. Elements outside that subset are skipped. Relations of type
- * {@code other} are also skipped because the format supplies no relation type to retain. Unknown
- * typed relations cause an
+ * {@link WordNetRelation}: a sense relation to another sense links the two senses' synsets, and
+ * a sense relation to a synset links the source sense's synset to it. Elements outside that
+ * subset are skipped. Relations of type {@code other} are also skipped because the format
+ * supplies no relation type to retain. Unknown typed relations cause an
  * {@link InvalidFormatException}. Multiple definitions are joined with {@code "; "} in document
  * order.</p>
  *
- * <p>Lexicons must be direct children of the {@code LexicalResource} root.
- * Parsed elements must have their WN-LMF parent, and lexical entries must have
- * a lemma. Skipped elements include all descendants, which cannot add lexical
- * content or dependencies. The reader does not perform full DTD validation.</p>
+ * <p>Lexicons must be direct children of the {@code LexicalResource} root. Parsed elements must
+ * have their WN-LMF parent, and lexical entries must have a lemma whose written form is not
+ * blank (made only of underscores and whitespace). Skipped elements include all descendants,
+ * which cannot add lexical content or dependencies. The reader does not perform full DTD
+ * validation.</p>
  *
- * <p>A sense must point to a synset with the same part of speech and a member
- * lemma matching after case and underscore normalization. Missing targets or members
- * and mismatched parts of speech raise {@link InvalidFormatException} with the source
- * name and line.</p>
+ * <p>Lemmas are matched and indexed after folding: Unicode Normalization Form C, lowercase by
+ * code point in every script, and one space for each run of underscores and Unicode whitespace.
+ * Lookup folds the query the same way, and synsets keep each lemma as written. A sense must
+ * point to a synset with the same part of speech and a member lemma that matches after
+ * folding; a synset whose {@code members} attribute is missing or blank takes its members from
+ * its senses. Missing targets or members and mismatched parts of speech raise
+ * {@link InvalidFormatException} with the source name and line.</p>
  *
  * <p>The parser is hardened against XXE: DTD processing and external entities are disabled, so a
  * DOCTYPE is skipped but nothing it names is fetched or resolved.</p>
@@ -195,9 +201,7 @@ public final class WnLmfReader {
    * @throws IOException Thrown if reading the file fails.
    */
   public static WnLmfResource readResource(Path file) throws IOException {
-    if (file == null) {
-      throw new IllegalArgumentException("file must not be null");
-    }
+    ParamChecks.requireNonNullArg(file, "file");
     if (!Files.isRegularFile(file)) {
       throw new IllegalArgumentException("file does not exist or is not a regular file: " + file);
     }
@@ -236,12 +240,8 @@ public final class WnLmfReader {
    * @throws IOException Thrown if reading the stream fails.
    */
   public static WnLmfResource readResource(InputStream in, String resourceName) throws IOException {
-    if (in == null) {
-      throw new IllegalArgumentException("in must not be null");
-    }
-    if (resourceName == null) {
-      throw new IllegalArgumentException("resourceName must not be null");
-    }
+    ParamChecks.requireNonNullArg(in, "in");
+    ParamChecks.requireNonNullArg(resourceName, "resourceName");
     final Parser parser = new Parser(resourceName);
     try {
       final XMLStreamReader reader =
@@ -426,6 +426,10 @@ public final class WnLmfReader {
           }
           requireParent(reader, LEXICAL_ENTRY_ELEMENT);
           currentEntryLemma = requireAttribute(reader, "writtenForm");
+          if (LemmaFolding.fold(currentEntryLemma).isEmpty()) {
+            throw malformed(reader.getLocation(),
+                "Lemma writtenForm is blank in LexicalEntry " + currentEntryId, null);
+          }
           currentEntryPos = parsePos(requireAttribute(reader, PART_OF_SPEECH_ATTRIBUTE),
               reader.getLocation());
           lemmaByEntryId.put(currentEntryId, currentEntryLemma);
@@ -689,7 +693,8 @@ public final class WnLmfReader {
 
     /**
      * Resolves the parsed state into an immutable lexicon, validates sense targets, represents
-     * sense relations at the synset level, and builds the public synset values.
+     * sense relations at the synset level (a relation to a sense targets that sense's synset, a
+     * relation to a synset targets it directly), and builds the public synset values.
      *
      * @return The loaded lexicon.
      * @throws InvalidFormatException If a reference, member or part of speech is invalid.
@@ -715,15 +720,20 @@ public final class WnLmfReader {
           continue;
         }
         final RawSense sourceSense = sensesById.get(relation.sourceSenseId);
-        final RawSense targetSense = sensesById.get(relation.targetSenseId);
-        if (targetSense == null) {
+        final RawSense targetSense = sensesById.get(relation.target);
+        final String targetSynsetId;
+        if (targetSense != null) {
+          targetSynsetId = targetSense.synsetId;
+        } else if (rawSynsets.containsKey(relation.target)) {
+          targetSynsetId = relation.target;
+        } else {
           throw malformed(null, "SenseRelation at line " + relation.line + " from sense "
-              + relation.sourceSenseId + " references undeclared sense " + relation.targetSenseId,
-              null);
+              + relation.sourceSenseId + " references undeclared sense or synset "
+              + relation.target, null);
         }
         final RawSynset source = rawSynsets.get(sourceSense.synsetId);
         source.relations.add(
-            new RawRelation(relation.relType, targetSense.synsetId, relation.line, true));
+            new RawRelation(relation.relType, targetSynsetId, relation.line, true));
       }
       // Resolve raw synsets into contract synsets.
       final Map<String, Synset> synsetsById =
@@ -778,8 +788,9 @@ public final class WnLmfReader {
 
     /**
      * Resolves a synset's member sense ids to their entry lemmas, from the {@code members}
-     * attribute when present and otherwise from the senses that pointed at the synset. Legacy
-     * documents that put lexical-entry ids in {@code members} remain accepted.
+     * attribute when it lists at least one id and otherwise from the senses that point at the
+     * synset. A {@code members} attribute that lists lexical-entry ids instead of sense ids is
+     * also accepted.
      *
      * @param raw The raw synset.
      * @return The member lemmas in source order, deduplicated.
@@ -788,12 +799,9 @@ public final class WnLmfReader {
      */
     private List<String> memberLemmas(RawSynset raw) throws InvalidFormatException {
       final List<String> senseIds = senseIdsBySynset.getOrDefault(raw.id, List.of());
-      final List<String> memberIds;
-      if (raw.members != null && !raw.members.isEmpty()) {
-        memberIds = LemmaFolding.splitOnSpaces(raw.members);
-      } else {
-        memberIds = senseIds;
-      }
+      final List<String> listedIds =
+          raw.members == null ? List.of() : LemmaFolding.splitOnSpaces(raw.members);
+      final List<String> memberIds = listedIds.isEmpty() ? senseIds : listedIds;
       final List<String> lemmas = new ArrayList<>(memberIds.size());
       final Set<String> foldedLemmas = new HashSet<>();
       for (final String memberId : memberIds) {
@@ -966,8 +974,16 @@ public final class WnLmfReader {
   private record RawRelation(String relType, String target, int line, boolean senseRelation) {
   }
 
-  /** A parsed sense relation, kept until both sense ids are known. */
-  private record RawSenseRelation(String sourceSenseId, String relType, String targetSenseId,
+  /**
+   * A parsed sense relation, kept until its source sense and its target, a sense or a synset,
+   * are known.
+   *
+   * @param sourceSenseId The id of the sense holding the relation.
+   * @param relType       The relation name.
+   * @param target        The id of the target sense or synset.
+   * @param line          The source line.
+   */
+  private record RawSenseRelation(String sourceSenseId, String relType, String target,
                                   int line) {
   }
 

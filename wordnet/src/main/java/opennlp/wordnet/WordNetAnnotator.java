@@ -121,7 +121,7 @@ public final class WordNetAnnotator implements DocumentAnnotator {
       if (tags == null) {
         poses = List.of(WordNetPOS.values());
       } else {
-        final WordNetPOS pos = MorphyLemmatizer.posFromTag(tags.get(i).value());
+        final WordNetPOS pos = PosTagMapping.wordNetPos(tags.get(i).value());
         if (pos == null) {
           continue;
         }

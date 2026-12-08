@@ -115,6 +115,29 @@ public class WnLmfReaderTest {
     assertEquals("mini-n1", lexicon.lookup("DOG", WordNetPOS.NOUN).get(0).id());
   }
 
+  /**
+   * Finds a lemma whatever canonically equivalent spelling the document or the query uses.
+   *
+   * @param written The written form in the document.
+   * @param query   The canonically equivalent query.
+   * @throws IOException If parsing fails.
+   */
+  @ParameterizedTest
+  @CsvSource({
+      "caf\u00e9, cafe\u0301",
+      "cafe\u0301, caf\u00e9",
+      "\u0958, \u0915\u093c",
+      "\ud55c\uad6d\uc5b4, \u1112\u1161\u11ab\u1100\u116e\u11a8\u110b\u1165",
+  })
+  void testLookupMatchesCanonicallyEquivalentSpelling(String written, String query)
+      throws IOException {
+    final LexicalKnowledgeBase lexicon =
+        parse(wrap(CAT_ENTRY.replace("\"cat\"", "\"" + written + "\"") + CAT_SYNSET));
+    assertEquals(List.of("t-1"),
+        lexicon.lookup(query, WordNetPOS.NOUN).stream().map(Synset::id).toList());
+    assertEquals(List.of(written), lexicon.synset("t-1").orElseThrow().lemmas());
+  }
+
   @Test
   void testLookupKeepsSenseOrder() {
     final List<Synset> runSenses = fixture().lookup("run", WordNetPOS.NOUN);
@@ -173,6 +196,31 @@ public class WnLmfReaderTest {
         lexicon.related("mini-v1", WordNetRelation.DERIVATIONALLY_RELATED));
   }
 
+  /**
+   * Represents a sense relation that targets a synset, which WN-LMF allows for relations such
+   * as {@code domain_topic}, as a relation from the source sense's synset to that synset.
+   *
+   * @throws IOException If parsing fails.
+   */
+  @Test
+  void testSenseRelationToSynsetIsRepresentedAtSynsetLevel() throws IOException {
+    final LexicalKnowledgeBase lexicon = parse(wrap("""
+        <LexicalEntry id="t-bunt-v">
+          <Lemma writtenForm="bunt" partOfSpeech="v"/>
+          <Sense id="t-bunt-v-1" synset="t-v1">
+            <SenseRelation relType="domain_topic" target="t-n1"/>
+          </Sense>
+        </LexicalEntry>
+        <LexicalEntry id="t-baseball-n">
+          <Lemma writtenForm="baseball" partOfSpeech="n"/>
+          <Sense id="t-baseball-n-1" synset="t-n1"/>
+        </LexicalEntry>
+        <Synset id="t-v1" partOfSpeech="v"/>
+        <Synset id="t-n1" partOfSpeech="n"/>
+        """));
+    assertEquals(List.of("t-n1"), lexicon.related("t-v1", WordNetRelation.DOMAIN_TOPIC));
+  }
+
   @Test
   void testSatelliteNormalizesToAdjective() {
     final List<Synset> senses = fixture().lookup("large", WordNetPOS.ADJECTIVE);
@@ -220,16 +268,20 @@ public class WnLmfReaderTest {
 
   @Test
   void testReadPathRejectsNullAndMissing(@TempDir Path tempDir) {
-    assertThrows(IllegalArgumentException.class, () -> WnLmfReader.read((Path) null));
-    assertThrows(IllegalArgumentException.class,
-        () -> WnLmfReader.read(tempDir.resolve("absent.xml")));
+    assertEquals("file must not be null", assertThrows(IllegalArgumentException.class,
+        () -> WnLmfReader.read((Path) null)).getMessage());
+    final Path absent = tempDir.resolve("absent.xml");
+    assertEquals("file does not exist or is not a regular file: " + absent,
+        assertThrows(IllegalArgumentException.class, () -> WnLmfReader.read(absent))
+            .getMessage());
   }
 
   @Test
   void testReadStreamRejectsNulls() {
-    assertThrows(IllegalArgumentException.class, () -> WnLmfReader.read(null, "x"));
-    assertThrows(IllegalArgumentException.class,
-        () -> WnLmfReader.read(new ByteArrayInputStream(new byte[0]), null));
+    assertEquals("in must not be null", assertThrows(IllegalArgumentException.class,
+        () -> WnLmfReader.read(null, "x")).getMessage());
+    assertEquals("resourceName must not be null", assertThrows(IllegalArgumentException.class,
+        () -> WnLmfReader.read(new ByteArrayInputStream(new byte[0]), null)).getMessage());
   }
 
   @Test
@@ -383,6 +435,11 @@ public class WnLmfReaderTest {
                 + "<Synset id=\"t-1\" partOfSpeech=\"n\"><Definition>a feline</Definition>"
                 + "</Synset>"),
             List.of("t-ghost-1")),
+        Arguments.of(Named.of("blank lemma",
+            "<LexicalEntry id=\"t-cat-n\"><Lemma writtenForm=\" _\u00a0\" partOfSpeech=\"n\"/>"
+                + "<Sense id=\"t-cat-n-1\" synset=\"t-1\"/></LexicalEntry>"
+                + "<Synset id=\"t-1\" partOfSpeech=\"n\"/>"),
+            List.of("Lemma writtenForm is blank in LexicalEntry t-cat-n", " at line ")),
         Arguments.of(Named.of("lemma outside lexical entry",
             "<Lemma writtenForm=\"cat\" partOfSpeech=\"n\"/>"),
             List.of("Lemma outside a LexicalEntry")),
@@ -733,6 +790,23 @@ public class WnLmfReaderTest {
     assertEquals(List.of(lemma), result.synset("t-1").orElseThrow().lemmas());
     assertEquals(List.of("t-1"), result.lookup(alias, WordNetPOS.NOUN).stream()
         .map(Synset::id).toList());
+  }
+
+  /**
+   * Takes the member lemmas from the senses when the {@code members} attribute lists no id,
+   * whether it is empty or holds only whitespace, which the XML parser turns into spaces.
+   *
+   * @param members The {@code members} attribute value.
+   * @throws IOException If parsing fails.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"", " ", "\t\n "})
+  void testBlankMembersDefaultToTheSynsetSenses(String members) throws IOException {
+    final LexicalKnowledgeBase lexicon = parse(wrap(CAT_ENTRY
+        + "<Synset id=\"t-1\" partOfSpeech=\"n\" members=\"" + members + "\"/>"));
+    assertEquals(List.of("cat"), lexicon.synset("t-1").orElseThrow().lemmas());
+    assertEquals(List.of("t-1"),
+        lexicon.lookup("cat", WordNetPOS.NOUN).stream().map(Synset::id).toList());
   }
 
   /**

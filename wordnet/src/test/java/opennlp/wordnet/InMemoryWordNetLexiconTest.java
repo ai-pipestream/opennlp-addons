@@ -138,8 +138,20 @@ public class InMemoryWordNetLexiconTest {
 
   @Test
   void testRejectsNullMaps() {
-    assertThrows(IllegalArgumentException.class, () -> new InMemoryWordNetLexicon(null, Map.of()));
-    assertThrows(IllegalArgumentException.class,
-        () -> new InMemoryWordNetLexicon(Map.of(), null));
+    assertEquals("synsetsById must not be null", assertThrows(IllegalArgumentException.class,
+        () -> new InMemoryWordNetLexicon(null, Map.of())).getMessage());
+    assertEquals("senseOrder must not be null", assertThrows(IllegalArgumentException.class,
+        () -> new InMemoryWordNetLexicon(Map.of(), null)).getMessage());
+  }
+
+  @Test
+  void testRejectsNullQueries() {
+    final InMemoryWordNetLexicon lexicon = new InMemoryWordNetLexicon(Map.of(), Map.of());
+    assertEquals("lemma must not be null", assertThrows(IllegalArgumentException.class,
+        () -> lexicon.lookup(null, WordNetPOS.NOUN)).getMessage());
+    assertEquals("pos must not be null", assertThrows(IllegalArgumentException.class,
+        () -> lexicon.lookup("dog", null)).getMessage());
+    assertEquals("synsetId must not be null", assertThrows(IllegalArgumentException.class,
+        () -> lexicon.synset(null)).getMessage());
   }
 }

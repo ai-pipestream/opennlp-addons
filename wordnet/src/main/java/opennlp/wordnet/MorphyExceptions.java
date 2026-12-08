@@ -28,6 +28,7 @@ import java.util.Map;
 
 import opennlp.tools.commons.ThreadSafe;
 import opennlp.tools.util.InvalidFormatException;
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.wordnet.WordNetPOS;
 
 /**
@@ -38,8 +39,9 @@ import opennlp.tools.wordnet.WordNetPOS;
  * <p>{@link #load(Path)} reads the four {@code *.exc} files ({@code noun.exc},
  * {@code verb.exc}, {@code adj.exc}, {@code adv.exc}), which must all be present, in the WNDB
  * format: one entry per line, the inflected form followed by one or more base forms, space
- * separated, with underscores standing for spaces in multiword entries. No exception data is
- * bundled; the caller supplies a directory.</p>
+ * separated, with underscores standing for spaces in multiword entries. The files are read as
+ * ISO-8859-1, the encoding the {@code wndb(5WN)} format defines. No exception data is bundled;
+ * the caller supplies a directory.</p>
  *
  * <p>Lookups apply the same lemma folding as the WordNet readers. Instances are immutable after
  * loading and safe for concurrent lookups.</p>
@@ -52,12 +54,19 @@ public final class MorphyExceptions {
   private final Map<WordNetPOS, Map<String, List<String>>> byPos;
 
   /**
-   * Wraps the per-part-of-speech exception tables.
+   * Loads the four exception lists of a directory.
    *
-   * @param byPos The loaded tables, one per part of speech.
+   * @param directory The directory holding the lists.
+   * @throws InvalidFormatException Thrown if a file is missing or a line is malformed.
+   * @throws IOException Thrown if reading a file fails.
    */
-  private MorphyExceptions(Map<WordNetPOS, Map<String, List<String>>> byPos) {
-    this.byPos = byPos;
+  private MorphyExceptions(Path directory) throws IOException {
+    final Map<WordNetPOS, Map<String, List<String>>> tables = new EnumMap<>(WordNetPOS.class);
+    tables.put(WordNetPOS.NOUN, loadFile(directory, "noun.exc"));
+    tables.put(WordNetPOS.VERB, loadFile(directory, "verb.exc"));
+    tables.put(WordNetPOS.ADJECTIVE, loadFile(directory, "adj.exc"));
+    tables.put(WordNetPOS.ADVERB, loadFile(directory, "adv.exc"));
+    this.byPos = tables;
   }
 
   /**
@@ -70,23 +79,17 @@ public final class MorphyExceptions {
    * @throws IllegalArgumentException Thrown if {@code directory} is {@code null} or not a
    *     directory.
    * @throws InvalidFormatException Thrown if one of the four files is missing or a line is
-   *     malformed; the message names the file and line.
+   *     malformed (fewer than two forms, or a blank form made only of underscores and
+   *     whitespace); the message names the file and line.
    * @throws IOException Thrown if reading a file fails.
    */
   public static MorphyExceptions load(Path directory) throws IOException {
-    if (directory == null) {
-      throw new IllegalArgumentException("directory must not be null");
-    }
+    ParamChecks.requireNonNullArg(directory, "directory");
     if (!Files.isDirectory(directory)) {
       throw new IllegalArgumentException(
           "directory does not exist or is not a directory: " + directory);
     }
-    final Map<WordNetPOS, Map<String, List<String>>> byPos = new EnumMap<>(WordNetPOS.class);
-    byPos.put(WordNetPOS.NOUN, loadFile(directory, "noun.exc"));
-    byPos.put(WordNetPOS.VERB, loadFile(directory, "verb.exc"));
-    byPos.put(WordNetPOS.ADJECTIVE, loadFile(directory, "adj.exc"));
-    byPos.put(WordNetPOS.ADVERB, loadFile(directory, "adv.exc"));
-    return new MorphyExceptions(byPos);
+    return new MorphyExceptions(directory);
   }
 
   /**
@@ -98,12 +101,8 @@ public final class MorphyExceptions {
    * @throws IllegalArgumentException Thrown if {@code word} or {@code pos} is {@code null}.
    */
   public List<String> lookup(String word, WordNetPOS pos) {
-    if (word == null) {
-      throw new IllegalArgumentException("word must not be null");
-    }
-    if (pos == null) {
-      throw new IllegalArgumentException("pos must not be null");
-    }
+    ParamChecks.requireNonNullArg(word, "word");
+    ParamChecks.requireNonNullArg(pos, "pos");
     final List<String> lemmas = byPos.get(pos).get(LemmaFolding.fold(word));
     return lemmas == null ? List.of() : lemmas;
   }
@@ -117,12 +116,13 @@ public final class MorphyExceptions {
    * @throws InvalidFormatException Thrown if the file is missing or a line is malformed.
    * @throws IOException Thrown if reading the file fails.
    */
-  private static Map<String, List<String>> loadFile(Path directory, String fileName)
+  private Map<String, List<String>> loadFile(Path directory, String fileName)
       throws IOException {
     final Path file = directory.resolve(fileName);
     if (!Files.isRegularFile(file)) {
       throw new InvalidFormatException("Missing exception list file: " + file);
     }
+    // The exception lists are WNDB files, which wndb(5WN) writes in ISO-8859-1.
     final List<String> lines = Files.readAllLines(file, StandardCharsets.ISO_8859_1);
     final Map<String, List<String>> entries = HashMap.newHashMap(lines.size());
     for (int i = 0; i < lines.size(); i++) {
@@ -132,16 +132,33 @@ public final class MorphyExceptions {
       }
       final List<String> fields = LemmaFolding.splitOnSpaces(line);
       if (fields.size() < 2) {
-        throw new InvalidFormatException("Malformed exception list " + fileName + " at line "
-            + (i + 1) + ": expected an inflected form and at least one base form, got: " + line);
+        throw malformed(fileName, i + 1,
+            "expected an inflected form and at least one base form, got: " + line);
       }
-      final List<String> lemmas = new ArrayList<>(fields.size() - 1);
-      for (final String lemma : fields.subList(1, fields.size())) {
-        lemmas.add(LemmaFolding.fold(lemma));
+      final List<String> folded = new ArrayList<>(fields.size());
+      for (final String field : fields) {
+        final String form = LemmaFolding.fold(field);
+        if (form.isEmpty()) {
+          throw malformed(fileName, i + 1, "blank form: " + field);
+        }
+        folded.add(form);
       }
       // A form listed twice keeps its first entry, matching first-match lookup semantics.
-      entries.putIfAbsent(LemmaFolding.fold(fields.get(0)), List.copyOf(lemmas));
+      entries.putIfAbsent(folded.get(0), List.copyOf(folded.subList(1, folded.size())));
     }
     return Map.copyOf(entries);
+  }
+
+  /**
+   * Builds a malformed-list exception naming the file and line.
+   *
+   * @param fileName   The exception file name.
+   * @param lineNumber The 1-based line number.
+   * @param detail     The failure detail.
+   * @return The exception to throw.
+   */
+  private InvalidFormatException malformed(String fileName, int lineNumber, String detail) {
+    return new InvalidFormatException(
+        "Malformed exception list " + fileName + " at line " + lineNumber + ": " + detail);
   }
 }

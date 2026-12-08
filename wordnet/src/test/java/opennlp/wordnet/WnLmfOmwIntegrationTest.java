@@ -26,6 +26,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import opennlp.tools.util.StringUtil;
 import opennlp.tools.wordnet.WordNetPOS;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -38,7 +39,7 @@ class WnLmfOmwIntegrationTest {
   void testCompleteOmwRelease(String language, String relativeFile, String lemma,
                               String expectedSynset) throws IOException {
     final String fixtureRoot = System.getProperty("opennlp.wordnet.omwDir");
-    Assumptions.assumeTrue(fixtureRoot != null && !fixtureRoot.isBlank(),
+    Assumptions.assumeFalse(StringUtil.isUnicodeBlank(fixtureRoot),
         "Run dev/test-omw-wordnets.sh to fetch and verify the pinned releases");
 
     final WnLmfResource resource =

@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 
 import opennlp.tools.commons.ThreadSafe;
+import opennlp.tools.util.ParamChecks;
 
 /**
  * One synonym set: a single lexicalized concept with its member lemmas, gloss, and typed
@@ -65,27 +66,17 @@ public record Synset(
    * @throws IllegalArgumentException Thrown if any component violates its documented constraint.
    */
   public Synset {
-    if (id == null || id.isEmpty()) {
-      throw new IllegalArgumentException("id must not be null or empty");
-    }
-    if (pos == null) {
-      throw new IllegalArgumentException("pos must not be null");
-    }
-    if (lemmas == null) {
-      throw new IllegalArgumentException("lemmas must not be null for synset " + id);
-    }
+    ParamChecks.requireNonEmpty(id, "id");
+    ParamChecks.requireNonNullArg(pos, "pos");
+    ParamChecks.requireNonNullArg(lemmas, "lemmas");
     for (final String lemma : lemmas) {
       if (lemma == null || lemma.isEmpty()) {
         throw new IllegalArgumentException(
             "lemmas must not contain a null or empty element for synset " + id);
       }
     }
-    if (gloss == null) {
-      throw new IllegalArgumentException("gloss must not be null for synset " + id);
-    }
-    if (relations == null) {
-      throw new IllegalArgumentException("relations must not be null for synset " + id);
-    }
+    ParamChecks.requireNonNullArg(gloss, "gloss");
+    ParamChecks.requireNonNullArg(relations, "relations");
     final Map<WordNetRelation, List<String>> copiedRelations =
         new EnumMap<>(WordNetRelation.class);
     for (final Map.Entry<WordNetRelation, List<String>> relation : relations.entrySet()) {
@@ -118,9 +109,7 @@ public record Synset(
    * @throws IllegalArgumentException Thrown if {@code relation} is {@code null}.
    */
   public List<String> related(WordNetRelation relation) {
-    if (relation == null) {
-      throw new IllegalArgumentException("relation must not be null");
-    }
+    ParamChecks.requireNonNullArg(relation, "relation");
     final List<String> targets = relations.get(relation);
     return targets == null ? List.of() : targets;
   }

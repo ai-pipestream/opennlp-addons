@@ -17,28 +17,24 @@ limitations under the License.
 
 # wordnet
 
-Optional OpenNLP components, published as `org.apache.opennlp.addons:wordnet`.
-
-Build and run the module tests from the repository root:
-
-```sh
-mvn -pl wordnet -am verify -Dopennlp.forkCount=1
-```
-
-The add-on builds against the OpenNLP core version set in the root pom.
+WordNet readers, the Morphy lemmatizer, and lexical expansion, similarity and
+typing on top of them for Apache OpenNLP, published as
+`org.apache.opennlp.addons:wordnet`.
 
 ## What it does
 
 - `WnLmfReader` reads a Global WordNet Association WN-LMF XML document, such
-  as Open English WordNet, into a core `LexicalKnowledgeBase`. A document with
-  several lexicons reads as a `WnLmfResource`, one `WnLmfLexicon` each, with
-  its `Requires` declarations as `WnLmfDependency` records.
+  as Open English WordNet or an Open Multilingual Wordnet release, into a core
+  `LexicalKnowledgeBase`. A document with several lexicons reads as a
+  `WnLmfResource`, one `WnLmfLexicon` each, with its `Requires` declarations
+  as `WnLmfDependency` records.
 - `WndbReader` reads a Princeton WordNet database directory (`index.noun`,
-  `data.noun` and the pairs for the other parts of speech).
+  `data.noun` and the pairs for the other parts of speech), decoded as
+  ISO-8859-1 as the WNDB format defines.
 - `MorphyLemmatizer` lemmatizes tokens as WordNet's Morphy does: the
-  exception lists from `MorphyExceptions` first, then the detachment rules,
-  with every candidate checked against the lexicon. Collocations such as
-  `attorneys general` and nouns such as `spoonsful` lemmatize too.
+  exception lists from `MorphyExceptions` first, then the English detachment
+  rules, with every candidate checked against the lexicon. Collocations such
+  as `attorneys general` and nouns such as `spoonsful` lemmatize too.
 - `LexicalExpander` turns a term into weighted synonyms, hypernyms, and
   optionally hyponyms for query or index expansion.
 - `SynsetSimilarity` scores two synsets by path, Wu-Palmer, and
@@ -49,7 +45,33 @@ The add-on builds against the OpenNLP core version set in the root pom.
   expansions, to a document as the `wordnet-senses` and
   `lexical-expansions` layers.
 
-Both readers return an immutable knowledge base that is safe for concurrent
-use. The manual chapter "WordNet" in `opennlp-addons-docs` covers loading,
-lookup, relations, Morphy, expansion, similarity, typing, and the
-annotator.
+Lookup works for any language and script. Lemmas and queries are matched in
+Unicode Normalization Form C, lowercased by code point in every locale, with
+each run of underscores and Unicode whitespace read as one space. Both readers
+return an immutable knowledge base that is safe for concurrent use.
+
+```java
+LexicalKnowledgeBase lexicon = WnLmfReader.read(Path.of("en-wordnet.xml"));
+List<Synset> senses = lexicon.lookup("Domestic_Dog", WordNetPOS.NOUN);
+```
+
+## Building
+
+Build the module and run its tests from the repository root:
+
+```sh
+mvn -pl wordnet -am verify -Dopennlp.forkCount=1
+```
+
+The add-on builds against the OpenNLP core version set in the root pom. The
+tests that need a complete WordNet 3.0 or Open Multilingual Wordnet release on
+disk are skipped without it.
+
+## Documentation
+
+The [WordNet chapter](../opennlp-addons-docs/src/docbkx/wordnet.xml) of the
+add-ons manual covers loading, multilingual resources, lookup in other
+scripts, relations, malformed input and Morphy, with examples checked by
+`WordNetUsageExampleTest`, and expansion, similarity, typing and the
+annotator, with examples checked by `LexicalExpansionUsageExampleTest` and
+`WordNetAnnotatorTest`.

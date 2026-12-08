@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+   Licensed to the Apache Software Foundation (ASF) under one
+   or more contributor license agreements.  See the NOTICE file
+   distributed with this work for additional information
+   regarding copyright ownership.  The ASF licenses this file
+   to you under the Apache License, Version 2.0 (the
+   "License"); you may not use this file except in compliance
+   with the License.  You may obtain a copy of the License at
+
+     http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing,
+   software distributed under the License is distributed on an
+   "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+   KIND, either express or implied.  See the License for the
+   specific language governing permissions and limitations
+   under the License.
+
+   Project-authored fixture: one small lexicon per script, for lemma folding and lookup.
+   The Hindi pen lemma is written with the precomposed nukta letter U+0958, the Japanese
+   hokke lemma is the supplementary-plane kanji U+29E3D, the Persian library lemma holds a
+   zero width non-joiner, and the Deseret lexicon spells dog in that supplementary-plane
+   alphabet.
+-->
+<LexicalResource>
+  <Lexicon id="t-el" label="Greek sample" language="el" version="1">
+    <LexicalEntry id="t-el-dog-n">
+      <Lemma writtenForm="σκύλος" partOfSpeech="n"/>
+      <Sense id="t-el-dog-n-1" synset="t-el-dog"/>
+    </LexicalEntry>
+    <LexicalEntry id="t-el-seal-n">
+      <Lemma writtenForm="θαλάσσιος ελέφαντας" partOfSpeech="n"/>
+      <Sense id="t-el-seal-n-1" synset="t-el-seal"/>
+    </LexicalEntry>
+    <Synset id="t-el-dog" partOfSpeech="n"/>
+    <Synset id="t-el-seal" partOfSpeech="n"/>
+  </Lexicon>
+  <Lexicon id="t-ru" label="Russian sample" language="ru" version="1">
+    <LexicalEntry id="t-ru-dog-n">
+      <Lemma writtenForm="собака" partOfSpeech="n"/>
+      <Sense id="t-ru-dog-n-1" synset="t-ru-dog"/>
+    </LexicalEntry>
+    <LexicalEntry id="t-ru-seal-n">
+      <Lemma writtenForm="морской слон" partOfSpeech="n"/>
+      <Sense id="t-ru-seal-n-1" synset="t-ru-seal"/>
+    </LexicalEntry>
+    <Synset id="t-ru-dog" partOfSpeech="n"/>
+    <Synset id="t-ru-seal" partOfSpeech="n"/>
+  </Lexicon>
+  <Lexicon id="t-hi" label="Hindi sample" language="hi" version="1">
+    <LexicalEntry id="t-hi-dog-n">
+      <Lemma writtenForm="कुत्ता" partOfSpeech="n"/>
+      <Sense id="t-hi-dog-n-1" synset="t-hi-dog"/>
+    </LexicalEntry>
+    <LexicalEntry id="t-hi-pen-n">
+      <Lemma writtenForm="क़लम" partOfSpeech="n"/>
+      <Sense id="t-hi-pen-n-1" synset="t-hi-pen"/>
+    </LexicalEntry>
+    <Synset id="t-hi-dog" partOfSpeech="n"/>
+    <Synset id="t-hi-pen" partOfSpeech="n"/>
+  </Lexicon>
+  <Lexicon id="t-ja" label="Japanese sample" language="ja" version="1">
+    <LexicalEntry id="t-ja-dog-n">
+      <Lemma writtenForm="犬" partOfSpeech="n"/>
+      <Sense id="t-ja-dog-n-1" synset="t-ja-dog"/>
+    </LexicalEntry>
+    <LexicalEntry id="t-ja-hokke-n">
+      <Lemma writtenForm="𩸽" partOfSpeech="n"/>
+      <Sense id="t-ja-hokke-n-1" synset="t-ja-hokke"/>
+    </LexicalEntry>
+    <Synset id="t-ja-dog" partOfSpeech="n"/>
+    <Synset id="t-ja-hokke" partOfSpeech="n"/>
+  </Lexicon>
+  <Lexicon id="t-ko" label="Korean sample" language="ko" version="1">
+    <LexicalEntry id="t-ko-dog-n">
+      <Lemma writtenForm="개" partOfSpeech="n"/>
+      <Sense id="t-ko-dog-n-1" synset="t-ko-dog"/>
+    </LexicalEntry>
+    <Synset id="t-ko-dog" partOfSpeech="n"/>
+  </Lexicon>
+  <Lexicon id="t-fa" label="Persian sample" language="fa" version="1">
+    <LexicalEntry id="t-fa-library-n">
+      <Lemma writtenForm="کتاب‌خانه" partOfSpeech="n"/>
+      <Sense id="t-fa-library-n-1" synset="t-fa-library"/>
+    </LexicalEntry>
+    <Synset id="t-fa-library" partOfSpeech="n"/>
+  </Lexicon>
+  <Lexicon id="t-dsrt" label="Deseret sample" language="en-Dsrt" version="1">
+    <LexicalEntry id="t-dsrt-dog-n">
+      <Lemma writtenForm="𐐼𐐲𐑀" partOfSpeech="n"/>
+      <Sense id="t-dsrt-dog-n-1" synset="t-dsrt-dog"/>
+    </LexicalEntry>
+    <Synset id="t-dsrt-dog" partOfSpeech="n"/>
+  </Lexicon>
+</LexicalResource>

@@ -22,6 +22,8 @@ import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
 
+import opennlp.tools.util.ParamChecks;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -40,12 +42,8 @@ public class LexicalKnowledgeBaseTest {
 
     @Override
     public List<Synset> lookup(String lemma, WordNetPOS pos) {
-      if (lemma == null) {
-        throw new IllegalArgumentException("lemma must not be null");
-      }
-      if (pos == null) {
-        throw new IllegalArgumentException("pos must not be null");
-      }
+      ParamChecks.requireNonNullArg(lemma, "lemma");
+      ParamChecks.requireNonNullArg(pos, "pos");
       if (pos == WordNetPOS.NOUN && "dog".equals(lemma)) {
         return List.of(DOG);
       }
@@ -54,9 +52,7 @@ public class LexicalKnowledgeBaseTest {
 
     @Override
     public Optional<Synset> synset(String synsetId) {
-      if (synsetId == null) {
-        throw new IllegalArgumentException("synsetId must not be null");
-      }
+      ParamChecks.requireNonNullArg(synsetId, "synsetId");
       if (DOG.id().equals(synsetId)) {
         return Optional.of(DOG);
       }
@@ -93,34 +89,25 @@ public class LexicalKnowledgeBaseTest {
   }
 
   @Test
-  void testRelatedRejectsNulls() {
-    assertThrows(IllegalArgumentException.class,
-        () -> LEXICON.related(null, WordNetRelation.HYPERNYM));
-    assertThrows(IllegalArgumentException.class, () -> LEXICON.related("test-1-n", null));
-  }
-
-  @Test
   void testContainsFollowsLookup() {
     assertTrue(LEXICON.contains("dog", WordNetPOS.NOUN));
     assertFalse(LEXICON.contains("dog", WordNetPOS.VERB));
     assertFalse(LEXICON.contains("cat", WordNetPOS.NOUN));
   }
 
-  @Test
-  void testContainsRejectsNulls() {
-    assertThrows(IllegalArgumentException.class, () -> LEXICON.contains(null, WordNetPOS.NOUN));
-    assertThrows(IllegalArgumentException.class, () -> LEXICON.contains("dog", null));
-  }
-
+  /**
+   * The default methods check their arguments themselves, even over an implementation that
+   * accepts anything.
+   */
   @Test
   void testDefaultMethodsValidateTheirArguments() {
-    assertThrows(IllegalArgumentException.class,
-        () -> PERMISSIVE_LEXICON.related(null, WordNetRelation.HYPERNYM));
-    assertThrows(IllegalArgumentException.class,
-        () -> PERMISSIVE_LEXICON.related("test-1-n", null));
-    assertThrows(IllegalArgumentException.class,
-        () -> PERMISSIVE_LEXICON.contains(null, WordNetPOS.NOUN));
-    assertThrows(IllegalArgumentException.class,
-        () -> PERMISSIVE_LEXICON.contains("dog", null));
+    assertEquals("synsetId must not be null", assertThrows(IllegalArgumentException.class,
+        () -> PERMISSIVE_LEXICON.related(null, WordNetRelation.HYPERNYM)).getMessage());
+    assertEquals("relation must not be null", assertThrows(IllegalArgumentException.class,
+        () -> PERMISSIVE_LEXICON.related("test-1-n", null)).getMessage());
+    assertEquals("lemma must not be null", assertThrows(IllegalArgumentException.class,
+        () -> PERMISSIVE_LEXICON.contains(null, WordNetPOS.NOUN)).getMessage());
+    assertEquals("pos must not be null", assertThrows(IllegalArgumentException.class,
+        () -> PERMISSIVE_LEXICON.contains("dog", null)).getMessage());
   }
 }

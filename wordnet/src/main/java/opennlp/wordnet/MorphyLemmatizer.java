@@ -20,22 +20,27 @@ import java.util.ArrayList;
 import java.util.List;
 
 import opennlp.tools.lemmatizer.Lemmatizer;
-import opennlp.tools.util.StringUtil;
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.wordnet.LexicalKnowledgeBase;
 import opennlp.tools.wordnet.WordNetPOS;
 
 /**
  * A {@link Lemmatizer} implementing the Morphy algorithm: exception-list lookup first, then the
  * per-part-of-speech detachment rules, with every rule-derived candidate validated
- * against a {@link LexicalKnowledgeBase} before it is returned. A token is folded with
- * locale-independent lowercase and spaces for underscores before lookup. Returned lemmas use
- * that folded form.
+ * against a {@link LexicalKnowledgeBase} before it is returned. A token is folded before lookup
+ * the way the readers fold lemmas: Unicode Normalization Form C, lowercase by code point, and
+ * one space for each run of underscores and Unicode whitespace. Returned lemmas use that folded
+ * form. The detachment rules are WordNet's English suffix rules, so with another language's
+ * lexicon they find only lemmas whose inflection happens to match; the exception lists and the
+ * lexicon lookup work for any language.
  *
  * <p>A noun ending in {@code -ful} keeps the ending while the rules apply to what precedes
- * it, so {@code spoonsful} gives {@code spoonful}. A collocation, a token whose words are
- * separated by spaces, underscores or hyphens, is also lemmatized word by word: each word is
- * replaced by its first exception or validated rule result, or kept, and the joined result must
- * be in the lexicon, so {@code attorneys general} gives {@code attorney general}. A verb
+ * it, so {@code spoonsful} gives {@code spoonful}. No rule applies to any other noun that ends
+ * in {@code ss} or has at most two letters, so {@code boss} does not also give {@code bos}.
+ * A collocation, a token whose words are separated by spaces, underscores or hyphens, is also
+ * lemmatized word by word: each word is replaced by its first exception or validated rule
+ * result, or kept, and the joined result must be in the lexicon, so {@code attorneys general}
+ * gives {@code attorney general}. A verb
  * collocation first tries inflecting only its first word, so {@code gives ground} gives
  * {@code give ground} even where {@code ground} is listed as a form of {@code grind}.</p>
  *
@@ -44,6 +49,11 @@ import opennlp.tools.wordnet.WordNetPOS;
  * and the one-letter WordNet codes {@code n}, {@code v}, {@code a}, {@code r}, and {@code s}
  * (satellite, treated as adjective), case-insensitively. A tag that maps to no part of speech
  * yields the unknown-word result.</p>
+ *
+ * <p>A token on an exception list yields the list's base forms, followed by the token itself
+ * when the lexicon contains it, so {@code lay} as a verb gives {@code lie} and {@code lay};
+ * the rules are not applied to it. The array form of {@link #lemmatize(String[], String[])}
+ * returns the first lemma of the list form.</p>
  *
  * <p>Following {@code opennlp.tools.lemmatizer.DictionaryLemmatizer}, a token with no lemma
  * yields {@link #UNKNOWN_LEMMA} from {@link #lemmatize(String[], String[])} and a singleton list
@@ -61,8 +71,8 @@ public final class MorphyLemmatizer implements Lemmatizer {
    */
   public static final String UNKNOWN_LEMMA = "O";
 
-  private static final String TOKENS_NULL = "toks must not be null";
-  private static final String TAGS_NULL = "tags must not be null";
+  private static final String TOKS = "toks";
+  private static final String TAGS = "tags";
   private static final String TOKEN_ELEMENT_NULL = "toks must not contain a null element";
   private static final String TAG_ELEMENT_NULL = "tags must not contain a null element";
 
@@ -85,10 +95,16 @@ public final class MorphyLemmatizer implements Lemmatizer {
   /** The noun ending kept while the rules apply to what precedes it. */
   private static final String FUL = "ful";
 
-  /** Separates the words of a folded collocation. */
+  /** The noun ending, as in {@code glass}, for which no rule applies. */
+  private static final String DOUBLE_S = "ss";
+
+  /** The length in code points up to which a noun is too short for a rule to apply. */
+  private static final int SHORT_NOUN_LENGTH = 2;
+
+  /** Separates the words of a folded collocation; folding turns every whitespace run into it. */
   private static final char SPACE = ' ';
 
-  /** Separates the words of a hyphenated collocation. */
+  /** Separates the words of a hyphenated collocation, U+002D as WordNet writes it. */
   private static final char HYPHEN = '-';
 
   private final LexicalKnowledgeBase lexicon;
@@ -104,14 +120,8 @@ public final class MorphyLemmatizer implements Lemmatizer {
    *     {@code null}.
    */
   public MorphyLemmatizer(LexicalKnowledgeBase lexicon, MorphyExceptions exceptions) {
-    if (lexicon == null) {
-      throw new IllegalArgumentException("lexicon must not be null");
-    }
-    if (exceptions == null) {
-      throw new IllegalArgumentException("exceptions must not be null");
-    }
-    this.lexicon = lexicon;
-    this.exceptions = exceptions;
+    this.lexicon = ParamChecks.requireNonNullArg(lexicon, "lexicon");
+    this.exceptions = ParamChecks.requireNonNullArg(exceptions, "exceptions");
   }
 
   /**
@@ -122,24 +132,14 @@ public final class MorphyLemmatizer implements Lemmatizer {
    */
   @Override
   public String[] lemmatize(String[] toks, String[] tags) {
-    if (toks == null) {
-      throw new IllegalArgumentException(TOKENS_NULL);
-    }
-    if (tags == null) {
-      throw new IllegalArgumentException(TAGS_NULL);
-    }
+    ParamChecks.requireNonNullArg(toks, TOKS);
+    ParamChecks.requireNonNullArg(tags, TAGS);
     if (toks.length != tags.length) {
       throw new IllegalArgumentException("toks and tags must have the same length, got "
           + toks.length + " and " + tags.length);
     }
     final String[] lemmas = new String[toks.length];
     for (int i = 0; i < toks.length; i++) {
-      if (toks[i] == null) {
-        throw new IllegalArgumentException(TOKEN_ELEMENT_NULL);
-      }
-      if (tags[i] == null) {
-        throw new IllegalArgumentException(TAG_ELEMENT_NULL);
-      }
       final List<String> candidates = lemmasOf(toks[i], tags[i]);
       lemmas[i] = candidates.isEmpty() ? UNKNOWN_LEMMA : candidates.get(0);
     }
@@ -154,24 +154,14 @@ public final class MorphyLemmatizer implements Lemmatizer {
    */
   @Override
   public List<List<String>> lemmatize(List<String> toks, List<String> tags) {
-    if (toks == null) {
-      throw new IllegalArgumentException(TOKENS_NULL);
-    }
-    if (tags == null) {
-      throw new IllegalArgumentException(TAGS_NULL);
-    }
+    ParamChecks.requireNonNullArg(toks, TOKS);
+    ParamChecks.requireNonNullArg(tags, TAGS);
     if (toks.size() != tags.size()) {
       throw new IllegalArgumentException("toks and tags must have the same size, got "
           + toks.size() + " and " + tags.size());
     }
     final List<List<String>> lemmas = new ArrayList<>(toks.size());
     for (int i = 0; i < toks.size(); i++) {
-      if (toks.get(i) == null) {
-        throw new IllegalArgumentException(TOKEN_ELEMENT_NULL);
-      }
-      if (tags.get(i) == null) {
-        throw new IllegalArgumentException(TAG_ELEMENT_NULL);
-      }
       final List<String> candidates = lemmasOf(toks.get(i), tags.get(i));
       lemmas.add(candidates.isEmpty() ? List.of(UNKNOWN_LEMMA) : candidates);
     }
@@ -179,22 +169,36 @@ public final class MorphyLemmatizer implements Lemmatizer {
   }
 
   /**
-   * Finds all lemmas of one token, most preferred first.
+   * Finds all lemmas of one token, most preferred first: the exception-list base forms followed
+   * by the token itself when it is in the lexicon, or, for a token on no exception list, the
+   * token itself, the rule results and the collocation results.
    *
-   * @param token The token to lemmatize. Validated at the public boundary.
-   * @param tag   The part-of-speech tag. Validated at the public boundary.
+   * @param token The token to lemmatize. Must not be {@code null}.
+   * @param tag   The part-of-speech tag. Must not be {@code null}.
    * @return The candidate lemmas, empty when the word is unknown or the tag maps to no part of
    *     speech.
+   * @throws IllegalArgumentException Thrown if {@code token} or {@code tag} is {@code null}.
    */
   private List<String> lemmasOf(String token, String tag) {
-    final WordNetPOS pos = posFromTag(tag);
+    if (token == null) {
+      throw new IllegalArgumentException(TOKEN_ELEMENT_NULL);
+    }
+    if (tag == null) {
+      throw new IllegalArgumentException(TAG_ELEMENT_NULL);
+    }
+    final WordNetPOS pos = PosTagMapping.wordNetPos(tag);
     if (pos == null) {
       return List.of();
     }
     final String folded = LemmaFolding.fold(token);
     final List<String> irregular = exceptions.lookup(folded, pos);
     if (!irregular.isEmpty()) {
-      return irregular;
+      if (irregular.contains(folded) || !lexicon.contains(folded, pos)) {
+        return irregular;
+      }
+      final List<String> candidates = new ArrayList<>(irregular);
+      candidates.add(folded);
+      return candidates;
     }
     final List<String> candidates = new ArrayList<>(2);
     if (lexicon.contains(folded, pos)) {
@@ -210,7 +214,9 @@ public final class MorphyLemmatizer implements Lemmatizer {
   }
 
   /**
-   * Applies the detachment rules to one word, keeping a noun's {@code -ful} ending aside.
+   * Applies the detachment rules to one word, keeping a noun's {@code -ful} ending aside. As in
+   * WordNet's Morphy, no rule applies to any other noun that ends in {@code ss} or has at most
+   * two letters.
    *
    * @param word The folded word.
    * @param pos The part of speech.
@@ -219,9 +225,14 @@ public final class MorphyLemmatizer implements Lemmatizer {
   private List<String> detach(String word, WordNetPOS pos) {
     String stem = word;
     String ending = "";
-    if (pos == WordNetPOS.NOUN && word.length() > FUL.length() && word.endsWith(FUL)) {
-      stem = word.substring(0, word.length() - FUL.length());
-      ending = FUL;
+    if (pos == WordNetPOS.NOUN) {
+      if (word.length() > FUL.length() && word.endsWith(FUL)) {
+        stem = word.substring(0, word.length() - FUL.length());
+        ending = FUL;
+      } else if (word.endsWith(DOUBLE_S)
+          || word.codePointCount(0, word.length()) <= SHORT_NOUN_LENGTH) {
+        return List.of();
+      }
     }
     final List<String> results = new ArrayList<>(1);
     for (final String[] rule : rulesFor(pos)) {
@@ -296,7 +307,7 @@ public final class MorphyLemmatizer implements Lemmatizer {
    * @param candidates The candidates.
    * @param candidate The candidate to add.
    */
-  private static void addDistinct(List<String> candidates, String candidate) {
+  private void addDistinct(List<String> candidates, String candidate) {
     if (!candidates.contains(candidate)) {
       candidates.add(candidate);
     }
@@ -314,43 +325,6 @@ public final class MorphyLemmatizer implements Lemmatizer {
       case VERB -> VERB_RULES;
       case ADJECTIVE -> ADJECTIVE_RULES;
       case ADVERB -> NO_RULES;
-    };
-  }
-
-  /**
-   * Maps a part-of-speech tag to a {@link WordNetPOS}. Package-private so tests can pin the
-   * mapping directly.
-   *
-   * @param tag The tag to map. Must not be {@code null}.
-   * @return The part of speech, or {@code null} when the tag names none.
-   * @throws IllegalArgumentException Thrown if {@code tag} is {@code null}.
-   */
-  static WordNetPOS posFromTag(String tag) {
-    if (tag == null) {
-      throw new IllegalArgumentException("tag must not be null");
-    }
-    if (tag.isEmpty()) {
-      return null;
-    }
-    final char first = tag.charAt(0);
-    if ((first < 'A' || first > 'Z') && (first < 'a' || first > 'z')) {
-      return null;
-    }
-    final String upper = StringUtil.toUpperCase(tag);
-    if (upper.startsWith("ADJ")) {
-      return WordNetPOS.ADJECTIVE;
-    }
-    if (upper.startsWith("ADV")) {
-      return WordNetPOS.ADVERB;
-    }
-    return switch (upper.charAt(0)) {
-      case 'N' -> WordNetPOS.NOUN;
-      case 'V' -> WordNetPOS.VERB;
-      case 'J' -> WordNetPOS.ADJECTIVE;
-      // Codes a and s mean adjective only as one-letter tags; AUX, ADP and the like do not.
-      case 'A', 'S' -> tag.length() == 1 ? WordNetPOS.ADJECTIVE : null;
-      case 'R' -> WordNetPOS.ADVERB;
-      default -> null;
     };
   }
 }

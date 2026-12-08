@@ -31,7 +31,6 @@ import opennlp.tools.wordnet.WordNetPOS;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class MorphyExceptionsTest {
 
@@ -88,16 +87,20 @@ public class MorphyExceptionsTest {
   @Test
   void testLookupRejectsNulls() {
     final MorphyExceptions exceptions = fixture();
-    assertThrows(IllegalArgumentException.class,
-        () -> exceptions.lookup(null, WordNetPOS.NOUN));
-    assertThrows(IllegalArgumentException.class, () -> exceptions.lookup("mice", null));
+    assertEquals("word must not be null", assertThrows(IllegalArgumentException.class,
+        () -> exceptions.lookup(null, WordNetPOS.NOUN)).getMessage());
+    assertEquals("pos must not be null", assertThrows(IllegalArgumentException.class,
+        () -> exceptions.lookup("mice", null)).getMessage());
   }
 
   @Test
   void testLoadRejectsNullAndMissingDirectory(@TempDir Path tempDir) {
-    assertThrows(IllegalArgumentException.class, () -> MorphyExceptions.load(null));
-    assertThrows(IllegalArgumentException.class,
-        () -> MorphyExceptions.load(tempDir.resolve("absent")));
+    assertEquals("directory must not be null", assertThrows(IllegalArgumentException.class,
+        () -> MorphyExceptions.load(null)).getMessage());
+    final Path absent = tempDir.resolve("absent");
+    assertEquals("directory does not exist or is not a directory: " + absent,
+        assertThrows(IllegalArgumentException.class,
+            () -> MorphyExceptions.load(absent)).getMessage());
   }
 
   @Test
@@ -106,7 +109,7 @@ public class MorphyExceptionsTest {
     Files.delete(tempDir.resolve("adv.exc"));
     final InvalidFormatException e = assertThrows(InvalidFormatException.class,
         () -> MorphyExceptions.load(tempDir));
-    assertTrue(e.getMessage().contains("adv.exc"));
+    assertEquals("Missing exception list file: " + tempDir.resolve("adv.exc"), e.getMessage());
   }
 
   @Test
@@ -115,8 +118,33 @@ public class MorphyExceptionsTest {
     Files.writeString(tempDir.resolve("noun.exc"), "mice mouse\nlonely\n");
     final InvalidFormatException e = assertThrows(InvalidFormatException.class,
         () -> MorphyExceptions.load(tempDir));
-    assertTrue(e.getMessage().contains("noun.exc"));
-    assertTrue(e.getMessage().contains("line 2"));
+    assertEquals("Malformed exception list noun.exc at line 2: expected an inflected form and"
+        + " at least one base form, got: lonely", e.getMessage());
+  }
+
+  /**
+   * Rejects an inflected or base form made only of underscores, which would fold to an empty
+   * lemma.
+   *
+   * @param line    The malformed second line of {@code noun.exc}.
+   * @param form    The blank form the message names.
+   * @param tempDir The directory receiving the lists.
+   * @throws IOException Thrown if writing a list fails.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', value = {
+      "_ mouse| _",
+      "mice __| __",
+      "mice mouse _| _",
+  })
+  void testLoadRejectsBlankForm(String line, String form, @TempDir Path tempDir)
+      throws IOException {
+    writeStandardLists(tempDir);
+    Files.writeString(tempDir.resolve("noun.exc"), "oxen ox\n" + line + "\n");
+    final InvalidFormatException e = assertThrows(InvalidFormatException.class,
+        () -> MorphyExceptions.load(tempDir));
+    assertEquals("Malformed exception list noun.exc at line 2: blank form: " + form,
+        e.getMessage());
   }
 
   @Test
