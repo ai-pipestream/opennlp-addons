@@ -26,6 +26,8 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import opennlp.tools.util.InvalidFormatException;
+import opennlp.tools.util.Span;
+import opennlp.tools.util.normalizer.AlignedText;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -74,6 +76,25 @@ class SentencePieceCharsMapTest {
         model(ModelProtoBuilder.charsMap(units, X)).load();
 
     assertEquals("▁abc▁a", tokenizer.normalize("abc a").toString());
+  }
+
+  /**
+   * A rule may write bytes that are not UTF-8; the reference loads such a map and writes the bytes
+   * as they are. A Java string cannot hold them, so each maximal malformed run becomes one U+FFFD,
+   * as {@code new String(bytes, UTF_8)} decodes it, and the alignment covers the same text.
+   */
+  @Test
+  void testReplacementThatIsNotUtf8BecomesReplacementCharacter() throws IOException {
+    final byte[] truncatedSpaceSymbol = {(byte) 0xE2, (byte) 0x96, 0};
+    final SentencePieceTokenizer tokenizer = model(ModelProtoBuilder.charsMap(
+        ModelProtoBuilder.ruleForA(LEAF), truncatedSpaceSymbol)).load();
+
+    final AlignedText aligned = tokenizer.normalizeAligned("abc a");
+
+    assertEquals("\u2581\uFFFDbc\u2581\uFFFD", aligned.normalizedString());
+    assertEquals(aligned.normalizedString(), tokenizer.normalize("abc a").toString());
+    assertEquals(new Span(0, 1), aligned.toOriginalSpan(1, 2));
+    assertEquals(new Span(4, 5), aligned.toOriginalSpan(5, 6));
   }
 
   /**
