@@ -32,7 +32,8 @@ import opennlp.tools.wordnet.WordNetPOS;
  * that folded form.
  *
  * <p>A noun ending in {@code -ful} keeps the ending while the rules apply to what precedes
- * it, so {@code spoonsful} gives {@code spoonful}. A collocation, a token whose words are
+ * it, so {@code spoonsful} gives {@code spoonful}. No rule applies to any other noun that ends
+ * in {@code ss} or has at most two letters, so {@code boss} does not also give {@code bos}. A collocation, a token whose words are
  * separated by spaces, underscores or hyphens, is also lemmatized word by word: each word is
  * replaced by its first exception or validated rule result, or kept, and the joined result must
  * be in the lexicon, so {@code attorneys general} gives {@code attorney general}. A verb
@@ -84,6 +85,12 @@ public final class MorphyLemmatizer implements Lemmatizer {
 
   /** The noun ending kept while the rules apply to what precedes it. */
   private static final String FUL = "ful";
+
+  /** The noun ending, as in {@code glass}, for which no rule applies. */
+  private static final String DOUBLE_S = "ss";
+
+  /** The length in code points up to which a noun is too short for a rule to apply. */
+  private static final int SHORT_NOUN_LENGTH = 2;
 
   /** Separates the words of a folded collocation. */
   private static final char SPACE = ' ';
@@ -210,7 +217,9 @@ public final class MorphyLemmatizer implements Lemmatizer {
   }
 
   /**
-   * Applies the detachment rules to one word, keeping a noun's {@code -ful} ending aside.
+   * Applies the detachment rules to one word, keeping a noun's {@code -ful} ending aside. As in
+   * WordNet's Morphy, no rule applies to any other noun that ends in {@code ss} or has at most
+   * two letters.
    *
    * @param word The folded word.
    * @param pos The part of speech.
@@ -219,9 +228,14 @@ public final class MorphyLemmatizer implements Lemmatizer {
   private List<String> detach(String word, WordNetPOS pos) {
     String stem = word;
     String ending = "";
-    if (pos == WordNetPOS.NOUN && word.length() > FUL.length() && word.endsWith(FUL)) {
-      stem = word.substring(0, word.length() - FUL.length());
-      ending = FUL;
+    if (pos == WordNetPOS.NOUN) {
+      if (word.length() > FUL.length() && word.endsWith(FUL)) {
+        stem = word.substring(0, word.length() - FUL.length());
+        ending = FUL;
+      } else if (word.endsWith(DOUBLE_S)
+          || word.codePointCount(0, word.length()) <= SHORT_NOUN_LENGTH) {
+        return List.of();
+      }
     }
     final List<String> results = new ArrayList<>(1);
     for (final String[] rule : rulesFor(pos)) {
