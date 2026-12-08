@@ -505,6 +505,25 @@ public final class FeedforwardPOSModel {
   }
 
   /**
+   * Checks that a matrix fits the binary format, which stores at most
+   * {@code 2^30} values per matrix.
+   *
+   * @param field The name of the matrix, used in the error message.
+   * @param rows The row count. Must not be negative.
+   * @param columns The column count. Must not be negative.
+   * @throws IllegalArgumentException Thrown if the matrix would hold more values than
+   *         the format stores.
+   */
+  static void requireStorable(String field, long rows, long columns) {
+    if (rows > 0 && columns > MAX_LENGTH / rows) {
+      final String values = Math.multiplyHigh(rows, columns) == 0
+          ? Long.toUnsignedString(rows * columns) : rows + " x " + columns;
+      throw new IllegalArgumentException("the " + field + " would hold " + values
+          + " values, more than the " + MAX_LENGTH + " the model format stores");
+    }
+  }
+
+  /**
    * Resolves a symbol to its embedding row. An absent position maps to the padding
    * symbol and a symbol outside the vocabulary maps to the unknown symbol, so the
    * lookup always succeeds.

@@ -164,8 +164,9 @@ public final class FeedforwardPOSTrainer {
    * @param settings The hyperparameters. Must not be {@code null}.
    * @return A trained {@link FeedforwardPOSModel}. Never {@code null}.
    * @throws IOException Thrown if reading the samples fails.
-   * @throws IllegalArgumentException Thrown if a parameter is {@code null} or the
-   *         samples contain no token.
+   * @throws IllegalArgumentException Thrown if a parameter is {@code null}, the
+   *         samples contain no token, or a weight matrix would hold more values than
+   *         the model format stores.
    * @throws IllegalStateException Thrown if training produces non-finite values.
    */
   public static FeedforwardPOSModel train(ObjectStream<POSSample> samples,
@@ -188,7 +189,8 @@ public final class FeedforwardPOSTrainer {
    * @return A trained model with pretrained vectors.
    * @throws IOException Thrown if reading the samples fails.
    * @throws IllegalArgumentException Thrown if a parameter is {@code null}, the
-   *         samples contain no token, or {@code wordVectors} violates its contract.
+   *         samples contain no token, {@code wordVectors} violates its contract, or a
+   *         weight matrix would hold more values than the model format stores.
    * @throws IllegalStateException Thrown if training produces non-finite values.
    */
   public static FeedforwardPOSModel train(ObjectStream<POSSample> samples,
@@ -214,7 +216,8 @@ public final class FeedforwardPOSTrainer {
    * @return A trained model with pretrained vectors.
    * @throws IOException Thrown if reading the samples fails.
    * @throws IllegalArgumentException Thrown if a parameter is {@code null}, the
-   *         samples contain no token, or {@code wordVectors} violates its contract.
+   *         samples contain no token, {@code wordVectors} violates its contract, or a
+   *         weight matrix would hold more values than the model format stores.
    * @throws IllegalStateException Thrown if training produces non-finite values.
    */
   public static FeedforwardPOSModel train(ObjectStream<POSSample> samples,
@@ -237,8 +240,9 @@ public final class FeedforwardPOSTrainer {
    * @return A trained {@link FeedforwardPOSModel}. Never {@code null}.
    * @throws IOException Thrown if reading the samples fails.
    * @throws IllegalArgumentException Thrown if {@code samples} or {@code settings} is
-   *         {@code null}, the samples contain no token, or {@code wordVectors} violates
-   *         its contract.
+   *         {@code null}, the samples contain no token, {@code wordVectors} violates
+   *         its contract, or a weight matrix would hold more values than the model
+   *         format stores.
    * @throws IllegalStateException Thrown if training produces non-finite values.
    */
   private static FeedforwardPOSModel trainWith(ObjectStream<POSSample> samples,
@@ -296,8 +300,9 @@ public final class FeedforwardPOSTrainer {
    * @return An untrained model with all vocabularies in place. Never {@code null}.
    * @throws IllegalArgumentException Thrown if {@code wordVectors} returns an empty
    *         vector, a non-finite component, vectors of differing lengths,
-   *         or no vector for any training word,
-   *         or if {@code lexicon} contains {@code null}.
+   *         or no vector for any training word, if {@code lexicon} contains
+   *         {@code null}, or if a weight matrix would hold more values than the model
+   *         format stores.
    */
   private static FeedforwardPOSModel initialize(List<POSSample> corpus,
       Settings settings, Function<CharSequence, float[]> wordVectors,
@@ -400,9 +405,18 @@ public final class FeedforwardPOSTrainer {
       }
     }
 
+    final long inputColumns = (long) FeedforwardPOSContext.SLOTS * settings.embeddingSize()
+        + (long) FeedforwardPOSContext.PRETRAINED_SLOTS * pretrainedSize;
+    FeedforwardPOSModel.requireStorable("embedding matrix", row, settings.embeddingSize());
+    FeedforwardPOSModel.requireStorable("hidden weight matrix", settings.hiddenSize(),
+        inputColumns);
+    FeedforwardPOSModel.requireStorable("output weight matrix", tags.length,
+        settings.hiddenSize());
+    FeedforwardPOSModel.requireStorable("pretrained vector matrix", pretrainedVectors.size(),
+        pretrainedSize);
+
     final Random random = new Random(settings.seed());
-    final int inputSize = FeedforwardPOSContext.SLOTS * settings.embeddingSize()
-        + FeedforwardPOSContext.PRETRAINED_SLOTS * pretrainedSize;
+    final int inputSize = (int) inputColumns;
     final float[][] embeddings = uniform(random, row, settings.embeddingSize(), 0.01);
     final float[][] hiddenWeights = uniform(random, settings.hiddenSize(), inputSize,
         StrictMath.sqrt(6.0 / (inputSize + settings.hiddenSize())));

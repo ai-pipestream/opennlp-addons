@@ -288,9 +288,14 @@ double accuracy = evaluator.getWordAccuracy();]]></programlisting>
         <code>FeedforwardPOSTrainerTest</code> trains twice and compares the saved bytes.
       </para>
       <para>
-        A word whose modified UTF-8 encoding takes more than 65535 bytes, the longest symbol
-        the model format stores, is treated like a word below the cutoff: it shares the
-        unknown embedding, so a model trained on it can still be saved.
+        The model format stores at most 2<superscript>30</superscript> values per weight
+        matrix. Settings that, with the vocabulary of the samples, would need a larger
+        embedding, hidden, output or word vector matrix are rejected with
+        <code>IllegalArgumentException</code> naming the matrix before training allocates
+        it, as <code>FeedforwardPOSTrainerValidationTest.testModelTooLargeForTheFormat</code>
+        shows. A word whose modified UTF-8 encoding takes more than 65535 bytes, the longest
+        symbol the model format stores, is treated like a word below the cutoff: it shares
+        the unknown embedding, so a model trained on it can still be saved.
       </para>
     </section>
 
