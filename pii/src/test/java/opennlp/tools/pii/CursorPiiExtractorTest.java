@@ -717,6 +717,52 @@ public class CursorPiiExtractorTest {
   }
 
   /**
+   * Checks that a number grouped in thousands is not a domestic phone: a first group of
+   * 1 to 3 digits without a leading zero, then groups of exactly 3 digits, separated by
+   * spaces, as amounts and counts are written in French, Polish or Russian text.
+   *
+   * @param text The text to scan.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {
+      "Population 1 234 567 890 people",
+      "Total 12 345 678 901 EUR",
+      "Montant: 1 234 567 890,50 EUR",
+      "budget 1 000 000 000 total",
+      "budget 1\u00A0234\u00A0567\u00A0890 total",
+      "budget 12\u202F345\u202F678\u202F901 total",
+      "count 1 234 567 890 123 total"})
+  void testPhoneRejectsNumbersGroupedInThousands(String text) {
+    Assertions.assertTrue(extractor.extract(text).isEmpty(), text);
+  }
+
+  /**
+   * Checks that phones whose groups only look like thousands stay phones: a group of 4
+   * digits, a leading zero, a hyphen, parentheses or a plus sign each rules out a
+   * number grouped in thousands.
+   *
+   * @param text The text to scan.
+   * @param normalized The expected phone.
+   */
+  @ParameterizedTest
+  @CsvSource({
+      "call 0800 123 456 now, 0800123456",
+      "call 0 123 456 789 now, 0123456789",
+      "call 1 234 567 8901 now, 12345678901",
+      "call 089 123 456 78 now, 08912345678",
+      "call 12 345-678 901 now, 12345678901",
+      "call 1-234-567-890 now, 1234567890",
+      "call (12) 345 678 901 now, 12345678901",
+      "call +1 234 567 8901 now, +12345678901"})
+  void testPhoneGroupedLikeThousandsButFormattedAsPhone(String text, String normalized) {
+    final List<PiiMention> mentions = extractor.extract(text);
+
+    Assertions.assertEquals(1, mentions.size(), text);
+    Assertions.assertEquals(PiiMention.TYPE_PHONE, mentions.get(0).type());
+    Assertions.assertEquals(normalized, mentions.get(0).normalized());
+  }
+
+  /**
    * Verifies that international candidates are judged against the per-calling-code
    * national lengths: a four-digit national number under a code that assigns that
    * length is accepted even though the whole number is short, while a

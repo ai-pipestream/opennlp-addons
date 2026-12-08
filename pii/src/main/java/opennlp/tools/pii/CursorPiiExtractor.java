@@ -393,7 +393,9 @@ public final class CursorPiiExtractor implements PiiExtractor {
   /**
    * Finds international and formatted domestic phone candidates. International lengths
    * use {@link PhoneNumberLengths}. When a longer run fails, separator-delimited prefixes
-   * are tried longest first. Paired parentheses are included in the selected span.
+   * are tried longest first. Paired parentheses are included in the selected span. A
+   * domestic candidate is rejected when it has the layout of a hyphenated ISBN-10 or of a
+   * number grouped in thousands.
    *
    * @param text The text to scan.
    * @param boundaries The boundary checks over {@code text}.
@@ -416,9 +418,10 @@ public final class CursorPiiExtractor implements PiiExtractor {
       int close = 0;
       boolean separated = false;
       boolean previousSeparator = false;
+      boolean hyphenated = false;
       final StringBuilder digitRun = new StringBuilder();
-      // Candidate cuts store the exclusive end, digit count, formatting flag and
-      // parenthesis counts.
+      // Candidate cuts store the exclusive end, digit count, formatting flag, parenthesis
+      // counts and whether a hyphen came before the cut.
       final List<int[]> groups = new ArrayList<>();
       int p = plus ? i + 1 : i;
       while (p < text.length() && digits <= PHONE_MAX_DIGITS) {
@@ -433,7 +436,9 @@ public final class CursorPiiExtractor implements PiiExtractor {
           previousSeparator = false;
           p++;
         } else if ((Boundaries.isGroupSpace(ch) || ch == '-') && !previousSeparator) {
-          groups.add(new int[] {candidateEnd, digits, separated ? 1 : 0, open, close});
+          groups.add(new int[] {candidateEnd, digits, separated ? 1 : 0, open, close,
+              hyphenated ? 1 : 0});
+          hyphenated |= ch == '-';
           previousSeparator = true;
           p++;
         } else if (ch == '(' && open == 0) {
@@ -451,7 +456,8 @@ public final class CursorPiiExtractor implements PiiExtractor {
       }
       // A separator after the last digit already added the final cut.
       if (!previousSeparator) {
-        groups.add(new int[] {candidateEnd, digits, separated ? 1 : 0, open, close});
+        groups.add(new int[] {candidateEnd, digits, separated ? 1 : 0, open, close,
+            hyphenated ? 1 : 0});
       }
       for (int g = groups.size() - 1; g >= 0; g--) {
         final int end = groups.get(g)[0];
@@ -464,7 +470,8 @@ public final class CursorPiiExtractor implements PiiExtractor {
         final boolean lengthOk = plus
             ? count <= PHONE_MAX_DIGITS && PhoneNumberLengths.plausibleInternational(candidate)
             : count >= PHONE_DOMESTIC_MIN_DIGITS && count <= PHONE_DOMESTIC_MAX_DIGITS
-                && visiblySeparated && !endsInSingleDigitGroup(groups, g);
+                && visiblySeparated && !endsInSingleDigitGroup(groups, g)
+                && !groupedInThousands(groups, g, digitRun);
         if (!lengthOk || !boundaries.onNumberEnd(end, PHONE_CONTINUATIONS)) {
           continue;
         }
@@ -491,6 +498,32 @@ public final class CursorPiiExtractor implements PiiExtractor {
   private boolean endsInSingleDigitGroup(List<int[]> groups, int cut) {
     return cut >= PHONE_EXTENSION_MAX_GROUPS
         && groups.get(cut)[1] - groups.get(cut - 1)[1] == 1;
+  }
+
+  /**
+   * Tests whether a domestic candidate is a number grouped in thousands, as amounts and
+   * counts are written in French, Polish or Russian text: a first group of 1 to 3 digits
+   * that does not start with {@code 0}, then groups of exactly 3 digits, separated by
+   * spaces only. {@code 1 234 567 890} is such a number, while {@code 0800 123 456},
+   * {@code 1 234 567 8901} and {@code 1-234-567-890} stay phone candidates.
+   *
+   * @param groups The candidate cuts, one per separator and one for the complete run.
+   * @param cut The index of the cut being tried; the candidate has {@code cut + 1} groups.
+   * @param digitRun The digits of the run, from the first.
+   * @return {@code true} if the candidate is rejected as a grouped number.
+   */
+  private boolean groupedInThousands(List<int[]> groups, int cut, CharSequence digitRun) {
+    final int[] last = groups.get(cut);
+    final int first = groups.get(0)[1];
+    if (cut == 0 || last[3] != 0 || last[5] != 0 || first > 3 || digitRun.charAt(0) == '0') {
+      return false;
+    }
+    for (int g = 1; g <= cut; g++) {
+      if (groups.get(g)[1] - groups.get(g - 1)[1] != 3) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**
