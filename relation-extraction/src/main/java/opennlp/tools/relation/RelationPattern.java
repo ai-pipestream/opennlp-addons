@@ -34,6 +34,11 @@ import opennlp.tools.util.StringUtil;
  * precede all down steps. For example, {@code <nsubj >obj} matches a subject and object
  * of the same verb.</p>
  *
+ * <p>A label is the rest of the step after its direction marker and is compared exactly
+ * with the arc's relation, so labels with subtypes such as {@code nsubj:pass} work. A
+ * label cannot contain whitespace or a direction marker, so an arc whose relation
+ * contains either is never matched by any pattern.</p>
+ *
  * <p>The optional trigger constrains the pivot token, the highest token on the path: the
  * pattern matches only when the pivot's form, lowercased with
  * {@link StringUtil#toLowerCase(CharSequence)}, equals the trigger. Without a trigger the

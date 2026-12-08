@@ -74,6 +74,22 @@ public class RelationExtractionExampleTest {
   }
 
   @Test
+  void testEntityTypesTellADateFromAPlace() {
+    final RelationAnnotator annotator = new RelationAnnotator(List.of(
+        new RelationPattern("acquisition_date", "<obj >obl", null,
+            "organization", "date")));
+
+    final Document date = annotator.annotate(RelationTestDocuments.acquisition());
+    final Document place = annotator.annotate(
+        RelationTestDocuments.acquisitionIn("Berlin", "place"));
+
+    Assertions.assertEquals(List.of(new Annotation<>(new Span(19, 31),
+        new RelationMention("acquisition_date", 1, 2))),
+        date.get(RelationAnnotator.RELATIONS));
+    Assertions.assertTrue(place.get(RelationAnnotator.RELATIONS).isEmpty());
+  }
+
+  @Test
   void testEvaluatingPatternsAgainstGoldRelations() throws IOException {
     final Document reference = RelationTestDocuments.acquisition()
         .with(RelationAnnotator.RELATIONS, List.of(

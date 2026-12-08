@@ -44,12 +44,14 @@ import opennlp.tools.util.StringUtil;
  *
  * <p>An entity head is the first overlapping token with a dependency head outside the
  * entity. For each ordered entity pair, matching follows the path through the lowest
- * common ancestor.</p>
+ * common ancestor, so entities whose heads lie in different trees of the dependency
+ * forest, such as entities in different sentences, are never related.</p>
  *
  * <p>Tokens need not be stored in text order. An overlap requires at least one shared
  * character, so empty spans do not select entity heads.</p>
  *
- * <p>The annotator holds no per-call state and is safe to share between threads.</p>
+ * <p>The annotator holds only its immutable patterns and no per-call state, so one
+ * instance can be shared between threads.</p>
  *
  * @since 3.0.0
  */

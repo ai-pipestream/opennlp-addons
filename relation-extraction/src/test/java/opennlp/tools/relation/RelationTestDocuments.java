@@ -63,7 +63,7 @@ final class RelationTestDocuments {
    * @return The document. Never {@code null}.
    */
   static Document acquisition() {
-    return acquisition("nsubj");
+    return acquisition("nsubj", "2024", "date");
   }
 
   /**
@@ -74,14 +74,32 @@ final class RelationTestDocuments {
    * @return The document. Never {@code null}.
    */
   static Document acquisition(String subjectLabel) {
+    return acquisition(subjectLabel, "2024", "date");
+  }
+
+  /**
+   * Builds {@link #acquisition()} with another word after {@code in}, for example
+   * {@code Acme Corp acquired Bolt in Berlin.} with {@code Berlin} as a place.
+   *
+   * @param oblique The single-token word after {@code in}.
+   * @param obliqueType The entity type of that word.
+   * @return The document. Never {@code null}.
+   */
+  static Document acquisitionIn(String oblique, String obliqueType) {
+    return acquisition("nsubj", oblique, obliqueType);
+  }
+
+  private static Document acquisition(String subjectLabel, String oblique,
+      String obliqueType) {
+    final int obliqueEnd = 27 + oblique.length();
     final List<Annotation<String>> tokens = List.of(
         new Annotation<>(new Span(0, 4), "Acme"),
         new Annotation<>(new Span(5, 9), "Corp"),
         new Annotation<>(new Span(10, 18), "acquired"),
         new Annotation<>(new Span(19, 23), "Bolt"),
         new Annotation<>(new Span(24, 26), "in"),
-        new Annotation<>(new Span(27, 31), "2024"),
-        new Annotation<>(new Span(31, 32), "."));
+        new Annotation<>(new Span(27, obliqueEnd), oblique),
+        new Annotation<>(new Span(obliqueEnd, obliqueEnd + 1), "."));
     final List<DependencyArc> arcs = List.of(
         new DependencyArc(1, 0, "compound"),
         new DependencyArc(2, 1, subjectLabel),
@@ -90,12 +108,12 @@ final class RelationTestDocuments {
         new DependencyArc(5, 4, "case"),
         new DependencyArc(2, 5, "obl"),
         new DependencyArc(2, 6, "punct"));
-    return Document.of(ACQUISITION_TEXT)
+    return Document.of("Acme Corp acquired Bolt in " + oblique + ".")
         .with(Layers.TOKENS, tokens)
         .with(Layers.ENTITIES, List.of(
             new Annotation<>(new Span(0, 9), "organization"),
             new Annotation<>(new Span(19, 23), "organization"),
-            new Annotation<>(new Span(27, 31), "date")))
+            new Annotation<>(new Span(27, obliqueEnd), obliqueType)))
         .with(DependencyAnnotator.DEPENDENCIES, dependencyLayer(tokens, arcs));
   }
 }

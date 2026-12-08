@@ -21,7 +21,14 @@ import opennlp.tools.util.ParamChecks;
 
 /**
  * A typed relation between two entity annotations. Subject and object values are
- * indices in the entity layer used for extraction.
+ * positions in the {@link opennlp.tools.document.Layers#ENTITIES} layer of the document
+ * that carries the relation, so {@code document.get(Layers.ENTITIES).get(subject)} is
+ * the subject entity.
+ *
+ * <p>The record cannot see that layer and checks only that the positions are distinct
+ * and not negative. {@link RelationAnnotator} only writes positions inside the layer,
+ * and {@link RelationEvaluator} rejects gold relations whose positions lie outside
+ * it.</p>
  *
  * @param type The relation type, for example {@code acquisition}. Must not be
  *             {@code null} or blank.

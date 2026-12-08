@@ -25,19 +25,29 @@
 
 	<title>Relation Extraction</title>
 	<para>The <code>org.apache.opennlp.addons:relation-extraction</code> artifact extracts
-		typed relations between entities from the dependency layer. It depends on
-		<code>dependency-annotations</code> and the core dependency parser API.
+		typed relations between the entities of a document from dependency paths. It
+		depends on <code>dependency-annotations</code>, which supplies the dependency layer,
+		and on the core dependency parser API.
+		<programlisting language="xml">
+<![CDATA[<dependency>
+  <groupId>org.apache.opennlp.addons</groupId>
+  <artifactId>relation-extraction</artifactId>
+  <version>${opennlp-addons.version}</version>
+</dependency>]]>
+		</programlisting>
 	</para>
 
 	<section xml:id="tools.relation.introduction">
 		<title>Introduction</title>
 		<para>
-			<code>RelationAnnotator</code> reads the token, entity, and dependency
-			layers and writes <code>RelationAnnotator.RELATIONS</code>. Each
-			<code>RelationPattern</code> names a relation type, a dependency path
-			between subject and object entities, and an optional trigger word on the
-			path. Extracted mentions carry subject and object entity indexes and a
-			span covering the arguments in original text coordinates.
+			<code>RelationAnnotator</code> reads the token, entity, and dependency layers
+			and writes the <code>RelationAnnotator.RELATIONS</code> layer. Each
+			<code>RelationPattern</code> names a relation type, the shape of the dependency
+			path between a subject and an object entity, and optional constraints on the
+			word where the path turns and on the entity types. Each extracted relation is a
+			<code>RelationMention</code> that names its type and the positions of its
+			subject and object in the entity layer. <code>RelationEvaluator</code> scores a
+			set of patterns against documents with gold relations.
 		</para>
 	</section>
 
@@ -50,56 +60,143 @@
 			down toward the object entity's head token, and every up step must come
 			before the first down step. A path therefore always runs from the subject up
 			to a single pivot token, the lowest common ancestor of the two entity heads,
-			and down to the object. The head of a multi-token entity is the first token
-			overlapping the entity span whose own dependency head lies outside the
-			entity.
+			and down to the object. A path of up steps only ends at an object above the
+			subject in the tree, and a path of down steps only starts at a subject above the
+			object. Every run of Unicode <code>White_Space</code> separates two steps,
+			whatever whitespace mode the process runs in, so no-break and ideographic spaces
+			work like ASCII blanks.
 		</para>
 		<para>
-			Entity heads are selected in token-layer order, which need not be text order.
-			Overlap requires at least one shared character. An empty entity has no head;
-			empty tokens cannot be entity heads. Adjacent spans without shared characters
-			do not overlap. Dependency indexes must refer to the supplied token-layer order.
+			A label is everything after the direction marker, compared exactly with the
+			relation of the arc. Labels with subtypes such as <code>nsubj:pass</code> and
+			labels in any script are allowed. A label cannot contain whitespace or a
+			direction marker, so an arc whose label does can never be matched. The annotator
+			does not reject such arcs, and Universal Dependencies labels never contain
+			either; the test <code>testLabelsNoStepCanSpellNeverMatch</code> in
+			<code>RelationAnnotatorTest</code> shows both sides. A malformed path is rejected when the
+			pattern is constructed, with an <code>IllegalArgumentException</code> that
+			names the offending step, for example <code>not a valid path step: nsubj</code>
+			for a step without a marker, or the whole path, for example
+			<code>up steps must come before down steps: &gt;obj &lt;nsubj</code>.
+		</para>
+		<para>
+			The head of an entity is the first token, in token-layer order, that overlaps
+			the entity span and whose own dependency head lies outside the entity or is the
+			root. Token-layer order need not be text order. Overlap requires at least one
+			shared character: an empty entity has no head, empty tokens cannot be entity
+			heads, and adjacent spans without shared characters do not overlap. Dependency
+			indexes refer to positions in the supplied token layer.
 		</para>
 		<para>
 			The trigger is optional and constrains the pivot token: the pattern matches
-			only when the pivot's lowercased form equals it. A <code>null</code> trigger
-			accepts any pivot. The constructor does not rewrite triggers, so a trigger must be
-			lowercase and must not contain whitespace; anything else is rejected when the
-			pattern is constructed.
+			only when the pivot's form, lowercased with <code>StringUtil.toLowerCase</code>,
+			equals it. That mapping lowercases each code point on its own and ignores the
+			locale, so a pivot <code>Istanbul</code> spelled with the dotted capital I
+			(U+0130) matches the trigger <code>istanbul</code>, as the test
+			<code>testPivotFormUsesTheProjectCaseMapping</code> in
+			<code>RelationAnnotatorTest</code> shows. A <code>null</code> trigger accepts any pivot. The
+			constructor does not rewrite triggers, so a trigger must already be lowercase
+			under that mapping and must not contain whitespace; anything else is rejected
+			when the pattern is constructed.
 		</para>
 		<para>
 			A pattern can also name the entity types it binds. With the five-argument
-			constructor, <code>new RelationPattern("acquisition_date", "&lt;obj &gt;obl", null,
-			"organization", "date")</code> matches only when the subject entity's value in the
-			entity layer is <code>organization</code> and the object entity's value is
-			<code>date</code>, so the same path between an organization and a place is not
-			reported. A <code>null</code> type accepts an entity of any type, and the
-			three-argument constructor leaves both types open. Types are compared exactly as
-			the name finder writes them.
+			constructor the pattern below matches only when the subject entity's value in
+			the entity layer is <code>organization</code> and the object entity's value is
+			<code>date</code>, so the same path to a place is not reported. A
+			<code>null</code> type accepts an entity of any type, and the three-argument
+			constructor leaves both types open. Types are compared exactly as the name
+			finder writes them. The test <code>testEntityTypesTellADateFromAPlace</code> in
+			<code>RelationExtractionExampleTest</code> runs this example.
+			<programlisting language="java">
+<![CDATA[RelationAnnotator annotator = new RelationAnnotator(List.of(
+    new RelationPattern("acquisition_date", "<obj >obl", null,
+        "organization", "date")));
+
+annotator.annotate(analyzed).get(RelationAnnotator.RELATIONS);
+// [acquisition_date(1, 2) over "Bolt in 2024"]
+annotator.annotate(analyzedPlace).get(RelationAnnotator.RELATIONS);
+// [] for "Acme Corp acquired Bolt in Berlin." with Berlin
+// tagged as a place]]>
+			</programlisting>
 		</para>
 	</section>
 
 	<section xml:id="tools.relation.patterns">
 		<title>Pattern-based extraction</title>
 		<para>
-			Given a document that already carries tokens, entities, and dependency
-			arcs for <code>Acme Corp acquired Bolt in 2024.</code>, two patterns produce
-			an acquisition between the two organizations and an
-			acquisition date linking the object organization to the date.
-			<code>RelationExtractionExampleTest</code> asserts the behavior shown
-			here.
+			In the examples of this chapter, <code>analyzed</code> is a document for
+			<code>Acme Corp acquired Bolt in 2024.</code> that already carries tokens,
+			Universal Dependencies arcs, and three entities: <code>Acme Corp</code>
+			(organization, 0), <code>Bolt</code> (organization, 1), and <code>2024</code>
+			(date, 2). The head of <code>Acme Corp</code> is <code>Corp</code>, whose arc
+			<code>nsubj</code> leads to <code>acquired</code>; <code>Bolt</code> hangs off
+			<code>acquired</code> through <code>obj</code> and <code>2024</code> through
+			<code>obl</code>. The path from <code>Acme Corp</code> to <code>Bolt</code> is
+			therefore <code>&lt;nsubj &gt;obj</code> with the pivot <code>acquired</code>,
+			and the path from <code>Bolt</code> to <code>2024</code> is
+			<code>&lt;obj &gt;obl</code>. The two patterns below produce an acquisition
+			between the two organizations and an acquisition date linking the acquired
+			organization to the date. The test
+			<code>testTwoPatternsExtractTwoRelations</code> in
+			<code>RelationExtractionExampleTest</code> runs this example.
 			<programlisting language="java">
 <![CDATA[RelationAnnotator annotator = new RelationAnnotator(List.of(
-    new RelationPattern("acquisition", "<nsubj >obj", "acquired"),
-    new RelationPattern("acquisition_date", "<obj >obl", null)));
+    new RelationPattern("acquisition", "<nsubj >obj",
+        "acquired"),
+    new RelationPattern("acquisition_date", "<obj >obl",
+        null)));
 
-Document annotated = annotator.annotate(documentWithTokensEntitiesDeps);
-
+Document annotated = annotator.annotate(analyzed);
 List<Annotation<RelationMention>> relations =
     annotated.get(RelationAnnotator.RELATIONS);
-// acquisition: entities 0 -> 1 over "Acme Corp acquired Bolt"
-// acquisition_date: entities 1 -> 2 over "Bolt in 2024"]]>
+// [acquisition(0, 1) over "Acme Corp acquired Bolt",
+//  acquisition_date(1, 2) over "Bolt in 2024"]]]>
 			</programlisting>
+		</para>
+		<para>
+			The annotator tries every ordered pair of entities, so the reversed pattern
+			<code>&lt;obj &gt;nsubj</code> binds <code>Bolt</code> as the subject and
+			<code>Acme Corp</code> as the object. Pairs are visited in entity-layer order and,
+			within a pair, the patterns in registration order, so the output order is
+			stable. Every matching pattern adds one relation, even when two patterns add the
+			same one. Two entities that share a head token, such as nested entities, are
+			never related to each other, and entities in different sentences are never
+			related, because their head chains end at different roots.
+		</para>
+	</section>
+
+	<section xml:id="tools.relation.layer">
+		<title>The relations layer</title>
+		<para>
+			Each annotation of <code>RelationAnnotator.RELATIONS</code> covers both entity
+			spans, from the smaller of their starts to the larger of their ends in original
+			text coordinates, and carries a <code>RelationMention</code>. Its <code>subject</code> and
+			<code>object</code> are positions in the <code>Layers.ENTITIES</code> layer of
+			the same document, so <code>document.get(Layers.ENTITIES).get(subject)</code>
+			returns the subject entity. A <code>RelationMention</code> checks only that its
+			type is not blank and that the two positions are distinct and not negative; it
+			cannot see the entity layer, so positions written by hand are checked where the
+			layer is known, for example by <code>RelationEvaluator</code>. The annotator
+			leaves its input document unchanged and returns a new document with the added
+			layer.
+		</para>
+	</section>
+
+	<section xml:id="tools.relation.input">
+		<title>Input requirements and errors</title>
+		<para>
+			The token, entity, and dependency layers must be present, but they may be empty:
+			a document without tokens or entities receives an empty relations layer. The
+			dependency layer must hold exactly one arc per token, with head and dependent
+			positions inside the token layer, and must not contain a cycle; it may hold
+			several roots, such as one per sentence. The annotator rejects a malformed dependency
+			layer, and a document that already carries the relations layer, with an
+			<code>IllegalArgumentException</code> that names the problem, for example
+			<code>token 0 has more than one dependency arc</code> or
+			<code>dependency layer contains a cycle at token 0</code>.
+			<code>RelationAnnotatorTest</code> covers each of these cases with its exact
+			message.
 		</para>
 	</section>
 
@@ -160,12 +257,16 @@ FMeasure scores = evaluator.getFMeasure();
 		<title>Extracting relations from a dependency model</title>
 		<para>
 			<code>DependencyAnnotator</code> can supply the dependency layer from a saved
-			feedforward model. The input document must already have sentence, token,
-			POS-tag, and entity layers. Relation patterns must use the dependency labels
-			produced by the model.
+			feedforward model. <code>FeedforwardDependencyModel</code> and
+			<code>FeedforwardDependencyParser</code> are part of
+			<code>opennlp-runtime</code> in OpenNLP core since version 3.0.0, and the
+			Dependency Parser chapter of the OpenNLP manual describes how to train them. The
+			input document must already have sentence, token, POS-tag, and entity layers.
+			Relation patterns must use the dependency labels produced by the model.
 		</para>
 		<programlisting language="java">
-<![CDATA[FeedforwardDependencyModel model = FeedforwardDependencyModel.load(modelInput);
+<![CDATA[FeedforwardDependencyModel model =
+    new FeedforwardDependencyModel(modelInput);
 DependencyAnnotator dependencies = new DependencyAnnotator(
     new FeedforwardDependencyParser(model));
 RelationAnnotator relations = new RelationAnnotator(List.of(
@@ -177,9 +278,31 @@ Document annotated = relations.annotate(parsed);]]>
 		</programlisting>
 		<para>
 			<code>FeedforwardRelationPipelineTest</code> trains and reloads a small test
-			model, then checks this sequence on <code>the dog barks. she eats fish.</code>
-			with greedy and beam decoding. It verifies relation spans and entity indexes,
-			not model accuracy on unseen text.
+			model, then runs this sequence on <code>the dog barks. she eats fish.</code>
+			with the model's own beam size, as above, and with greedy and beam decoding. The
+			pattern <code>&lt;nsubj</code> relates <code>dog</code> to the entity
+			<code>barks</code>, which governs it. The test verifies relation spans and
+			entity indexes, not model accuracy on unseen text.
+		</para>
+	</section>
+
+	<section xml:id="tools.relation.threads">
+		<title>Thread safety and cost</title>
+		<para>
+			A <code>RelationAnnotator</code> holds only its immutable patterns, so one
+			instance can annotate documents on many threads at once. The test
+			<code>testAnnotatorCanBeSharedAcrossThreads</code> in
+			<code>RelationAnnotatorTest</code> shares one annotator between parallel calls
+			and checks every result. A <code>RelationEvaluator</code> accumulates its
+			scores and belongs to one thread.
+		</para>
+		<para>
+			The annotator walks every entity head's chain to its root once, then compares
+			the chains of every ordered entity pair, so the work grows with the square of
+			the number of entities in a document. The patterns are grouped by path when the
+			annotator is constructed: a pair's path is looked up once, and a path longer
+			than every pattern's path is not spelled out, so adding patterns with other paths
+			does not slow down the pairs that do not match them.
 		</para>
 	</section>
 </chapter>

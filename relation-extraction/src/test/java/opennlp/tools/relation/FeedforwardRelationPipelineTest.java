@@ -22,6 +22,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.BeforeAll;
@@ -104,18 +105,22 @@ public class FeedforwardRelationPipelineTest {
 
   /**
    * Runs dependency and relation annotation with the selected decoder configuration.
+   * The configuration that uses the model's own beam size runs the code of the manual
+   * chapter.
    *
    * @param name The configuration name.
-   * @param beamSize The parser beam size.
+   * @param parserFactory Creates the parser for the loaded model.
    * @throws IOException Thrown if model loading fails.
    */
   @ParameterizedTest(name = "{0}")
   @MethodSource("parserConfigurations")
-  void testFeedforwardDependencyToRelationPipeline(String name, int beamSize) throws IOException {
+  void testFeedforwardDependencyToRelationPipeline(String name,
+      Function<FeedforwardDependencyModel, FeedforwardDependencyParser> parserFactory)
+      throws IOException {
     final FeedforwardDependencyModel model = new FeedforwardDependencyModel(
         new ByteArrayInputStream(modelBytes));
     final DependencyAnnotator dependencyAnnotator = new DependencyAnnotator(
-        new FeedforwardDependencyParser(model, beamSize));
+        parserFactory.apply(model));
     final RelationAnnotator relationAnnotator = new RelationAnnotator(List.of(
         new RelationPattern("agent_of", "<nsubj", "barks"),
         new RelationPattern("eats", "<nsubj >obj", "eats")));
@@ -151,8 +156,20 @@ public class FeedforwardRelationPipelineTest {
    */
   private static Stream<Arguments> parserConfigurations() {
     return Stream.of(
-        Arguments.of("greedy", 1),
-        Arguments.of("beam", 4));
+        Arguments.of("model beam size", parser(FeedforwardDependencyParser::new)),
+        Arguments.of("greedy", parser(model -> new FeedforwardDependencyParser(model, 1))),
+        Arguments.of("beam", parser(model -> new FeedforwardDependencyParser(model, 4))));
+  }
+
+  /**
+   * Names a parser factory's type for the argument list.
+   *
+   * @param factory The factory.
+   * @return The same factory.
+   */
+  private static Function<FeedforwardDependencyModel, FeedforwardDependencyParser> parser(
+      Function<FeedforwardDependencyModel, FeedforwardDependencyParser> factory) {
+    return factory;
   }
 
   /**
