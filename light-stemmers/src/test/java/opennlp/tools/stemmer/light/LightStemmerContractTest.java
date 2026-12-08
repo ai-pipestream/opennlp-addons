@@ -16,105 +16,141 @@
  */
 package opennlp.tools.stemmer.light;
 
-import java.text.Normalizer;
 import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.stream.IntStream;
-import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import opennlp.tools.stemmer.Stemmer;
+import opennlp.tools.util.StringUtil;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * The shared API contract of the light and minimal stemmers: null rejection, identity on empty
- * input, and single-element {@code stemAll}.
+ * The shared contract of the light and minimal stemmers: argument checks, case folding,
+ * composition of accents, code point handling, {@code stemAll} and thread safety.
  */
 class LightStemmerContractTest {
 
-  static Stream<Stemmer> stemmers() {
-    return Stream.of(new GermanLightStemmer(), new GermanMinimalStemmer(),
-        new EnglishMinimalStemmer(), new SpanishLightStemmer(), new SpanishMinimalStemmer(),
-        new FinnishLightStemmer(), new FrenchLightStemmer(), new FrenchMinimalStemmer(),
-        new HungarianLightStemmer(), new ItalianLightStemmer(),
-        new NorwegianLightStemmer(NorwegianVariety.BOKMAAL, NorwegianVariety.NYNORSK),
-        new NorwegianMinimalStemmer(NorwegianVariety.BOKMAAL),
-        new PortugueseLightStemmer(), new RussianLightStemmer(),
-        new SwedishLightStemmer(), new SwedishMinimalStemmer());
-  }
+  private static final String FIXTURES = "opennlp.tools.stemmer.light.LightStemmerFixtures#stemmers";
 
-  @ParameterizedTest
-  @MethodSource("stemmers")
-  void testNullIsRejected(Stemmer stemmer) {
+  @ParameterizedTest(name = "{0}")
+  @MethodSource(FIXTURES)
+  void testNullIsRejected(String fixture, Stemmer stemmer) {
     assertEquals("word must not be null",
         assertThrows(IllegalArgumentException.class, () -> stemmer.stem(null)).getMessage());
   }
 
-  @ParameterizedTest
-  @MethodSource("stemmers")
-  void testEmptyInputStaysEmpty(Stemmer stemmer) {
+  @ParameterizedTest(name = "{0}")
+  @MethodSource(FIXTURES)
+  void testEmptyInputStaysEmpty(String fixture, Stemmer stemmer) {
     assertEquals("", stemmer.stem("").toString());
   }
 
-  @ParameterizedTest
-  @MethodSource("stemmers")
-  void testStemAllReturnsTheSingleStem(Stemmer stemmer) {
+  @ParameterizedTest(name = "{0}")
+  @MethodSource(FIXTURES)
+  void testStemAllReturnsTheSingleStem(String fixture, Stemmer stemmer) {
     final List<CharSequence> all = stemmer.stemAll("running");
     assertEquals(1, all.size());
     assertEquals(stemmer.stem("running").toString(), all.get(0).toString());
   }
 
-  @ParameterizedTest
-  @MethodSource("stemmers")
-  void testAcceptsNonStringCharSequences(Stemmer stemmer) {
-    final String word = "h\u00E4usern";
+  @ParameterizedTest(name = "{0}")
+  @MethodSource(FIXTURES)
+  void testAcceptsNonStringCharSequences(String fixture, Stemmer stemmer) {
+    final String word = "häusern";
     assertEquals(stemmer.stem(word).toString(), stemmer.stem(new StringBuilder(word)).toString());
   }
 
-  @ParameterizedTest
-  @MethodSource("stemmers")
-  void testDoesNotFoldUppercaseInput(Stemmer stemmer) {
-    assertEquals("TESTS", stemmer.stem("TESTS").toString());
-  }
-
   /**
-   * Checks decomposed input that would change under NFC normalization.
+   * Upper case and decomposed accents give the stem of the lower case NFC word, and a
+   * supplementary character counts as one letter in the length conditions of the rules.
    *
-   * @param stemmer The implementation under test.
+   * @param fixture The stemmer configuration.
+   * @param word    The input word.
+   * @param stem    The expected stem.
    */
-  @ParameterizedTest
-  @MethodSource("stemmers")
-  void testDoesNotNormalizeDecomposedInput(Stemmer stemmer) {
-    final String decomposed = "e\u0301q";
-    assertFalse(Normalizer.isNormalized(decomposed, Normalizer.Form.NFC));
-    assertEquals(decomposed, stemmer.stem(decomposed).toString());
+  @ParameterizedTest(name = "{0}: {1} -> {2}")
+  @CsvSource({
+      "en-minimal, PONIES, pony",
+      "en-minimal, 𝐱s, 𝐱s",
+      "de-light, HÄUSERN, haus",
+      "de-light, Häusern, haus",
+      "de-minimal, HÄUSER, haus",
+      "es-light, CHICAS, chic",
+      "es-minimal, ANÁLISIS, analisis",
+      "fi-light, TALOISSA, talo",
+      "fi-light, 𝐱𝐲a, 𝐱𝐲a",
+      "fr-light, CHEVAUX, cheval",
+      "fr-minimal, 𝐱𝐲es, 𝐱𝐲es",
+      "hu-light, házakban, haz",
+      "it-light, RAGAZZI, ragazz",
+      "no-light-bokmaal, HEMMELIGHETEN, hemmelig",
+      "no-minimal-nynorsk, GUTAR, gut",
+      "pt-light, BOTÕES, bota",
+      "ru-light, КНИГАМИ, книг",
+      "sv-light, FLICKORNA, flick",
+      "sv-minimal, FLICKORNA, flick"
+  })
+  void testInputForms(String fixture, String word, String stem) {
+    assertEquals(stem, LightStemmerFixtures.STEMMERS.get(fixture).stem(word).toString());
   }
 
-  @ParameterizedTest
-  @MethodSource("stemmers")
-  void testSupplementaryPrefixRemainsIntact(Stemmer stemmer) {
-    final String result = stemmer.stem("\uD83D\uDE00tests").toString();
+  @ParameterizedTest(name = "{0}")
+  @MethodSource(FIXTURES)
+  void testSupplementaryPrefixRemainsIntact(String fixture, Stemmer stemmer) {
+    final String result = stemmer.stem("😀tests").toString();
     assertTrue(result.length() >= 2);
-    assertTrue(Character.isSurrogatePair(result.charAt(0), result.charAt(1)));
     assertEquals(0x1F600, result.codePointAt(0));
   }
 
-  @ParameterizedTest
-  @MethodSource("stemmers")
-  void testConcurrentCallsMatchSerialResults(Stemmer stemmer) throws Exception {
+  /**
+   * Supplementary characters before, inside and after the endings never lose half of their
+   * surrogate pair.
+   *
+   * @param fixture The stemmer configuration.
+   * @param stemmer The stemmer under test.
+   */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource(FIXTURES)
+  void testSurrogatePairsStayWhole(String fixture, Stemmer stemmer) {
+    for (final String word : List.of("tests😀", "te😀sts",
+        "häu𝐱ern", "𝐱𝐱𝐱𝐱a",
+        "maison😀😀s", "𐐨𐐨𐐨𐐨es")) {
+      final String stem = stemmer.stem(word).toString();
+      assertTrue(stem.codePoints().noneMatch(StringUtil::isUnpairedSurrogate),
+          fixture + " split a surrogate pair of <" + word + ">: <" + stem + ">");
+    }
+  }
+
+  /**
+   * An unpaired surrogate is no letter of any rule, so it is kept as it is.
+   *
+   * @param fixture The stemmer configuration.
+   * @param stemmer The stemmer under test.
+   */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource(FIXTURES)
+  void testUnpairedSurrogateIsKept(String fixture, Stemmer stemmer) {
+    assertEquals("\uDC00", stemmer.stem("\uDC00").toString());
+    assertEquals("\uD800", stemmer.stem("\uD800").toString());
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource(FIXTURES)
+  void testConcurrentCallsMatchSerialResults(String fixture, Stemmer stemmer) throws Exception {
     final List<String> words = List.of(
-        "running", "h\u00E4usern", "maisons", "h\u00E1zak",
-        "\u0434\u043e\u043c\u0430\u043c\u0438", "flickorna");
+        "running", "häusern", "maisons", "házak",
+        "домами", "flickorna");
     final List<String> expected = words.stream()
         .map(word -> stemmer.stem(word).toString())
         .toList();

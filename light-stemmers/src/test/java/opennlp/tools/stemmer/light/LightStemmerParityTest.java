@@ -21,7 +21,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
-import java.util.Map;
+import java.text.Normalizer;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.params.ParameterizedTest;
@@ -30,6 +33,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 import opennlp.tools.stemmer.Stemmer;
 import opennlp.tools.stemmer.StemmerFactory;
+import opennlp.tools.util.StringUtil;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -42,30 +46,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class LightStemmerParityTest {
 
-  private static final Map<String, Stemmer> STEMMERS = Map.ofEntries(
-      Map.entry("de-light", new GermanLightStemmer()),
-      Map.entry("de-minimal", new GermanMinimalStemmer()),
-      Map.entry("en-minimal", new EnglishMinimalStemmer()),
-      Map.entry("es-light", new SpanishLightStemmer()),
-      Map.entry("es-minimal", new SpanishMinimalStemmer()),
-      Map.entry("fi-light", new FinnishLightStemmer()),
-      Map.entry("fr-light", new FrenchLightStemmer()),
-      Map.entry("fr-minimal", new FrenchMinimalStemmer()),
-      Map.entry("hu-light", new HungarianLightStemmer()),
-      Map.entry("it-light", new ItalianLightStemmer()),
-      Map.entry("no-light-bokmaal", new NorwegianLightStemmer(NorwegianVariety.BOKMAAL)),
-      Map.entry("no-light-nynorsk", new NorwegianLightStemmer(NorwegianVariety.NYNORSK)),
-      Map.entry("no-minimal-bokmaal", new NorwegianMinimalStemmer(NorwegianVariety.BOKMAAL)),
-      Map.entry("no-minimal-nynorsk", new NorwegianMinimalStemmer(NorwegianVariety.NYNORSK)),
-      Map.entry("pt-light", new PortugueseLightStemmer()),
-      Map.entry("ru-light", new RussianLightStemmer()),
-      Map.entry("sv-light", new SwedishLightStemmer()),
-      Map.entry("sv-minimal", new SwedishMinimalStemmer()));
-
-  static Stream<Arguments> fixtures() {
-    return STEMMERS.entrySet().stream().sorted(Map.Entry.comparingByKey())
-        .map(e -> Arguments.of(e.getKey(), e.getValue()));
-  }
+  private static final String FIXTURES = "opennlp.tools.stemmer.light.LightStemmerFixtures#stemmers";
 
   static Stream<Arguments> norwegianFactoryCases() {
     return Stream.of(
@@ -80,29 +61,32 @@ class LightStemmerParityTest {
   }
 
   @ParameterizedTest(name = "{0}")
-  @MethodSource("fixtures")
+  @MethodSource(FIXTURES)
   void testVocabularyParity(String fixture, Stemmer stemmer) throws IOException {
-    int pairs = 0;
-    try (InputStream in = LightStemmerParityTest.class.getResourceAsStream(fixture + ".tsv")) {
-      assertNotNull(in, "missing fixture " + fixture + ".tsv");
-      final BufferedReader reader =
-          new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
-      String line;
-      while ((line = reader.readLine()) != null) {
-        pairs++;
-        final int tab = line.indexOf('\t');
-        assertTrue(tab > 0, fixture + ".tsv line " + pairs + " is not a word/stem pair: " + line);
-        final String word = line.substring(0, tab);
-        final String expected = line.substring(tab + 1);
-        assertEquals(expected, stemmer.stem(word).toString(),
-            fixture + " must stem <" + word + ">");
-      }
-    }
-    assertTrue(pairs >= 50, fixture + " fixture must not be empty or truncated");
+    assertVocabulary(fixture, stemmer, UnaryOperator.identity());
+  }
+
+  /**
+   * The stemmers fold case, so every fixture word in upper case has the same stem.
+   */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource(FIXTURES)
+  void testUpperCaseVocabulary(String fixture, Stemmer stemmer) throws IOException {
+    assertVocabulary(fixture, stemmer, StringUtil::toUpperCase);
+  }
+
+  /**
+   * The stemmers compose accents, so every fixture word in Normalization Form D has the same
+   * stem.
+   */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource(FIXTURES)
+  void testDecomposedVocabulary(String fixture, Stemmer stemmer) throws IOException {
+    assertVocabulary(fixture, stemmer, word -> Normalizer.normalize(word, Normalizer.Form.NFD));
   }
 
   @ParameterizedTest(name = "{0}")
-  @MethodSource("fixtures")
+  @MethodSource(FIXTURES)
   void testFactoryCreatesNewStemmer(String fixture, Stemmer stemmer) {
     final StemmerFactory factory = (StemmerFactory) stemmer;
     final Stemmer first = factory.newStemmer();
@@ -117,5 +101,47 @@ class LightStemmerParityTest {
   void testNorwegianFactoryPreservesVariety(
       String description, StemmerFactory factory, String word, String expected) {
     assertEquals(expected, factory.newStemmer().stem(word).toString(), description);
+  }
+
+  /**
+   * Stems every word of a fixture, in the given form, and compares it with its expected stem.
+   *
+   * @param fixture The fixture name.
+   * @param stemmer The stemmer under test.
+   * @param form    Turns a fixture word into the form the stemmer is given.
+   * @throws IOException Thrown if the fixture cannot be read.
+   */
+  private void assertVocabulary(String fixture, Stemmer stemmer, UnaryOperator<String> form)
+      throws IOException {
+    final List<String[]> pairs = pairs(fixture);
+    assertTrue(pairs.size() >= 50, fixture + " fixture must not be empty or truncated");
+    for (final String[] pair : pairs) {
+      final String word = form.apply(pair[0]);
+      assertEquals(pair[1], stemmer.stem(word).toString(), fixture + " must stem <" + word + ">");
+    }
+  }
+
+  /**
+   * Reads the word and expected-stem pairs of a fixture.
+   *
+   * @param fixture The fixture name.
+   * @return The pairs, each a word and its expected stem.
+   * @throws IOException Thrown if the fixture cannot be read.
+   */
+  private List<String[]> pairs(String fixture) throws IOException {
+    final List<String[]> pairs = new ArrayList<>();
+    try (InputStream in = LightStemmerParityTest.class.getResourceAsStream(fixture + ".tsv")) {
+      assertNotNull(in, "missing fixture " + fixture + ".tsv");
+      final BufferedReader reader =
+          new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
+      String line;
+      while ((line = reader.readLine()) != null) {
+        final int tab = line.indexOf('\t');
+        assertTrue(tab > 0,
+            fixture + ".tsv line " + (pairs.size() + 1) + " is not a word/stem pair: " + line);
+        pairs.add(new String[] {line.substring(0, tab), line.substring(tab + 1)});
+      }
+    }
+    return pairs;
   }
 }
