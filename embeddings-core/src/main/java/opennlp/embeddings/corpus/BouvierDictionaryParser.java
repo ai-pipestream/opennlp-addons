@@ -44,13 +44,15 @@ public final class BouvierDictionaryParser {
 
   private static final int MIN_DEFINITION_LENGTH = 20;
   private static final int MAX_HEADWORD_LENGTH = 60;
+  private static final String PAGE_EXTENSION = ".htm";
 
   /** Prevents construction of this utility class. */
   private BouvierDictionaryParser() {
   }
 
   /**
-   * Parses every {@code *.htm} file of a raw Bouvier directory, in file name order. The files
+   * Parses every page of a raw Bouvier directory, in file name order: each regular file whose
+   * name ends in {@code .htm} in any letter case after at least one other character. The files
    * are decoded as Windows-1252, as HTML decodes the archived pages' ISO-8859-1 label.
    *
    * @param directory The directory holding {@code bouvier_a.htm} through
@@ -66,8 +68,12 @@ public final class BouvierDictionaryParser {
       throw new IllegalArgumentException("directory must not be null");
     }
     final List<Path> files = new ArrayList<>();
-    try (DirectoryStream<Path> listing = Files.newDirectoryStream(directory, "*.htm")) {
-      listing.forEach(files::add);
+    try (DirectoryStream<Path> listing = Files.newDirectoryStream(directory)) {
+      for (final Path file : listing) {
+        if (isPage(file)) {
+          files.add(file);
+        }
+      }
     }
     if (files.isEmpty()) {
       throw new IOException("No .htm files in " + directory);
@@ -83,6 +89,20 @@ public final class BouvierDictionaryParser {
       }
     }
     return entries;
+  }
+
+  /**
+   * {@return whether a directory entry is a page: a regular file whose name is a name followed
+   * by a {@code .htm} extension in any letter case}
+   *
+   * @param file The directory entry.
+   */
+  private static boolean isPage(Path file) {
+    final String name = file.getFileName().toString();
+    // Case-insensitive file systems report the extension in any case.
+    return name.length() > PAGE_EXTENSION.length()
+        && StringUtil.toLowerCase(name).endsWith(PAGE_EXTENSION)
+        && Files.isRegularFile(file);
   }
 
   /**
