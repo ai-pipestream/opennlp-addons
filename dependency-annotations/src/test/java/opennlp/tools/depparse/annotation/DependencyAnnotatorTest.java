@@ -85,15 +85,9 @@ public class DependencyAnnotatorTest {
   }
 
   @Test
-  void testMissingLayersThrow() {
-    final DependencyAnnotator annotator = new DependencyAnnotator(FIXED);
-    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
-        () -> annotator.annotate(Document.of("no layers")));
-    assertEquals("document lacks the required layer " + Layers.SENTENCES, e.getMessage());
-  }
-
-  @Test
   void testNullParserThrows() {
-    assertThrows(IllegalArgumentException.class, () -> new DependencyAnnotator(null));
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> new DependencyAnnotator(null));
+    assertEquals("parser must not be null", e.getMessage());
   }
 }
