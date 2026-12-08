@@ -108,7 +108,8 @@ public final class HierarchyAnnotator implements DocumentAnnotator {
       final Span mention = location.value().mention();
       if (location.span().getStart() != mention.getStart()
           || location.span().getEnd() != mention.getEnd()) {
-        throw new IllegalArgumentException("location and resolution offsets must match");
+        throw new IllegalArgumentException("location span " + location.span()
+            + " differs from its resolution's mention span " + mention);
       }
     }
     final List<Annotation<ContainmentChain>> chains = new ArrayList<>();

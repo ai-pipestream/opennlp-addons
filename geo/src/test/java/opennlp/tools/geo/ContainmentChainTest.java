@@ -22,10 +22,11 @@ import java.util.Arrays;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Tests ancestor order, invalid input and defensive copying. */
 public class ContainmentChainTest {
@@ -43,18 +44,17 @@ public class ContainmentChainTest {
     assertEquals(List.of(BROOKLYN, NEW_YORK), chain.ancestors());
   }
 
-  /** Null lists are rejected. */
-  @Test
-  void testRejectsNullAncestors() {
+  /**
+   * A null or empty list cannot represent a containment chain.
+   *
+   * @param ancestors The rejected list.
+   */
+  @ParameterizedTest
+  @NullAndEmptySource
+  void testRejectsNullOrEmptyAncestors(List<PlaceAncestor> ancestors) {
     final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
-        () -> new ContainmentChain(null));
-    assertTrue(e.getMessage().startsWith("ancestors must not be null or empty"), e.getMessage());
-  }
-
-  /** Empty lists cannot represent a containment chain. */
-  @Test
-  void testRejectsEmptyAncestors() {
-    assertThrows(IllegalArgumentException.class, () -> new ContainmentChain(List.of()));
+        () -> new ContainmentChain(ancestors));
+    assertEquals("ancestors must not be null or empty", e.getMessage());
   }
 
   /** Null elements produce the documented argument error. */
@@ -63,8 +63,8 @@ public class ContainmentChainTest {
     final List<PlaceAncestor> withNull = Arrays.asList(BROOKLYN, null);
     final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
         () -> new ContainmentChain(withNull));
-    assertTrue(e.getMessage().startsWith("ancestors must not contain a null element"),
-        e.getMessage());
+    assertEquals("ancestors must not contain a null element, got: "
+        + "[PlaceAncestor[id=421205765, name=Brooklyn, type=borough], null]", e.getMessage());
   }
 
   /** Later list edits cannot affect the immutable chain. */

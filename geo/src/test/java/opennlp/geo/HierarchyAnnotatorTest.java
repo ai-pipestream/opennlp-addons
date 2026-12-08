@@ -45,6 +45,9 @@ import opennlp.tools.util.WhitespaceMode;
  */
 public class HierarchyAnnotatorTest {
 
+  /** The failure of a null or blank join attribute key. */
+  private static final String BLANK_KEY = "attributeKey must not be null or blank";
+
   /** @return The neighbourhood, borough and city used by the tests. */
   private ContainmentSpine spine() {
     return ContainmentSpine.builder()
@@ -54,14 +57,27 @@ public class HierarchyAnnotatorTest {
         .build();
   }
 
+  /**
+   * Builds a location row whose annotation and resolution cover the same span.
+   *
+   * @param mention The mention span.
+   * @param entry The resolved gazetteer entry.
+   * @param confidence The resolution confidence.
+   * @return The location annotation. Never {@code null}.
+   */
+  private Annotation<GeoResolution> location(Span mention, GazetteerEntry entry,
+                                             double confidence) {
+    return new Annotation<>(mention, new GeoResolution(mention, entry, confidence));
+  }
+
   /** A resolved mention receives parent places on the original span. */
   @Test
   void testResolvedMentionsExpandIntoTheirChains() {
     final String text = "A stroll through Park Slope.";
     final Span mention = new Span(17, 27);
     final Document document = Document.of(text)
-        .with(GeocodeAnnotator.LOCATIONS, List.of(new Annotation<>(mention,
-            new GeoResolution(mention, GeoTestUtil.wofEntry("Park Slope", "US", "85865587"), 0.9))));
+        .with(GeocodeAnnotator.LOCATIONS, List.of(
+            location(mention, GeoTestUtil.wofEntry("Park Slope", "US", "85865587"), 0.9)));
 
     final Document annotated = new HierarchyAnnotator(spine()).annotate(document);
 
@@ -79,10 +95,8 @@ public class HierarchyAnnotatorTest {
     final String text = "Atlantis and Brooklyn";
     final Document document = Document.of(text)
         .with(GeocodeAnnotator.LOCATIONS, List.of(
-            new Annotation<>(new Span(0, 8),
-                new GeoResolution(new Span(0, 8), GeoTestUtil.wofEntry("Atlantis", "US", null), 0.5)),
-            new Annotation<>(new Span(13, 21),
-                new GeoResolution(new Span(13, 21), GeoTestUtil.wofEntry("Brooklyn", "US", "77"), 0.5))));
+            location(new Span(0, 8), GeoTestUtil.wofEntry("Atlantis", "US", null), 0.5),
+            location(new Span(13, 21), GeoTestUtil.wofEntry("Brooklyn", "US", "77"), 0.5)));
 
     final Document annotated = new HierarchyAnnotator(spine()).annotate(document);
 
@@ -95,8 +109,8 @@ public class HierarchyAnnotatorTest {
     final String text = "New York in one line";
     final Span mention = new Span(0, 8);
     final Document document = Document.of(text)
-        .with(GeocodeAnnotator.LOCATIONS, List.of(new Annotation<>(mention,
-            new GeoResolution(mention, GeoTestUtil.wofEntry("New York", "US", "85977539"), 0.9))));
+        .with(GeocodeAnnotator.LOCATIONS, List.of(
+            location(mention, GeoTestUtil.wofEntry("New York", "US", "85977539"), 0.9)));
 
     final Document annotated = new HierarchyAnnotator(spine()).annotate(document);
 
@@ -112,10 +126,8 @@ public class HierarchyAnnotatorTest {
     final Span second = new Span(19, 29);
     final Document document = Document.of(text)
         .with(GeocodeAnnotator.LOCATIONS, List.of(
-            new Annotation<>(first,
-                new GeoResolution(first, GeoTestUtil.wofEntry("Park Slope", "US", "85865587"), 0.9)),
-            new Annotation<>(second,
-                new GeoResolution(second, GeoTestUtil.wofEntry("Park Slope", "US", "85865587"), 0.9))));
+            location(first, GeoTestUtil.wofEntry("Park Slope", "US", "85865587"), 0.9),
+            location(second, GeoTestUtil.wofEntry("Park Slope", "US", "85865587"), 0.9)));
 
     final Document annotated = new HierarchyAnnotator(spine()).annotate(document);
 
@@ -144,10 +156,8 @@ public class HierarchyAnnotatorTest {
         .build();
     final Document document = Document.of(text)
         .with(GeocodeAnnotator.LOCATIONS, List.of(
-            new Annotation<>(mention,
-                new GeoResolution(mention, GeoTestUtil.wofEntry("Paris", "US", "101"), 0.7)),
-            new Annotation<>(mention,
-                new GeoResolution(mention, GeoTestUtil.wofEntry("Paris", "US", "201"), 0.3))));
+            location(mention, GeoTestUtil.wofEntry("Paris", "FR", "101"), 0.7),
+            location(mention, GeoTestUtil.wofEntry("Paris", "US", "201"), 0.3)));
 
     final Document annotated = new HierarchyAnnotator(spine).annotate(document);
 
@@ -167,10 +177,8 @@ public class HierarchyAnnotatorTest {
     final Span mention = new Span(10, 15);
     final Document document = Document.of(text)
         .with(GeocodeAnnotator.LOCATIONS, List.of(
-            new Annotation<>(mention,
-                new GeoResolution(mention, GeoTestUtil.wofEntry("Paris", "US", null), 0.7)),
-            new Annotation<>(mention,
-                new GeoResolution(mention, GeoTestUtil.wofEntry("Paris", "US", "85865587"), 0.3))));
+            location(mention, GeoTestUtil.wofEntry("Paris", "FR", null), 0.7),
+            location(mention, GeoTestUtil.wofEntry("Paris", "US", "85865587"), 0.3)));
 
     final Document annotated = new HierarchyAnnotator(spine()).annotate(document);
 
@@ -180,10 +188,12 @@ public class HierarchyAnnotatorTest {
   /** Null hierarchy and document arguments are rejected. */
   @Test
   void testNullHierarchyAndNullDocumentAreRejected() {
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> new HierarchyAnnotator(null));
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> new HierarchyAnnotator(spine()).annotate(null));
+    final IllegalArgumentException hierarchy = Assertions.assertThrows(
+        IllegalArgumentException.class, () -> new HierarchyAnnotator(null));
+    Assertions.assertEquals("hierarchy must not be null", hierarchy.getMessage());
+    final IllegalArgumentException document = Assertions.assertThrows(
+        IllegalArgumentException.class, () -> new HierarchyAnnotator(spine()).annotate(null));
+    Assertions.assertEquals("document must not be null", document.getMessage());
   }
 
   /**
@@ -195,8 +205,9 @@ public class HierarchyAnnotatorTest {
   @NullAndEmptySource
   @ValueSource(strings = {" ", "\t", "\u00A0"})
   void testBlankAttributeKeyIsRejected(String attributeKey) {
-    Assertions.assertThrows(IllegalArgumentException.class,
+    final IllegalArgumentException e = Assertions.assertThrows(IllegalArgumentException.class,
         () -> new HierarchyAnnotator(spine(), attributeKey));
+    Assertions.assertEquals(BLANK_KEY, e.getMessage());
   }
 
   /**
@@ -210,8 +221,9 @@ public class HierarchyAnnotatorTest {
     final WhitespaceMode previous = WhitespaceMode.current();
     try {
       WhitespaceMode.setActive(WhitespaceMode.LEGACY);
-      Assertions.assertThrows(IllegalArgumentException.class,
+      final IllegalArgumentException e = Assertions.assertThrows(IllegalArgumentException.class,
           () -> new HierarchyAnnotator(spine(), "\u0085"));
+      Assertions.assertEquals(BLANK_KEY, e.getMessage());
     } finally {
       WhitespaceMode.setActive(previous);
     }
@@ -229,8 +241,7 @@ public class HierarchyAnnotatorTest {
         List.of(), new GeoPoint(0.0, 0.0), "US", List.of(), 1000,
         GazetteerEntry.FEATURE_CLASS_CITY, attributes);
     final Document document = Document.of(text)
-        .with(GeocodeAnnotator.LOCATIONS, List.of(new Annotation<>(mention,
-            new GeoResolution(mention, entry, 0.9))));
+        .with(GeocodeAnnotator.LOCATIONS, List.of(location(mention, entry, 0.9)));
 
     final Document annotated =
         new HierarchyAnnotator(spine(), GazetteerEntry.ATTRIBUTE_KEY_GEONAMES).annotate(document);
@@ -262,10 +273,8 @@ public class HierarchyAnnotatorTest {
     final Span untyped = new Span(17, 27);
     final Document document = Document.of(text)
         .with(GeocodeAnnotator.LOCATIONS, List.of(
-            new Annotation<>(typed,
-                new GeoResolution(typed, GeoTestUtil.wofEntry("Park Slope", "US", "85865587"), 0.9)),
-            new Annotation<>(untyped,
-                new GeoResolution(untyped, GeoTestUtil.wofEntry("Park Slope", "US", "421205765"), 0.4))));
+            location(typed, GeoTestUtil.wofEntry("Park Slope", "US", "85865587"), 0.9),
+            location(untyped, GeoTestUtil.wofEntry("Park Slope", "US", "421205765"), 0.4)));
 
     final Document annotated = new HierarchyAnnotator(spine()).annotate(document);
 
