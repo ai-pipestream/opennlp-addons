@@ -166,4 +166,14 @@ public final class FilterAnnotator<T> implements DocumentAnnotator {
   public Set<LayerKey<?>> provides() {
     return Set.of(target);
   }
+
+  /**
+   * {@return the class name with the source and target layers, for example
+   * {@code FilterAnnotator[source=opennlp:entities<String>, target=persons<String>]},
+   * which names the filter in pipeline validation messages}
+   */
+  @Override
+  public String toString() {
+    return getClass().getSimpleName() + "[source=" + source + ", target=" + target + "]";
+  }
 }

@@ -192,4 +192,19 @@ public final class ConditionalAnnotator implements DocumentAnnotator {
   public Set<LayerKey<?>> provides() {
     return provided;
   }
+
+  /**
+   * {@return the class name with the branches, for example
+   * {@code ConditionalAnnotator[delegate=TokenizerAnnotator]} or
+   * {@code ConditionalAnnotator[whenTrue=..., whenFalse=...]}, which names the
+   * conditional in pipeline validation messages}
+   */
+  @Override
+  public String toString() {
+    if (whenFalse == null) {
+      return getClass().getSimpleName() + "[delegate=" + whenTrue + "]";
+    }
+    return getClass().getSimpleName() + "[whenTrue=" + whenTrue + ", whenFalse="
+        + whenFalse + "]";
+  }
 }
