@@ -80,13 +80,13 @@ public class StructuralNoiseScorerTest {
     assertEquals(List.of(), scorer.score(text, List.of()), text);
   }
 
-  /** Structural signals apply to ASCII letters only; other scripts never flag. */
+  /** Clean words in scripts without vowel letters stay clean. */
   @ParameterizedTest
   @ValueSource(strings = {
       "می‌خواهم",
       "กรุงเทพมหานคร",
       "東京都千代田区"})
-  void testOtherScriptsAreNeverFlagged(String text) {
+  void testCleanWordsInOtherScriptsStayClean(String text) {
     assertEquals(List.of(), scorer.score(text, List.of()));
   }
 

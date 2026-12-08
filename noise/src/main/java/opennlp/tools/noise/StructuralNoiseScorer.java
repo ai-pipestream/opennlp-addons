@@ -17,9 +17,13 @@
 
 package opennlp.tools.noise;
 
+import java.text.Normalizer;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.Collection;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Predicate;
 
 import opennlp.tools.util.ParamChecks;
@@ -27,14 +31,34 @@ import opennlp.tools.util.Span;
 import opennlp.tools.util.StringUtil;
 
 /**
- * Scores whitespace-delimited ASCII tokens using character-pattern heuristics.
+ * Scores whitespace-delimited tokens of any script using character-pattern heuristics.
  *
- * <p>After surrounding punctuation, ASCII or not, is trimmed, cores shorter than 3 characters or
- * containing non-ASCII characters are skipped. Signals include consonant runs,
- * repeated letters, low vowel proportions, and letter-digit transitions. One
- * signal produces {@link NoiseSpan#SEVERITY_DAMAGED}; multiple signals produce
- * {@link NoiseSpan#SEVERITY_GIBBERISH}. Long base64-alphabet tokens with symbols or
- * frequent case changes produce {@link NoiseSpan#SEVERITY_BINARYISH}.</p>
+ * <p>Each token is trimmed of surrounding punctuation, ASCII or not, and the remaining
+ * core is examined when it has at least 3 code points. The structural signals read the
+ * core per code point after lowercase mapping:</p>
+ * <ul>
+ *   <li>a run of 4 equal letters, in any script;</li>
+ *   <li>4 or more changes between a letter and a digit in a core of at least 8 code
+ *       points, unless the core holds a letter of a script written without spaces between
+ *       words: Han, Hiragana, Katakana, Thai, Lao, Khmer, Myanmar or Tibetan;</li>
+ *   <li>no vowel among 5 or more letters, a vowel share of at most 0.10 among 8 or more
+ *       letters, or 7 consonants in a row. These vowel signals apply only to cores whose
+ *       letters are Latin, Greek or Cyrillic.</li>
+ * </ul>
+ *
+ * <p>Letters are the code points {@link Character#isLetter(int)} accepts and digits those
+ * {@link Character#isDigit(int)} accepts. A combining mark belongs to the letter before it:
+ * it is not a letter and does not end a run, and a letter with a mark differs from the
+ * letter without it. Format characters, such as the soft hyphen and the zero width
+ * joiner, and the Arabic tatweel are skipped. A Latin, Greek or Cyrillic letter is a vowel
+ * when its compatibility decomposition starts with a vowel letter, so accented and
+ * fullwidth vowels count. Abjads such as Arabic and Hebrew, abugidas such as Devanagari and
+ * Thai, Han, Hangul, and all other scripts, Georgian and Armenian included, get the run and
+ * letter-digit signals only.</p>
+ *
+ * <p>One signal produces {@link NoiseSpan#SEVERITY_DAMAGED}; multiple signals produce
+ * {@link NoiseSpan#SEVERITY_GIBBERISH}. Long ASCII tokens in the base64 alphabet with
+ * symbols or frequent case changes produce {@link NoiseSpan#SEVERITY_BINARYISH}.</p>
  *
  * <p>Dictionary-accepted words are omitted. For remaining tokens with no other signal,
  * an OCR substitution producing a dictionary word results in
@@ -116,6 +140,46 @@ public final class StructuralNoiseScorer implements NoiseScorer {
       {"5", "s"},
   };
 
+  /** The Arabic tatweel, which stretches the joint between two letters. */
+  private static final int TATWEEL = 0x0640;
+
+  /** The scripts whose vowel letters the vowel signals read. */
+  private static final Set<Character.UnicodeScript> VOWEL_SCRIPTS = EnumSet.of(
+      Character.UnicodeScript.LATIN, Character.UnicodeScript.GREEK,
+      Character.UnicodeScript.CYRILLIC);
+
+  /** Scripts written without spaces between words. */
+  private static final Set<Character.UnicodeScript> UNSPACED_SCRIPTS = EnumSet.of(
+      Character.UnicodeScript.HAN, Character.UnicodeScript.HIRAGANA,
+      Character.UnicodeScript.KATAKANA, Character.UnicodeScript.THAI,
+      Character.UnicodeScript.LAO, Character.UnicodeScript.KHMER,
+      Character.UnicodeScript.MYANMAR, Character.UnicodeScript.TIBETAN);
+
+  /**
+   * The lowercase vowel letters: a, e, i, o, u and y, the vowel letters of the
+   * International Phonetic Alphabet with the dotless i, the turned e and the Latin iota,
+   * the Greek vowels, and the Cyrillic vowels, including the Ukrainian, Kazakh and Old
+   * Cyrillic ones.
+   */
+  private static final String BASE_VOWELS = "aeiouy"
+      // IPA vowels from close to open, then the dotless i, the turned e and the iota.
+      + "\u026A\u028F\u028A\u0268\u0289\u026F\u0258\u0275\u0264\u0259\u025B\u0153\u025C"
+      + "\u025E\u028C\u0254\u00E6\u0250\u0276\u0251\u0252\u00F8\u0131\u01DD\u0269"
+      // Greek alpha, epsilon, eta, iota, omicron, upsilon and omega.
+      + "\u03B1\u03B5\u03B7\u03B9\u03BF\u03C5\u03C9"
+      // Cyrillic a, ie, i, o, u, yeru, e, yu, ya, then the Ukrainian i and ie.
+      + "\u0430\u0435\u0438\u043E\u0443\u044B\u044D\u044E\u044F\u0456\u0454"
+      // Schwa, barred o, straight u and straight u with stroke, the ligature a ie.
+      + "\u04D9\u04E9\u04AF\u04B1\u04D5"
+      // Old Cyrillic yat, the yuses, omega, uk, izhitsa, monograph uk, iotified a and e.
+      + "\u0463\u0467\u0469\u046B\u046D\u0461\u0479\u0475\uA64B\uA657\u0465";
+
+  /**
+   * The Basic Multilingual Plane letters of {@link #VOWEL_SCRIPTS} whose lowercase
+   * compatibility decomposition starts with one of {@link #BASE_VOWELS}.
+   */
+  private static final BitSet VOWELS = vowels();
+
   private final Predicate<CharSequence> dictionary;
 
   /** Initializes the scorer without dictionary-based spelling checks. */
@@ -180,7 +244,7 @@ public final class StructuralNoiseScorer implements NoiseScorer {
   private NoiseSpan scoreToken(CharSequence text, int start, int end) {
     final int coreStart = WordCore.start(text, start, end);
     final int coreEnd = WordCore.end(text, coreStart, end);
-    if (coreEnd - coreStart < MIN_CORE_LENGTH || !isAscii(text, coreStart, coreEnd)
+    if (Character.codePointCount(text, coreStart, coreEnd) < MIN_CORE_LENGTH
         || Addresses.isAddress(text, coreStart, coreEnd)) {
       return null;
     }
@@ -244,15 +308,18 @@ public final class StructuralNoiseScorer implements NoiseScorer {
   }
 
   /**
-   * Counts structural signals in a lowercase ASCII token.
+   * Counts structural signals in a lowercase token, walking it by code point.
    *
    * @param core The lowercase token without surrounding punctuation.
    * @param span The token span.
    * @return The finding, or {@code null}.
    */
   private NoiseSpan structural(String core, Span span) {
+    int length = 0;
     int letters = 0;
     int vowels = 0;
+    boolean vowelScriptsOnly = true;
+    boolean unspaced = false;
     int consonantRun = 0;
     int maxConsonantRun = 0;
     int repeatRun = 1;
@@ -260,19 +327,42 @@ public final class StructuralNoiseScorer implements NoiseScorer {
     int interleave = 0;
     boolean lastDigit = false;
     boolean lastLetter = false;
-    char last = 0;
-    for (int i = 0; i < core.length(); i++) {
-      final char c = core.charAt(i);
-      final boolean letter = StringUtil.isAsciiLowerCase(c);
-      final boolean digit = StringUtil.isAsciiDigit(c);
+    int lastFrom = 0;
+    int lastTo = 0;
+    int from = 0;
+    while (from < core.length()) {
+      final int codePoint = core.codePointAt(from);
+      int to = from + Character.charCount(codePoint);
+      length++;
+      while (to < core.length() && isAttached(core.codePointAt(to))) {
+        to += Character.charCount(core.codePointAt(to));
+        length++;
+      }
+      if (isAttached(codePoint)) {
+        // Marks and format characters at the start of the core have no letter to join.
+        from = to;
+        continue;
+      }
+      final boolean letter = Character.isLetter(codePoint);
+      final boolean digit = !letter && Character.isDigit(codePoint);
       if (letter) {
-        letters++;
-        if (c == 'a' || c == 'e' || c == 'i' || c == 'o' || c == 'u' || c == 'y') {
-          vowels++;
-          consonantRun = 0;
+        final Character.UnicodeScript script = script(codePoint);
+        if (VOWEL_SCRIPTS.contains(script)) {
+          letters++;
+          if (VOWELS.get(codePoint)) {
+            vowels++;
+            consonantRun = 0;
+          } else {
+            consonantRun++;
+            maxConsonantRun = Math.max(maxConsonantRun, consonantRun);
+          }
         } else {
-          consonantRun++;
-          maxConsonantRun = Math.max(maxConsonantRun, consonantRun);
+          consonantRun = 0;
+          if (script != Character.UnicodeScript.COMMON
+              && script != Character.UnicodeScript.INHERITED) {
+            vowelScriptsOnly = false;
+            unspaced |= UNSPACED_SCRIPTS.contains(script);
+          }
         }
       } else {
         consonantRun = 0;
@@ -281,27 +371,32 @@ public final class StructuralNoiseScorer implements NoiseScorer {
         interleave++;
       }
       // Repeated digits are round numbers and zero-filled fields, not damage.
-      repeatRun = letter && c == last ? repeatRun + 1 : 1;
+      repeatRun = letter && lastLetter && sameLetter(core, lastFrom, lastTo, from, to)
+          ? repeatRun + 1 : 1;
       maxRepeatRun = Math.max(maxRepeatRun, repeatRun);
-      last = c;
+      lastFrom = from;
+      lastTo = to;
       lastDigit = digit;
       lastLetter = letter;
+      from = to;
     }
     int signals = 0;
-    if (letters >= VOWELLESS_MIN_LETTERS && vowels == 0) {
-      signals++;
-    }
-    if (letters >= LOW_VOWEL_MIN_LETTERS && vowels > 0
-        && (double) vowels / letters <= LOW_VOWEL_RATIO) {
-      signals++;
-    }
-    if (maxConsonantRun >= CONSONANT_RUN_SIGNAL) {
-      signals++;
+    if (vowelScriptsOnly) {
+      if (letters >= VOWELLESS_MIN_LETTERS && vowels == 0) {
+        signals++;
+      }
+      if (letters >= LOW_VOWEL_MIN_LETTERS && vowels > 0
+          && (double) vowels / letters <= LOW_VOWEL_RATIO) {
+        signals++;
+      }
+      if (maxConsonantRun >= CONSONANT_RUN_SIGNAL) {
+        signals++;
+      }
     }
     if (maxRepeatRun >= REPEAT_RUN_SIGNAL) {
       signals++;
     }
-    if (core.length() >= INTERLEAVE_MIN_LENGTH && interleave >= INTERLEAVE_SIGNAL) {
+    if (!unspaced && length >= INTERLEAVE_MIN_LENGTH && interleave >= INTERLEAVE_SIGNAL) {
       signals++;
     }
     if (signals >= GIBBERISH_MIN_SIGNALS) {
@@ -312,6 +407,106 @@ public final class StructuralNoiseScorer implements NoiseScorer {
       return new NoiseSpan(span, NoiseSpan.SEVERITY_DAMAGED, DAMAGED_SCORE);
     }
     return null;
+  }
+
+  /**
+   * Whether a code point joins the letter before it: a combining mark of general category
+   * Mn, Mc or Me, or a code point {@link #isSkipped(int)} accepts.
+   *
+   * @param codePoint The code point.
+   * @return {@code true} for a joining code point.
+   */
+  private boolean isAttached(int codePoint) {
+    if (codePoint < 0x80) {
+      return false;
+    }
+    final int type = Character.getType(codePoint);
+    return type == Character.NON_SPACING_MARK || type == Character.COMBINING_SPACING_MARK
+        || type == Character.ENCLOSING_MARK || type == Character.FORMAT
+        || codePoint == TATWEEL;
+  }
+
+  /**
+   * Whether a code point is left out when letters are compared: a format character of
+   * general category Cf, or the tatweel.
+   *
+   * @param codePoint The code point.
+   * @return {@code true} for a skipped code point.
+   */
+  private boolean isSkipped(int codePoint) {
+    return codePoint >= 0x80
+        && (codePoint == TATWEEL || Character.getType(codePoint) == Character.FORMAT);
+  }
+
+  /**
+   * Compares two letters with their combining marks, ignoring skipped code points.
+   *
+   * @param core The lowercase core.
+   * @param aFrom The start of the first letter.
+   * @param aTo The exclusive end of the first letter and its marks.
+   * @param bFrom The start of the second letter.
+   * @param bTo The exclusive end of the second letter and its marks.
+   * @return {@code true} if both hold the same code points in the same order.
+   */
+  private boolean sameLetter(String core, int aFrom, int aTo, int bFrom, int bTo) {
+    int a = skip(core, aFrom, aTo);
+    int b = skip(core, bFrom, bTo);
+    while (a < aTo && b < bTo) {
+      final int codePoint = core.codePointAt(a);
+      if (codePoint != core.codePointAt(b)) {
+        return false;
+      }
+      a = skip(core, a + Character.charCount(codePoint), aTo);
+      b = skip(core, b + Character.charCount(codePoint), bTo);
+    }
+    return a == aTo && b == bTo;
+  }
+
+  /**
+   * Moves past skipped code points.
+   *
+   * @param core The core.
+   * @param from The start.
+   * @param to The exclusive end.
+   * @return The first index that does not start a skipped code point, or {@code to}.
+   */
+  private int skip(String core, int from, int to) {
+    int i = from;
+    while (i < to && isSkipped(core.codePointAt(i))) {
+      i += Character.charCount(core.codePointAt(i));
+    }
+    return i;
+  }
+
+  /**
+   * Finds the script of a letter.
+   *
+   * @param codePoint The letter.
+   * @return Its Unicode script.
+   */
+  private Character.UnicodeScript script(int codePoint) {
+    return codePoint < 0x80 ? Character.UnicodeScript.LATIN
+        : Character.UnicodeScript.of(codePoint);
+  }
+
+  /**
+   * Builds {@link #VOWELS} from {@link #BASE_VOWELS}.
+   *
+   * @return The vowel letters.
+   */
+  private static BitSet vowels() {
+    final BitSet vowels = new BitSet(Character.MAX_VALUE + 1);
+    for (int codePoint = 0; codePoint <= Character.MAX_VALUE; codePoint++) {
+      if (Character.isLetter(codePoint)
+          && VOWEL_SCRIPTS.contains(Character.UnicodeScript.of(codePoint))) {
+        final String decomposed = StringUtil.toLowerCase(
+            Normalizer.normalize(Character.toString(codePoint), Normalizer.Form.NFKD));
+        if (BASE_VOWELS.indexOf(decomposed.codePointAt(0)) >= 0) {
+          vowels.set(codePoint);
+        }
+      }
+    }
+    return vowels;
   }
 
   /**
@@ -424,23 +619,6 @@ public final class StructuralNoiseScorer implements NoiseScorer {
       case NoiseSpan.SEVERITY_MISSPELLED -> 1;
       default -> 0;
     };
-  }
-
-  /**
-   * Whether every character in a region is ASCII.
-   *
-   * @param text The text.
-   * @param from The region start.
-   * @param to The exclusive region end.
-   * @return {@code true} when no character exceeds 0x7F.
-   */
-  private boolean isAscii(CharSequence text, int from, int to) {
-    for (int i = from; i < to; i++) {
-      if (text.charAt(i) > 0x7F) {
-        return false;
-      }
-    }
-    return true;
   }
 
   /**

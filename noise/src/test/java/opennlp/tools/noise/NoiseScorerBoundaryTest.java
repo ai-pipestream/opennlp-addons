@@ -119,9 +119,9 @@ public class NoiseScorerBoundaryTest {
     assertEquals(List.of(), withDictionary.score("XXXXXXXX", List.of()));
   }
 
-  /** Leaves empty, punctuation-only, and non-ASCII inputs unscored. */
+  /** Leaves empty and punctuation-only inputs unscored. */
   @ParameterizedTest
-  @ValueSource(strings = {"", " \t\n", "()[]{}", "bcdfg\u00e9", "bcdfg\ud83d\ude00"})
+  @ValueSource(strings = {"", " \t\n", "()[]{}", "\u00AB\u2026\u00BB"})
   void testUnscoredInputs(String text) {
     assertEquals(List.of(), scorer.score(new StringBuilder(text), List.of()));
   }
