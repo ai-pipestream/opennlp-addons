@@ -142,8 +142,10 @@ accuracy.summary(); // PASS upos.accuracy on ud with bilstm: 0.9531 (threshold 0
       <code>DistillModel</code> write <code>dictionary.tsv</code>,
       <code>passages.jsonl</code> and the model directory; link the three into
       <code>vector-search</code>.</para>
-    <para>No query needs a relevance judgment; each target comes from the input. A query
-      whose embedding is the zero vector is not counted.</para>
+    <para>No query needs a relevance judgment; each target comes from the input. Every query
+      counts, as in BEIR: a query whose embedding is the zero vector, or whose target could not
+      be indexed, scores as a miss, and the TSV report gives the number of zero-vector queries
+      for each retrieval.</para>
     <itemizedlist>
       <listitem><para><code>fidelity.recallAt10</code>: every passage vector queries the exact
         and the quantized index; the share of the quantized top 10 that is also in the exact
