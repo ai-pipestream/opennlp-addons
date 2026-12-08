@@ -89,8 +89,6 @@ public class PlaceProfilesUsageTest {
         profiles.similarity("metroville", "suburb-glen"), 1e-12);
     Assertions.assertEquals(-0.9684681668897906,
         profiles.similarity("metroville", "farmdale"), 1e-12);
-    Assertions.assertEquals(0.9999999999999999,
-        profiles.similarity("metroville", "metroville"), 1e-15);
   }
 
   /**

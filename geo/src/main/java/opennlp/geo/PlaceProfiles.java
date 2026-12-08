@@ -464,8 +464,12 @@ public final class PlaceProfiles {
   }
 
   /**
-   * Computes cosine for profiles rescaled to a largest absolute component of one.
-   * Zero profiles return zero. Rounding at either endpoint is limited to [-1, 1].
+   * Computes cosine for profiles rescaled to a largest absolute component of one, so both
+   * squared norms lie between one and the number of metrics. Identical profiles score
+   * exactly one and opposite profiles exactly minus one: their dot product and squared norms
+   * are equal in magnitude, and the square root of a correctly rounded binary square is the
+   * value itself. Zero profiles return zero. Rounding at either endpoint is limited to
+   * [-1, 1].
    *
    * @param a The first vector.
    * @param b The second vector, of the same length as {@code a}.
@@ -483,6 +487,6 @@ public final class PlaceProfiles {
     if (normA == 0.0 || normB == 0.0) {
       return 0.0;
     }
-    return Math.max(-1.0, Math.min(1.0, dot / (Math.sqrt(normA) * Math.sqrt(normB))));
+    return Math.max(-1.0, Math.min(1.0, dot / Math.sqrt(normA * normB)));
   }
 }

@@ -41,10 +41,10 @@ public class PlaceProfilesEdgeCaseTest {
         "twin-2\t10\t5",
         "other\t2\t9",
         ""));
-    Assertions.assertEquals(1.0, profiles.similarity("twin-1", "twin-2"), 1e-15);
+    Assertions.assertEquals(1.0, profiles.similarity("twin-1", "twin-2"));
     Assertions.assertEquals(profiles.similarity("twin-1", "twin-2"),
         profiles.similarity("twin-1", "twin-1"));
-    Assertions.assertEquals(-1.0, profiles.similarity("twin-1", "other"), 1e-15);
+    Assertions.assertEquals(-1.0, profiles.similarity("twin-1", "other"));
   }
 
   /**
@@ -97,11 +97,9 @@ public class PlaceProfilesEdgeCaseTest {
         "beta\t1000000000\t0.125",
         "gamma\t5000000000\t0.5",
         ""));
-    Assertions.assertEquals(-1.0000000000000002,
-        profiles.similarity("alpha", "beta"), 1e-15);
+    Assertions.assertEquals(-1.0, profiles.similarity("alpha", "beta"));
     Assertions.assertEquals(0.0, profiles.similarity("alpha", "gamma"));
-    Assertions.assertEquals(1.0000000000000002,
-        profiles.similarity("alpha", "alpha"), 1e-15);
+    Assertions.assertEquals(1.0, profiles.similarity("alpha", "alpha"));
   }
 
   /**
