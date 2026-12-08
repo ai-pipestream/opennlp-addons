@@ -178,6 +178,7 @@ public final class SymbolSequenceTokenizer implements Tokenizer {
   private int longestMatch(CharSequence text, Span[] tokens, int first) {
     final int start = tokens[first].getStart();
     int best = first;
+    int entry = 0;
     for (int j = first; j < tokens.length; j++) {
       if (j > first && tokens[j].getStart() != tokens[j - 1].getEnd()) {
         break;
@@ -186,12 +187,12 @@ public final class SymbolSequenceTokenizer implements Tokenizer {
       if (end - start > longest) {
         break;
       }
-      final String candidate = text.subSequence(start, end).toString();
-      final int at = lowerBound(candidate);
-      if (at == sequences.length || !sequences[at].startsWith(candidate)) {
+      // The candidate only grows, so its first entry is not before the previous one.
+      entry = lowerBound(text, start, end, entry);
+      if (entry == sequences.length || !startsWith(sequences[entry], text, start, end)) {
         break;
       }
-      if (j > first && sequences[at].equals(candidate)) {
+      if (j > first && sequences[entry].length() == end - start) {
         best = j;
       }
     }
@@ -202,20 +203,68 @@ public final class SymbolSequenceTokenizer implements Tokenizer {
    * Finds the first table entry that is not less than a candidate. The entries that start
    * with the candidate follow it directly.
    *
-   * @param candidate The candidate text.
+   * @param text The text.
+   * @param start The start of the candidate in the text.
+   * @param end The end of the candidate in the text.
+   * @param from The index to search from. No entry before it may be greater than or equal
+   *     to the candidate.
    * @return The index of that entry, or the table length.
    */
-  private int lowerBound(String candidate) {
-    int low = 0;
+  private int lowerBound(CharSequence text, int start, int end, int from) {
+    int low = from;
     int high = sequences.length;
     while (low < high) {
       final int middle = (low + high) >>> 1;
-      if (sequences[middle].compareTo(candidate) < 0) {
+      if (compare(sequences[middle], text, start, end) < 0) {
         low = middle + 1;
       } else {
         high = middle;
       }
     }
     return low;
+  }
+
+  /**
+   * Compares a table entry with a candidate in the order of {@link String#compareTo(String)}.
+   *
+   * @param entry The table entry.
+   * @param text The text.
+   * @param start The start of the candidate in the text.
+   * @param end The end of the candidate in the text.
+   * @return A negative number, zero or a positive number when the entry is less than, equal
+   *     to or greater than the candidate.
+   */
+  private int compare(String entry, CharSequence text, int start, int end) {
+    final int length = end - start;
+    final int common = Math.min(entry.length(), length);
+    for (int k = 0; k < common; k++) {
+      final int difference = entry.charAt(k) - text.charAt(start + k);
+      if (difference != 0) {
+        return difference;
+      }
+    }
+    return entry.length() - length;
+  }
+
+  /**
+   * Tests whether a table entry starts with a candidate.
+   *
+   * @param entry The table entry.
+   * @param text The text.
+   * @param start The start of the candidate in the text.
+   * @param end The end of the candidate in the text.
+   * @return {@code true} when the entry starts with the candidate.
+   */
+  private boolean startsWith(String entry, CharSequence text, int start, int end) {
+    final int length = end - start;
+    if (entry.length() < length) {
+      return false;
+    }
+    for (int k = 0; k < length; k++) {
+      if (entry.charAt(k) != text.charAt(start + k)) {
+        return false;
+      }
+    }
+    return true;
   }
 }

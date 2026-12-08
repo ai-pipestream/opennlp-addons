@@ -136,6 +136,41 @@ class SymbolSequenceTokenizerTest {
   }
 
   @Test
+  void testJoinComparesTokensWithoutCopyingTheText() {
+    final String value = "use C++ and .NET now";
+    final int[] copies = new int[1];
+    final CharSequence text = new CharSequence() {
+      @Override
+      public int length() {
+        return value.length();
+      }
+
+      @Override
+      public char charAt(int index) {
+        return value.charAt(index);
+      }
+
+      @Override
+      public CharSequence subSequence(int start, int end) {
+        copies[0]++;
+        return value.subSequence(start, end);
+      }
+
+      @Override
+      public String toString() {
+        copies[0]++;
+        return value;
+      }
+    };
+
+    final Span[] joined = JOINER.join(text, CHARACTERS.tokenizePos(value));
+
+    Assertions.assertArrayEquals(new String[] {"use", "C++", "and", ".NET", "now"},
+        Span.spansToStrings(joined, value));
+    Assertions.assertEquals(0, copies[0]);
+  }
+
+  @Test
   void testJoinedSpanKeepsTheTypeAllTokensShare() {
     final Span[] typed = {new Span(0, 1, "sym"), new Span(1, 2, "sym"), new Span(2, 3, "sym")};
     final Span[] mixed = {new Span(0, 1, "word"), new Span(1, 2, "sym"), new Span(2, 3, "sym")};
