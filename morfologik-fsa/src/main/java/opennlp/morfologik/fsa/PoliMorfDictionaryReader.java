@@ -62,6 +62,7 @@ public final class PoliMorfDictionaryReader {
 
   /**
    * Reads a UTF-8 {@code surfaceForm\tlemma\ttag} dictionary into a {@link DictionaryLemmatizer}.
+   * The stream is read to its end and not closed.
    *
    * @param dictionary The dictionary referenced by an open {@link InputStream}. Must not be
    *                   {@code null}.
@@ -77,6 +78,7 @@ public final class PoliMorfDictionaryReader {
 
   /**
    * Reads a {@code surfaceForm\tlemma\ttag} dictionary into a {@link DictionaryLemmatizer}.
+   * The stream is read to its end and not closed.
    * Surface forms are folded to lower case with {@link StringUtil#toLowerCase(String)}, matching the
    * conversion applied to query tokens by the returned lemmatizer.
    *
@@ -96,39 +98,39 @@ public final class PoliMorfDictionaryReader {
     ParamChecks.requireNonNullArg(charset, "charset");
 
     final LemmatizerEntries entries = new LemmatizerEntries();
-    try (BufferedReader reader =
-        new BufferedReader(new InputStreamReader(dictionary, charset.newDecoder()))) {
-      int lineNumber = 0;
-      while (true) {
-        String line;
-        try {
-          line = reader.readLine();
-        } catch (CharacterCodingException e) {
-          throw new InvalidFormatException("PoliMorf line " + (lineNumber + 1)
-              + " is not valid " + charset, e);
-        }
-        if (line == null) {
-          break;
-        }
-        lineNumber++;
-        if (lineNumber == 1) {
-          line = StringUtil.stripByteOrderMark(line);
-        }
-        if (StringUtil.isUnicodeBlank(line)) {
-          continue;
-        }
-        final int firstTab = line.indexOf(FIELD_SEPARATOR);
-        final int secondTab = firstTab < 0 ? -1 : line.indexOf(FIELD_SEPARATOR, firstTab + 1);
-        if (secondTab < 0) {
-          throw new InvalidFormatException("PoliMorf line " + lineNumber
-              + " has fewer than " + MIN_FIELDS + " tab-separated fields: " + line);
-        }
-        final int thirdTab = line.indexOf(FIELD_SEPARATOR, secondTab + 1);
-        final String form = line.substring(0, firstTab);
-        final String lemma = line.substring(firstTab + 1, secondTab);
-        final String tag = line.substring(secondTab + 1, thirdTab < 0 ? line.length() : thirdTab);
-        entries.add(form, tag, lemma);
+    // The caller owns the stream, so the reader over it is not closed.
+    final BufferedReader reader =
+        new BufferedReader(new InputStreamReader(dictionary, charset.newDecoder()));
+    int lineNumber = 0;
+    while (true) {
+      String line;
+      try {
+        line = reader.readLine();
+      } catch (CharacterCodingException e) {
+        throw new InvalidFormatException("PoliMorf line " + (lineNumber + 1)
+            + " is not valid " + charset, e);
       }
+      if (line == null) {
+        break;
+      }
+      lineNumber++;
+      if (lineNumber == 1) {
+        line = StringUtil.stripByteOrderMark(line);
+      }
+      if (StringUtil.isUnicodeBlank(line)) {
+        continue;
+      }
+      final int firstTab = line.indexOf(FIELD_SEPARATOR);
+      final int secondTab = firstTab < 0 ? -1 : line.indexOf(FIELD_SEPARATOR, firstTab + 1);
+      if (secondTab < 0) {
+        throw new InvalidFormatException("PoliMorf line " + lineNumber
+            + " has fewer than " + MIN_FIELDS + " tab-separated fields: " + line);
+      }
+      final int thirdTab = line.indexOf(FIELD_SEPARATOR, secondTab + 1);
+      final String form = line.substring(0, firstTab);
+      final String lemma = line.substring(firstTab + 1, secondTab);
+      final String tag = line.substring(secondTab + 1, thirdTab < 0 ? line.length() : thirdTab);
+      entries.add(form, tag, lemma);
     }
 
     return entries.toLemmatizer(MorfologikInputConversion.NONE);
