@@ -29,9 +29,11 @@ import opennlp.tools.util.ParamChecks;
  * <p>The levels are the classic Lloyd-Max quantizer of the Gaussian (Max,
  * <a href="https://doi.org/10.1109/TIT.1960.1057548"><i>Quantizing for minimum
  * distortion</i></a>, IRE Transactions on Information Theory, 1960), computed here by Lloyd
- * iteration over a fine discretization of the density rather than copied from published tables,
- * so the derivation is in this file and reproducible. Computed grids are cached per bit width.
- * Encoding compares against the midpoints between adjacent levels.</p>
+ * iteration rather than copied from published tables, so the derivation is in this file and
+ * reproducible. The iteration runs on the positive half of the density and the negative levels
+ * mirror the positive ones, so every grid is exactly symmetric about zero and negating a value
+ * negates its reconstruction. Computed grids are cached per bit width. Encoding compares against
+ * the midpoints between adjacent levels.</p>
  *
  * <p>A quantized file stores its grid, and reading rebuilds the quantizer from the stored levels
  * through {@link #fromLevels(float[])}. Decoding therefore uses the serialized levels instead of
@@ -47,12 +49,13 @@ final class GaussianQuantizer {
   /** The largest supported bit width. */
   static final int MAX_BITS = 4;
 
-  // The density is discretized on [-RANGE, RANGE]; beyond eight standard deviations the
-  // remaining mass (~1e-15) is far below the iteration tolerance.
-  private static final double LLOYD_RANGE = 8.0;
-  private static final int LLOYD_SAMPLES = 200_001;
-  private static final double LLOYD_TOLERANCE = 1e-10;
-  private static final int LLOYD_MAX_ITERATIONS = 1_000;
+  // The outermost cell is integrated up to twelve standard deviations, where the density is
+  // below 1e-31 and cannot move a level.
+  private static final double LLOYD_TAIL = 12.0;
+  // Simpson panels per cell. The float levels are the same at any count from 1024 up.
+  private static final int LLOYD_PANELS = 1024;
+  private static final double LLOYD_TOLERANCE = 1e-13;
+  private static final int LLOYD_MAX_ITERATIONS = 10_000;
 
   private static final GaussianQuantizer[] CACHE = new GaussianQuantizer[MAX_BITS + 1];
 
@@ -172,56 +175,70 @@ final class GaussianQuantizer {
   }
 
   /**
-   * {@return the Lloyd-Max representation levels for the standard normal} Lloyd iteration over a
-   * fine discretization of the density: assign each sample to its nearest level, move each level
-   * to the probability-weighted mean of its samples, repeat to a fixed point. The discretization,
-   * tolerance, and iteration cap are constants of this file, so the result is deterministic.
+   * {@return the Lloyd-Max representation levels for the standard normal} Lloyd iteration on the
+   * positive half: each cell is bounded by the midpoints to its neighbors, by zero below the
+   * first positive level, and by {@link #LLOYD_TAIL} above the last; every level moves to the
+   * mean of the density over its cell; repeat to a fixed point. The cell mean is
+   * {@code (exp(-a^2/2) - exp(-b^2/2))} divided by the integral of {@code exp(-x^2/2)} over
+   * {@code [a, b]}, the first moment in closed form and the mass by composite Simpson. Both vary
+   * continuously with the cell bounds, so the iteration settles at the optimum. The negative
+   * levels are the positive ones negated. The panel count, tolerance, and iteration cap are
+   * constants of this file, so the result is deterministic.
    *
    * @param levelCount The number of levels, a power of two.
    */
   private static float[] lloydMaxLevels(int levelCount) {
-    final double step = 2 * LLOYD_RANGE / (LLOYD_SAMPLES - 1);
-    final double[] samples = new double[LLOYD_SAMPLES];
-    final double[] weights = new double[LLOYD_SAMPLES];
-    for (int i = 0; i < LLOYD_SAMPLES; i++) {
-      samples[i] = -LLOYD_RANGE + i * step;
-      weights[i] = Math.exp(-samples[i] * samples[i] / 2);
+    final int half = levelCount / 2;
+    // Start with positive levels spread across the central mass.
+    final double[] positive = new double[half];
+    for (int i = 0; i < half; i++) {
+      positive[i] = 6.0 * (i + 0.5) / levelCount;
     }
-    // Start with levels spaced across the central mass.
-    final double[] levels = new double[levelCount];
-    for (int i = 0; i < levelCount; i++) {
-      levels[i] = -3.0 + 6.0 * (i + 0.5) / levelCount;
-    }
-    final double[] weightSums = new double[levelCount];
-    final double[] weightedValueSums = new double[levelCount];
+    final double[] moved = new double[half];
     for (int iteration = 0; iteration < LLOYD_MAX_ITERATIONS; iteration++) {
-      Arrays.fill(weightSums, 0);
-      Arrays.fill(weightedValueSums, 0);
-      int level = 0;
-      for (int i = 0; i < LLOYD_SAMPLES; i++) {
-        while (level < levelCount - 1
-            && samples[i] > (levels[level] + levels[level + 1]) / 2) {
-          level++;
-        }
-        weightSums[level] += weights[i];
-        weightedValueSums[level] += weights[i] * samples[i];
-      }
       double largestMove = 0;
-      for (int i = 0; i < levelCount; i++) {
-        if (weightSums[i] > 0) {
-          final double moved = weightedValueSums[i] / weightSums[i];
-          largestMove = Math.max(largestMove, Math.abs(moved - levels[i]));
-          levels[i] = moved;
-        }
+      for (int i = 0; i < half; i++) {
+        final double lower = i == 0 ? 0.0 : (positive[i - 1] + positive[i]) / 2;
+        final double upper = i == half - 1 ? LLOYD_TAIL : (positive[i] + positive[i + 1]) / 2;
+        moved[i] = (gaussian(lower) - gaussian(upper)) / gaussianMass(lower, upper);
+        largestMove = Math.max(largestMove, Math.abs(moved[i] - positive[i]));
       }
+      System.arraycopy(moved, 0, positive, 0, half);
       if (largestMove < LLOYD_TOLERANCE) {
         break;
       }
     }
     final float[] result = new float[levelCount];
-    for (int i = 0; i < levelCount; i++) {
-      result[i] = (float) levels[i];
+    for (int i = 0; i < half; i++) {
+      final float level = (float) positive[i];
+      result[half + i] = level;
+      result[half - 1 - i] = -level;
     }
     return result;
+  }
+
+  /**
+   * {@return the unnormalized standard normal density {@code exp(-x^2/2)}}
+   *
+   * @param x The point.
+   */
+  private static double gaussian(double x) {
+    return Math.exp(-x * x / 2);
+  }
+
+  /**
+   * {@return the integral of {@link #gaussian(double)} over an interval, by composite Simpson
+   * over {@link #LLOYD_PANELS} panels}
+   *
+   * @param lower The lower bound.
+   * @param upper The upper bound.
+   */
+  private static double gaussianMass(double lower, double upper) {
+    final double width = (upper - lower) / LLOYD_PANELS;
+    double sum = gaussian(lower) + gaussian(upper);
+    for (int i = 1; i < LLOYD_PANELS; i++) {
+      sum += gaussian(lower + i * width) * (i % 2 == 1 ? 4 : 2);
+    }
+    return sum * width / 3;
   }
 }
