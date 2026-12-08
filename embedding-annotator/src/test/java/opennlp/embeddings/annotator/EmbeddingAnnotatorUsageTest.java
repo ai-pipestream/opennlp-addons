@@ -63,8 +63,8 @@ public class EmbeddingAnnotatorUsageTest {
   /** The manual's tokenizer-and-embedding pipeline preserves every token span. */
   @Test
   void testPipelineEmbedsEveryToken() {
-    final EmbeddingAnnotator annotator =
-        new EmbeddingAnnotator(new CharSumEmbedder(), Layers.TOKENS);
+    final TextEmbedder embedder = new CharSumEmbedder();
+    final EmbeddingAnnotator annotator = new EmbeddingAnnotator(embedder, Layers.TOKENS);
     final DocumentAnalyzer analyzer = DocumentAnalyzer.builder()
         .add(new TokenizerAnnotator(SimpleTokenizer.INSTANCE))
         .add(annotator)
@@ -95,23 +95,23 @@ public class EmbeddingAnnotatorUsageTest {
     Assertions.assertArrayEquals(new float[] {208, 219, 238}, vectors.get(2).value());
   }
 
-  /** Token and sentence vectors are computed from their respective covered texts. */
+  /** The manual's token and sentence example computes each vector from its covered text. */
   @Test
   void testTokenAndSentenceAnnotatorsCoexist() {
-    final Document base = EmbeddingAnnotatorTestSupport.sentencesAndTokens();
+    final Document document = EmbeddingAnnotatorTestSupport.sentencesAndTokens();
+    final TextEmbedder embedder = new CharSumEmbedder();
 
-    final CharSumEmbedder embedder = new CharSumEmbedder();
     final EmbeddingAnnotator overTokens = new EmbeddingAnnotator(embedder, Layers.TOKENS);
     final EmbeddingAnnotator overSentences = new EmbeddingAnnotator(embedder, Layers.SENTENCES);
-    final Document document = overSentences.annotate(overTokens.annotate(base));
+    final Document both = overSentences.annotate(overTokens.annotate(document));
 
     Assertions.assertEquals("embeddings:opennlp:tokens", overTokens.layer().id());
     Assertions.assertEquals("embeddings:opennlp:sentences", overSentences.layer().id());
     Assertions.assertNotEquals(overTokens.layer(), overSentences.layer());
-    Assertions.assertTrue(document.layers().contains(overTokens.layer()));
-    Assertions.assertTrue(document.layers().contains(overSentences.layer()));
+    Assertions.assertTrue(both.layers().contains(overTokens.layer()));
+    Assertions.assertTrue(both.layers().contains(overSentences.layer()));
 
-    final List<Annotation<float[]>> sentences = document.get(overSentences.layer());
+    final List<Annotation<float[]>> sentences = both.get(overSentences.layer());
     Assertions.assertEquals(2, sentences.size());
     // "Dogs bark." = 68 111 103 115 32 98 97 114 107 46 folded by index modulo three.
     Assertions.assertArrayEquals(new float[] {326, 257, 308}, sentences.get(0).value());
@@ -120,7 +120,7 @@ public class EmbeddingAnnotatorUsageTest {
     Assertions.assertEquals(new Span(0, 10), sentences.get(0).span());
     Assertions.assertEquals(new Span(11, 20), sentences.get(1).span());
 
-    final List<Annotation<float[]>> tokens = document.get(overTokens.layer());
+    final List<Annotation<float[]>> tokens = both.get(overTokens.layer());
     Assertions.assertEquals(6, tokens.size());
     Assertions.assertEquals(new Span(11, 15), tokens.get(3).span());
     // "Cats" = C(67) a(97) t(116) s(115): components (67+115, 97, 116).

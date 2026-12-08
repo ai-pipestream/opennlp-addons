@@ -480,15 +480,21 @@ float[] values = file.readFloats(name);]]>
 	<section xml:id="tools.embeddings.annotator">
 		<title>EmbeddingAnnotator</title>
 		<para>
-			<code>EmbeddingAnnotator</code>, in <code>embedding-annotator</code>, embeds the
-			original text covered by each source annotation. It does not embed the annotation's
-			stored value. Each vector keeps its source span and layer order, so it can be
-			highlighted in the original text. The output key prefixes the source id with
-			<code>embeddings:</code>.
+			<code>EmbeddingAnnotator</code>, in <code>embedding-annotator</code>, is a document
+			annotator that embeds the original text covered by each annotation of a source layer
+			and adds a layer of <code>float[]</code> vectors on the same spans. It does not embed
+			the annotation's stored value. Each vector keeps its source span and layer order, so it
+			can be highlighted in the original text. The output key prefixes the source id with
+			<code>embeddings:</code>, and <code>layer()</code> returns it. The annotator requires
+			the source layer and provides the output layer, so <code>DocumentAnalyzer</code>
+			checks the order of a pipeline when it is built. The module depends only on
+			<code>opennlp-api</code> and works with any <code>TextEmbedder</code>, static or
+			ONNX-backed; the <code>embeddings</code> artifact includes it.
 		</para>
 		<para>
 			Given a loaded <code>TextEmbedder</code> named <code>embedder</code>, this pipeline
-			tokenizes text with the model-free <code>SimpleTokenizer</code> and embeds each token:
+			tokenizes text with the model-free <code>SimpleTokenizer</code> and embeds each token.
+			<code>EmbeddingAnnotatorUsageTest</code> runs this example with a test embedder.
 		</para>
 		<programlisting language="java">
 			<![CDATA[
@@ -506,31 +512,64 @@ String covered = first.span().getCoveredText(embedded.text()).toString(); // "Do
 float[] editable = first.value().clone();]]>
 		</programlisting>
 		<para>
-			Use <code>Layers.SENTENCES</code> instead to embed whole sentences after sentence
-			detection. Token and sentence embeddings coexist under
+			The source must be a positional layer; the constructor rejects a document-scoped key.
+			Use <code>Layers.SENTENCES</code> to embed whole sentences. The annotator performs no
+			pooling or normalization of its own: it hands the whole covered text to the embedder,
+			which pools a sentence as it pools any text. Embedding a token does not supply its
+			surrounding sentence as context. Token and sentence embeddings coexist under
 			<code>embeddings:opennlp:tokens</code> and <code>embeddings:opennlp:sentences</code>.
-			Embedding a token does not supply its surrounding sentence as context. The
-			annotator performs no additional pooling or normalization.
+			Given a <code>document</code> that already carries sentence and token layers, this
+			adds both; <code>EmbeddingAnnotatorUsageTest</code> runs this example too:
+		</para>
+		<programlisting language="java">
+			<![CDATA[
+EmbeddingAnnotator overTokens = new EmbeddingAnnotator(embedder, Layers.TOKENS);
+EmbeddingAnnotator overSentences = new EmbeddingAnnotator(embedder, Layers.SENTENCES);
+Document both = overSentences.annotate(overTokens.annotate(document));
+
+List<Annotation<float[]>> tokenVectors = both.get(overTokens.layer());       // one per token
+List<Annotation<float[]>> sentenceVectors = both.get(overSentences.layer()); // one per sentence]]>
+		</programlisting>
+		<para>
+			Every source annotation gets a vector, so the output layer has the size and order of
+			the source layer, and the vector at an index belongs to the source annotation at the
+			same index. Spans count UTF-16 units, and the covered text reaches the embedder
+			unchanged: an empty or whitespace-only span is embedded like any other text, and a span
+			that splits a surrogate pair passes a lone surrogate. What such a text embeds to is up
+			to the embedder; <code>StaticEmbeddingModel</code> returns a zero vector for a text
+			without vocabulary tokens. An empty source layer produces an empty output layer without
+			calling the embedder. <code>EmbeddingAnnotatorAlignmentTest</code> and
+			<code>EmbeddingAnnotatorModelTest</code> cover these cases.
 		</para>
 		<para>
-			The source must be a present, positional layer. An empty source produces an empty
-			output without calling the embedder. For a nonempty source, one
-			<code>embedAll</code> call processes distinct covered texts in first-appearance order.
-			The embedder's default batch method calls <code>embed</code> sequentially; a backend
-			can override it for batched inference. Deduplication is exact and per document.
+			For a nonempty source, one <code>embedAll</code> call processes the distinct covered
+			texts in first-appearance order. The embedder's default batch method calls
+			<code>embed</code> sequentially; a backend can override it for batched inference.
+			Deduplication compares exact text, without case folding or Unicode normalization, and
+			is per document: the annotator keeps no vectors between documents.
 		</para>
 		<para>
-			The returned batch must have one non-null vector per distinct text, each with
-			exactly <code>embedder.dimension()</code> components. Invalid batches throw
-			<code>IllegalArgumentException</code>. Valid vectors are stored unchanged, without
-			copying, and repeated texts share the same array. Both readers and embedders must
-			treat stored arrays as read-only; clone a vector before modifying it, as above.
+			The returned batch must have one non-null vector per distinct text, each with exactly
+			<code>embedder.dimension()</code> components. Otherwise <code>annotate</code> throws
+			<code>IllegalArgumentException</code> naming the problem, for example
+			<code>embedder returned a null vector at batch index 1</code>, and adds no layer.
+			Valid vectors are stored unchanged, without copying, and repeated texts share the
+			same array. Both readers and embedders must treat stored arrays as read-only; clone a
+			vector before modifying it, as in the first example.
 		</para>
 		<para>
-			An existing output layer is rejected before inference. Two embedders using the same
-			source derive the same output key, so they cannot both add results to one document.
-			Concurrent annotation requires a thread-safe embedder. The annotator does not retain
-			vectors between documents.
+			An existing output layer is rejected before inference. Two annotators over the same
+			source derive the same output key, so a <code>DocumentAnalyzer</code> holding both is
+			rejected when it is built. Exceptions from the embedder, such as
+			<code>EmbeddingException</code>, reach the caller unchanged.
+		</para>
+		<para>
+			The caller owns the embedder: the annotator never closes it. Close the embedder after
+			the last <code>annotate</code> call; an embedder that rejects calls once closed throws
+			<code>IllegalStateException</code>, which reaches the caller unchanged as well.
+			Annotators are immutable and keep no per-document state, so one instance can serve
+			concurrent calls; <code>TextEmbedder</code> implementations must allow concurrent
+			embedding.
 		</para>
 	</section>
 </chapter>

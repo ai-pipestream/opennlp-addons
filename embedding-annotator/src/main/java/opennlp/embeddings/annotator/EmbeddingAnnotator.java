@@ -28,35 +28,44 @@ import opennlp.tools.document.Document;
 import opennlp.tools.document.DocumentAnnotator;
 import opennlp.tools.document.DocumentAnnotators;
 import opennlp.tools.document.LayerKey;
+import opennlp.tools.embeddings.EmbeddingException;
 import opennlp.tools.embeddings.TextEmbedder;
 import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.Span;
 
 /**
- * Embeds the covered text of each source annotation through a {@link TextEmbedder}
- * and adds a layer of {@code float[]} values on the same original-text spans.
+ * Embeds the covered text of each annotation of a source layer through a
+ * {@link TextEmbedder} and adds a layer of {@code float[]} vectors on the same spans.
  *
  * <p>The provided layer's identifier is the source layer's identifier prefixed with
  * {@code "embeddings:"}, for example {@code embeddings:opennlp:tokens} for a source
  * layer with the identifier {@code opennlp:tokens}. Token and sentence embeddings can
- * coexist under distinct keys. Two embedders over the same source produce the same key;
- * they cannot both add their output to one document. Read the output through
+ * coexist under distinct keys. Two annotators over the same source provide the same key,
+ * so they cannot both add their output to one document. Read the output through
  * {@link #layer()}.</p>
  *
  * <p>The embedder receives the covered text of each source annotation, taken from
  * {@link Document#text()} by the annotation's span; the annotation's stored value is
- * never consulted. The source layer must be positional and present. An empty source
- * layer produces an empty vector layer without calling the embedder.</p>
+ * never consulted. Spans count UTF-16 units and the covered text is passed unchanged: an
+ * empty or whitespace-only span is embedded like any other text, and a span that splits a
+ * surrogate pair passes a lone surrogate. What such a text embeds to is up to the
+ * embedder. Every source annotation gets a vector, so the provided layer has the size and
+ * order of the source layer. The source layer must be positional and present. An empty
+ * source layer produces an empty vector layer without calling the embedder.</p>
  *
  * <p>For each nonempty source layer, one {@link TextEmbedder#embedAll(List)} call embeds
- * distinct covered texts in first-appearance order. Equal texts share the returned
- * vector. The batch must contain one non-null vector per distinct text, each of length
+ * the distinct covered texts in first-appearance order. Texts are compared exactly,
+ * without case folding or Unicode normalization, and only within one document. The batch
+ * must contain one non-null vector per distinct text, each of length
  * {@link TextEmbedder#dimension()}. No resizing, pooling, normalization, or component
  * filtering is applied.</p>
  *
- * <p>Arrays are stored without copying. Callers and embedders must not modify them after
- * annotation. The annotator keeps no per-document state and supports concurrent use
- * when the embedder does.</p>
+ * <p>Arrays are stored without copying, and equal texts share one array. Callers and
+ * embedders must treat the arrays as read-only; clone a vector before changing it.</p>
+ *
+ * <p>The caller owns the embedder: the annotator never closes it. Instances are immutable
+ * and keep no per-document state, so one instance may serve concurrent calls, which the
+ * {@link TextEmbedder} contract requires every embedder to allow.</p>
  *
  * @since 3.0.0
  */
@@ -101,11 +110,15 @@ public class EmbeddingAnnotator implements DocumentAnnotator {
   /**
    * {@inheritDoc}
    *
-   * <p>Adds the vectors under {@link #layer()} after validating the embedding batch.</p>
+   * <p>Adds the vectors under {@link #layer()} after validating the embedding batch.
+   * Exceptions thrown by the embedder reach the caller unchanged.</p>
    *
-   * @throws IllegalArgumentException Thrown if the output layer already exists or the
-   *         embedder returns a null batch, an incorrect number of vectors, a null vector,
-   *         or a vector whose length differs from its declared dimension.
+   * @throws IllegalArgumentException Thrown if {@code document} is {@code null}, lacks the
+   *         source layer, or already has the output layer, or if the embedder returns a
+   *         null batch, an incorrect number of vectors, a null vector, or a vector whose
+   *         length differs from its declared dimension.
+   * @throws EmbeddingException Thrown if the embedder fails to embed the covered texts.
+   * @throws IllegalStateException Thrown if the embedder is closed.
    */
   @Override
   public Document annotate(Document document) {
