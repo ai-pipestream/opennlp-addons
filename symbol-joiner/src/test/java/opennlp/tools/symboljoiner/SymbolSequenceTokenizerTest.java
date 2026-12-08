@@ -132,6 +132,15 @@ class SymbolSequenceTokenizerTest {
   }
 
   @Test
+  void testJoinsOperatorsAndNamesInOneSentence() {
+    final SymbolSequenceTokenizer simple = new SymbolSequenceTokenizer(SimpleTokenizer.INSTANCE);
+
+    Assertions.assertArrayEquals(new String[] {"Migrating", "C++", "&", ".NET", "->", "C#", "in",
+        "R&D", "+", "Node.js", "(", "x", "+=", "1", "&&", "a", "==", "b", ")"},
+        simple.tokenize("Migrating C++ & .NET -> C# in R&D + Node.js (x += 1 && a == b)"));
+  }
+
+  @Test
   void testJoinAcceptsSpansFromAnySource() {
     final Span[] tokens = {new Span(0, 1, "word"), new Span(1, 2), new Span(2, 3), new Span(4, 6)};
 

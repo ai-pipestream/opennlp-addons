@@ -59,6 +59,9 @@ class StandaloneSymbolCharSequenceNormalizerTest {
       "50 % off|50 percent off",
       "see \u00A7 4 and \u00B6 2|see section 4 and paragraph 2",
       "& &|and and",
+      "50 % off, R&D + QA \u00A9 2026|50 percent off, R&D plus QA copyright 2026",
+      "&&&|&&&",
+      "'& '|'and '",
   })
   void testStandaloneSymbolsBecomeWords(String text, String expected) {
     Assertions.assertEquals(expected, normalize(text));
@@ -69,6 +72,8 @@ class StandaloneSymbolCharSequenceNormalizerTest {
     Assertions.assertEquals("a\u00A0and\u2003b", normalize("a\u00A0\uFF06\u2003b"));
     Assertions.assertEquals("x\tat\ny", normalize("x\t@\ny"));
     Assertions.assertEquals("1\u3000plus\u20282", normalize("1\u3000\uFE62\u20282"));
+    Assertions.assertEquals("a\tdegree\nb", normalize("a\t\u00B0\nb"));
+    Assertions.assertEquals("\u00A0and", normalize("\u00A0&"));
   }
 
   @ParameterizedTest
