@@ -24,7 +24,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
 
-import opennlp.tools.util.StringUtil;
+import opennlp.tools.util.ParamChecks;
 
 /**
  * One measured metric of an add-on evaluation and its verdict against a documented threshold.
@@ -60,8 +60,8 @@ public record EvalReport(String metric, String dataset, String model, double val
     requireField(metric, "metric");
     requireField(dataset, "dataset");
     requireField(model, "model");
-    requireFinite(value, "value");
-    requireFinite(threshold, "threshold");
+    ParamChecks.requireFinite(value, "value");
+    ParamChecks.requireFinite(threshold, "threshold");
   }
 
   /**
@@ -102,16 +102,10 @@ public record EvalReport(String metric, String dataset, String model, double val
    * @throws IllegalArgumentException Thrown if an argument violates the constraints above.
    */
   public static void write(Path file, List<EvalReport> reports) throws IOException {
-    if (file == null) {
-      throw new IllegalArgumentException("file must not be null");
-    }
-    if (reports == null || reports.isEmpty()) {
-      throw new IllegalArgumentException("reports must not be null or empty");
-    }
-    for (final EvalReport report : reports) {
-      if (report == null) {
-        throw new IllegalArgumentException("reports must not contain null");
-      }
+    ParamChecks.requireNonNullArg(file, "file");
+    ParamChecks.requireNonEmpty(reports, "reports");
+    for (int i = 0; i < reports.size(); i++) {
+      ParamChecks.requireNonNullArg(reports.get(i), "reports[" + i + "]");
     }
     final Path parent = file.toAbsolutePath().getParent();
     if (parent != null) {
@@ -145,28 +139,10 @@ public record EvalReport(String metric, String dataset, String model, double val
    * @throws IllegalArgumentException Thrown if the field is not plain text.
    */
   private static void requireField(String field, String name) {
-    if (field == null) {
-      throw new IllegalArgumentException(name + " must not be null");
-    }
-    if (StringUtil.isUnicodeBlank(field)) {
-      throw new IllegalArgumentException(name + " must not be blank");
-    }
+    ParamChecks.requireNonBlank(field, name);
     if (field.indexOf('\t') >= 0 || field.indexOf('\n') >= 0 || field.indexOf('\r') >= 0) {
       throw new IllegalArgumentException(name + " must not contain a tab or line break: "
           + field);
-    }
-  }
-
-  /**
-   * Checks a number.
-   *
-   * @param number The number.
-   * @param name The field name for the error message.
-   * @throws IllegalArgumentException Thrown if the number is NaN or infinite.
-   */
-  private static void requireFinite(double number, String name) {
-    if (!Double.isFinite(number)) {
-      throw new IllegalArgumentException(name + " must be finite: " + number);
     }
   }
 }

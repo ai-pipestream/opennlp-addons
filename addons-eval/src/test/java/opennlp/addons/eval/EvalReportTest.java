@@ -65,23 +65,37 @@ class EvalReportTest {
 
   @Test
   void testRejectsNullFields() {
-    assertThrows(IllegalArgumentException.class,
-        () -> EvalReport.atLeast(null, "ud", "bilstm", 1, 1));
-    assertThrows(IllegalArgumentException.class,
-        () -> EvalReport.atLeast("metric", null, "bilstm", 1, 1));
-    assertThrows(IllegalArgumentException.class,
-        () -> EvalReport.atLeast("metric", "ud", null, 1, 1));
+    assertEquals("metric must not be null or blank", assertThrows(IllegalArgumentException.class,
+        () -> EvalReport.atLeast(null, "ud", "bilstm", 1, 1)).getMessage());
+    assertEquals("dataset must not be null or blank", assertThrows(IllegalArgumentException.class,
+        () -> EvalReport.atLeast("metric", null, "bilstm", 1, 1)).getMessage());
+    assertEquals("model must not be null or blank", assertThrows(IllegalArgumentException.class,
+        () -> EvalReport.atLeast("metric", "ud", null, 1, 1)).getMessage());
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"", " ", " ", "　", " ", "a\tb", "a\nb", "a\rb"})
-  void testRejectsBlankAndUnsafeFields(String field) {
-    assertThrows(IllegalArgumentException.class,
-        () -> EvalReport.atLeast(field, "ud", "bilstm", 1, 1));
-    assertThrows(IllegalArgumentException.class,
-        () -> EvalReport.atLeast("metric", field, "bilstm", 1, 1));
-    assertThrows(IllegalArgumentException.class,
-        () -> EvalReport.atLeast("metric", "ud", field, 1, 1));
+  @ValueSource(strings = {"", " ", "\u00a0", "\u3000", "\u2003", " \t "})
+  void testRejectsBlankFields(String field) {
+    assertEquals("metric must not be null or blank", assertThrows(IllegalArgumentException.class,
+        () -> EvalReport.atLeast(field, "ud", "bilstm", 1, 1)).getMessage());
+    assertEquals("dataset must not be null or blank", assertThrows(IllegalArgumentException.class,
+        () -> EvalReport.atLeast("metric", field, "bilstm", 1, 1)).getMessage());
+    assertEquals("model must not be null or blank", assertThrows(IllegalArgumentException.class,
+        () -> EvalReport.atLeast("metric", "ud", field, 1, 1)).getMessage());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"a\tb", "a\nb", "a\rb", "a\r\n"})
+  void testRejectsFieldsThatBreakTheRow(String field) {
+    assertEquals("metric must not contain a tab or line break: " + field,
+        assertThrows(IllegalArgumentException.class,
+            () -> EvalReport.atLeast(field, "ud", "bilstm", 1, 1)).getMessage());
+    assertEquals("dataset must not contain a tab or line break: " + field,
+        assertThrows(IllegalArgumentException.class,
+            () -> EvalReport.atLeast("metric", field, "bilstm", 1, 1)).getMessage());
+    assertEquals("model must not contain a tab or line break: " + field,
+        assertThrows(IllegalArgumentException.class,
+            () -> EvalReport.atLeast("metric", "ud", field, 1, 1)).getMessage());
   }
 
   @Test
@@ -89,14 +103,13 @@ class EvalReportTest {
     assertEquals("en ner person", EvalReport.atLeast("m", "d", "en ner person", 1, 1).model());
   }
 
-  @Test
-  void testRejectsNonFiniteNumbers() {
-    assertThrows(IllegalArgumentException.class,
-        () -> EvalReport.atLeast("m", "d", "x", Double.NaN, 1));
-    assertThrows(IllegalArgumentException.class,
-        () -> EvalReport.atLeast("m", "d", "x", 1, Double.POSITIVE_INFINITY));
-    assertThrows(IllegalArgumentException.class,
-        () -> new EvalReport("m", "d", "x", Double.NEGATIVE_INFINITY, 1, false));
+  @ParameterizedTest
+  @ValueSource(doubles = {Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY})
+  void testRejectsNonFiniteNumbers(double number) {
+    assertEquals("value must be finite", assertThrows(IllegalArgumentException.class,
+        () -> EvalReport.atLeast("m", "d", "x", number, 1)).getMessage());
+    assertEquals("threshold must be finite", assertThrows(IllegalArgumentException.class,
+        () -> new EvalReport("m", "d", "x", 1, number, false)).getMessage());
   }
 
   @Test
@@ -123,10 +136,14 @@ class EvalReportTest {
   void testWriteRejectsBadArguments(@TempDir Path dir) {
     final Path file = dir.resolve("r.tsv");
     final List<EvalReport> one = List.of(EvalReport.atLeast("a", "d", "m", 1, 0.5));
-    assertThrows(IllegalArgumentException.class, () -> EvalReport.write(null, one));
-    assertThrows(IllegalArgumentException.class, () -> EvalReport.write(file, null));
-    assertThrows(IllegalArgumentException.class, () -> EvalReport.write(file, List.of()));
-    assertThrows(IllegalArgumentException.class,
-        () -> EvalReport.write(file, Arrays.asList(one.get(0), null)));
+    assertEquals("file must not be null", assertThrows(IllegalArgumentException.class,
+        () -> EvalReport.write(null, one)).getMessage());
+    assertEquals("reports must not be null or empty", assertThrows(IllegalArgumentException.class,
+        () -> EvalReport.write(file, null)).getMessage());
+    assertEquals("reports must not be null or empty", assertThrows(IllegalArgumentException.class,
+        () -> EvalReport.write(file, List.of())).getMessage());
+    assertEquals("reports[1] must not be null", assertThrows(IllegalArgumentException.class,
+        () -> EvalReport.write(file, Arrays.asList(one.get(0), null))).getMessage());
+    assertFalse(Files.exists(file));
   }
 }

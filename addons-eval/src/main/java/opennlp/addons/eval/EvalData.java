@@ -19,6 +19,7 @@ package opennlp.addons.eval;
 import java.nio.file.Path;
 import java.util.function.UnaryOperator;
 
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.StringUtil;
 
 /**
@@ -70,14 +71,8 @@ public final class EvalData {
    * @throws IllegalArgumentException Thrown if an argument is {@code null}.
    */
   public EvalData(Path root, Path models) {
-    if (root == null) {
-      throw new IllegalArgumentException("root must not be null");
-    }
-    if (models == null) {
-      throw new IllegalArgumentException("models must not be null");
-    }
-    this.root = root;
-    this.models = models;
+    this.root = ParamChecks.requireNonNullArg(root, "root");
+    this.models = ParamChecks.requireNonNullArg(models, "models");
   }
 
   /**
@@ -103,12 +98,8 @@ public final class EvalData {
    */
   public static EvalData resolve(UnaryOperator<String> properties,
       UnaryOperator<String> environment) {
-    if (properties == null) {
-      throw new IllegalArgumentException("properties must not be null");
-    }
-    if (environment == null) {
-      throw new IllegalArgumentException("environment must not be null");
-    }
+    ParamChecks.requireNonNullArg(properties, "properties");
+    ParamChecks.requireNonNullArg(environment, "environment");
     String downloadHome = setting(properties.apply(DOWNLOAD_HOME));
     if (downloadHome == null) {
       downloadHome = setting(environment.apply(DOWNLOAD_HOME));
@@ -182,12 +173,7 @@ public final class EvalData {
    * @throws IllegalArgumentException Thrown if the name is not a plain name.
    */
   private static String plainName(String name, String what) {
-    if (name == null) {
-      throw new IllegalArgumentException(what + " must not be null");
-    }
-    if (StringUtil.isUnicodeBlank(name)) {
-      throw new IllegalArgumentException(what + " must not be blank");
-    }
+    ParamChecks.requireNonBlank(name, what);
     if (".".equals(name) || "..".equals(name)) {
       throw new IllegalArgumentException(what + " must not be a relative directory: " + name);
     }

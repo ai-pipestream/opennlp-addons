@@ -24,6 +24,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import opennlp.tools.util.StringUtil;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -88,20 +90,26 @@ class EvalDataTest {
   @Test
   void testResolveRejectsNullLookups() {
     final UnaryOperator<String> empty = lookup(Map.of());
-    assertThrows(IllegalArgumentException.class, () -> EvalData.resolve(null, empty));
-    assertThrows(IllegalArgumentException.class, () -> EvalData.resolve(empty, null));
+    assertEquals("properties must not be null", assertThrows(IllegalArgumentException.class,
+        () -> EvalData.resolve(null, empty)).getMessage());
+    assertEquals("environment must not be null", assertThrows(IllegalArgumentException.class,
+        () -> EvalData.resolve(empty, null)).getMessage());
   }
 
   @Test
   void testResolveRequiresAUserHome() {
     final UnaryOperator<String> empty = lookup(Map.of());
-    assertThrows(IllegalStateException.class, () -> EvalData.resolve(empty, empty));
+    assertEquals("the user.home system property is unset",
+        assertThrows(IllegalStateException.class, () -> EvalData.resolve(empty, empty))
+            .getMessage());
   }
 
   @Test
   void testConstructorRejectsNulls() {
-    assertThrows(IllegalArgumentException.class, () -> new EvalData(null, HOME));
-    assertThrows(IllegalArgumentException.class, () -> new EvalData(HOME, null));
+    assertEquals("root must not be null", assertThrows(IllegalArgumentException.class,
+        () -> new EvalData(null, HOME)).getMessage());
+    assertEquals("models must not be null", assertThrows(IllegalArgumentException.class,
+        () -> new EvalData(HOME, null)).getMessage());
   }
 
   @Test
@@ -112,25 +120,49 @@ class EvalDataTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"", " ", " ", "　", ".", "..", "a/b", "a\\b", "/abs"})
-  void testDatasetRejectsBlankAndNestedNames(String name) {
+  @ValueSource(strings = {"", " ", "\u00a0", "\u3000", "\u2003\t"})
+  void testDatasetAndModelRejectBlankNames(String name) {
     final EvalData data = new EvalData(Path.of("/data"), Path.of("/models"));
-    assertThrows(IllegalArgumentException.class, () -> data.dataset(name));
-    assertThrows(IllegalArgumentException.class, () -> data.model(name));
+    assertEquals("dataset must not be null or blank",
+        assertThrows(IllegalArgumentException.class, () -> data.dataset(name)).getMessage());
+    assertEquals("fileName must not be null or blank",
+        assertThrows(IllegalArgumentException.class, () -> data.model(name)).getMessage());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {".", ".."})
+  void testDatasetAndModelRejectRelativeDirectories(String name) {
+    final EvalData data = new EvalData(Path.of("/data"), Path.of("/models"));
+    assertEquals("dataset must not be a relative directory: " + name,
+        assertThrows(IllegalArgumentException.class, () -> data.dataset(name)).getMessage());
+    assertEquals("fileName must not be a relative directory: " + name,
+        assertThrows(IllegalArgumentException.class, () -> data.model(name)).getMessage());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"a/b", "a\\b", "/abs", "ud/"})
+  void testDatasetAndModelRejectPathSeparators(String name) {
+    final EvalData data = new EvalData(Path.of("/data"), Path.of("/models"));
+    assertEquals("dataset must not contain a path separator: " + name,
+        assertThrows(IllegalArgumentException.class, () -> data.dataset(name)).getMessage());
+    assertEquals("fileName must not contain a path separator: " + name,
+        assertThrows(IllegalArgumentException.class, () -> data.model(name)).getMessage());
   }
 
   @Test
-  void testDatasetRejectsNull() {
+  void testDatasetAndModelRejectNull() {
     final EvalData data = new EvalData(Path.of("/data"), Path.of("/models"));
-    assertThrows(IllegalArgumentException.class, () -> data.dataset(null));
-    assertThrows(IllegalArgumentException.class, () -> data.model(null));
+    assertEquals("dataset must not be null or blank",
+        assertThrows(IllegalArgumentException.class, () -> data.dataset(null)).getMessage());
+    assertEquals("fileName must not be null or blank",
+        assertThrows(IllegalArgumentException.class, () -> data.model(null)).getMessage());
   }
 
   @Test
   void testFromEnvironmentUsesTheJvmSettings() {
     final EvalData data = EvalData.fromEnvironment();
     final String property = System.getProperty(EvalData.DIRECTORY_PROPERTY);
-    if (property != null && !property.isBlank()) {
+    if (!StringUtil.isUnicodeBlank(property)) {
       assertEquals(Path.of(property), data.root());
     }
     assertEquals(".opennlp", data.models().getFileName().toString());
