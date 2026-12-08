@@ -128,7 +128,114 @@ public final class WnLmfReader {
   private static final int MAX_EXTENSION_DEPTH = 16;
 
   /** The WN-LMF relation names this reader accepts, mapped to the contract relations. */
-  private static final Map<String, WordNetRelation> RELATION_NAMES = relationNames();
+  private static final Map<String, WordNetRelation> RELATION_NAMES = Map.ofEntries(
+      Map.entry("agent", WordNetRelation.AGENT),
+      Map.entry("also", WordNetRelation.ALSO_SEE),
+      Map.entry("anto_converse", WordNetRelation.ANTO_CONVERSE),
+      Map.entry("anto_gradable", WordNetRelation.ANTO_GRADABLE),
+      Map.entry("anto_simple", WordNetRelation.ANTO_SIMPLE),
+      Map.entry("antonym", WordNetRelation.ANTONYM),
+      Map.entry("attribute", WordNetRelation.ATTRIBUTE),
+      Map.entry("augmentative", WordNetRelation.AUGMENTATIVE),
+      Map.entry("be_in_state", WordNetRelation.BE_IN_STATE),
+      Map.entry("body_part", WordNetRelation.BODY_PART),
+      Map.entry("by_means_of", WordNetRelation.BY_MEANS_OF),
+      Map.entry("causes", WordNetRelation.CAUSE),
+      Map.entry("classified_by", WordNetRelation.CLASSIFIED_BY),
+      Map.entry("classifies", WordNetRelation.CLASSIFIES),
+      Map.entry("co_agent_instrument", WordNetRelation.CO_AGENT_INSTRUMENT),
+      Map.entry("co_agent_patient", WordNetRelation.CO_AGENT_PATIENT),
+      Map.entry("co_agent_result", WordNetRelation.CO_AGENT_RESULT),
+      Map.entry("co_instrument_agent", WordNetRelation.CO_INSTRUMENT_AGENT),
+      Map.entry("co_instrument_patient", WordNetRelation.CO_INSTRUMENT_PATIENT),
+      Map.entry("co_instrument_result", WordNetRelation.CO_INSTRUMENT_RESULT),
+      Map.entry("co_patient_agent", WordNetRelation.CO_PATIENT_AGENT),
+      Map.entry("co_patient_instrument", WordNetRelation.CO_PATIENT_INSTRUMENT),
+      Map.entry("co_result_agent", WordNetRelation.CO_RESULT_AGENT),
+      Map.entry("co_result_instrument", WordNetRelation.CO_RESULT_INSTRUMENT),
+      Map.entry("co_role", WordNetRelation.CO_ROLE),
+      Map.entry("derivation", WordNetRelation.DERIVATIONALLY_RELATED),
+      Map.entry("destination", WordNetRelation.DESTINATION),
+      Map.entry("diminutive", WordNetRelation.DIMINUTIVE),
+      Map.entry("direction", WordNetRelation.DIRECTION),
+      Map.entry("domain_region", WordNetRelation.DOMAIN_REGION),
+      Map.entry("domain_topic", WordNetRelation.DOMAIN_TOPIC),
+      Map.entry("entails", WordNetRelation.ENTAILMENT),
+      Map.entry("eq_synonym", WordNetRelation.EQ_SYNONYM),
+      Map.entry("event", WordNetRelation.EVENT),
+      Map.entry("exemplifies", WordNetRelation.DOMAIN_USAGE),
+      Map.entry("feminine", WordNetRelation.FEMININE),
+      Map.entry("has_augmentative", WordNetRelation.HAS_AUGMENTATIVE),
+      Map.entry("has_diminutive", WordNetRelation.HAS_DIMINUTIVE),
+      Map.entry("has_domain_region", WordNetRelation.MEMBER_OF_DOMAIN_REGION),
+      Map.entry("has_domain_topic", WordNetRelation.MEMBER_OF_DOMAIN_TOPIC),
+      Map.entry("has_feminine", WordNetRelation.HAS_FEMININE),
+      Map.entry("has_masculine", WordNetRelation.HAS_MASCULINE),
+      Map.entry("has_metaphor", WordNetRelation.HAS_METAPHOR),
+      Map.entry("has_metonym", WordNetRelation.HAS_METONYM),
+      Map.entry("has_young", WordNetRelation.HAS_YOUNG),
+      Map.entry("holo_location", WordNetRelation.LOCATION_HOLONYM),
+      Map.entry("holo_member", WordNetRelation.MEMBER_HOLONYM),
+      Map.entry("holo_part", WordNetRelation.PART_HOLONYM),
+      Map.entry("holo_portion", WordNetRelation.PORTION_HOLONYM),
+      Map.entry("holo_substance", WordNetRelation.SUBSTANCE_HOLONYM),
+      Map.entry("holonym", WordNetRelation.HOLONYM),
+      Map.entry("hypernym", WordNetRelation.HYPERNYM),
+      Map.entry("instance_hypernym", WordNetRelation.INSTANCE_HYPERNYM),
+      Map.entry("hyponym", WordNetRelation.HYPONYM),
+      Map.entry("instance_hyponym", WordNetRelation.INSTANCE_HYPONYM),
+      Map.entry("in_manner", WordNetRelation.IN_MANNER),
+      Map.entry("instrument", WordNetRelation.INSTRUMENT),
+      Map.entry("involved", WordNetRelation.INVOLVED),
+      Map.entry("involved_agent", WordNetRelation.INVOLVED_AGENT),
+      Map.entry("involved_direction", WordNetRelation.INVOLVED_DIRECTION),
+      Map.entry("involved_instrument", WordNetRelation.INVOLVED_INSTRUMENT),
+      Map.entry("involved_location", WordNetRelation.INVOLVED_LOCATION),
+      Map.entry("involved_patient", WordNetRelation.INVOLVED_PATIENT),
+      Map.entry("involved_result", WordNetRelation.INVOLVED_RESULT),
+      Map.entry("involved_source_direction", WordNetRelation.INVOLVED_SOURCE_DIRECTION),
+      Map.entry("involved_target_direction", WordNetRelation.INVOLVED_TARGET_DIRECTION),
+      Map.entry("ir_synonym", WordNetRelation.IR_SYNONYM),
+      Map.entry("is_caused_by", WordNetRelation.CAUSED_BY),
+      Map.entry("is_entailed_by", WordNetRelation.ENTAILED_BY),
+      Map.entry("is_exemplified_by", WordNetRelation.MEMBER_OF_DOMAIN_USAGE),
+      Map.entry("is_subevent_of", WordNetRelation.IS_SUBEVENT_OF),
+      Map.entry("location", WordNetRelation.LOCATION),
+      Map.entry("manner_of", WordNetRelation.MANNER_OF),
+      Map.entry("masculine", WordNetRelation.MASCULINE),
+      Map.entry("material", WordNetRelation.MATERIAL),
+      Map.entry("mero_location", WordNetRelation.LOCATION_MERONYM),
+      Map.entry("mero_member", WordNetRelation.MEMBER_MERONYM),
+      Map.entry("mero_part", WordNetRelation.PART_MERONYM),
+      Map.entry("mero_portion", WordNetRelation.PORTION_MERONYM),
+      Map.entry("mero_substance", WordNetRelation.SUBSTANCE_MERONYM),
+      Map.entry("meronym", WordNetRelation.MERONYM),
+      Map.entry("metaphor", WordNetRelation.METAPHOR),
+      Map.entry("metonym", WordNetRelation.METONYM),
+      Map.entry("participle", WordNetRelation.PARTICIPLE),
+      Map.entry("patient", WordNetRelation.PATIENT),
+      Map.entry("pertainym", WordNetRelation.PERTAINYM),
+      Map.entry("property", WordNetRelation.PROPERTY),
+      Map.entry("restricted_by", WordNetRelation.RESTRICTED_BY),
+      Map.entry("restricts", WordNetRelation.RESTRICTS),
+      Map.entry("result", WordNetRelation.RESULT),
+      Map.entry("role", WordNetRelation.ROLE),
+      Map.entry("secondary_aspect_ip", WordNetRelation.SECONDARY_ASPECT_IP),
+      Map.entry("secondary_aspect_pi", WordNetRelation.SECONDARY_ASPECT_PI),
+      Map.entry("simple_aspect_ip", WordNetRelation.SIMPLE_ASPECT_IP),
+      Map.entry("simple_aspect_pi", WordNetRelation.SIMPLE_ASPECT_PI),
+      Map.entry("source_direction", WordNetRelation.SOURCE_DIRECTION),
+      Map.entry("state", WordNetRelation.STATE),
+      Map.entry("state_of", WordNetRelation.STATE_OF),
+      Map.entry("subevent", WordNetRelation.SUBEVENT),
+      Map.entry("target_direction", WordNetRelation.TARGET_DIRECTION),
+      Map.entry("undergoer", WordNetRelation.UNDERGOER),
+      Map.entry("uses", WordNetRelation.USES),
+      Map.entry("vehicle", WordNetRelation.VEHICLE),
+      Map.entry("young", WordNetRelation.YOUNG),
+      // Legacy aliases accepted by older WN-LMF producers.
+      Map.entry("domain_usage", WordNetRelation.DOMAIN_USAGE),
+      Map.entry("has_domain_usage", WordNetRelation.MEMBER_OF_DOMAIN_USAGE));
 
   /** Relations declared only for SynsetRelation in WN-LMF 1.4. */
   private static final Set<String> SYNSET_ONLY_RELATIONS = Set.of(
@@ -222,8 +329,21 @@ public final class WnLmfReader {
   /** The line of a failure that no single source line locates. */
   private static final int UNKNOWN_LINE = -1;
 
-  /** Not instantiable. */
-  private WnLmfReader() {
+  /** The hardened StAX factory for every document of one read. */
+  private final XMLInputFactory factory;
+
+  /** The extension composition of one read, or {@code null} when extensions are rejected. */
+  private final Composition composition;
+
+  /**
+   * Creates the reader for one top-level read.
+   *
+   * @param resolver The resolver for {@code Extends} references, or {@code null} to reject
+   *                 every {@code LexiconExtension}.
+   */
+  private WnLmfReader(WnLmfResolver resolver) {
+    this.factory = hardenedFactory();
+    this.composition = resolver == null ? null : new Composition(resolver);
   }
 
   /**
@@ -238,8 +358,7 @@ public final class WnLmfReader {
    * @throws IOException Thrown if reading the file fails.
    */
   public static LexicalKnowledgeBase read(Path file) throws IOException {
-    final WnLmfResource resource = readResource(file);
-    return onlyLexicon(resource, file.toString());
+    return new WnLmfReader(null).readOnlyLexicon(file);
   }
 
   /**
@@ -257,8 +376,8 @@ public final class WnLmfReader {
    * @throws IllegalStateException If the resolver returns null or a consumed or closed source.
    */
   public static LexicalKnowledgeBase read(Path file, WnLmfResolver resolver) throws IOException {
-    final WnLmfResource resource = readResource(file, resolver);
-    return onlyLexicon(resource, file.toString());
+    ParamChecks.requireNonNullArg(resolver, "resolver");
+    return new WnLmfReader(resolver).readOnlyLexicon(file);
   }
 
   /**
@@ -272,7 +391,7 @@ public final class WnLmfReader {
    * @throws IOException Thrown if reading the file fails.
    */
   public static WnLmfResource readResource(Path file) throws IOException {
-    return readResourceFromFile(file, null);
+    return new WnLmfReader(null).readFile(file);
   }
 
   /**
@@ -291,7 +410,7 @@ public final class WnLmfReader {
    */
   public static WnLmfResource readResource(Path file, WnLmfResolver resolver) throws IOException {
     ParamChecks.requireNonNullArg(resolver, "resolver");
-    return readResourceFromFile(file, resolver);
+    return new WnLmfReader(resolver).readFile(file);
   }
 
   /**
@@ -307,8 +426,7 @@ public final class WnLmfReader {
    * @throws IOException Thrown if reading the stream fails.
    */
   public static LexicalKnowledgeBase read(InputStream in, String resourceName) throws IOException {
-    final WnLmfResource resource = readResource(in, resourceName);
-    return onlyLexicon(resource, resourceName);
+    return new WnLmfReader(null).readOnlyLexicon(in, resourceName);
   }
 
   /**
@@ -328,8 +446,8 @@ public final class WnLmfReader {
    */
   public static LexicalKnowledgeBase read(InputStream in, String resourceName,
       WnLmfResolver resolver) throws IOException {
-    final WnLmfResource resource = readResource(in, resourceName, resolver);
-    return onlyLexicon(resource, resourceName);
+    ParamChecks.requireNonNullArg(resolver, "resolver");
+    return new WnLmfReader(resolver).readOnlyLexicon(in, resourceName);
   }
 
   /**
@@ -346,7 +464,7 @@ public final class WnLmfReader {
    */
   public static WnLmfResource readResource(InputStream in, String resourceName)
       throws IOException {
-    return readResourceInternal(in, resourceName, null);
+    return new WnLmfReader(null).readStream(in, resourceName);
   }
 
   /**
@@ -368,48 +486,70 @@ public final class WnLmfReader {
   public static WnLmfResource readResource(InputStream in, String resourceName,
       WnLmfResolver resolver) throws IOException {
     ParamChecks.requireNonNullArg(resolver, "resolver");
-    return readResourceInternal(in, resourceName, resolver);
+    return new WnLmfReader(resolver).readStream(in, resourceName);
   }
 
   /**
-   * Opens a file and reads its resource with an optional resolver.
+   * Reads the only lexicon of a file.
    *
-   * @param file     The XML file.
-   * @param resolver The resolver, or {@code null} for the no-resolver contract; the public
-   *                 resolver-aware overloads validated their argument already.
-   * @return The lexical resource.
-   * @throws IOException Thrown if reading fails.
+   * @param file The XML file.
+   * @return The file's only knowledge base.
+   * @throws InvalidFormatException Thrown if the document is malformed, composition is invalid,
+   *     or the document contains more than one lexicon.
+   * @throws IOException Thrown if reading fails or the resolver cannot supply a base.
    */
-  private static WnLmfResource readResourceFromFile(Path file, WnLmfResolver resolver)
+  private LexicalKnowledgeBase readOnlyLexicon(Path file) throws IOException {
+    return onlyLexicon(readFile(file), file.toString());
+  }
+
+  /**
+   * Reads the only lexicon of a stream.
+   *
+   * @param in           The document stream; not closed.
+   * @param resourceName The name used in error messages.
+   * @return The document's only knowledge base.
+   * @throws InvalidFormatException Thrown if the document is malformed, composition is invalid,
+   *     or the document contains more than one lexicon.
+   * @throws IOException Thrown if reading fails or the resolver cannot supply a base.
+   */
+  private LexicalKnowledgeBase readOnlyLexicon(InputStream in, String resourceName)
       throws IOException {
+    return onlyLexicon(readStream(in, resourceName), resourceName);
+  }
+
+  /**
+   * Opens a file and reads its resource.
+   *
+   * @param file The XML file.
+   * @return The lexical resource.
+   * @throws InvalidFormatException Thrown if a document is malformed or composition is invalid.
+   * @throws IOException Thrown if reading fails or the resolver cannot supply a base.
+   */
+  private WnLmfResource readFile(Path file) throws IOException {
     ParamChecks.requireNonNullArg(file, "file");
     if (!Files.isRegularFile(file)) {
       throw new IllegalArgumentException("file does not exist or is not a regular file: " + file);
     }
     try (InputStream in = new BufferedInputStream(Files.newInputStream(file))) {
-      return readResourceInternal(in, file.toString(), resolver);
+      return readStream(in, file.toString());
     }
   }
 
   /**
    * Parses one document into the raw model, then materializes every lexicon, composing
-   * extensions when a resolver is present.
+   * extensions when this reader has a resolver.
    *
    * @param in           The document stream; not closed.
    * @param resourceName The name used in error messages.
-   * @param resolver     The resolver, or {@code null} to reject extensions.
    * @return The lexical resource in document order.
    * @throws InvalidFormatException Thrown if a document is malformed or composition is invalid.
    * @throws IOException Thrown if reading a stream fails or the resolver cannot supply a base.
    */
-  private static WnLmfResource readResourceInternal(InputStream in, String resourceName,
-      WnLmfResolver resolver) throws IOException {
+  private WnLmfResource readStream(InputStream in, String resourceName) throws IOException {
     ParamChecks.requireNonNullArg(in, "in");
     ParamChecks.requireNonNullArg(resourceName, "resourceName");
-    final RawResource raw = parseRaw(in, resourceName, resolver != null);
+    final RawResource raw = parseRaw(in, resourceName);
     rejectSameDocumentBase(raw, resourceName);
-    final Composition composition =
-        resolver == null ? null : new Composition(resolver);
     final List<WnLmfLexicon> lexicons = new ArrayList<>(raw.lexicons().size());
     for (final RawLexicon lexicon : raw.lexicons()) {
       if (lexicon.kind() == Kind.LEXICON) {
@@ -430,7 +570,7 @@ public final class WnLmfReader {
    * @return The public lexicon descriptor.
    * @throws InvalidFormatException Thrown if the lexicon content is invalid.
    */
-  private static WnLmfLexicon descriptor(RawLexicon lexicon, String resourceName)
+  private WnLmfLexicon descriptor(RawLexicon lexicon, String resourceName)
       throws InvalidFormatException {
     return new WnLmfLexicon(lexicon.id(), lexicon.label(), lexicon.language(),
         lexicon.version(), lexicon.metadata(), lexicon.requires(),
@@ -446,7 +586,7 @@ public final class WnLmfReader {
    * @param resourceName The name used in error messages.
    * @throws InvalidFormatException Thrown if an extension's base shares the document.
    */
-  private static void rejectSameDocumentBase(RawResource resource, String resourceName)
+  private void rejectSameDocumentBase(RawResource resource, String resourceName)
       throws InvalidFormatException {
     for (final RawLexicon extension : resource.lexicons()) {
       if (extension.kind() != Kind.EXTENSION) {
@@ -466,22 +606,20 @@ public final class WnLmfReader {
   }
 
   /**
-   * Streams one document into the raw model.
+   * Streams one document into the raw model. Without a resolver, a {@code LexiconExtension} is
+   * rejected.
    *
-   * @param in              The document stream; not closed.
-   * @param resourceName    The name used in error messages.
-   * @param allowExtensions Whether a {@code LexiconExtension} may be parsed; without a resolver
-   *                        it is rejected instead.
+   * @param in           The document stream; not closed.
+   * @param resourceName The name used in error messages.
    * @return The raw resource in document order.
    * @throws InvalidFormatException Thrown if the document is malformed.
    * @throws IOException Thrown if reading the stream fails.
    */
-  private static RawResource parseRaw(InputStream in, String resourceName,
-      boolean allowExtensions) throws IOException {
-    final Parser parser = new Parser(resourceName, allowExtensions);
+  private RawResource parseRaw(InputStream in, String resourceName) throws IOException {
+    final Parser parser = new Parser(resourceName);
     try {
       final XMLStreamReader reader =
-          hardenedFactory().createXMLStreamReader(new UncloseableInputStream(in));
+          factory.createXMLStreamReader(new UncloseableInputStream(in));
       try {
         parser.parse(reader);
       } finally {
@@ -507,7 +645,7 @@ public final class WnLmfReader {
    * @return The resource's only knowledge base.
    * @throws InvalidFormatException Thrown if the resource contains more than one lexicon.
    */
-  private static LexicalKnowledgeBase onlyLexicon(WnLmfResource resource, String resourceName)
+  private LexicalKnowledgeBase onlyLexicon(WnLmfResource resource, String resourceName)
       throws InvalidFormatException {
     if (resource.lexicons().size() != 1) {
       throw new InvalidFormatException("WN-LMF resource " + resourceName + " contains "
@@ -523,7 +661,7 @@ public final class WnLmfReader {
    *
    * @return The hardened factory.
    */
-  private static XMLInputFactory hardenedFactory() {
+  private XMLInputFactory hardenedFactory() {
     final XMLInputFactory factory = XMLInputFactory.newFactory();
     factory.setProperty(XMLInputFactory.SUPPORT_DTD, Boolean.FALSE);
     factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, Boolean.FALSE);
@@ -546,7 +684,7 @@ public final class WnLmfReader {
    * @param cause        The underlying cause, or {@code null}.
    * @return The exception to throw.
    */
-  private static InvalidFormatException malformed(String resourceName, int line, String message,
+  private InvalidFormatException malformed(String resourceName, int line, String message,
       Throwable cause) {
     final String prefix = line < 1 ? MALFORMED_PREFIX + resourceName + ": "
         : MALFORMED_PREFIX + resourceName + " at line " + line + ": ";
@@ -560,15 +698,14 @@ public final class WnLmfReader {
    * @param location The location, or {@code null}.
    * @return The line number, or {@link #UNKNOWN_LINE}.
    */
-  private static int line(Location location) {
+  private int line(Location location) {
     return location == null ? UNKNOWN_LINE : location.getLineNumber();
   }
 
   /** Streams one document into raw lexicons; performs no cross-lexicon resolution. */
-  private static final class Parser {
+  private final class Parser {
 
     private final String resourceName;
-    private final boolean allowExtensions;
     private final List<RawLexicon> lexicons = new ArrayList<>();
     private final Set<String> lexiconIds = new HashSet<>();
     private final Set<String> documentIds = new HashSet<>();
@@ -611,12 +748,10 @@ public final class WnLmfReader {
     /**
      * Creates a parser.
      *
-     * @param resourceName    The name used in error messages.
-     * @param allowExtensions Whether a {@code LexiconExtension} may be parsed.
+     * @param resourceName The name used in error messages.
      */
-    private Parser(String resourceName, boolean allowExtensions) {
+    private Parser(String resourceName) {
       this.resourceName = resourceName;
-      this.allowExtensions = allowExtensions;
     }
 
     /**
@@ -668,7 +803,7 @@ public final class WnLmfReader {
         }
         case LEXICON_ELEMENT -> openLexicon(reader, Kind.LEXICON);
         case LEXICON_EXTENSION_ELEMENT -> {
-          if (!allowExtensions) {
+          if (composition == null) {
             throw malformedAt(reader.getLocation(), "LexiconExtension is not supported without"
                 + " a resolver; use a read or readResource overload that takes a WnLmfResolver",
                 null);
@@ -1250,7 +1385,7 @@ public final class WnLmfReader {
    * validates sense targets, lifts sense relations to the synset level, and builds the contract
    * synsets with their member lemmas and typed relations.
    */
-  private static final class Materializer {
+  private final class Materializer {
 
     private final RawLexicon lexicon;
     private final String resourceName;
@@ -1519,7 +1654,7 @@ public final class WnLmfReader {
   }
 
   /** Dependency cache and active extension path for one top-level read. */
-  private static final class Composition {
+  private final class Composition {
 
     private final WnLmfResolver resolver;
     private final Map<ResolutionKey, ResolvedLexicon> cache = new HashMap<>();
@@ -1585,7 +1720,7 @@ public final class WnLmfReader {
       final String sourceName = source.name();
       final RawResource resolved;
       try (source) {
-        resolved = parseRaw(source.consume(), sourceName, true);
+        resolved = parseRaw(source.consume(), sourceName);
       }
       rejectSameDocumentBase(resolved, sourceName);
       RawLexicon match = null;
@@ -1946,122 +2081,5 @@ public final class WnLmfReader {
         return ref + " " + version;
       }
     }
-  }
-
-  /**
-   * Builds the WN-LMF relation-name to {@link WordNetRelation} table.
-   *
-   * @return The immutable name table.
-   */
-  private static Map<String, WordNetRelation> relationNames() {
-    final Map<String, WordNetRelation> names = new HashMap<>();
-    names.put("agent", WordNetRelation.AGENT);
-    names.put("also", WordNetRelation.ALSO_SEE);
-    names.put("anto_converse", WordNetRelation.ANTO_CONVERSE);
-    names.put("anto_gradable", WordNetRelation.ANTO_GRADABLE);
-    names.put("anto_simple", WordNetRelation.ANTO_SIMPLE);
-    names.put("antonym", WordNetRelation.ANTONYM);
-    names.put("attribute", WordNetRelation.ATTRIBUTE);
-    names.put("augmentative", WordNetRelation.AUGMENTATIVE);
-    names.put("be_in_state", WordNetRelation.BE_IN_STATE);
-    names.put("body_part", WordNetRelation.BODY_PART);
-    names.put("by_means_of", WordNetRelation.BY_MEANS_OF);
-    names.put("causes", WordNetRelation.CAUSE);
-    names.put("classified_by", WordNetRelation.CLASSIFIED_BY);
-    names.put("classifies", WordNetRelation.CLASSIFIES);
-    names.put("co_agent_instrument", WordNetRelation.CO_AGENT_INSTRUMENT);
-    names.put("co_agent_patient", WordNetRelation.CO_AGENT_PATIENT);
-    names.put("co_agent_result", WordNetRelation.CO_AGENT_RESULT);
-    names.put("co_instrument_agent", WordNetRelation.CO_INSTRUMENT_AGENT);
-    names.put("co_instrument_patient", WordNetRelation.CO_INSTRUMENT_PATIENT);
-    names.put("co_instrument_result", WordNetRelation.CO_INSTRUMENT_RESULT);
-    names.put("co_patient_agent", WordNetRelation.CO_PATIENT_AGENT);
-    names.put("co_patient_instrument", WordNetRelation.CO_PATIENT_INSTRUMENT);
-    names.put("co_result_agent", WordNetRelation.CO_RESULT_AGENT);
-    names.put("co_result_instrument", WordNetRelation.CO_RESULT_INSTRUMENT);
-    names.put("co_role", WordNetRelation.CO_ROLE);
-    names.put("derivation", WordNetRelation.DERIVATIONALLY_RELATED);
-    names.put("destination", WordNetRelation.DESTINATION);
-    names.put("diminutive", WordNetRelation.DIMINUTIVE);
-    names.put("direction", WordNetRelation.DIRECTION);
-    names.put("domain_region", WordNetRelation.DOMAIN_REGION);
-    names.put("domain_topic", WordNetRelation.DOMAIN_TOPIC);
-    names.put("entails", WordNetRelation.ENTAILMENT);
-    names.put("eq_synonym", WordNetRelation.EQ_SYNONYM);
-    names.put("event", WordNetRelation.EVENT);
-    names.put("exemplifies", WordNetRelation.DOMAIN_USAGE);
-    names.put("feminine", WordNetRelation.FEMININE);
-    names.put("has_augmentative", WordNetRelation.HAS_AUGMENTATIVE);
-    names.put("has_diminutive", WordNetRelation.HAS_DIMINUTIVE);
-    names.put("has_domain_region", WordNetRelation.MEMBER_OF_DOMAIN_REGION);
-    names.put("has_domain_topic", WordNetRelation.MEMBER_OF_DOMAIN_TOPIC);
-    names.put("has_feminine", WordNetRelation.HAS_FEMININE);
-    names.put("has_masculine", WordNetRelation.HAS_MASCULINE);
-    names.put("has_metaphor", WordNetRelation.HAS_METAPHOR);
-    names.put("has_metonym", WordNetRelation.HAS_METONYM);
-    names.put("has_young", WordNetRelation.HAS_YOUNG);
-    names.put("holo_location", WordNetRelation.LOCATION_HOLONYM);
-    names.put("holo_member", WordNetRelation.MEMBER_HOLONYM);
-    names.put("holo_part", WordNetRelation.PART_HOLONYM);
-    names.put("holo_portion", WordNetRelation.PORTION_HOLONYM);
-    names.put("holo_substance", WordNetRelation.SUBSTANCE_HOLONYM);
-    names.put("holonym", WordNetRelation.HOLONYM);
-    names.put("hypernym", WordNetRelation.HYPERNYM);
-    names.put("instance_hypernym", WordNetRelation.INSTANCE_HYPERNYM);
-    names.put("hyponym", WordNetRelation.HYPONYM);
-    names.put("instance_hyponym", WordNetRelation.INSTANCE_HYPONYM);
-    names.put("in_manner", WordNetRelation.IN_MANNER);
-    names.put("instrument", WordNetRelation.INSTRUMENT);
-    names.put("involved", WordNetRelation.INVOLVED);
-    names.put("involved_agent", WordNetRelation.INVOLVED_AGENT);
-    names.put("involved_direction", WordNetRelation.INVOLVED_DIRECTION);
-    names.put("involved_instrument", WordNetRelation.INVOLVED_INSTRUMENT);
-    names.put("involved_location", WordNetRelation.INVOLVED_LOCATION);
-    names.put("involved_patient", WordNetRelation.INVOLVED_PATIENT);
-    names.put("involved_result", WordNetRelation.INVOLVED_RESULT);
-    names.put("involved_source_direction", WordNetRelation.INVOLVED_SOURCE_DIRECTION);
-    names.put("involved_target_direction", WordNetRelation.INVOLVED_TARGET_DIRECTION);
-    names.put("ir_synonym", WordNetRelation.IR_SYNONYM);
-    names.put("is_caused_by", WordNetRelation.CAUSED_BY);
-    names.put("is_entailed_by", WordNetRelation.ENTAILED_BY);
-    names.put("is_exemplified_by", WordNetRelation.MEMBER_OF_DOMAIN_USAGE);
-    names.put("is_subevent_of", WordNetRelation.IS_SUBEVENT_OF);
-    names.put("location", WordNetRelation.LOCATION);
-    names.put("manner_of", WordNetRelation.MANNER_OF);
-    names.put("masculine", WordNetRelation.MASCULINE);
-    names.put("material", WordNetRelation.MATERIAL);
-    names.put("mero_location", WordNetRelation.LOCATION_MERONYM);
-    names.put("mero_member", WordNetRelation.MEMBER_MERONYM);
-    names.put("mero_part", WordNetRelation.PART_MERONYM);
-    names.put("mero_portion", WordNetRelation.PORTION_MERONYM);
-    names.put("mero_substance", WordNetRelation.SUBSTANCE_MERONYM);
-    names.put("meronym", WordNetRelation.MERONYM);
-    names.put("metaphor", WordNetRelation.METAPHOR);
-    names.put("metonym", WordNetRelation.METONYM);
-    names.put("participle", WordNetRelation.PARTICIPLE);
-    names.put("patient", WordNetRelation.PATIENT);
-    names.put("pertainym", WordNetRelation.PERTAINYM);
-    names.put("property", WordNetRelation.PROPERTY);
-    names.put("restricted_by", WordNetRelation.RESTRICTED_BY);
-    names.put("restricts", WordNetRelation.RESTRICTS);
-    names.put("result", WordNetRelation.RESULT);
-    names.put("role", WordNetRelation.ROLE);
-    names.put("secondary_aspect_ip", WordNetRelation.SECONDARY_ASPECT_IP);
-    names.put("secondary_aspect_pi", WordNetRelation.SECONDARY_ASPECT_PI);
-    names.put("simple_aspect_ip", WordNetRelation.SIMPLE_ASPECT_IP);
-    names.put("simple_aspect_pi", WordNetRelation.SIMPLE_ASPECT_PI);
-    names.put("source_direction", WordNetRelation.SOURCE_DIRECTION);
-    names.put("state", WordNetRelation.STATE);
-    names.put("state_of", WordNetRelation.STATE_OF);
-    names.put("subevent", WordNetRelation.SUBEVENT);
-    names.put("target_direction", WordNetRelation.TARGET_DIRECTION);
-    names.put("undergoer", WordNetRelation.UNDERGOER);
-    names.put("uses", WordNetRelation.USES);
-    names.put("vehicle", WordNetRelation.VEHICLE);
-    names.put("young", WordNetRelation.YOUNG);
-    // Legacy aliases accepted by older WN-LMF producers.
-    names.put("domain_usage", WordNetRelation.DOMAIN_USAGE);
-    names.put("has_domain_usage", WordNetRelation.MEMBER_OF_DOMAIN_USAGE);
-    return Map.copyOf(names);
   }
 }
