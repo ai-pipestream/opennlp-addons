@@ -29,7 +29,9 @@ A gazetteer may list single letters as alternate names (`C` for Córdoba, `S`
 for São Paulo), so a stray one-letter location from a
 tagger would resolve to a large city. Pass
 `GeocodeAnnotator.MentionPolicy.EXCLUDE_SINGLE_ASCII_LETTERS` to leave such
-mentions out of the geocoder call; the default, `ALL`, passes each mention on.
+mentions out of the geocoder call, together with a single compatibility form of
+an ASCII letter such as the fullwidth `Ｃ`; the default, `ALL`, passes each
+mention on.
 
 ## Modules
 

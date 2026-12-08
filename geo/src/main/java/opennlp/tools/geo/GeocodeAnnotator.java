@@ -19,6 +19,7 @@ package opennlp.tools.geo;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -53,8 +54,9 @@ import opennlp.tools.util.StringUtil;
  *
  * <p>A {@link MentionPolicy} can keep mentions away from the geocoder before it runs. The
  * default passes every location mention on; {@link MentionPolicy#EXCLUDE_SINGLE_ASCII_LETTERS}
- * drops mentions of one ASCII letter, which gazetteers often list as abbreviations, such
- * as {@code S} for S\u00E3o Paulo, and which a tagger tends to emit by mistake.</p>
+ * drops mentions of one ASCII letter, or of a compatibility form of one such as the
+ * fullwidth {@code \uFF23}, which gazetteers may list as abbreviations, such as
+ * {@code S} for S\u00E3o Paulo, and which a tagger tends to emit by mistake.</p>
  *
  * <p>The annotator holds no per-call state; it is safe to share between threads
  * whenever its geocoder honors the {@link Geocoder} thread-safety contract.</p>
@@ -75,9 +77,11 @@ public final class GeocodeAnnotator implements DocumentAnnotator {
     /** Every location mention reaches the geocoder. */
     ALL,
     /**
-     * A mention of exactly one ASCII letter, such as {@code C} or {@code s}, is dropped.
-     * Longer mentions and single letters outside ASCII, such as {@code \u00C5}, reach the
-     * geocoder.
+     * A mention of exactly one ASCII letter, such as {@code C} or {@code s}, is dropped,
+     * and so is a single compatibility variant whose NFKC form is such a letter, such as
+     * the fullwidth {@code \uFF23} or the mathematical bold {@code \uD835\uDC12},
+     * because the gazetteers match it like the letter. Longer mentions and other single
+     * letters, such as {@code \u00C5} or {@code \u6771}, reach the geocoder.
      */
     EXCLUDE_SINGLE_ASCII_LETTERS
   }
@@ -195,19 +199,24 @@ public final class GeocodeAnnotator implements DocumentAnnotator {
   }
 
   /**
-   * Applies the mention policy to one location mention.
+   * Applies the mention policy to one location mention. A mention of one code point is
+   * compared in its NFKC form, the form the gazetteers match names in, so compatibility
+   * variants of an ASCII letter count as that letter.
    *
    * @param text The document text.
    * @param mention The mention span.
    * @return {@code true} if the mention reaches the geocoder.
    */
   private boolean admitted(CharSequence text, Span mention) {
-    if (mentionPolicy == MentionPolicy.ALL || mention.length() != 1
-        || mention.getEnd() > text.length()) {
+    if (mentionPolicy == MentionPolicy.ALL
+        || Character.codePointCount(text, mention.getStart(), mention.getEnd()) != 1) {
       return true;
     }
-    final char c = text.charAt(mention.getStart());
-    return !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'));
+    final String letter = Normalizer.normalize(
+        mention.getCoveredText(text), Normalizer.Form.NFKC);
+    // ASCII by the contract of the policy, which names the Basic Latin letters
+    return letter.length() != 1 || letter.charAt(0) >= 0x80
+        || !Character.isLetter(letter.charAt(0));
   }
 
   /**

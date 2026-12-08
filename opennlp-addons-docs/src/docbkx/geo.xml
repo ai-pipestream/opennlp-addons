@@ -570,7 +570,9 @@ List<GeoResolution> resolutions = geocoder.resolve(text, mentions);
 			<code>C</code> for C&#243;rdoba or <code>S</code> for S&#227;o Paulo. A stray
 			one-letter location from a tagger would then resolve to a large city. The
 			mention policy <code>EXCLUDE_SINGLE_ASCII_LETTERS</code> leaves such mentions out
-			of the geocoder call; the default, <code>ALL</code>, passes each mention on.
+			of the geocoder call, together with a single compatibility form of an ASCII
+			letter, such as the fullwidth <code>&#xFF23;</code>, which the gazetteers
+			match like the letter; the default, <code>ALL</code>, passes each mention on.
 			<programlisting language="java"><![CDATA[
 GeocodeAnnotator annotator = new GeocodeAnnotator(geocoder, Set.of("location"),
     GeocodeAnnotator.MentionPolicy.EXCLUDE_SINGLE_ASCII_LETTERS);]]>
