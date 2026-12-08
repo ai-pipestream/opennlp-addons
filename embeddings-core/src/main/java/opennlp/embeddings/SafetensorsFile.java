@@ -547,24 +547,24 @@ public final class SafetensorsFile {
    *     {@link #readFloats(String)}.
    */
   public String singleMatrixTensorName() throws InvalidFormatException {
-    String found = null;
+    final List<String> candidates = new ArrayList<>();
     for (final TensorInfo info : tensorsByName.values()) {
       if (decodesToFloat(info.dtype()) && info.shape().length == 2) {
-        if (found != null) {
-          throw new InvalidFormatException(
-              "More than one 2-D float tensor in this file; specify the name explicitly. "
-                  + "Candidates: " + tensorsByName.keySet());
-        }
-        found = info.name();
+        candidates.add(info.name());
       }
     }
-    if (found == null) {
+    if (candidates.isEmpty()) {
       throw new InvalidFormatException(
           "No 2-D tensor of a type that decodes to float (" + FLOAT_DTYPES
               + ") in this file. Available tensors: "
               + tensorsByName.keySet());
     }
-    return found;
+    if (candidates.size() > 1) {
+      throw new InvalidFormatException(
+          "More than one 2-D float tensor in this file; specify the name explicitly. "
+              + "Candidates: " + candidates);
+    }
+    return candidates.getFirst();
   }
 
   /** {@return the file's {@code __metadata__} string map, empty when the header has none} */
