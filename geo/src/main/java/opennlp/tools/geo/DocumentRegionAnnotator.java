@@ -19,13 +19,11 @@ package opennlp.tools.geo;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -49,14 +47,16 @@ import opennlp.tools.util.StringUtil;
  * entry's country weighted by the resolution confidence. A mention whose text is an
  * English country name, for example {@code Australia}, additionally matches a name
  * table built from JDK locale data, because place gazetteers often carry no country
- * entries. When the geocoder resolves such a mention to a different country, the
- * geocoder's resolution wins and the name vote is dropped, so {@code Georgia} next to
- * {@code Atlanta} counts for the United States rather than the Caucasus republic; when
- * the geocoder returns nothing for the mention or agrees with the name, the mention
- * casts the single name-table vote. A mention that resolves to nothing and names no
- * country does not vote, and a document without usable evidence gets an empty
- * layer. A mention votes once however many entity annotations of a location type cover
- * its span.</p>
+ * entries. The names match by the folding rule of the gazetteers in
+ * {@code opennlp.geo}, so case, accents, apostrophe forms, punctuation and invisible
+ * format characters do not matter: {@code COTE D'IVOIRE} names {@code CI}. When the
+ * geocoder resolves such a mention to a different country, the geocoder's resolution
+ * wins and the name vote is dropped, so {@code Georgia} next to {@code Atlanta} counts
+ * for the United States rather than the Caucasus republic; when the geocoder returns
+ * nothing for the mention or agrees with the name, the mention casts the single
+ * name-table vote. A mention that resolves to nothing and names no country does not
+ * vote, and a document without usable evidence gets an empty layer. A mention votes
+ * once however many entity annotations of a location type cover its span.</p>
  *
  * <p>The annotator holds no per-call state and is as thread-safe as its geocoder.</p>
  *
@@ -82,13 +82,7 @@ public final class DocumentRegionAnnotator implements DocumentAnnotator {
   /** The entity type label treated as a location unless the caller names others. */
   private static final String DEFAULT_LOCATION_TYPE = "location";
 
-  /**
-   * The right single quotation mark (U+2019), which CLDR display names use where real
-   * text often writes the ASCII apostrophe; lookups fold it to the apostrophe.
-   */
-  private static final char RIGHT_SINGLE_QUOTATION_MARK = '’';
-
-  private static final Map<String, String> COUNTRY_NAMES = countryNames();
+  private static final CountryNames COUNTRY_NAMES = new CountryNames();
 
   private final Geocoder geocoder;
   private final Set<String> locationTypes;
@@ -146,8 +140,8 @@ public final class DocumentRegionAnnotator implements DocumentAnnotator {
           || !toGeocode.add(span)) {
         continue;
       }
-      final String mention = text.subSequence(span.getStart(), span.getEnd()).toString();
-      final String countryCode = countryCodeOf(mention);
+      final String countryCode =
+          COUNTRY_NAMES.countryCode(text.subSequence(span.getStart(), span.getEnd()));
       if (countryCode != null) {
         nameVotes.put(span, countryCode);
       }
@@ -253,99 +247,5 @@ public final class DocumentRegionAnnotator implements DocumentAnnotator {
   @Override
   public Set<LayerKey<?>> provides() {
     return Set.of(REGIONS);
-  }
-
-  /**
-   * Looks up the country a mention names, tolerating the spellings real text uses: the
-   * mention is normalized like the table keys, and when the normalized form does not
-   * match, a diacritic-stripped variant is tried, so both {@code Côte d'Ivoire} and
-   * {@code Cote d'Ivoire} match {@code CI} and {@code México} matches {@code MX}.
-   * Aliases such as {@code USA} or {@code UK} are out of scope for this lookup and do
-   * not match.
-   *
-   * @param mention The mention text. Must not be {@code null}.
-   * @return The ISO 3166-1 alpha-2 code of the named country, or {@code null} if the
-   *         mention names no country.
-   */
-  private String countryCodeOf(String mention) {
-    final String normalized = normalize(mention);
-    final String code = COUNTRY_NAMES.get(normalized);
-    return code != null ? code : COUNTRY_NAMES.get(stripDiacritics(normalized));
-  }
-
-  /**
-   * Normalizes a country name for the lookup: NFKC composition, folding the right
-   * single quotation mark to the ASCII apostrophe, folding each run of Unicode
-   * whitespace to one space with none at the ends, and lowercasing.
-   *
-   * @param name The name to normalize. Must not be {@code null}.
-   * @return The normalized name. Never {@code null}.
-   */
-  private static String normalize(String name) {
-    final String composed = Normalizer.normalize(name, Normalizer.Form.NFKC)
-        .replace(RIGHT_SINGLE_QUOTATION_MARK, '\'');
-    final StringBuilder folded = new StringBuilder(composed.length());
-    boolean gap = false;
-    for (int i = 0; i < composed.length(); i++) {
-      final char c = composed.charAt(i);
-      if (StringUtil.isUnicodeWhitespace(c)) {
-        gap = folded.length() > 0;
-      } else {
-        if (gap) {
-          folded.append(' ');
-          gap = false;
-        }
-        folded.append(c);
-      }
-    }
-    return StringUtil.toLowerCase(folded);
-  }
-
-  /**
-   * Strips combining diacritical marks from a normalized name by NFD decomposition and
-   * removal of non-spacing marks, so {@code côte d'ivoire} becomes
-   * {@code cote d'ivoire}.
-   *
-   * @param name The normalized name. Must not be {@code null}.
-   * @return The name without diacritics. Never {@code null}.
-   */
-  private static String stripDiacritics(String name) {
-    final String decomposed = Normalizer.normalize(name, Normalizer.Form.NFD);
-    final StringBuilder stripped = new StringBuilder(decomposed.length());
-    for (int i = 0; i < decomposed.length(); i++) {
-      final char c = decomposed.charAt(i);
-      if (Character.getType(c) != Character.NON_SPACING_MARK) {
-        stripped.append(c);
-      }
-    }
-    return stripped.toString();
-  }
-
-  /**
-   * Builds the country-name lookup from JDK locale data. Codes for which the JDK has no
-   * distinct display name are skipped rather than mapped to themselves. Each name is
-   * indexed under its {@link #normalize(String) normalized} form and additionally under
-   * its {@link #stripDiacritics(String) diacritic-stripped} variant; a stripped variant
-   * never displaces another name's exact normalized form.
-   *
-   * @return Normalized English country display names mapped to their ISO 3166-1 alpha-2
-   *         codes. Never {@code null}.
-   */
-  private static Map<String, String> countryNames() {
-    final Map<String, String> names = new HashMap<>();
-    for (final String code : Locale.getISOCountries()) {
-      final String name = Locale.of("", code).getDisplayCountry(Locale.ENGLISH);
-      if (!name.isEmpty() && !name.equals(code)) {
-        names.put(normalize(name), code);
-      }
-    }
-    final Map<String, String> stripped = new HashMap<>();
-    for (final Map.Entry<String, String> name : names.entrySet()) {
-      stripped.putIfAbsent(stripDiacritics(name.getKey()), name.getValue());
-    }
-    for (final Map.Entry<String, String> name : stripped.entrySet()) {
-      names.putIfAbsent(name.getKey(), name.getValue());
-    }
-    return Map.copyOf(names);
   }
 }
