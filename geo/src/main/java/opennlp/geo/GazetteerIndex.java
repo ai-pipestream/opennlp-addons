@@ -284,10 +284,10 @@ final class GazetteerIndex {
   /**
    * Finds the candidates whose names are equal or close to a query. Exact matches come
    * first at similarity 1. When they leave room under {@code limit}, every key with a length
-   * the metric's {@link FuzzyMetric#maxSimilarity(int, int) bound} lets through is scored, and
-   * the entries of the best keys are added, each entry once at its best similarity. Entries
-   * tied with the last accepted similarity are all considered, so the population prior and
-   * not the key order picks among them.
+   * in code points that the metric's {@link FuzzyMetric#maxSimilarity(int, int) bound} lets
+   * through is scored against the folded query, and the entries of the best keys are added,
+   * each entry once at its best similarity. Entries tied with the last accepted similarity
+   * are all considered, so the population prior and not the key order picks among them.
    *
    * @param name          The query, folded like the indexed names. Must not be {@code null}.
    * @param metric        The similarity metric. Must not be {@code null}.
