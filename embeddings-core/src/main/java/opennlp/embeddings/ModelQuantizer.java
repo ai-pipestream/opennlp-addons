@@ -97,14 +97,9 @@ public final class ModelQuantizer {
           + ModelFileNames.SAFETENSORS + " to quantize");
     }
     final SafetensorsFile tensors = SafetensorsFile.read(safetensorsFile);
-    final boolean hasWeights = tensors.tensorNames()
-        .contains(StaticEmbeddingModel.WEIGHTS_TENSOR_NAME);
-    if (hasWeights && tensors.tensorInfo(StaticEmbeddingModel.WEIGHTS_TENSOR_NAME)
-        .shape().length != 1) {
-      throw new InvalidFormatException("Tensor '"
-          + StaticEmbeddingModel.WEIGHTS_TENSOR_NAME + "' in " + safetensorsFile
-          + " must be 1-D");
-    }
+    final float[] weights = tensors.tensorNames()
+        .contains(StaticEmbeddingModel.WEIGHTS_TENSOR_NAME)
+        ? StaticEmbeddingModel.readWeights(tensors, safetensorsFile) : null;
     final String matrixName = tensors.singleMatrixTensorName();
     final TensorInfo matrixInfo = tensors.tensorInfo(matrixName);
     final int dimension = matrixInfo.shape()[1];
@@ -130,9 +125,7 @@ public final class ModelQuantizer {
       rowCount = matrixInfo.shape()[0];
       matrix = storedMatrix;
     }
-    float[] weights = null;
-    if (hasWeights) {
-      weights = tensors.readFloats(StaticEmbeddingModel.WEIGHTS_TENSOR_NAME);
+    if (weights != null) {
       if (weights.length != rowCount) {
         throw new InvalidFormatException("Tensor '"
             + StaticEmbeddingModel.WEIGHTS_TENSOR_NAME + "' in " + safetensorsFile + " has "

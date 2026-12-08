@@ -927,13 +927,7 @@ public final class StaticEmbeddingModel implements TextEmbedder {
 
     float[] weights = null;
     if (tensors.tensorNames().contains(WEIGHTS_TENSOR_NAME)) {
-      final TensorInfo weightsInfo = tensors.tensorInfo(WEIGHTS_TENSOR_NAME);
-      if (weightsInfo.shape().length != 1) {
-        throw new InvalidFormatException("Tensor '" + WEIGHTS_TENSOR_NAME + "' in "
-            + safetensorsFile + " must be 1-D, but its shape is "
-            + Arrays.toString(weightsInfo.shape()));
-      }
-      weights = tensors.readFloats(WEIGHTS_TENSOR_NAME);
+      weights = readWeights(tensors, safetensorsFile);
       if (weights.length != expectedRows) {
         throw new InvalidFormatException("Tensor '" + WEIGHTS_TENSOR_NAME + "' in "
             + safetensorsFile + " has " + weights.length + " elements but the model has "
@@ -964,6 +958,25 @@ public final class StaticEmbeddingModel implements TextEmbedder {
             + (i / dimension) + "; the matrix is corrupt");
       }
     }
+  }
+
+  /**
+   * Reads the 1-D per-token pooling weights tensor of a safetensors file.
+   *
+   * @param tensors         The open safetensors file, which must contain the weights tensor.
+   * @param safetensorsFile The file, for error messages.
+   * @return The weight of every token, indexed by token id.
+   * @throws InvalidFormatException Thrown if the tensor is not 1-D or not a float tensor.
+   * @throws IOException Thrown if reading the file fails.
+   */
+  static float[] readWeights(SafetensorsFile tensors, Path safetensorsFile) throws IOException {
+    final TensorInfo weightsInfo = tensors.tensorInfo(WEIGHTS_TENSOR_NAME);
+    if (weightsInfo.shape().length != 1) {
+      throw new InvalidFormatException("Tensor '" + WEIGHTS_TENSOR_NAME + "' in "
+          + safetensorsFile + " must be 1-D, but its shape is "
+          + Arrays.toString(weightsInfo.shape()));
+    }
+    return tensors.readFloats(WEIGHTS_TENSOR_NAME);
   }
 
   /**
