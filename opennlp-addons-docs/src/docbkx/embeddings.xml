@@ -398,7 +398,8 @@ List<Neighbor> related = model.mostSimilar("coffee espresso", 3);]]></programlis
 				corpus words of a dictionary TSV and a passages file and writes the vocabulary TSV,
 				which the <code>-terms</code> option of <code>DistillModel</code> reads as a term file.
 				<screen>
-<![CDATA[$ bin/opennlp-embeddings LearnVocabulary -dictionary file -passages file -out file [-minFrequency n] [-maxTerms n]]]>
+<![CDATA[$ bin/opennlp-embeddings LearnVocabulary -dictionary file \
+    -passages file -out file [-minFrequency n] [-maxTerms n]]]>
 				</screen>
 				<code>-minFrequency</code> defaults to 2 and <code>-maxTerms</code> to 50000. The
 				size limit counts the dictionary terms, but every dictionary term is kept whatever its
@@ -418,7 +419,9 @@ List<Neighbor> related = model.mostSimilar("coffee espresso", 3);]]></programlis
 				<link linkend="tools.embeddings.eval.metrics">evaluating retrieval</link> defines
 				the measures.
 				<screen>
-<![CDATA[$ bin/opennlp-embeddings EvalVectorSearch -model dir -passages file -dictionary file -out file [-bits num] [-seed num] [-topK num]]]>
+<![CDATA[$ bin/opennlp-embeddings EvalVectorSearch -model dir \
+    -passages file -dictionary file -out file \
+    [-bits num] [-seed num] [-topK num]]]>
 				</screen>
 				The bit width defaults to 4, the rotation seed defaults to 42, and the
 				evaluation depth defaults to 10. The bit width must be between 2 and 4 and the
@@ -476,15 +479,20 @@ List<Neighbor> related = model.mostSimilar("coffee espresso", 3);]]></programlis
 				<code>InvalidFormatException</code> naming the file and line, and invalid UTF-8 as
 				one naming the file.
 			</para>
-			<programlisting language="java"><![CDATA[List<DictionaryEntry> dictionary = BouvierDictionaryParser.parseDirectory(Path.of("raw/bouvier"));
+			<programlisting language="java"><![CDATA[List<DictionaryEntry> dictionary =
+    BouvierDictionaryParser.parseDirectory(Path.of("raw/bouvier"));
 DictionaryEntry.writeTsv(dictionary, Path.of("dictionary.tsv"));
 
-List<CasePassage> passages = CapVolumeReader.read(Path.of("raw/us/200.zip"));
+List<CasePassage> passages =
+    CapVolumeReader.read(Path.of("raw/us/200.zip"));
 CasePassage.writeJsonl(passages, Path.of("passages.jsonl"));
 
-List<String> headwords = dictionary.stream().map(DictionaryEntry::headword).toList();
-List<String> texts = passages.stream().map(CasePassage::text).toList();
-List<TermCount> vocabulary = new VocabularyLearner(2, 50_000).learn(texts, headwords);
+List<String> headwords =
+    dictionary.stream().map(DictionaryEntry::headword).toList();
+List<String> texts =
+    passages.stream().map(CasePassage::text).toList();
+List<TermCount> vocabulary =
+    new VocabularyLearner(2, 50_000).learn(texts, headwords);
 TermCount.writeTsv(vocabulary, Path.of("vocabulary.tsv"));]]></programlisting>
 			<para>
 				<code>CorpusFilesExampleTest</code> runs this listing on a one-page dictionary and a
@@ -543,12 +551,17 @@ TermCount.writeTsv(vocabulary, Path.of("vocabulary.tsv"));]]></programlisting>
 					passage index, and the passage itself is the relevant answer.</para>
 				</listitem>
 			</itemizedlist>
-			<programlisting language="java"><![CDATA[StaticEmbeddingModel model = StaticEmbeddingModel.load(Path.of("/path/to/model-directory"));
-List<CasePassage> passages = CasePassage.readJsonl(Path.of("passages.jsonl"));
-List<DictionaryEntry> dictionary = DictionaryEntry.readTsv(Path.of("dictionary.tsv"));
+			<programlisting language="java"><![CDATA[StaticEmbeddingModel model =
+    StaticEmbeddingModel.load(Path.of("/path/to/model-directory"));
+List<CasePassage> passages =
+    CasePassage.readJsonl(Path.of("passages.jsonl"));
+List<DictionaryEntry> dictionary =
+    DictionaryEntry.readTsv(Path.of("dictionary.tsv"));
 
-SearchEvaluator.Report report = SearchEvaluator.run(model, passages, dictionary, 4, 42L, 10);
-SearchEvaluator.RetrievalMetrics exact = report.halfPassage().get(0);
+SearchEvaluator.Report report =
+    SearchEvaluator.run(model, passages, dictionary, 4, 42L, 10);
+SearchEvaluator.RetrievalMetrics exact =
+    report.halfPassage().get(0);
 double mrr = exact.mrr();
 
 Files.writeString(Path.of("report.md"), report.toMarkdown());
