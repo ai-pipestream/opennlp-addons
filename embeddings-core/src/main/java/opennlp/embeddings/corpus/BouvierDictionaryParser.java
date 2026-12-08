@@ -38,6 +38,11 @@ import opennlp.tools.util.StringUtil;
  * stripped and page furniture (titles, navigation) is filtered out. The first occurrence
  * of a headword wins; later duplicates are dropped.</p>
  *
+ * <p>A bold run is a headword when it is at most 60 characters long, upper-casing leaves it
+ * unchanged, it does not name the dictionary, and it holds only letters, digits, spaces and
+ * the punctuation {@code ' . , & -}. An entry whose definition is shorter than 20 characters is
+ * dropped. Lengths count code points.</p>
+ *
  * @since 3.0.0
  */
 public final class BouvierDictionaryParser {
@@ -45,6 +50,7 @@ public final class BouvierDictionaryParser {
   private static final int MIN_DEFINITION_LENGTH = 20;
   private static final int MAX_HEADWORD_LENGTH = 60;
   private static final String PAGE_EXTENSION = ".htm";
+  private static final String HEADWORD_PUNCTUATION = " '.,&-";
 
   /** Prevents construction of this utility class. */
   private BouvierDictionaryParser() {
@@ -180,7 +186,8 @@ public final class BouvierDictionaryParser {
     for (String[] pair : raw) {
       final String headword = cleanHeadword(pair[0]);
       final String definition = pair[1];
-      if (!headword.isEmpty() && definition.length() >= MIN_DEFINITION_LENGTH) {
+      if (!headword.isEmpty()
+          && definition.codePointCount(0, definition.length()) >= MIN_DEFINITION_LENGTH) {
         entries.add(new DictionaryEntry(headword, definition));
       }
     }
@@ -241,7 +248,8 @@ public final class BouvierDictionaryParser {
    */
   private static boolean isPlausibleHeadword(String word) {
     final String candidate = StringUtil.trimUnicodeWhitespace(word);
-    if (candidate.isEmpty() || candidate.length() > MAX_HEADWORD_LENGTH) {
+    if (candidate.isEmpty()
+        || candidate.codePointCount(0, candidate.length()) > MAX_HEADWORD_LENGTH) {
       return false;
     }
     if (!candidate.equals(StringUtil.toUpperCase(candidate))) {
@@ -250,11 +258,12 @@ public final class BouvierDictionaryParser {
     if (candidate.contains("BOUVIER") || candidate.contains("DICTIONARY")) {
       return false;
     }
-    for (int i = 0; i < candidate.length(); i++) {
-      final char c = candidate.charAt(i);
-      if (!Character.isLetterOrDigit(c) && " '.,&-".indexOf(c) < 0) {
+    for (int i = 0; i < candidate.length(); ) {
+      final int c = candidate.codePointAt(i);
+      if (!Character.isLetterOrDigit(c) && HEADWORD_PUNCTUATION.indexOf(c) < 0) {
         return false;
       }
+      i += Character.charCount(c);
     }
     return true;
   }
