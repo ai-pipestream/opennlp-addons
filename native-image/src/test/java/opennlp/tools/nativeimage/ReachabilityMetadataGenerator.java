@@ -20,6 +20,7 @@ package opennlp.tools.nativeimage;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.invoke.MethodHandles;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Modifier;
 import java.net.URISyntaxException;
@@ -163,7 +164,7 @@ public final class ReachabilityMetadataGenerator {
           addConstructor(clazz, constructors, c.getParameterTypes());
         }
       }
-      final boolean allDeclaredMethods = extendsSnowballProgram(clazz);
+      final boolean allDeclaredMethods = looksUpSnowballRoutines(clazz);
       if (!constructors.isEmpty() || !fields.isEmpty() || allDeclaredMethods) {
         entries.add(entry(name, constructors.stream().distinct().toList(), fields,
             allDeclaredMethods));
@@ -190,7 +191,20 @@ public final class ReachabilityMetadataGenerator {
         f -> INSTANCE_FIELD.equals(f.getName()) && Modifier.isStatic(f.getModifiers()));
   }
 
-  /** Snowball stemmers look up their own routines through method handles. */
+  /**
+   * A Snowball stemmer whose tables name routines holds a {@link MethodHandles.Lookup} in a
+   * static field and passes it to each table entry, which finds the routine through
+   * {@link MethodHandles.Lookup#findVirtual}. Every other stemmer is created and run without
+   * reflection.
+   *
+   * @param clazz The class to inspect.
+   * @return Whether {@code clazz} is a Snowball stemmer that looks up its own routines.
+   */
+  private static boolean looksUpSnowballRoutines(Class<?> clazz) {
+    return extendsSnowballProgram(clazz) && Arrays.stream(clazz.getDeclaredFields()).anyMatch(
+        f -> Modifier.isStatic(f.getModifiers()) && f.getType() == MethodHandles.Lookup.class);
+  }
+
   private static boolean extendsSnowballProgram(Class<?> clazz) {
     for (Class<?> c = clazz.getSuperclass(); c != null; c = c.getSuperclass()) {
       if (SNOWBALL_PROGRAM.equals(c.getName())) {
