@@ -21,6 +21,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
@@ -102,6 +103,179 @@ class ModelDistillerTest {
     final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
         () -> new ModelDistiller(1, null, null));
     assertEquals("encoders must not be null", e.getMessage());
+  }
+
+  @Test
+  void testZipfWeightsFollowTheModel2vecFormula() {
+    // Two rows: the Zipf distribution is over 1/2 and 1/3, normalized by their sum 5/6.
+    final float[] weights = new ModelDistiller(1, null).zipfWeights(2, SIF);
+
+    assertEquals(2, weights.length);
+    assertEquals(SIF / (SIF + 0.6), weights[0], 1e-10);
+    assertEquals(SIF / (SIF + 0.4), weights[1], 1e-10);
+  }
+
+  @Test
+  void testZipfWeightsOfASingleRowUseTheWholeDistribution() {
+    // One row takes all the probability mass, so p is 1 regardless of the harmonic sum.
+    final float[] weights = new ModelDistiller(1, null).zipfWeights(1, SIF);
+
+    assertEquals(1, weights.length);
+    assertEquals(SIF / (SIF + 1.0), weights[0], 1e-10);
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {2, 3, 100, 1000})
+  void testZipfWeightsDiscountEarlyRows(int rows) {
+    final float[] weights = new ModelDistiller(1, null).zipfWeights(rows, SIF);
+
+    assertEquals(rows, weights.length);
+    // Frequent (early) tokens are down-weighted relative to rare (late) ones, and every weight is
+    // a proper fraction: sif / (sif + p) with p in (0, 1].
+    for (int i = 0; i < weights.length; i++) {
+      assertTrue(weights[i] > 0 && weights[i] < 1, "row " + i + " has weight " + weights[i]);
+      if (i > 0) {
+        assertTrue(weights[i] > weights[i - 1],
+            "row " + i + " (" + weights[i] + ") must outweigh row " + (i - 1) + " ("
+                + weights[i - 1] + ")");
+      }
+    }
+  }
+
+  /**
+   * The last of 1000 rows has probability (1/1001) / (1/2 + ... + 1/1001); the expected weight
+   * was computed in exact rational arithmetic and rounded once.
+   */
+  @Test
+  void testZipfWeightOfTheLastOfAThousandRows() {
+    final float[] weights = new ModelDistiller(1, null).zipfWeights(1000, SIF);
+
+    assertEquals(0.393680562837909, weights[999], 1e-7);
+  }
+
+  @Test
+  void testRejectsANullTeacherDirectory(@TempDir Path dir) {
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> new ModelDistiller(256, null).distill((Path) null, dir));
+    assertEquals("teacherDirectory must not be null", e.getMessage());
+  }
+
+  @Test
+  void testRejectsATeacherDirectoryThatIsNotADirectory(@TempDir Path dir) throws IOException {
+    final Path file = Files.writeString(dir.resolve("teacher"), "not a directory");
+
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> new ModelDistiller(256, null).distill(file, dir.resolve("out")));
+    assertEquals("Teacher directory does not exist or is not a directory: " + file,
+        e.getMessage());
+  }
+
+  @Test
+  void testRejectsANullOutputDirectory(@TempDir Path dir) {
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> new ModelDistiller(256, null).distill(dir, null));
+    assertEquals("outputDirectory must not be null", e.getMessage());
+  }
+
+  @Test
+  void testRejectsATeacherDirectoryWithoutAGraph(@TempDir Path dir) throws IOException {
+    final Path teacher = DistillationFixtures.writeWordpieceTeacher(dir.resolve("teacher"),
+        List.of("coffee"));
+
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> new ModelDistiller(256, null).distill(teacher, dir.resolve("out")));
+    assertEquals("Teacher directory " + teacher + " has no onnx/model.onnx; the distillation "
+        + "runs the teacher's ONNX export, which sentence-transformers ship on the Hugging Face "
+        + "hub", e.getMessage());
+    // Nothing may be written before the teacher is known to be usable.
+    assertFalse(Files.exists(dir.resolve("out")), "the output directory must not be created");
+  }
+
+  @Test
+  void testRejectsTheTeacherDirectoryAsItsOwnOutput(@TempDir Path dir) throws IOException {
+    final Path teacher = unitTeacher(dir.resolve("teacher"), new LookupTeacherEncoder(UNIT_TABLE));
+    final String tokenizer = Files.readString(teacher.resolve(ModelFileNames.TOKENIZER_JSON));
+    final ModelDistiller distiller = distiller(1, dir.resolve("scratch"));
+
+    final IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+        () -> distiller.distill(teacher, teacher));
+
+    assertEquals("outputDirectory must differ from teacherDirectory", error.getMessage());
+    assertEquals(tokenizer, Files.readString(teacher.resolve(ModelFileNames.TOKENIZER_JSON)));
+    assertFalse(Files.exists(teacher.resolve(ModelFileNames.SAFETENSORS)));
+  }
+
+  /**
+   * A bad output argument must be rejected before the teacher reference is resolved, so that a
+   * mistyped command against a hub id does not download gigabytes first. The teachers here are
+   * well-formed hub ids that would otherwise be fetched.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"BAAI/bge-m3", "sentence-transformers/all-MiniLM-L6-v2"})
+  void testRejectsABadOutputBeforeResolvingAHubTeacher(String teacher, @TempDir Path dir)
+      throws IOException {
+    final Path file = Files.writeString(dir.resolve("model.txt"), "keep me");
+    assertEquals("outputDirectory must not be null",
+        assertThrows(IllegalArgumentException.class,
+            () -> new ModelDistiller(256, null).distill(teacher, null)).getMessage());
+    assertEquals("outputDirectory must be a directory or not exist: " + file,
+        assertThrows(IllegalArgumentException.class,
+            () -> new ModelDistiller(256, null).distill(teacher, file)).getMessage());
+    assertEquals("keep me", Files.readString(file));
+  }
+
+  /**
+   * Term arguments are validated before the teacher reference is resolved, so a bad term list
+   * against a hub id fails before anything is downloaded.
+   */
+  @Test
+  void testRejectsBadTermsBeforeResolvingAHubTeacher(@TempDir Path dir) {
+    assertEquals("terms must not be null",
+        assertThrows(IllegalArgumentException.class,
+            () -> new ModelDistiller(256, null).distill("BAAI/bge-m3", dir.resolve("out"), null))
+            .getMessage());
+    assertEquals("terms[0] must not be null",
+        assertThrows(IllegalArgumentException.class,
+            () -> new ModelDistiller(256, null).distill("BAAI/bge-m3", dir.resolve("out"),
+                Collections.singletonList(null))).getMessage());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"&", "!!", " . ", "\u3000"})
+  void testRejectsATermWithoutALetterOrDigit(String term, @TempDir Path dir) {
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> new ModelDistiller(256, null).distill("BAAI/bge-m3", dir.resolve("out"),
+            List.of(term)));
+    assertEquals("Term '" + term + "' has no letter or digit; it cannot be matched in text",
+        e.getMessage());
+  }
+
+  /**
+   * Files derived from an earlier distillation of another teacher are replaced, so that the
+   * vocabulary, casing and tokenizer files describe the new matrix.
+   */
+  @Test
+  void testReplacesFilesDerivedByAnEarlierDistillation(@TempDir Path dir) throws IOException {
+    final Path output = Files.createDirectory(dir.resolve("output"));
+    Files.write(output.resolve(ModelFileNames.VOCABULARY),
+        List.of("[PAD]", "[UNK]", "stale", "rows"));
+    Files.writeString(output.resolve(ModelFileNames.TOKENIZER_CONFIG),
+        "{\"do_lower_case\":false}");
+    for (final String name : ModelFileNames.SENTENCEPIECE_MODELS) {
+      Files.writeString(output.resolve(name), "stale model");
+    }
+
+    final ModelDistiller.Result result = distiller(256, dir.resolve("scratch")).distill(
+        unitTeacher(dir.resolve("teacher"), new LookupTeacherEncoder(UNIT_TABLE)), output);
+
+    assertEquals("WordPiece", result.family());
+    assertEquals(List.of("[PAD]", "[UNK]", "coffee", "tea"),
+        Files.readAllLines(output.resolve(ModelFileNames.VOCABULARY)));
+    assertEquals("{\n  \"do_lower_case\": true\n}\n",
+        Files.readString(output.resolve(ModelFileNames.TOKENIZER_CONFIG)));
+    for (final String name : ModelFileNames.SENTENCEPIECE_MODELS) {
+      assertFalse(Files.exists(output.resolve(name)), name + " must not survive the new run");
+    }
   }
 
   /**
