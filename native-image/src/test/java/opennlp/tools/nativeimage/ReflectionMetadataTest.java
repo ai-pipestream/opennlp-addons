@@ -28,6 +28,7 @@ import java.util.stream.Stream;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -68,9 +69,13 @@ import opennlp.tools.sentiment.SentimentModel;
 import opennlp.tools.stemmer.snowball.finnishStemmer;
 import opennlp.tools.stemmer.snowball.indonesianStemmer;
 import opennlp.tools.tokenize.BPETokenizerFactory;
+import opennlp.tools.tokenize.SimpleTokenizer;
+import opennlp.tools.tokenize.Tokenizer;
 import opennlp.tools.tokenize.TokenizerFactory;
 import opennlp.tools.tokenize.TokenizerModel;
+import opennlp.tools.tokenize.WhitespaceTokenizer;
 import opennlp.tools.util.XmlUtil;
+import opennlp.tools.util.ext.ExtensionLoader;
 import opennlp.tools.util.jvm.CHMStringInterner;
 import opennlp.tools.util.jvm.HMStringInterner;
 import opennlp.tools.util.jvm.JvmStringInterner;
@@ -82,6 +87,7 @@ import opennlp.tools.util.model.GenericModelSerializer;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -111,6 +117,8 @@ public class ReflectionMetadataTest {
       "int", int.class, "long", long.class, "float", float.class, "double", double.class);
 
   private static final String ARRAY_SUFFIX = "[]";
+
+  private static final String INSTANCE_FIELD = "INSTANCE";
 
   private static ShippedMetadata shipped;
 
@@ -201,6 +209,21 @@ public class ReflectionMetadataTest {
   void testStemmerRoutinesAreRegistered(Class<?> stemmer) {
     assertTrue(shipped.allDeclaredMethods(stemmer.getName()),
         stemmer.getName() + " finds its routines through method handles");
+  }
+
+  static Stream<Arguments> singletonTokenizers() {
+    return Stream.of(Arguments.of(WhitespaceTokenizer.class, WhitespaceTokenizer.INSTANCE),
+        Arguments.of(SimpleTokenizer.class, SimpleTokenizer.INSTANCE));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("singletonTokenizers")
+  void testSingletonHasItsInstanceFieldRegistered(Class<?> singleton, Tokenizer instance) {
+    // the constructor is private, so ExtensionLoader reads the INSTANCE field instead
+    assertSame(instance, ExtensionLoader.instantiateExtension(Tokenizer.class, singleton.getName()));
+    assertTrue(shipped.fields(singleton.getName()).contains(INSTANCE_FIELD),
+        singleton.getName() + " needs its " + INSTANCE_FIELD + " field registered, found "
+            + shipped.fields(singleton.getName()));
   }
 
   static Stream<String> registeredTypes() {
