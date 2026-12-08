@@ -63,7 +63,8 @@ public record TextArtifact(Span span, String type) {
 
   /**
    * Zero-width and other invisible format characters, such as U+200B ZERO WIDTH SPACE or
-   * U+00AD SOFT HYPHEN, reported by a detector's contextual rules.
+   * U+00AD SOFT HYPHEN, and variation selectors with no base or in runs, reported by a
+   * detector's contextual rules.
    */
   public static final String TYPE_ZERO_WIDTH = "zero-width";
 

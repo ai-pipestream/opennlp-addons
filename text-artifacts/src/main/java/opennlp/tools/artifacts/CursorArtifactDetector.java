@@ -39,6 +39,14 @@ import opennlp.tools.util.normalizer.CodePointSet;
  * a pictograph or emoji variation selector is also left unreported. Other occurrences and
  * runs of two or more are reported. These rules do not validate orthography.</p>
  *
+ * <p>Variation selectors, U+180B to U+180D, U+180F, U+FE00 to U+FE0F and U+E0100 to
+ * U+E01EF, are also reported as zero-width: a run of two or more, which no variation
+ * sequence has, and a single one with no base, at the start of the text or after white
+ * space or a control character. A run of selectors after an emoji can hide data.
+ * A single selector after any other character is left unreported; the detector does not
+ * check it against the registered variation sequences. A zero-width finding next to
+ * another one is joined to it.</p>
+ *
  * <p>Mojibake candidates are maximal non-ASCII runs for which Windows-1252 or ISO-8859-1
  * reverse mappings form valid UTF-8. A run that is a single UTF-8 sequence right after a
  * letter or digit must also look like the mojibake of a lower-case word or decode to a
@@ -252,6 +260,11 @@ public final class CursorArtifactDetector implements ArtifactDetector {
         i = flushZeroWidth(text, i, artifacts);
         continue;
       }
+      if (type == null && types.contains(TextArtifact.TYPE_ZERO_WIDTH)
+          && isVariationSelector(codePoint)) {
+        i = flushVariationSelectors(text, i, artifacts);
+        continue;
+      }
       if (type == null && types.contains(TextArtifact.TYPE_UNICODE_TAG)
           && isUnicodeTag(codePoint)) {
         i = flushUnicodeTags(text, i, artifacts);
@@ -313,6 +326,68 @@ public final class CursorArtifactDetector implements ArtifactDetector {
    */
   private boolean isZeroWidth(int codePoint) {
     return ZERO_WIDTH.contains(codePoint);
+  }
+
+  /**
+   * Whether the code point is a variation selector.
+   *
+   * @param codePoint The code point.
+   * @return {@code true} for the Mongolian free variation selectors U+180B to U+180D and
+   *         U+180F, and for U+FE00 to U+FE0F and U+E0100 to U+E01EF.
+   */
+  private boolean isVariationSelector(int codePoint) {
+    return (codePoint >= 0x180B && codePoint <= 0x180D) || codePoint == 0x180F
+        || (codePoint >= 0xFE00 && codePoint <= VARIATION_SELECTOR_16)
+        || (codePoint >= 0xE0100 && codePoint <= 0xE01EF);
+  }
+
+  /**
+   * Resolves a maximal run of variation selectors. A run of two or more is reported, and
+   * so is a single selector at the start of the text or after white space or a control
+   * character.
+   *
+   * @param text The text.
+   * @param start The index of the first variation selector.
+   * @param artifacts The list to add a finding to, when the run is one.
+   * @return The index of the first character after the run.
+   */
+  private int flushVariationSelectors(CharSequence text, int start,
+      List<TextArtifact> artifacts) {
+    int end = start;
+    int count = 0;
+    while (end < text.length()) {
+      final int codePoint = Character.codePointAt(text, end);
+      if (!isVariationSelector(codePoint)) {
+        break;
+      }
+      count++;
+      end += Character.charCount(codePoint);
+    }
+    final int base = before(text, start);
+    if (count >= 2 || base < 0 || StringUtil.isUnicodeWhitespace(base)
+        || Character.getType(base) == Character.CONTROL) {
+      addZeroWidth(artifacts, start, end);
+    }
+    return end;
+  }
+
+  /**
+   * Adds a zero-width finding, joining it to a zero-width finding that ends where it
+   * starts.
+   *
+   * @param artifacts The findings so far.
+   * @param start The start of the finding.
+   * @param end The end of the finding.
+   */
+  private void addZeroWidth(List<TextArtifact> artifacts, int start, int end) {
+    final int last = artifacts.size() - 1;
+    if (last >= 0 && artifacts.get(last).span().getEnd() == start
+        && TextArtifact.TYPE_ZERO_WIDTH.equals(artifacts.get(last).type())) {
+      artifacts.set(last, new TextArtifact(new Span(artifacts.get(last).span().getStart(), end),
+          TextArtifact.TYPE_ZERO_WIDTH));
+    } else {
+      artifacts.add(new TextArtifact(new Span(start, end), TextArtifact.TYPE_ZERO_WIDTH));
+    }
   }
 
   /**
@@ -422,7 +497,7 @@ public final class CursorArtifactDetector implements ArtifactDetector {
       end += Character.charCount(codePoint);
     }
     if (count >= 2) {
-      artifacts.add(new TextArtifact(new Span(start, end), TextArtifact.TYPE_ZERO_WIDTH));
+      addZeroWidth(artifacts, start, end);
       return end;
     }
     final int previous = before(text, start);
@@ -433,7 +508,7 @@ public final class CursorArtifactDetector implements ArtifactDetector {
     if (hasLetterBefore(text, start) && hasLetterAfter(text, end)) {
       return end;
     }
-    artifacts.add(new TextArtifact(new Span(start, end), TextArtifact.TYPE_ZERO_WIDTH));
+    addZeroWidth(artifacts, start, end);
     return end;
   }
 

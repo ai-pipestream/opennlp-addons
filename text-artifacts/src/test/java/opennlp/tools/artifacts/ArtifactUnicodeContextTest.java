@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.stream.Stream;
 
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -167,5 +168,67 @@ public class ArtifactUnicodeContextTest {
   @ValueSource(strings = {"Silben\u00ADtrennung", "x\u2062y", "\u1828\u180E\u1820"})
   void testInvisibleFormatCharacterBetweenLettersIsKept(String text) {
     assertEquals(List.of(), new CursorArtifactDetector().detect(text));
+  }
+
+  /**
+   * Supplies variation selectors with no base or in runs, with the reported span.
+   *
+   * @return Source text and the reported span.
+   */
+  private static Stream<Arguments> strayVariationSelectors() {
+    final StringBuilder smuggled = new StringBuilder().appendCodePoint(0x1F600);
+    for (final char c : "secret".toCharArray()) {
+      smuggled.appendCodePoint(0xE0100 + c);
+    }
+    return Stream.of(
+        Arguments.of(cp(0xFE0F) + "text", new Span(0, 1)),
+        Arguments.of("a " + cp(0xFE0E) + "b", new Span(2, 3)),
+        Arguments.of("line\n" + cp(0xE0100) + "x", new Span(5, 7)),
+        Arguments.of(cp('a', 0xFE0F, 0xFE0F, 'b'), new Span(1, 3)),
+        Arguments.of(cp(0x2764, 0xFE0F, 0xFE0F), new Span(1, 3)),
+        Arguments.of(cp(0x1820, 0x180B, 0x180C), new Span(1, 3)),
+        Arguments.of(cp('x', 0x200B, 0x200B, 0xFE0F, 0xFE0F, 'y'), new Span(1, 5)),
+        Arguments.of(smuggled.toString(), new Span(2, smuggled.length())));
+  }
+
+  /**
+   * Reports a variation selector with no base, after whitespace or at the start, and a
+   * run of two or more, which no variation sequence has. Hidden data can be written as
+   * such a run after an emoji.
+   *
+   * @param text The source text.
+   * @param span The expected span.
+   */
+  @ParameterizedTest
+  @MethodSource("strayVariationSelectors")
+  void testStrayVariationSelectorsAreReported(String text, Span span) {
+    assertEquals(List.of(new TextArtifact(span, TextArtifact.TYPE_ZERO_WIDTH)),
+        new CursorArtifactDetector().detect(text));
+  }
+
+  /**
+   * Leaves single variation selectors after a base unreported: emoji and text
+   * presentation, a keycap, a flag ZWJ sequence, an ideographic variation sequence and a
+   * Mongolian free variation selector.
+   *
+   * @param text The source text.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"\u2764\uFE0F", "\u263A\uFE0E", "#\uFE0F\u20E3",
+      "\uD83C\uDFF3\uFE0F\u200D\uD83C\uDF08", "\u845B\uDB40\uDD00", "\u1820\u180B\u1821",
+      "\u2229\uFE00"})
+  void testVariationSequencesAreKept(String text) {
+    assertEquals(List.of(), new CursorArtifactDetector().detect(text));
+  }
+
+  /** Variation selectors are not reported when the zero-width type is not selected. */
+  @Test
+  void testVariationSelectorsFollowTheZeroWidthType() {
+    final String text = cp(0xFE0F, 'a', 0xFE0F, 0xFE0F);
+    assertEquals(List.of(), new CursorArtifactDetector(
+        Set.of(TextArtifact.TYPE_CONTROL)).detect(text));
+    assertEquals(List.of(new TextArtifact(new Span(0, 1), TextArtifact.TYPE_ZERO_WIDTH),
+        new TextArtifact(new Span(2, 4), TextArtifact.TYPE_ZERO_WIDTH)),
+        new CursorArtifactDetector(Set.of(TextArtifact.TYPE_ZERO_WIDTH)).detect(text));
   }
 }
