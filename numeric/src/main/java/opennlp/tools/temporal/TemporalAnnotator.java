@@ -19,17 +19,15 @@ package opennlp.tools.temporal;
 
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
-import opennlp.tools.document.Annotation;
 import opennlp.tools.document.Document;
 import opennlp.tools.document.DocumentAnnotator;
 import opennlp.tools.document.LayerKey;
 import opennlp.tools.document.Layers;
+import opennlp.tools.extraction.MentionLayer;
 import opennlp.tools.util.ParamChecks;
-import opennlp.tools.util.Span;
 
 /**
  * Extracts calendar mentions from the original document text into {@link #TEMPORALS}.
@@ -57,7 +55,12 @@ public final class TemporalAnnotator implements DocumentAnnotator {
   public static final LayerKey<TemporalExpression> TEMPORALS =
       Layers.key("temporals", TemporalExpression.class);
 
+  private static final String EXTRACTOR = "extractor";
+
   private final TemporalExtractor extractor;
+
+  private final MentionLayer<TemporalExpression> layer =
+      new MentionLayer<>(TEMPORALS, TemporalExpression::span);
 
   /** The configured reference date, or {@code null} to select one from the text. */
   private final LocalDate reference;
@@ -70,7 +73,7 @@ public final class TemporalAnnotator implements DocumentAnnotator {
    * @throws IllegalArgumentException Thrown if {@code extractor} is {@code null}.
    */
   public TemporalAnnotator(TemporalExtractor extractor) {
-    ParamChecks.requireNonNullArg(extractor, "extractor");
+    ParamChecks.requireNonNullArg(extractor, EXTRACTOR);
     this.extractor = extractor;
     this.reference = null;
   }
@@ -86,7 +89,7 @@ public final class TemporalAnnotator implements DocumentAnnotator {
    * @throws IllegalArgumentException Thrown if a parameter is {@code null}.
    */
   public TemporalAnnotator(TemporalExtractor extractor, LocalDate reference) {
-    ParamChecks.requireNonNullArg(extractor, "extractor");
+    ParamChecks.requireNonNullArg(extractor, EXTRACTOR);
     ParamChecks.requireNonNullArg(reference, "reference");
     this.extractor = extractor;
     this.reference = reference;
@@ -103,61 +106,25 @@ public final class TemporalAnnotator implements DocumentAnnotator {
    */
   @Override
   public Document annotate(Document document) {
-    ParamChecks.requireNonNullArg(document, "document");
-    if (document.layers().contains(TEMPORALS)) {
-      throw new IllegalArgumentException("layer is already present: " + TEMPORALS);
-    }
-    final List<Annotation<TemporalExpression>> mentions = new ArrayList<>();
-    for (final TemporalExpression expression : resolved(document.text())) {
-      mentions.add(new Annotation<>(expression.span(), expression));
-    }
-    return document.with(TEMPORALS, mentions);
+    layer.requireAbsent(document);
+    return layer.with(document, resolved(document.text()));
   }
 
   /**
-   * Extracts and validates mentions using a configured or textual reference date.
+   * Extracts and checks mentions using a configured or textual reference date.
    *
    * @param text The document text. Must not be {@code null}.
-   * @return The non-null mentions in text order.
+   * @return The checked mentions in text order.
    * @throws IllegalArgumentException Thrown if an extraction result is invalid.
    */
   private List<TemporalExpression> resolved(CharSequence text) {
     if (reference != null) {
-      return checked(extractor.extract(text, reference), text.length());
+      return layer.checked(extractor.extract(text, reference), text.length());
     }
-    final List<TemporalExpression> absolute = checked(extractor.extract(text), text.length());
+    final List<TemporalExpression> absolute = layer.checked(extractor.extract(text), text.length());
     final LocalDate dateline = dateline(absolute);
-    return dateline == null ? absolute : checked(extractor.extract(text, dateline), text.length());
-  }
-
-  /**
-   * Validates one extraction result before using it for date selection or annotation.
-   *
-   * @param mentions The provider result.
-   * @param textLength The document length in UTF-16 code units.
-   * @return The validated result without copying or reordering.
-   * @throws IllegalArgumentException Thrown if the result is null, contains null, or has
-   *         out-of-bounds, unordered, or overlapping spans.
-   */
-  private List<TemporalExpression> checked(List<TemporalExpression> mentions, int textLength) {
-    if (mentions == null) {
-      throw new IllegalArgumentException("extractor returned a null result");
-    }
-    int previousEnd = 0;
-    for (final TemporalExpression mention : mentions) {
-      if (mention == null) {
-        throw new IllegalArgumentException("extractor returned a null mention");
-      }
-      final Span span = mention.span();
-      if (span.getEnd() > textLength) {
-        throw new IllegalArgumentException("extractor returned a span beyond the text: " + span);
-      }
-      if (span.getStart() < previousEnd) {
-        throw new IllegalArgumentException("extractor returned an unordered or overlapping span: " + span);
-      }
-      previousEnd = span.getEnd();
-    }
-    return mentions;
+    return dateline == null ? absolute
+        : layer.checked(extractor.extract(text, dateline), text.length());
   }
 
   /**

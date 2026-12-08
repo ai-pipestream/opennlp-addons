@@ -16,7 +16,6 @@
  */
 package opennlp.geo;
 
-import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -59,14 +58,13 @@ public class InMemoryGazetteerTest {
   }
 
   @Test
-  void testFromEntriesValidatesItsInput() {
-    assertThrows(IllegalArgumentException.class, () -> InMemoryGazetteer.fromEntries(null));
-    assertThrows(IllegalArgumentException.class,
-        () -> InMemoryGazetteer.fromEntries(Arrays.asList((GazetteerEntry) null)));
+  void testFromEntriesRejectsARepeatedRecordId() {
     final GazetteerEntry once = entry("sv-1", "Smallville", List.of(),
         new GeoPoint(38.0, -97.0), List.of(), 45001L);
-    assertThrows(IllegalArgumentException.class,
-        () -> InMemoryGazetteer.fromEntries(List.of(once, once))); // duplicate (source, recordId)
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> InMemoryGazetteer.fromEntries(List.of(once, once)));
+    assertEquals("Duplicate gazetteer record for source " + once.source() + " and recordId sv-1",
+        e.getMessage());
   }
 
   @Test

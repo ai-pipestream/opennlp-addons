@@ -25,6 +25,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -112,39 +113,43 @@ public class GazetteerEntryTest {
         () -> e.attributes().put("x", new AttributeValue("v", "s", "")));
   }
 
-  @Test
-  void testRejectsNullEmptyOrBlankSource() {
-    for (final String source : new String[] {null, "", " "}) {
-      assertMessage("source must not be null or blank", () -> entry(source, "1", "n", List.of(),
-          TOKYO, null, List.of(), 0L, null, Map.of()));
-    }
+  @ParameterizedTest
+  @NullSource
+  @ValueSource(strings = {"", " ", "\t", "\u00A0", "\u3000", "\u2028"})
+  void testRejectsNullEmptyOrBlankSource(String source) {
+    assertMessage("source must not be null or blank", () -> entry(source, "1", "n", List.of(),
+        TOKYO, null, List.of(), 0L, null, Map.of()));
+  }
+
+  @ParameterizedTest
+  @NullSource
+  @ValueSource(strings = {"", " ", "\t", "\u00A0", "\u3000", "\u2028"})
+  void testRejectsNullEmptyOrBlankRecordId(String recordId) {
+    assertMessage("recordId must not be null or blank", () -> entry("s", recordId, "n",
+        List.of(), TOKYO, null, List.of(), 0L, null, Map.of()));
+  }
+
+  @ParameterizedTest
+  @NullSource
+  @ValueSource(strings = {"", " ", "\t", "\u00A0", "\u3000", "\u2028"})
+  void testRejectsNullEmptyOrBlankName(String name) {
+    assertMessage("name must not be null or blank", () -> entry("s", "1", name, List.of(),
+        TOKYO, null, List.of(), 0L, null, Map.of()));
   }
 
   @Test
-  void testRejectsNullEmptyOrBlankRecordId() {
-    for (final String recordId : new String[] {null, "", "\t"}) {
-      assertMessage("recordId must not be null or blank", () -> entry("s", recordId, "n",
-          List.of(), TOKYO, null, List.of(), 0L, null, Map.of()));
-    }
-  }
-
-  @Test
-  void testRejectsNullEmptyOrBlankName() {
-    for (final String name : new String[] {null, "", "  "}) {
-      assertMessage("name must not be null or blank", () -> entry("s", "1", name, List.of(),
-          TOKYO, null, List.of(), 0L, null, Map.of()));
-    }
-  }
-
-  @Test
-  void testRejectsBadAlternateNames() {
+  void testRejectsNullAlternateNames() {
     assertMessage("alternateNames must not be null", () -> entry("s", "1", "n", null,
         TOKYO, null, List.of(), 0L, null, Map.of()));
-    for (final String alternateName : new String[] {null, "", " "}) {
-      assertMessage("alternateNames must not contain a null or blank element",
-          () -> entry("s", "1", "n", Arrays.asList("ok", alternateName), TOKYO, null, List.of(),
-              0L, null, Map.of()));
-    }
+  }
+
+  @ParameterizedTest
+  @NullSource
+  @ValueSource(strings = {"", " ", "\t", "\u00A0", "\u3000", "\u2028"})
+  void testRejectsANullOrBlankAlternateName(String alternateName) {
+    assertMessage("alternateNames must not contain a null or blank element",
+        () -> entry("s", "1", "n", Arrays.asList("ok", alternateName), TOKYO, null, List.of(),
+            0L, null, Map.of()));
   }
 
   @Test
@@ -161,14 +166,18 @@ public class GazetteerEntryTest {
   }
 
   @Test
-  void testRejectsBadContainment() {
+  void testRejectsNullContainment() {
     assertMessage("containment must not be null", () -> entry("s", "1", "n", List.of(), TOKYO,
         null, null, 0L, null, Map.of()));
-    for (final String level : new String[] {null, "", " "}) {
-      assertMessage("containment must not contain a null or blank element",
-          () -> entry("s", "1", "n", List.of(), TOKYO, null, Arrays.asList("ok", level), 0L, null,
-              Map.of()));
-    }
+  }
+
+  @ParameterizedTest
+  @NullSource
+  @ValueSource(strings = {"", " ", "\t", "\u00A0", "\u3000", "\u2028"})
+  void testRejectsANullOrBlankContainmentLevel(String level) {
+    assertMessage("containment must not contain a null or blank element",
+        () -> entry("s", "1", "n", List.of(), TOKYO, null, Arrays.asList("ok", level), 0L, null,
+            Map.of()));
   }
 
   @Test
@@ -177,12 +186,11 @@ public class GazetteerEntryTest {
         null, List.of(), -1L, null, Map.of()));
   }
 
-  @Test
-  void testRejectsBlankFeatureClass() {
-    for (final String featureClass : new String[] {"", " "}) {
-      assertMessage("featureClass must be null when unknown, not blank", () -> entry("s", "1",
-          "n", List.of(), TOKYO, null, List.of(), 0L, featureClass, Map.of()));
-    }
+  @ParameterizedTest
+  @ValueSource(strings = {"", " ", "\t", "\u00A0", "\u3000", "\u2028"})
+  void testRejectsBlankFeatureClass(String featureClass) {
+    assertMessage("featureClass must be null when unknown, not blank", () -> entry("s", "1",
+        "n", List.of(), TOKYO, null, List.of(), 0L, featureClass, Map.of()));
   }
 
   @Test
@@ -193,12 +201,16 @@ public class GazetteerEntryTest {
     nullValue.put("key", null);
     assertMessage("attributes must not contain a null or blank key or a null value",
         () -> entry("s", "1", "n", List.of(), TOKYO, null, List.of(), 0L, null, nullValue));
-    for (final String key : new String[] {"", " "}) {
-      final Map<String, AttributeValue> blankKey = new HashMap<>();
-      blankKey.put(key, new AttributeValue("v", "s", ""));
-      assertMessage("attributes must not contain a null or blank key or a null value",
-          () -> entry("s", "1", "n", List.of(), TOKYO, null, List.of(), 0L, null, blankKey));
-    }
+  }
+
+  @ParameterizedTest
+  @NullSource
+  @ValueSource(strings = {"", " ", "\t", "\u00A0", "\u3000", "\u2028"})
+  void testRejectsANullOrBlankAttributeKey(String key) {
+    final Map<String, AttributeValue> blankKey = new HashMap<>();
+    blankKey.put(key, new AttributeValue("v", "s", ""));
+    assertMessage("attributes must not contain a null or blank key or a null value",
+        () -> entry("s", "1", "n", List.of(), TOKYO, null, List.of(), 0L, null, blankKey));
   }
 
   private static void assertMessage(String expected, Executable e) {

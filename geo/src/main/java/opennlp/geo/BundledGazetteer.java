@@ -16,7 +16,6 @@
  */
 package opennlp.geo;
 
-import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -33,7 +32,6 @@ import opennlp.tools.geo.Gazetteer;
 import opennlp.tools.geo.GazetteerEntry;
 import opennlp.tools.geo.GeoPoint;
 import opennlp.tools.util.InvalidFormatException;
-import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.StringUtil;
 
 /**
@@ -43,11 +41,10 @@ import opennlp.tools.util.StringUtil;
  * resource and line of a malformed row. After loading an instance is immutable and
  * thread-safe.
  *
- * <p>Lookup uses the one matching rule of this module's gazetteers: names and queries are
- * folded through NFC, case fold, accent fold and
- * <a href="https://unicode.org/reports/tr29/">UAX&#160;#29</a> word tokens joined by one
- * space, so queries match across case, accents, whitespace and hyphenation. The bundled table
- * is pure ASCII; native-script names are not matchable against it.</p>
+ * <p>Lookup uses the {@linkplain opennlp.geo name matching rule of this package}, so queries
+ * match across case, accents, whitespace and hyphenation. The bundled table is pure ASCII:
+ * {@code Zürich} finds the row named {@code Zurich}, but a name in a script without an ASCII
+ * folding, such as {@code 東京}, finds nothing.</p>
  *
  * <p>{@link #lookup(CharSequence)} returns candidates ordered by population descending, then a
  * feature-class prior ({@link GazetteerEntry#FEATURE_CLASS_CITY} before
@@ -72,6 +69,9 @@ public final class BundledGazetteer implements Gazetteer {
 
   /** The number of semicolon separated fields in one row of the bundled table format. */
   private static final int FIELD_COUNT = 11;
+
+  /** The separator between the key and the value of one attribute pair. */
+  private static final char ATTRIBUTE_SEPARATOR = '=';
 
   private final GazetteerIndex index;
 
@@ -101,15 +101,12 @@ public final class BundledGazetteer implements Gazetteer {
   /** {@inheritDoc} */
   @Override
   public List<GazetteerEntry> lookup(CharSequence name) {
-    ParamChecks.requireNonNullArg(name, "name");
     return index.lookup(name);
   }
 
   /** {@inheritDoc} */
   @Override
   public Optional<GazetteerEntry> byId(String source, String recordId) {
-    ParamChecks.requireNonNullArg(source, "source");
-    ParamChecks.requireNonNullArg(recordId, "recordId");
     return index.byId(source, recordId);
   }
 
@@ -134,9 +131,10 @@ public final class BundledGazetteer implements Gazetteer {
    * and featureClass may be empty for unknown, and attributes is a pipe separated list of
    * {@code key=value} pairs (possibly empty) whose provenance is the row's source. A line
    * starting with {@code #} is a comment; blank lines are skipped; data rows carry no inline
-   * comments.</p>
+   * comments. Fields are not trimmed.</p>
    *
-   * @param in           The table content, read fully as UTF-8 and closed.
+   * @param in           The table content, read fully as UTF-8 and closed. A leading byte order
+   *                     mark is ignored.
    * @param resourceName The name to report in error messages.
    * @return The parsed entries in file order, never {@code null}.
    * @throws IOException Thrown if reading fails.
@@ -144,107 +142,11 @@ public final class BundledGazetteer implements Gazetteer {
    *     {@code resourceName} and the line number.
    */
   static List<GazetteerEntry> parse(InputStream in, String resourceName) throws IOException {
-    final List<GazetteerEntry> entries = new ArrayList<>();
-    try (BufferedReader reader = GazetteerIndex.utf8Reader(in)) {
-      String line;
-      int lineNumber = 0;
-      while ((line = reader.readLine()) != null) {
-        lineNumber++;
-        if (StringUtil.isUnicodeBlank(line) || line.charAt(0) == '#') {
-          continue;
-        }
-        entries.add(parseRow(line, resourceName, lineNumber));
-      }
+    final Rows rows = new Rows(resourceName);
+    try (InputStream table = in) {
+      GazetteerIndex.readDataLines(table, true, rows::add);
     }
-    return entries;
-  }
-
-  /**
-   * Parses one data line into a gazetteer entry.
-   *
-   * @throws InvalidFormatException Thrown if the line is malformed; the message names
-   *     {@code resourceName} and {@code lineNumber}.
-   */
-  private static GazetteerEntry parseRow(String line, String resourceName, int lineNumber)
-      throws InvalidFormatException {
-    final String[] fields = StringUtil.split(line, FIELD_SEPARATOR, GazetteerIndex.KEEP_EMPTY_FIELDS);
-    if (fields.length != FIELD_COUNT) {
-      throw malformed(resourceName, lineNumber, line, null);
-    }
-    try {
-      final double latitude = Double.parseDouble(fields[4]);
-      final double longitude = Double.parseDouble(fields[5]);
-      final long population = Long.parseLong(fields[8]);
-      return new GazetteerEntry(
-          fields[0],
-          fields[1],
-          fields[2],
-          splitList(fields[3]),
-          new GeoPoint(latitude, longitude),
-          fields[6].isEmpty() ? null : fields[6],
-          splitList(fields[7]),
-          population,
-          fields[9].isEmpty() ? null : fields[9],
-          parseAttributes(fields[10], fields[0]));
-    } catch (IllegalArgumentException e) {
-      // Includes NumberFormatException from the numeric fields and the record validations.
-      throw malformed(resourceName, lineNumber, line, e);
-    }
-  }
-
-  /**
-   * Splits a pipe separated list field. An empty field yields an empty list, and empty elements
-   * from a leading, trailing, or doubled pipe surface through {@link GazetteerEntry}'s
-   * validation.
-   *
-   * @return The list of field values, never {@code null}.
-   */
-  private static List<String> splitList(String field) {
-    if (field.isEmpty()) {
-      return List.of();
-    }
-    return List.of(StringUtil.split(field, LIST_SEPARATOR, GazetteerIndex.KEEP_EMPTY_FIELDS));
-  }
-
-  /**
-   * Parses the attributes field of pipe separated {@code key=value} pairs, taking {@code source}
-   * as each attribute's provenance.
-   *
-   * @return The attribute map keyed by attribute name, never {@code null}.
-   * @throws IllegalArgumentException Thrown if a pair is not {@code key=value} or a key repeats.
-   */
-  private static Map<String, AttributeValue> parseAttributes(String field, String source) {
-    if (field.isEmpty()) {
-      return Map.of();
-    }
-    final Map<String, AttributeValue> attributes = new LinkedHashMap<>();
-    for (final String pair : splitList(field)) {
-      final int equals = pair.indexOf('=');
-      if (equals <= 0 || equals == pair.length() - 1) {
-        throw new IllegalArgumentException("Attribute pair must have the form key=value, got: "
-            + pair);
-      }
-      final String key = pair.substring(0, equals);
-      if (attributes.putIfAbsent(key,
-          new AttributeValue(pair.substring(equals + 1), source, "")) != null) {
-        throw new IllegalArgumentException("Duplicate attribute key: " + key);
-      }
-    }
-    return attributes;
-  }
-
-  /**
-   * Builds the exception for a malformed row, naming the resource and line and chaining the
-   * given cause when present.
-   *
-   * @return The exception to throw for the malformed row.
-   */
-  private static InvalidFormatException malformed(String resourceName, int lineNumber,
-                                                  String line, Throwable cause) {
-    final String message = "Malformed gazetteer data in " + resourceName + " at line "
-        + lineNumber + ": " + line;
-    return cause == null
-        ? new InvalidFormatException(message) : new InvalidFormatException(message, cause);
+    return rows.entries;
   }
 
   /**
@@ -272,5 +174,106 @@ public final class BundledGazetteer implements Gazetteer {
    */
   private static final class Holder {
     static final BundledGazetteer INSTANCE = new BundledGazetteer(load());
+  }
+
+  /** Collects the entries of one table in the bundled format, naming it in format errors. */
+  private static final class Rows {
+
+    private final String resourceName;
+    private final List<GazetteerEntry> entries = new ArrayList<>();
+
+    /**
+     * Starts an empty collection.
+     *
+     * @param resourceName The name of the table, reported in error messages.
+     */
+    private Rows(String resourceName) {
+      this.resourceName = resourceName;
+    }
+
+    /**
+     * Parses one data line into an entry and appends it.
+     *
+     * @throws InvalidFormatException Thrown if the line is malformed; the message names the
+     *     resource and {@code lineNumber}.
+     */
+    private void add(String line, int lineNumber) throws InvalidFormatException {
+      final String[] fields =
+          StringUtil.split(line, FIELD_SEPARATOR, GazetteerIndex.KEEP_EMPTY_FIELDS);
+      if (fields.length != FIELD_COUNT) {
+        throw malformed(lineNumber, line, null);
+      }
+      try {
+        entries.add(new GazetteerEntry(
+            fields[0],
+            fields[1],
+            fields[2],
+            list(fields[3]),
+            new GeoPoint(Double.parseDouble(fields[4]), Double.parseDouble(fields[5])),
+            fields[6].isEmpty() ? null : fields[6],
+            list(fields[7]),
+            Long.parseLong(fields[8]),
+            fields[9].isEmpty() ? null : fields[9],
+            attributes(fields[10], fields[0])));
+      } catch (IllegalArgumentException e) {
+        // Includes NumberFormatException from the numeric fields and the record validations.
+        throw malformed(lineNumber, line, e);
+      }
+    }
+
+    /**
+     * Splits a pipe separated list field. An empty field yields an empty list, and empty
+     * elements from a leading, trailing, or doubled pipe surface through
+     * {@link GazetteerEntry}'s validation.
+     *
+     * @return The list of field values, never {@code null}.
+     */
+    private List<String> list(String field) {
+      if (field.isEmpty()) {
+        return List.of();
+      }
+      return List.of(StringUtil.split(field, LIST_SEPARATOR, GazetteerIndex.KEEP_EMPTY_FIELDS));
+    }
+
+    /**
+     * Parses the attributes field of pipe separated {@code key=value} pairs, taking
+     * {@code source} as each attribute's provenance.
+     *
+     * @return The attribute map keyed by attribute name, never {@code null}.
+     * @throws IllegalArgumentException Thrown if a pair is not {@code key=value} or a key
+     *     repeats.
+     */
+    private Map<String, AttributeValue> attributes(String field, String source) {
+      if (field.isEmpty()) {
+        return Map.of();
+      }
+      final Map<String, AttributeValue> attributes = new LinkedHashMap<>();
+      for (final String pair : list(field)) {
+        final int equals = pair.indexOf(ATTRIBUTE_SEPARATOR);
+        if (equals <= 0 || equals == pair.length() - 1) {
+          throw new IllegalArgumentException(
+              "Attribute pair must have the form key=value, got: " + pair);
+        }
+        final String key = pair.substring(0, equals);
+        if (attributes.putIfAbsent(key,
+            new AttributeValue(pair.substring(equals + 1), source, "")) != null) {
+          throw new IllegalArgumentException("Duplicate attribute key: " + key);
+        }
+      }
+      return attributes;
+    }
+
+    /**
+     * Builds the exception for a malformed row, naming the resource and line and chaining the
+     * given cause when present.
+     *
+     * @return The exception to throw for the malformed row.
+     */
+    private InvalidFormatException malformed(int lineNumber, String line, Throwable cause) {
+      final String message = "Malformed gazetteer data in " + resourceName + " at line "
+          + lineNumber + ": " + line;
+      return cause == null
+          ? new InvalidFormatException(message) : new InvalidFormatException(message, cause);
+    }
   }
 }

@@ -42,21 +42,41 @@ class EcbFxRatesPaddingTest {
   /**
    * Supplies control characters at boundaries where trimming could remove them.
    *
-   * @return Descriptions and malformed CSV tables.
+   * @return Descriptions, malformed CSV tables and the expected messages.
    */
   private static Stream<Arguments> corruptedFields() {
     return Stream.of(
-        Arguments.of("currency prefix", "Date,\u0000USD,JPY\n" + RECORD),
-        Arguments.of("currency suffix", "Date,USD\u0000,JPY\n" + RECORD),
-        Arguments.of("header final field", "Date,USD,JPY,\u0000\n" + RECORD),
-        Arguments.of("date prefix", HEADER + "\u00002026-07-14,1.25,150\n"),
-        Arguments.of("date suffix", HEADER + "2026-07-14\u0000,1.25,150\n"),
-        Arguments.of("rate prefix", HEADER + "2026-07-14,\u00001.25,150\n"),
-        Arguments.of("rate suffix", HEADER + "2026-07-14,1.25\u0000,150\n"),
-        Arguments.of("missing marker prefix", HEADER + "2026-07-14,1.25,\u0000N/A\n"),
-        Arguments.of("missing marker suffix", HEADER + "2026-07-14,1.25,N/A\u0000\n"),
-        Arguments.of("empty quote", HEADER + "2026-07-14,1.25,\u0000\n"),
-        Arguments.of("record final field", HEADER + "2026-07-14,1.25,150,\u0000\n"));
+        Arguments.of("currency prefix", "Date,\u0000USD,JPY\n" + RECORD, header(5)),
+        Arguments.of("currency suffix", "Date,USD\u0000,JPY\n" + RECORD, header(8)),
+        Arguments.of("header final field", "Date,USD,JPY,\u0000\n" + RECORD, header(13)),
+        Arguments.of("date prefix", HEADER + "\u00002026-07-14,1.25,150\n", record(0)),
+        Arguments.of("date suffix", HEADER + "2026-07-14\u0000,1.25,150\n", record(10)),
+        Arguments.of("rate prefix", HEADER + "2026-07-14,\u00001.25,150\n", record(11)),
+        Arguments.of("rate suffix", HEADER + "2026-07-14,1.25\u0000,150\n", record(15)),
+        Arguments.of("missing marker prefix", HEADER + "2026-07-14,1.25,\u0000N/A\n", record(16)),
+        Arguments.of("missing marker suffix", HEADER + "2026-07-14,1.25,N/A\u0000\n", record(19)),
+        Arguments.of("empty quote", HEADER + "2026-07-14,1.25,\u0000\n", record(16)),
+        Arguments.of("record final field", HEADER + "2026-07-14,1.25,150,\u0000\n", record(20)));
+  }
+
+  /**
+   * The message for a control character in the header.
+   *
+   * @param offset The character offset in the header line.
+   * @return The expected message.
+   */
+  private static String header(int offset) {
+    return "line 1: invalid control character at offset " + offset;
+  }
+
+  /**
+   * The message for a control character in the first record.
+   *
+   * @param offset The character offset in the record line.
+   * @return The expected message.
+   */
+  private static String record(int offset) {
+    return "line 2: invalid control character at offset " + offset;
   }
 
   /**
@@ -64,25 +84,44 @@ class EcbFxRatesPaddingTest {
    *
    * @param description The field location.
    * @param csv The malformed input.
+   * @param message The expected error message.
    */
   @ParameterizedTest(name = "{0}")
   @MethodSource("corruptedFields")
-  void testCorruptedField(String description, String csv) {
-    Assertions.assertThrows(InvalidFormatException.class, () -> load(csv), description);
+  void testCorruptedField(String description, String csv, String message) {
+    final InvalidFormatException error =
+        Assertions.assertThrows(InvalidFormatException.class, () -> load(csv), description);
+    Assertions.assertEquals(message, error.getMessage());
   }
 
   /**
-   * Controls that are not Unicode whitespace, the information separators among them, and
-   * format characters are not currency-code padding.
+   * Controls that are not Unicode whitespace, the information separators among them, are
+   * not currency-code padding.
    *
    * @param codePoint The padding character.
    */
   @ParameterizedTest
-  @ValueSource(ints = {0, 1, 7, 8, 14, 27, 28, 29, 30, 31, 127, 0x200B, 0xFEFF})
-  void testNonWhitespacePadding(int codePoint) {
+  @ValueSource(ints = {0, 1, 7, 8, 14, 27, 28, 29, 30, 31, 127})
+  void testControlPadding(int codePoint) {
     final String padding = Character.toString(codePoint);
-    Assertions.assertThrows(InvalidFormatException.class,
+    final InvalidFormatException error = Assertions.assertThrows(InvalidFormatException.class,
         () -> load("Date," + padding + "USD" + padding + ",JPY\n" + RECORD));
+    Assertions.assertEquals(header(5), error.getMessage());
+  }
+
+  /**
+   * Format characters are no whitespace, so they stay part of the currency code.
+   *
+   * @param codePoint The padding character.
+   */
+  @ParameterizedTest
+  @ValueSource(ints = {0x200B, 0xFEFF})
+  void testFormatCharacterPadding(int codePoint) {
+    final String code = Character.toString(codePoint) + "USD" + Character.toString(codePoint);
+    final InvalidFormatException error = Assertions.assertThrows(InvalidFormatException.class,
+        () -> load("Date," + code + ",JPY\n" + RECORD));
+    Assertions.assertEquals("line 1: invalid reference history currency code: " + code,
+        error.getMessage());
   }
 
   /**

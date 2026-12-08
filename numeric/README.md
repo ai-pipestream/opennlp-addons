@@ -17,13 +17,42 @@ limitations under the License.
 
 # numeric
 
-Optional OpenNLP components, published as `org.apache.opennlp.addons:numeric`.
+Model-free extraction of money amounts, quantities and dates for OpenNLP documents,
+published as `org.apache.opennlp.addons:numeric`.
 
-Build and run the module tests from the repository root:
+- `CursorMoneyExtractor` reads amounts with a currency symbol, an ISO 4217 code or an
+  English currency word, such as `$1.2M`, `USD 100` or `50 euros`, and normalizes them
+  to a `BigDecimal` and a currency code. `CursorMoneyExtractor.forRegion(Locale)`
+  reads the notation of a region, such as the German `1.234,56 €`.
+- `CursorQuantityExtractor` reads numbers with a unit or a percent sign, such as
+  `2.5km`, `120 m²` or `45%`, and leaves currency amounts to the money extractor.
+- `CursorTemporalExtractor` reads ISO dates, English calendar dates and relative
+  expressions such as `yesterday` or `in 3 days`, resolved against a reference date.
+- `EcbFxRates` loads an ECB reference rate history CSV, and
+  `MoneyConversionAnnotator` converts the amounts of a document with it.
+- `NumericPacks` assembles ready-made pipelines, optionally for a region, whose
+  `Locale` selects the number notation and the currency symbol defaults.
+
+Amounts and quantities are read in the decimal digits of every script, with
+Unicode spaces, minus and percent signs, currency signs, superscript unit exponents
+and fullwidth forms. The manual chapter lists what is read and what is out of scope.
+
+## Documentation
+
+The [numeric extraction chapter](../opennlp-addons-docs/src/docbkx/numeric.xml) of
+the add-ons manual describes the extractors, the annotator contracts, the rate table
+format and the supported notations, with examples that the module tests check.
+
+## Building
+
+Build and test the module from the repository root:
 
 ```sh
 mvn -pl numeric -am verify -Dopennlp.forkCount=1
 ```
 
-The module builds against core `3.0.0-SNAPSHOT`. Use exact versions when consuming
-snapshots; Maven version ranges may select branch snapshots ahead of releases.
+The `jmh` profile adds the throughput benchmarks in `src/jmh/java` to the test
+sources. Run them with the JMH runner, `org.openjdk.jmh.Main`, on the test class path.
+
+Use exact versions when consuming snapshots; Maven version ranges may select branch
+snapshots ahead of releases.
