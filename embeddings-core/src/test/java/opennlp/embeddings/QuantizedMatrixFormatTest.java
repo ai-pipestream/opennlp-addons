@@ -203,6 +203,37 @@ class QuantizedMatrixFormatTest {
     assertFormatError(patched + " has an invalid scale for row 0: -1.0", patched);
   }
 
+  /**
+   * Rejects a scale that is not a finite number.
+   *
+   * @param scale The stored scale of row 0.
+   * @param dir   The temporary directory.
+   * @throws IOException Thrown if the fixture cannot be written.
+   */
+  @ParameterizedTest
+  @ValueSource(doubles = {Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY})
+  void testNonFiniteScaleIsRejectedAsFormatError(double scale, @TempDir Path dir)
+      throws IOException {
+    final Path file = validFile(dir);
+    final byte[] bytes = Files.readAllBytes(file);
+    writeDouble(bytes, 92, scale);
+    final Path patched = dir.resolve("non-finite-scale.quantized");
+    Files.write(patched, bytes);
+
+    assertFormatError(patched + " has an invalid scale for row 0: " + scale, patched);
+  }
+
+  @Test
+  void testNegativeDecodedNormIsRejectedAsFormatError(@TempDir Path dir) throws IOException {
+    final Path file = validFile(dir);
+    final byte[] bytes = Files.readAllBytes(file);
+    writeDouble(bytes, 100, -1.0);
+    final Path patched = dir.resolve("negative-norm.quantized");
+    Files.write(patched, bytes);
+
+    assertFormatError(patched + " has an invalid decoded norm for row 0: -1.0", patched);
+  }
+
   @Test
   void testScaleThatWouldOverflowDecodingIsRejectedAsFormatError(@TempDir Path dir)
       throws IOException {

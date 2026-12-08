@@ -23,6 +23,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Random;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -53,6 +54,36 @@ class QuantizeModelToolTest {
       System.setOut(console);
     }
     return printed.toString(StandardCharsets.UTF_8).lines().toList();
+  }
+
+  /**
+   * Runs the manual's command on a table of 2,000 rows of 256 standard normal values, the shape
+   * of a small distilled model, and checks the three lines the manual shows.
+   *
+   * @param dir The model directory.
+   * @throws IOException Thrown if the fixture cannot be written.
+   */
+  @Test
+  void testQuantizesATableAsTheManualShows(@TempDir Path dir) throws IOException {
+    final Random random = new Random(42);
+    final float[][] rows = new float[2_000][256];
+    for (float[] row : rows) {
+      for (int d = 0; d < row.length; d++) {
+        row[d] = (float) random.nextGaussian();
+      }
+    }
+    SafetensorsTestFiles.write(dir.resolve(ModelFileNames.SAFETENSORS),
+        SafetensorsTestFiles.matrix("embeddings", rows));
+
+    final List<String> lines = run("-modelDir", dir.toString(), "-bits", "4");
+
+    // 2,000 rows of 128 code bytes and two doubles, behind a 93-byte header and grid.
+    assertEquals(288_093, Files.size(dir.resolve(ModelFileNames.QUANTIZED)));
+    assertEquals(List.of(
+        "Quantized 2000 rows of dimension 256 to 4 bits",
+        "Size: 2,048,084 bytes safetensors, 288,093 bytes quantized (7.1x smaller)",
+        "Verified from disk: mean cosine 0.9954 between original and reconstructed rows "
+            + "(1024 sampled)"), lines);
   }
 
   @Test
