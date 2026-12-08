@@ -53,12 +53,19 @@ public final class MorphyExceptions {
   private final Map<WordNetPOS, Map<String, List<String>>> byPos;
 
   /**
-   * Wraps the per-part-of-speech exception tables.
+   * Loads the four exception lists of a directory.
    *
-   * @param byPos The loaded tables, one per part of speech.
+   * @param directory The directory holding the lists.
+   * @throws InvalidFormatException Thrown if a file is missing or a line is malformed.
+   * @throws IOException Thrown if reading a file fails.
    */
-  private MorphyExceptions(Map<WordNetPOS, Map<String, List<String>>> byPos) {
-    this.byPos = byPos;
+  private MorphyExceptions(Path directory) throws IOException {
+    final Map<WordNetPOS, Map<String, List<String>>> tables = new EnumMap<>(WordNetPOS.class);
+    tables.put(WordNetPOS.NOUN, loadFile(directory, "noun.exc"));
+    tables.put(WordNetPOS.VERB, loadFile(directory, "verb.exc"));
+    tables.put(WordNetPOS.ADJECTIVE, loadFile(directory, "adj.exc"));
+    tables.put(WordNetPOS.ADVERB, loadFile(directory, "adv.exc"));
+    this.byPos = tables;
   }
 
   /**
@@ -81,12 +88,7 @@ public final class MorphyExceptions {
       throw new IllegalArgumentException(
           "directory does not exist or is not a directory: " + directory);
     }
-    final Map<WordNetPOS, Map<String, List<String>>> byPos = new EnumMap<>(WordNetPOS.class);
-    byPos.put(WordNetPOS.NOUN, loadFile(directory, "noun.exc"));
-    byPos.put(WordNetPOS.VERB, loadFile(directory, "verb.exc"));
-    byPos.put(WordNetPOS.ADJECTIVE, loadFile(directory, "adj.exc"));
-    byPos.put(WordNetPOS.ADVERB, loadFile(directory, "adv.exc"));
-    return new MorphyExceptions(byPos);
+    return new MorphyExceptions(directory);
   }
 
   /**
@@ -113,12 +115,13 @@ public final class MorphyExceptions {
    * @throws InvalidFormatException Thrown if the file is missing or a line is malformed.
    * @throws IOException Thrown if reading the file fails.
    */
-  private static Map<String, List<String>> loadFile(Path directory, String fileName)
+  private Map<String, List<String>> loadFile(Path directory, String fileName)
       throws IOException {
     final Path file = directory.resolve(fileName);
     if (!Files.isRegularFile(file)) {
       throw new InvalidFormatException("Missing exception list file: " + file);
     }
+    // The exception lists are WNDB files, which wndb(5WN) writes in ISO-8859-1.
     final List<String> lines = Files.readAllLines(file, StandardCharsets.ISO_8859_1);
     final Map<String, List<String>> entries = HashMap.newHashMap(lines.size());
     for (int i = 0; i < lines.size(); i++) {
@@ -128,15 +131,14 @@ public final class MorphyExceptions {
       }
       final List<String> fields = LemmaFolding.splitOnSpaces(line);
       if (fields.size() < 2) {
-        throw new InvalidFormatException("Malformed exception list " + fileName + " at line "
-            + (i + 1) + ": expected an inflected form and at least one base form, got: " + line);
+        throw malformed(fileName, i + 1,
+            "expected an inflected form and at least one base form, got: " + line);
       }
       final List<String> folded = new ArrayList<>(fields.size());
       for (final String field : fields) {
         final String form = LemmaFolding.fold(field);
         if (form.isEmpty()) {
-          throw new InvalidFormatException("Malformed exception list " + fileName + " at line "
-              + (i + 1) + ": blank form: " + field);
+          throw malformed(fileName, i + 1, "blank form: " + field);
         }
         folded.add(form);
       }
@@ -144,5 +146,18 @@ public final class MorphyExceptions {
       entries.putIfAbsent(folded.get(0), List.copyOf(folded.subList(1, folded.size())));
     }
     return Map.copyOf(entries);
+  }
+
+  /**
+   * Builds a malformed-list exception naming the file and line.
+   *
+   * @param fileName   The exception file name.
+   * @param lineNumber The 1-based line number.
+   * @param detail     The failure detail.
+   * @return The exception to throw.
+   */
+  private InvalidFormatException malformed(String fileName, int lineNumber, String detail) {
+    return new InvalidFormatException(
+        "Malformed exception list " + fileName + " at line " + lineNumber + ": " + detail);
   }
 }
