@@ -45,7 +45,8 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * {@code <name>.fixtures.tsv} files written by the {@code gen_real_fixtures.py} script of the
  * subword test resources: one line per input with the input, the piece count, four columns
  * per piece (content, id, start, end) and the normalized form, escaped as that script writes
- * them. A model without fixtures is skipped with a message.</p>
+ * them. A model without fixtures is left out with a message and the other models are still
+ * checked; the test is skipped when no model has fixtures.</p>
  *
  * <p>The threshold is exact parity: every fixture of every model must match in pieces, ids,
  * spans and normalized form. The fixture reader here mirrors the one in the subword test
@@ -93,11 +94,13 @@ class SentencePieceParityEvalTest {
   }
 
   /**
-   * Checks every model in a directory against its fixtures.
+   * Checks every model in a directory against its fixtures. A model without a fixtures file is
+   * left out with a message on standard output; when no model has one, the calling test is
+   * skipped.
    *
    * @param dataset The directory with the models and their fixture files.
-   * @return Three reports per model: the fixture count, the piece parity and the normalized
-   *         parity, models in file name order.
+   * @return Three reports per checked model: the fixture count, the piece parity and the
+   *         normalized parity, models in file name order.
    * @throws IOException Thrown if a model or fixture file cannot be read.
    */
   static List<EvalReport> evaluate(Path dataset) throws IOException {
@@ -106,15 +109,16 @@ class SentencePieceParityEvalTest {
       files.filter(f -> f.getFileName().toString().endsWith(MODEL_SUFFIX)).sorted()
           .forEach(models::add);
     }
-    assumeTrue(!models.isEmpty(), EvalRuns.SKIPPED + "no " + MODEL_SUFFIX + " files in " + dataset);
-
     final List<EvalReport> reports = new ArrayList<>();
     for (final Path model : models) {
       final String name = model.getFileName().toString();
       final Path fixturesFile = dataset.resolve(
           name.substring(0, name.length() - MODEL_SUFFIX.length()) + FIXTURES_SUFFIX);
-      assumeTrue(Files.isRegularFile(fixturesFile), EvalRuns.SKIPPED + "no fixtures for " + model
-          + ", expected " + fixturesFile);
+      if (!Files.isRegularFile(fixturesFile)) {
+        System.out.println("[" + DATASET + "] " + EvalRuns.SKIPPED + "no fixtures for " + model
+            + ", expected " + fixturesFile);
+        continue;
+      }
       final SentencePieceTokenizer tokenizer = SentencePieceTokenizer.load(model);
       final List<Fixture> fixtures = readFixtures(fixturesFile);
       int pieceMatches = 0;
@@ -133,6 +137,8 @@ class SentencePieceParityEvalTest {
       reports.add(EvalReport.atLeast("normalized.parity", DATASET, name,
           share(normalizedMatches, fixtures.size()), 1.0));
     }
+    assumeTrue(!reports.isEmpty(), EvalRuns.SKIPPED + "no " + MODEL_SUFFIX + " file in "
+        + dataset + " has a " + FIXTURES_SUFFIX + " file next to it");
     return reports;
   }
 
