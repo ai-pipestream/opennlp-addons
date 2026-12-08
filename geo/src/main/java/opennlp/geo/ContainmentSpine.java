@@ -391,6 +391,7 @@ public final class ContainmentSpine implements PlaceHierarchy {
       this.file = file;
     }
 
+    /** {@inheritDoc} */
     @Override
     public void row(int line, List<String> fields) throws InvalidFormatException {
       if (!sawHeader) {
