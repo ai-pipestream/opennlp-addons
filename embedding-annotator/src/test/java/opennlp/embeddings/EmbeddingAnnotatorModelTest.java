@@ -71,6 +71,35 @@ class EmbeddingAnnotatorModelTest {
   }
 
   /**
+   * Empty, whitespace-only and lone-surrogate spans keep their place in the layer; the
+   * static model embeds such texts, which hold no vocabulary token, as zero vectors.
+   *
+   * @param normalization The model's normalization setting.
+   * @param dir The temporary model directory.
+   * @throws IOException Thrown if a fixture cannot be written or loaded.
+   */
+  @ParameterizedTest
+  @EnumSource(Normalization.class)
+  void testSpansWithoutVocabularyTokens(Normalization normalization, @TempDir Path dir)
+      throws IOException {
+    final StaticEmbeddingModel model = EmbeddingTestFixtures.loadAnalogyModel(dir, normalization);
+    final Document input = Document.of("king 　 😀").with(Layers.TOKENS, List.of(
+        new Annotation<>(new Span(0, 4), "king"),
+        new Annotation<>(new Span(4, 4), "empty"),
+        new Annotation<>(new Span(4, 7), "whitespace"),
+        new Annotation<>(new Span(7, 8), "high surrogate"),
+        new Annotation<>(new Span(8, 9), "low surrogate")));
+    final EmbeddingAnnotator annotator = new EmbeddingAnnotator(model, Layers.TOKENS);
+    final List<Annotation<float[]>> vectors = annotator.annotate(input).get(annotator.layer());
+    Assertions.assertEquals(5, vectors.size());
+    assertVector(3, 3, normalization, vectors.get(0).value());
+    for (int i = 1; i < vectors.size(); i++) {
+      Assertions.assertEquals(input.get(Layers.TOKENS).get(i).span(), vectors.get(i).span());
+      Assertions.assertArrayEquals(new float[] {0, 0}, vectors.get(i).value());
+    }
+  }
+
+  /**
    * Sentence pooling belongs to the model; the annotator preserves its result and span.
    *
    * @param normalization The model's normalization setting.

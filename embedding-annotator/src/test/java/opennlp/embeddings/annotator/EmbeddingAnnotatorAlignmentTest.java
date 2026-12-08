@@ -76,6 +76,24 @@ class EmbeddingAnnotatorAlignmentTest {
     Assertions.assertSame(vectors.get(0).value(), vectors.get(1).value());
   }
 
+  /**
+   * Spans count UTF-16 units. A source layer that splits a supplementary character into
+   * one annotation per surrogate hands each lone surrogate to the embedder unchanged.
+   */
+  @Test
+  void testSpansSplittingSurrogatePair() {
+    final Document input = Document.of("😀").with(Layers.TOKENS, List.of(
+        new Annotation<>(new Span(0, 1), "high"),
+        new Annotation<>(new Span(1, 2), "low"),
+        new Annotation<>(new Span(0, 2), "pair")));
+    final RecordingEmbedder embedder = new RecordingEmbedder();
+    final EmbeddingAnnotator annotator = new EmbeddingAnnotator(embedder, Layers.TOKENS);
+    final List<Annotation<float[]>> vectors = annotator.annotate(input).get(annotator.layer());
+    Assertions.assertEquals(List.of("\uD83D", "\uDE00", "😀"), embedder.seen);
+    Assertions.assertEquals(3, vectors.size());
+    Assertions.assertArrayEquals(new float[] {2, 2}, vectors.get(2).value());
+  }
+
   /** Deduplication uses exact text, not case folding or canonical Unicode equivalence. */
   @Test
   void testDistinctTextIsNotNormalized() {

@@ -19,15 +19,19 @@ package opennlp.embeddings.annotator;
 
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import opennlp.tools.document.Annotation;
 import opennlp.tools.document.Document;
 import opennlp.tools.document.Layers;
+import opennlp.tools.embeddings.EmbeddingException;
 import opennlp.tools.embeddings.TextEmbedder;
 import opennlp.tools.util.Span;
 
@@ -215,14 +219,24 @@ class EmbeddingAnnotatorValidationTest {
   }
 
   /**
-   * Backend failures propagate without wrapping or adding an output layer.
+   * {@return embedder failures paired with the call that raises them}
+   */
+  private static Stream<Arguments> backendFailures() {
+    return Stream.of(
+        Arguments.of("batch", new EmbeddingException("inference failed", null)),
+        Arguments.of("batch", new IllegalStateException("embedder is closed")),
+        Arguments.of("dimension", new IllegalStateException("embedder is closed")));
+  }
+
+  /**
+   * Embedder failures propagate unchanged and leave the input document as it was.
    *
-   * @param stage The failing backend operation.
+   * @param stage The failing call, {@code embedAll} for "batch" or {@code dimension}.
+   * @param failure The exception the embedder throws.
    */
   @ParameterizedTest
-  @ValueSource(strings = {"batch", "dimension"})
-  void testBackendFailure(String stage) {
-    final IllegalStateException failure = new IllegalStateException("backend unavailable");
+  @MethodSource("backendFailures")
+  void testBackendFailure(String stage, RuntimeException failure) {
     final TextEmbedder embedder = new TextEmbedder() {
       /** {@inheritDoc} */
       @Override
@@ -246,9 +260,53 @@ class EmbeddingAnnotatorValidationTest {
       }
     };
     final EmbeddingAnnotator annotator = new EmbeddingAnnotator(embedder, Layers.TOKENS);
-    Assertions.assertSame(failure, Assertions.assertThrows(IllegalStateException.class,
+    Assertions.assertSame(failure, Assertions.assertThrows(failure.getClass(),
         () -> annotator.annotate(INPUT)));
     Assertions.assertEquals(Set.of(Layers.TOKENS), INPUT.layers());
+  }
+
+  /**
+   * The annotator never closes its embedder; after the caller closes it, annotation fails
+   * with the embedder's own exception.
+   */
+  @Test
+  void testCallerOwnsEmbedder() {
+    final ClosableEmbedder embedder = new ClosableEmbedder();
+    final EmbeddingAnnotator annotator = new EmbeddingAnnotator(embedder, Layers.TOKENS);
+    Assertions.assertEquals(2, annotator.annotate(INPUT).get(annotator.layer()).size());
+    Assertions.assertFalse(embedder.closed);
+
+    embedder.close();
+    final IllegalStateException error = Assertions.assertThrows(IllegalStateException.class,
+        () -> annotator.annotate(INPUT));
+    Assertions.assertEquals("embedder is closed", error.getMessage());
+  }
+
+  /** Embeds every text as a zero vector until closed, then rejects calls. */
+  private static final class ClosableEmbedder implements TextEmbedder {
+
+    private volatile boolean closed;
+
+    /** {@inheritDoc} */
+    @Override
+    public float[] embed(CharSequence text) {
+      if (closed) {
+        throw new IllegalStateException("embedder is closed");
+      }
+      return new float[2];
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public int dimension() {
+      return 2;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public void close() {
+      closed = true;
+    }
   }
 
   /** Supplies a chosen batch and records calls without running a model. */
