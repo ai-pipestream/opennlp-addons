@@ -18,14 +18,16 @@
 package opennlp.tools.relation;
 
 import java.util.List;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import opennlp.tools.util.StringUtil;
 import opennlp.tools.util.WhitespaceMode;
 
 /** Tests relation path parsing and trigger validation. */
@@ -36,14 +38,26 @@ public class RelationPatternTest {
   private static final char NNBSP = (char) 0x202F;
   private static final char FIGURE_SPACE = (char) 0x2007;
   private static final char IDEOGRAPHIC_SPACE = (char) 0x3000;
+  private static final char LINE_SEPARATOR = (char) 0x2028;
+  private static final char PARAGRAPH_SEPARATOR = (char) 0x2029;
+  private static final char LINE_TABULATION = (char) 0x000B;
   private static final char FILE_SEPARATOR = (char) 0x001C;
+  private static final char GROUP_SEPARATOR = (char) 0x001D;
+  private static final char RECORD_SEPARATOR = (char) 0x001E;
   private static final char UNIT_SEPARATOR = (char) 0x001F;
 
-  private static final String DOTTED_CAPITAL_ISTANBUL = "\u0130stanbul";
+  private static final String DOTTED_CAPITAL_ISTANBUL = "İstanbul";
 
-  private static final String JDK_LOWERCASED_ISTANBUL = "i\u0307stanbul";
+  private static final String JDK_LOWERCASED_ISTANBUL = "i̇stanbul";
 
-  private static final String SHARP_S_STRASSE = "stra\u00DFe";
+  private static final String SHARP_S_STRASSE = "straße";
+
+  private static final String DESERET_CAPITAL_LONG_I = "𐐀";
+
+  private static final String DESERET_SMALL_LONG_I = "𐐨";
+
+  private static final String TRIGGER_WHITESPACE_MESSAGE = "trigger must not contain"
+      + " whitespace, since it is matched against a single token: ";
 
   @Test
   void testStepsSplitOnAsciiWhitespace() {
@@ -60,108 +74,138 @@ public class RelationPatternTest {
     Assertions.assertThrows(UnsupportedOperationException.class, () -> steps.add(">iobj"));
   }
 
+  @ParameterizedTest
+  @ValueSource(chars = {NBSP, NNBSP, FIGURE_SPACE, IDEOGRAPHIC_SPACE, NEL, LINE_SEPARATOR,
+      PARAGRAPH_SEPARATOR, LINE_TABULATION, '\f'})
+  void testStepsSplitOnUnicodeWhitespace(char space) {
+    Assertions.assertEquals(List.of("<nsubj", ">obj"),
+        new RelationPattern("t", "<nsubj" + space + ">obj", null).steps());
+  }
+
   @Test
-  void testStepsSplitOnUnicodeSpaceSeparators() {
-    Assertions.assertEquals(List.of("<nsubj", ">obj"),
-        new RelationPattern("t", "<nsubj" + NBSP + ">obj", null).steps());
-    Assertions.assertEquals(List.of("<nsubj", ">obj"),
-        new RelationPattern("t", "<nsubj" + NNBSP + ">obj", null).steps());
-    Assertions.assertEquals(List.of("<nsubj", ">obj"),
-        new RelationPattern("t", "<nsubj" + FIGURE_SPACE + ">obj", null).steps());
+  void testRunsOfMixedWhitespaceSeparateOnce() {
     Assertions.assertEquals(List.of("<nsubj", ">nmod", ">case"),
         new RelationPattern("t",
-            NBSP + "<nsubj" + IDEOGRAPHIC_SPACE + ">nmod" + NNBSP + ">case" + NBSP,
+            NBSP + "<nsubj" + IDEOGRAPHIC_SPACE + " >nmod" + NNBSP + ">case" + NBSP,
             null).steps());
   }
 
+  /**
+   * The JDK counts the information separators U+001C to U+001F as whitespace, but they lack
+   * the Unicode {@code White_Space} property, so they stay inside a step.
+   *
+   * @param separator The information separator.
+   */
   @ParameterizedTest
-  @ValueSource(chars = {NEL, FILE_SEPARATOR, UNIT_SEPARATOR})
-  void testSplittingFollowsTheProjectWhitespacePredicate(char divergent) {
-    final String path = "<nsubj" + divergent + ">obj";
-    if (StringUtil.isWhitespace(divergent)) {
-      Assertions.assertEquals(List.of("<nsubj", ">obj"),
-          new RelationPattern("t", path, null).steps());
-    } else {
-      Assertions.assertThrows(IllegalArgumentException.class,
-          () -> new RelationPattern("t", path, null));
-    }
+  @ValueSource(chars = {FILE_SEPARATOR, GROUP_SEPARATOR, RECORD_SEPARATOR, UNIT_SEPARATOR})
+  void testInformationSeparatorsDoNotSeparateSteps(char separator) {
+    final String path = "<nsubj" + separator + ">obj";
+    final IllegalArgumentException e = Assertions.assertThrows(
+        IllegalArgumentException.class, () -> new RelationPattern("t", path, null));
+    Assertions.assertEquals("not a valid path step: " + path, e.getMessage());
+
+    Assertions.assertEquals(List.of("<a" + separator + "b"),
+        new RelationPattern("t", "<a" + separator + "b", null).steps());
   }
 
-  @Test
-  void testUpStepsMustPrecedeDownStepsAcrossAllSeparators() {
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> new RelationPattern("t", ">obj <nsubj", null));
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> new RelationPattern("t", ">obj" + NBSP + "<nsubj", null));
+  static Stream<Arguments> wellFormedPaths() {
+    return Stream.of(
+        Arguments.of("<nsubj", List.of("<nsubj")),
+        Arguments.of(">obj", List.of(">obj")),
+        Arguments.of("<nsubj:pass >obl:tmod", List.of("<nsubj:pass", ">obl:tmod")),
+        Arguments.of("<nmod <appos", List.of("<nmod", "<appos")),
+        Arguments.of(">appos >nmod", List.of(">appos", ">nmod")),
+        Arguments.of("<подл >доп",
+            List.of("<подл", ">доп")),
+        Arguments.of("<" + DESERET_SMALL_LONG_I, List.of("<" + DESERET_SMALL_LONG_I)));
+  }
+
+  @ParameterizedTest
+  @MethodSource("wellFormedPaths")
+  void testWellFormedPathSteps(String path, List<String> steps) {
+    Assertions.assertEquals(steps, new RelationPattern("t", path, null).steps());
+  }
+
+  static Stream<Arguments> malformedPaths() {
+    return Stream.of(
+        Arguments.of("nsubj", "not a valid path step: nsubj"),
+        Arguments.of("<", "not a valid path step: <"),
+        Arguments.of("< nsubj", "not a valid path step: <"),
+        Arguments.of("<nsubj > obj", "not a valid path step: >"),
+        Arguments.of("<nsubj obj", "not a valid path step: obj"),
+        Arguments.of("<nsubj>obj", "not a valid path step: <nsubj>obj"),
+        Arguments.of("<<nsubj", "not a valid path step: <<nsubj"),
+        Arguments.of("<nsubj<", "not a valid path step: <nsubj<"),
+        Arguments.of(">obj <nsubj", "up steps must come before down steps: >obj <nsubj"),
+        Arguments.of(">obj" + NBSP + "<nsubj",
+            "up steps must come before down steps: >obj" + NBSP + "<nsubj"),
+        Arguments.of("<nsubj >obj <nmod",
+            "up steps must come before down steps: <nsubj >obj <nmod"));
+  }
+
+  @ParameterizedTest
+  @MethodSource("malformedPaths")
+  void testMalformedPathIsRejected(String path, String message) {
+    final IllegalArgumentException e = Assertions.assertThrows(
+        IllegalArgumentException.class, () -> new RelationPattern("t", path, null));
+    Assertions.assertEquals(message, e.getMessage());
   }
 
   @ParameterizedTest
   @NullSource
-  @ValueSource(strings = {"", " ", "\t\n"})
-  void testEmptyPathIsRejected(String path) {
+  @ValueSource(strings = {"", " ", "\t\n", " ", "　"})
+  void testBlankPathIsRejected(String path) {
     final IllegalArgumentException e = Assertions.assertThrows(
         IllegalArgumentException.class, () -> new RelationPattern("t", path, null));
     Assertions.assertEquals("path must not be null or blank", e.getMessage());
   }
 
-  @Test
-  void testDirectionMarkerAloneIsRejectedAsEmptyStep() {
-    final IllegalArgumentException first = Assertions.assertThrows(
-        IllegalArgumentException.class, () -> new RelationPattern("t", "< nsubj", null));
-    Assertions.assertEquals("not a valid path step: <", first.getMessage());
-
-    final IllegalArgumentException later = Assertions.assertThrows(
-        IllegalArgumentException.class,
-        () -> new RelationPattern("t", "<nsubj > obj", null));
-    Assertions.assertEquals("not a valid path step: >", later.getMessage());
-  }
-
-  @Test
-  void testDirectionMarkerInsideLabelIsRejected() {
-    final IllegalArgumentException missingSeparator = Assertions.assertThrows(
-        IllegalArgumentException.class,
-        () -> new RelationPattern("t", "<nsubj>obj", null));
-    Assertions.assertEquals("not a valid path step: <nsubj>obj",
-        missingSeparator.getMessage());
-
-    final IllegalArgumentException repeatedMarker = Assertions.assertThrows(
-        IllegalArgumentException.class,
-        () -> new RelationPattern("t", "<<nsubj", null));
-    Assertions.assertEquals("not a valid path step: <<nsubj", repeatedMarker.getMessage());
-  }
-
-  @Test
-  void testUpAfterDownReportsThePath() {
+  @ParameterizedTest
+  @NullSource
+  @ValueSource(strings = {"", " ", "\t\n", " ", "　"})
+  void testBlankTypeIsRejected(String type) {
     final IllegalArgumentException e = Assertions.assertThrows(
-        IllegalArgumentException.class,
-        () -> new RelationPattern("t", ">obj <nsubj", null));
-    Assertions.assertEquals("up steps must come before down steps: >obj <nsubj",
+        IllegalArgumentException.class, () -> new RelationPattern(type, "<nsubj", null));
+    Assertions.assertEquals("type must not be null or blank", e.getMessage());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"founded", "istanbul", JDK_LOWERCASED_ISTANBUL, SHARP_S_STRASSE,
+      DESERET_SMALL_LONG_I, "acquired-by", "établi"})
+  void testLowercasedTriggerIsAccepted(String trigger) {
+    Assertions.assertEquals(trigger, new RelationPattern("t", "<nsubj", trigger).trigger());
+  }
+
+  /**
+   * The trigger must be unchanged by {@code StringUtil.toLowerCase}: the dotted capital I
+   * and a supplementary capital letter are rejected like ASCII capitals.
+   *
+   * @param trigger The trigger that is not lowercased.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"Founded", "FOUNDED", DOTTED_CAPITAL_ISTANBUL, "STRASSE",
+      DESERET_CAPITAL_LONG_I, "Établi"})
+  void testTriggerThatIsNotLowercasedIsRejected(String trigger) {
+    final IllegalArgumentException e = Assertions.assertThrows(
+        IllegalArgumentException.class, () -> new RelationPattern("t", "<nsubj", trigger));
+    Assertions.assertEquals("trigger must be lowercased, but was: " + trigger,
         e.getMessage());
   }
 
   @Test
-  void testNonLowercasedTriggerIsRejected() {
+  void testEmptyTriggerIsRejected() {
     final IllegalArgumentException e = Assertions.assertThrows(
-        IllegalArgumentException.class,
-        () -> new RelationPattern("t", "<nsubj >obj", "Founded"));
-    Assertions.assertEquals("trigger must be lowercased, but was: Founded", e.getMessage());
-    Assertions.assertEquals("founded",
-        new RelationPattern("t", "<nsubj >obj", "founded").trigger());
+        IllegalArgumentException.class, () -> new RelationPattern("t", "<nsubj", ""));
+    Assertions.assertEquals("trigger must not be blank", e.getMessage());
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"founded", "Founded", DOTTED_CAPITAL_ISTANBUL, "istanbul",
-      JDK_LOWERCASED_ISTANBUL, "STRASSE", SHARP_S_STRASSE, "\uD801\uDC00", "\uD801\uDC28"})
-  void testTriggerCheckFollowsTheProjectCaseMapping(String candidate) {
-    final String message = "trigger acceptance for " + candidate
-        + " must follow StringUtil.toLowerCase";
-    if (StringUtil.toLowerCase(candidate).equals(candidate)) {
-      Assertions.assertEquals(candidate,
-          new RelationPattern("t", "<nsubj", candidate).trigger(), message);
-    } else {
-      Assertions.assertThrows(IllegalArgumentException.class,
-          () -> new RelationPattern("t", "<nsubj", candidate), message);
-    }
+  @ValueSource(strings = {"new york", " founded", "founded ", " founded", " ",
+      " ", "founded\u0085", "new　york"})
+  void testTriggerContainingWhitespaceIsRejected(String trigger) {
+    final IllegalArgumentException e = Assertions.assertThrows(
+        IllegalArgumentException.class, () -> new RelationPattern("t", "<nsubj", trigger));
+    Assertions.assertEquals(TRIGGER_WHITESPACE_MESSAGE + trigger, e.getMessage());
   }
 
   /**
@@ -169,56 +213,31 @@ public class RelationPatternTest {
    * {@link WhitespaceMode} the process runs in. U+0085 is the probe: it has the property but is
    * neither a JDK whitespace nor a space separator, so under the legacy mode only a
    * mode-independent check splits on it or rejects it.
+   *
+   * @param space The whitespace character.
    */
   @ParameterizedTest
-  @ValueSource(chars = {NBSP, IDEOGRAPHIC_SPACE, '\u2028', NEL})
+  @ValueSource(chars = {NBSP, IDEOGRAPHIC_SPACE, LINE_SEPARATOR, NEL})
   void testWhitespaceChecksDoNotDependOnTheWhitespaceMode(char space) {
     WhitespaceMode.setActive(WhitespaceMode.LEGACY);
     try {
       Assertions.assertEquals(List.of("<nsubj", ">obj"),
           new RelationPattern("t", "<nsubj" + space + ">obj", null).steps());
-      Assertions.assertThrows(IllegalArgumentException.class,
-          () -> new RelationPattern("t", String.valueOf(space), null));
-      Assertions.assertThrows(IllegalArgumentException.class,
-          () -> new RelationPattern(String.valueOf(space), "<nsubj", null));
-      Assertions.assertThrows(IllegalArgumentException.class,
-          () -> new RelationPattern("t", "<nsubj", "founded" + space));
-      Assertions.assertThrows(IllegalArgumentException.class,
-          () -> new RelationMention(String.valueOf(space), 0, 1));
+      Assertions.assertEquals("path must not be null or blank", Assertions.assertThrows(
+          IllegalArgumentException.class,
+          () -> new RelationPattern("t", String.valueOf(space), null)).getMessage());
+      Assertions.assertEquals("type must not be null or blank", Assertions.assertThrows(
+          IllegalArgumentException.class,
+          () -> new RelationPattern(String.valueOf(space), "<nsubj", null)).getMessage());
+      Assertions.assertEquals(TRIGGER_WHITESPACE_MESSAGE + "founded" + space,
+          Assertions.assertThrows(IllegalArgumentException.class,
+              () -> new RelationPattern("t", "<nsubj", "founded" + space)).getMessage());
+      Assertions.assertEquals("type must not be null or blank", Assertions.assertThrows(
+          IllegalArgumentException.class,
+          () -> new RelationMention(String.valueOf(space), 0, 1)).getMessage());
     } finally {
       WhitespaceMode.reset();
     }
-  }
-
-  @Test
-  void testNoBreakSpaceOnlyValuesAreRejectedAsBlank() {
-    final IllegalArgumentException path = Assertions.assertThrows(
-        IllegalArgumentException.class,
-        () -> new RelationPattern("t", String.valueOf(NBSP), null));
-    Assertions.assertEquals("path must not be null or blank", path.getMessage());
-
-    final IllegalArgumentException type = Assertions.assertThrows(
-        IllegalArgumentException.class,
-        () -> new RelationPattern(String.valueOf(NBSP), "<nsubj", null));
-    Assertions.assertEquals("type must not be null or blank", type.getMessage());
-  }
-
-  @Test
-  void testTriggerContainingWhitespaceIsRejected() {
-    final IllegalArgumentException spaced = Assertions.assertThrows(
-        IllegalArgumentException.class,
-        () -> new RelationPattern("t", "<nsubj", "new york"));
-    Assertions.assertEquals("trigger must not contain whitespace, since it is matched"
-        + " against a single token: new york", spaced.getMessage());
-
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> new RelationPattern("t", "<nsubj", " founded"));
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> new RelationPattern("t", "<nsubj", "founded" + NBSP));
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> new RelationPattern("t", "<nsubj", NBSP + "founded"));
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> new RelationPattern("t", "<nsubj", String.valueOf(NBSP)));
   }
 
   @Test
@@ -227,10 +246,12 @@ public class RelationPatternTest {
 
     Assertions.assertNull(pattern.subjectType());
     Assertions.assertNull(pattern.objectType());
+    Assertions.assertEquals(new RelationPattern("t", "<nsubj >obj", null, null, null),
+        pattern);
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"", " ", "\u00A0"})
+  @ValueSource(strings = {"", " ", " "})
   void testBlankSubjectTypeIsRejected(String blank) {
     final IllegalArgumentException e = Assertions.assertThrows(IllegalArgumentException.class,
         () -> new RelationPattern("t", "<nsubj >obj", null, blank, null));
@@ -238,7 +259,7 @@ public class RelationPatternTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"", " ", "\u00A0"})
+  @ValueSource(strings = {"", " ", " "})
   void testBlankObjectTypeIsRejected(String blank) {
     final IllegalArgumentException e = Assertions.assertThrows(IllegalArgumentException.class,
         () -> new RelationPattern("t", "<nsubj >obj", null, null, blank));

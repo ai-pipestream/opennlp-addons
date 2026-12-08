@@ -22,9 +22,14 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import opennlp.tools.depparse.DependencyArc;
 import opennlp.tools.depparse.annotation.DependencyAnnotator;
@@ -41,6 +46,10 @@ public class RelationAnnotatorTest {
   private static final String JDK_LOWERCASED_ISTANBUL = "i\u0307stanbul";
 
   private static final String NO_BREAK_SPACE = "\u00A0";
+
+  private static final String DESERET_CAPITAL_LONG_I = "\uD801\uDC00";
+
+  private static final String DESERET_SMALL_LONG_I = "\uD801\uDC28";
 
   private static List<Annotation<DependencyArc>> dependencyLayer(
       List<Annotation<String>> tokens, List<DependencyArc> arcs) {
@@ -66,6 +75,10 @@ public class RelationAnnotatorTest {
   }
 
   private static Document acquisitionDocument() {
+    return acquisitionDocument("nsubj");
+  }
+
+  private static Document acquisitionDocument(String subjectLabel) {
     final String text = "Acme Corp acquired Bolt in 2024.";
     final List<Annotation<String>> tokens = List.of(
         new Annotation<>(new Span(0, 4), "Acme"),
@@ -77,7 +90,7 @@ public class RelationAnnotatorTest {
         new Annotation<>(new Span(31, 32), "."));
     final List<DependencyArc> arcs = List.of(
         new DependencyArc(1, 0, "compound"),
-        new DependencyArc(2, 1, "nsubj"),
+        new DependencyArc(2, 1, subjectLabel),
         new DependencyArc(DependencyArc.ROOT_HEAD, 2, "root"),
         new DependencyArc(2, 3, "obj"),
         new DependencyArc(5, 4, "case"),
@@ -189,20 +202,6 @@ public class RelationAnnotatorTest {
   }
 
   @Test
-  void testPatternValidation() {
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> new RelationPattern("t", ">obj <nsubj", null));
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> new RelationPattern("t", "nsubj", null));
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> new RelationPattern("t", "<", null));
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> new RelationPattern(" ", "<nsubj", null));
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> new RelationPattern("t", "<nsubj", " "));
-  }
-
-  @Test
   void testRelationMentionValidation() {
     final IllegalArgumentException nullType = Assertions.assertThrows(
         IllegalArgumentException.class, () -> new RelationMention(null, 0, 1));
@@ -228,15 +227,17 @@ public class RelationAnnotatorTest {
 
   @Test
   void testInvalidArguments() {
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> new RelationAnnotator(null));
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> new RelationAnnotator(List.of()));
+    Assertions.assertEquals("patterns must not be null or empty", Assertions.assertThrows(
+        IllegalArgumentException.class, () -> new RelationAnnotator(null)).getMessage());
+    Assertions.assertEquals("patterns must not be null or empty", Assertions.assertThrows(
+        IllegalArgumentException.class, () -> new RelationAnnotator(List.of())).getMessage());
     final RelationAnnotator annotator = new RelationAnnotator(List.of(
         new RelationPattern("t", "<nsubj", null)));
-    Assertions.assertThrows(IllegalArgumentException.class, () -> annotator.annotate(null));
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> annotator.annotate(Document.of("no layers")));
+    Assertions.assertEquals("document must not be null", Assertions.assertThrows(
+        IllegalArgumentException.class, () -> annotator.annotate(null)).getMessage());
+    Assertions.assertEquals("document lacks the required layer " + Layers.TOKENS,
+        Assertions.assertThrows(IllegalArgumentException.class,
+            () -> annotator.annotate(Document.of("no layers"))).getMessage());
     Assertions.assertEquals(Set.of(Layers.TOKENS, Layers.ENTITIES,
         DependencyAnnotator.DEPENDENCIES), annotator.requires());
     Assertions.assertEquals(Set.of(RelationAnnotator.RELATIONS), annotator.provides());
@@ -291,6 +292,202 @@ public class RelationAnnotatorTest {
     Assertions.assertEquals(1, relations.size());
     Assertions.assertEquals(new RelationMention("acquisition", 1, 0),
         relations.get(0).value());
+  }
+
+  @Test
+  void testPatternLongerThanThePathDoesNotMatch() {
+    final RelationAnnotator annotator = new RelationAnnotator(List.of(
+        new RelationPattern("t", "<nsubj >obj >nmod", null),
+        new RelationPattern("t", "<compound <nsubj >obj", null)));
+
+    Assertions.assertTrue(annotator.annotate(acquisitionDocument())
+        .get(RelationAnnotator.RELATIONS).isEmpty());
+  }
+
+  @Test
+  void testRelationsFollowPairOrderThenPatternOrder() {
+    final RelationAnnotator annotator = new RelationAnnotator(List.of(
+        new RelationPattern("acquired_in", "<obj >obl", null),
+        new RelationPattern("acquisition", "<nsubj >obj", null),
+        new RelationPattern("purchase", "<nsubj >obj", "acquired")));
+
+    final List<Annotation<RelationMention>> relations =
+        annotator.annotate(acquisitionDocument()).get(RelationAnnotator.RELATIONS);
+
+    Assertions.assertEquals(List.of(
+        new RelationMention("acquisition", 0, 1),
+        new RelationMention("purchase", 0, 1),
+        new RelationMention("acquired_in", 1, 2)),
+        relations.stream().map(Annotation::value).toList());
+  }
+
+  @Test
+  void testEntitiesSharingAHeadTokenAreNotRelatedToEachOther() {
+    final Document input = acquisitionDocument();
+    final List<Annotation<String>> entities = new ArrayList<>(input.get(Layers.ENTITIES));
+    entities.add(new Annotation<>(new Span(5, 9), "organization"));
+    final Document nested = Document.of(input.text())
+        .with(Layers.TOKENS, input.get(Layers.TOKENS))
+        .with(Layers.ENTITIES, entities)
+        .with(DependencyAnnotator.DEPENDENCIES, input.get(DependencyAnnotator.DEPENDENCIES));
+    final RelationAnnotator annotator = new RelationAnnotator(List.of(
+        new RelationPattern("acquisition", "<nsubj >obj", null)));
+
+    final List<Annotation<RelationMention>> relations =
+        annotator.annotate(nested).get(RelationAnnotator.RELATIONS);
+
+    Assertions.assertEquals(List.of(
+        new Annotation<>(new Span(0, 23), new RelationMention("acquisition", 0, 1)),
+        new Annotation<>(new Span(5, 23), new RelationMention("acquisition", 3, 1))),
+        relations);
+  }
+
+  @Test
+  void testPassiveLabelsWithSubtypesMatch() {
+    final String text = "Bolt was acquired by Acme.";
+    final List<Annotation<String>> tokens = List.of(
+        new Annotation<>(new Span(0, 4), "Bolt"),
+        new Annotation<>(new Span(5, 8), "was"),
+        new Annotation<>(new Span(9, 17), "acquired"),
+        new Annotation<>(new Span(18, 20), "by"),
+        new Annotation<>(new Span(21, 25), "Acme"),
+        new Annotation<>(new Span(25, 26), "."));
+    final List<DependencyArc> arcs = List.of(
+        new DependencyArc(2, 0, "nsubj:pass"),
+        new DependencyArc(2, 1, "aux:pass"),
+        new DependencyArc(DependencyArc.ROOT_HEAD, 2, "root"),
+        new DependencyArc(4, 3, "case"),
+        new DependencyArc(2, 4, "obl:agent"),
+        new DependencyArc(2, 5, "punct"));
+    final Document passive = Document.of(text)
+        .with(Layers.TOKENS, tokens)
+        .with(Layers.ENTITIES, List.of(
+            new Annotation<>(new Span(0, 4), "organization"),
+            new Annotation<>(new Span(21, 25), "organization")))
+        .with(DependencyAnnotator.DEPENDENCIES, dependencyLayer(tokens, arcs));
+    final RelationAnnotator annotator = new RelationAnnotator(List.of(
+        new RelationPattern("acquisition", "<nsubj >obj", "acquired"),
+        new RelationPattern("acquisition", "<obl:agent >nsubj:pass", "acquired")));
+
+    final List<Annotation<RelationMention>> relations =
+        annotator.annotate(passive).get(RelationAnnotator.RELATIONS);
+
+    Assertions.assertEquals(List.of(new Annotation<>(new Span(0, 25),
+        new RelationMention("acquisition", 1, 0))), relations);
+  }
+
+  /**
+   * A path step cannot contain whitespace or a direction marker after its first
+   * character, so an arc label that does cannot be written in a pattern and never
+   * matches; the annotator does not reject the document for it.
+   *
+   * @param label The subject arc label that no step can spell.
+   * @param path The path a user might try for it.
+   * @param message The rejection message for that path.
+   */
+  @ParameterizedTest
+  @MethodSource("labelsNoStepCanSpell")
+  void testLabelsNoStepCanSpellNeverMatch(String label, String path, String message) {
+    final IllegalArgumentException e = Assertions.assertThrows(
+        IllegalArgumentException.class, () -> new RelationPattern("t", path, null));
+    Assertions.assertEquals(message, e.getMessage());
+
+    final RelationAnnotator annotator = new RelationAnnotator(List.of(
+        new RelationPattern("acquisition", "<nsubj >obj", null),
+        new RelationPattern("acquired_in", "<obj >obl", null)));
+    Assertions.assertEquals(List.of(new RelationMention("acquired_in", 1, 2)),
+        annotator.annotate(acquisitionDocument(label)).get(RelationAnnotator.RELATIONS)
+            .stream().map(Annotation::value).toList());
+  }
+
+  static Stream<Arguments> labelsNoStepCanSpell() {
+    return Stream.of(
+        Arguments.of("nsubj pass", "<nsubj pass >obj", "not a valid path step: pass"),
+        Arguments.of("nsubj" + NO_BREAK_SPACE + "pass", "<nsubj" + NO_BREAK_SPACE + "pass >obj",
+            "not a valid path step: pass"),
+        Arguments.of("<nsubj", "<<nsubj >obj", "not a valid path step: <<nsubj"),
+        Arguments.of("nsubj>", "<nsubj> >obj", "not a valid path step: <nsubj>"),
+        Arguments.of("a<b", "<a<b >obj", "not a valid path step: <a<b"));
+  }
+
+  @Test
+  void testSupplementaryPivotMatchesTheLowercasedTrigger() {
+    final String text = "X " + DESERET_CAPITAL_LONG_I + " Y";
+    final List<Annotation<String>> tokens = List.of(
+        new Annotation<>(new Span(0, 1), "X"),
+        new Annotation<>(new Span(2, 4), DESERET_CAPITAL_LONG_I),
+        new Annotation<>(new Span(5, 6), "Y"));
+    final List<DependencyArc> arcs = List.of(
+        new DependencyArc(1, 0, "nsubj"),
+        new DependencyArc(DependencyArc.ROOT_HEAD, 1, "root"),
+        new DependencyArc(1, 2, "obj"));
+    final Document document = Document.of(text)
+        .with(Layers.TOKENS, tokens)
+        .with(Layers.ENTITIES, List.of(
+            new Annotation<>(new Span(0, 1), "person"),
+            new Annotation<>(new Span(5, 6), "person")))
+        .with(DependencyAnnotator.DEPENDENCIES, dependencyLayer(tokens, arcs));
+    final RelationAnnotator annotator = new RelationAnnotator(List.of(
+        new RelationPattern("t", "<nsubj >obj", DESERET_SMALL_LONG_I)));
+
+    Assertions.assertEquals(List.of(new Annotation<>(new Span(0, 6),
+        new RelationMention("t", 0, 1))),
+        annotator.annotate(document).get(RelationAnnotator.RELATIONS));
+  }
+
+  /**
+   * Builds "Ada met Bob. Cy met Di." with the four names as entities, listing the
+   * second sentence's tokens first when asked; the arcs follow the token layer order.
+   *
+   * @param secondSentenceFirst Whether the token layer starts with the second sentence.
+   * @return The document. Never {@code null}.
+   */
+  private static Document twoSentenceDocument(boolean secondSentenceFirst) {
+    final String text = "Ada met Bob. Cy met Di.";
+    final List<Annotation<String>> first = List.of(
+        new Annotation<>(new Span(0, 3), "Ada"),
+        new Annotation<>(new Span(4, 7), "met"),
+        new Annotation<>(new Span(8, 11), "Bob"),
+        new Annotation<>(new Span(11, 12), "."));
+    final List<Annotation<String>> second = List.of(
+        new Annotation<>(new Span(13, 15), "Cy"),
+        new Annotation<>(new Span(16, 19), "met"),
+        new Annotation<>(new Span(20, 22), "Di"),
+        new Annotation<>(new Span(22, 23), "."));
+    final List<Annotation<String>> tokens = new ArrayList<>();
+    tokens.addAll(secondSentenceFirst ? second : first);
+    tokens.addAll(secondSentenceFirst ? first : second);
+    final List<DependencyArc> arcs = new ArrayList<>();
+    for (int sentence = 0; sentence < 2; sentence++) {
+      final int offset = 4 * sentence;
+      arcs.add(new DependencyArc(offset + 1, offset, "nsubj"));
+      arcs.add(new DependencyArc(DependencyArc.ROOT_HEAD, offset + 1, "root"));
+      arcs.add(new DependencyArc(offset + 1, offset + 2, "obj"));
+      arcs.add(new DependencyArc(offset + 1, offset + 3, "punct"));
+    }
+    return Document.of(text)
+        .with(Layers.TOKENS, tokens)
+        .with(Layers.ENTITIES, List.of(
+            new Annotation<>(new Span(0, 3), "person"),
+            new Annotation<>(new Span(8, 11), "person"),
+            new Annotation<>(new Span(13, 15), "person"),
+            new Annotation<>(new Span(20, 22), "person")))
+        .with(DependencyAnnotator.DEPENDENCIES, dependencyLayer(tokens, arcs));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void testEntitiesInDifferentSentencesAreNotRelated(boolean secondSentenceFirst) {
+    final RelationAnnotator annotator = new RelationAnnotator(List.of(
+        new RelationPattern("met", "<nsubj >obj", "met")));
+
+    final List<Annotation<RelationMention>> relations = annotator.annotate(
+        twoSentenceDocument(secondSentenceFirst)).get(RelationAnnotator.RELATIONS);
+
+    Assertions.assertEquals(List.of(
+        new Annotation<>(new Span(0, 11), new RelationMention("met", 0, 1)),
+        new Annotation<>(new Span(13, 22), new RelationMention("met", 2, 3))),
+        relations);
   }
 
   @Test
@@ -447,8 +644,10 @@ public class RelationAnnotatorTest {
 
     final Document annotated = annotator.annotate(acquisitionDocument());
 
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> annotator.annotate(annotated));
+    final IllegalArgumentException e = Assertions.assertThrows(
+        IllegalArgumentException.class, () -> annotator.annotate(annotated));
+    Assertions.assertEquals("layer is already present: " + RelationAnnotator.RELATIONS,
+        e.getMessage());
   }
 
   @Test
