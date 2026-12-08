@@ -90,4 +90,23 @@ class StaticEmbeddingModelUnigramTest {
     // ([1,0] + [0,1] + [1,0]) / 3.
     assertArrayEquals(new float[] {2f / 3f, 1f / 3f}, model.embed("a €"), 1e-6f);
   }
+
+  @Test
+  void testTheWordBoundaryMarkerCountsTowardTheMaxLength(@TempDir Path dir) throws IOException {
+    final StaticEmbeddingModel model =
+        load(dir, "{\"normalize\":false,\"max_length\":2}");
+
+    // "a a a" is ▁ a ▁ a ▁ a. The first marker covers no character of the text, yet it is a
+    // token: the first two tokens are ▁ and a, ([1,0] + [0,1]) / 2.
+    assertArrayEquals(new float[] {0.5f, 0.5f}, model.embed("a a a"), 1e-6f);
+  }
+
+  @Test
+  void testUnknownPiecesCountTowardTheMaxLength(@TempDir Path dir) throws IOException {
+    final StaticEmbeddingModel model =
+        load(dir, "{\"normalize\":false,\"max_length\":2}");
+
+    // "€ b" is ▁ <unk> ▁b; the limit keeps ▁ and <unk>, and the unknown piece is dropped.
+    assertArrayEquals(new float[] {1f, 0f}, model.embed("€ b"), 1e-6f);
+  }
 }
