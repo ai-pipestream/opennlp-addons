@@ -17,10 +17,14 @@
 
 package opennlp.tools.geo;
 
+import java.util.stream.Stream;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -70,15 +74,17 @@ class FuzzyMetricTest {
 
   /**
    * Verifies that the combined metric is the mean of the other two.
+   *
+   * @param a The first string.
+   * @param b The second string.
    */
-  @Test
-  void testCombinedIsTheMean() {
-    for (final String[] pair : new String[][] {{"springfeild", "springfield"},
-        {"MARTHA", "MARHTA"}, {"lon", "london"}, {"abc", "xyz"}}) {
-      final double mean = 0.5 * (FuzzyMetric.NORMALIZED_LEVENSHTEIN.similarity(pair[0], pair[1])
-          + FuzzyMetric.JARO_WINKLER.similarity(pair[0], pair[1]));
-      assertEquals(mean, FuzzyMetric.COMBINED.similarity(pair[0], pair[1]), EPSILON);
-    }
+  @ParameterizedTest
+  @CsvSource({"springfeild, springfield", "MARTHA, MARHTA", "lon, london", "abc, xyz",
+      "москва, масква"})
+  void testCombinedIsTheMean(String a, String b) {
+    final double mean = 0.5 * (FuzzyMetric.NORMALIZED_LEVENSHTEIN.similarity(a, b)
+        + FuzzyMetric.JARO_WINKLER.similarity(a, b));
+    assertEquals(mean, FuzzyMetric.COMBINED.similarity(a, b), EPSILON);
   }
 
   /**
@@ -125,24 +131,44 @@ class FuzzyMetricTest {
   }
 
   /**
-   * Verifies that the length bound is never below the score of strings with those
-   * lengths, including pairs that score exactly at the bound.
+   * {@return every metric with string pairs of different lengths, some of which score
+   * exactly the length bound, one with supplementary characters}
+   */
+  static Stream<Arguments> boundedPairs() {
+    return Stream.of(FuzzyMetric.values()).flatMap(metric -> Stream.of(
+        Arguments.of(metric, "a", "aaa"), Arguments.of(metric, "ab", "abcdef"),
+        Arguments.of(metric, "par", "paris"), Arguments.of(metric, "lon", "london"),
+        Arguments.of(metric, "springfeild", "springfield"),
+        Arguments.of(metric, "xyz", "abcdefgh"), Arguments.of(metric, "aaaa", "aaaaaaaa"),
+        Arguments.of(metric, "𠮷 野", "𠮷 野 町")));
+  }
+
+  /**
+   * Verifies that the length bound, taken over code points, is never below the score of
+   * strings with those lengths, including pairs that score exactly at the bound.
+   *
+   * @param metric The metric under test.
+   * @param a      The shorter string.
+   * @param b      The longer string.
+   */
+  @ParameterizedTest
+  @MethodSource("boundedPairs")
+  void testMaxSimilarityBoundsEveryScore(FuzzyMetric metric, String a, String b) {
+    final double score = metric.similarity(a, b);
+    final double bound =
+        metric.maxSimilarity(a.codePointCount(0, a.length()), b.codePointCount(0, b.length()));
+    assertTrue(bound >= score, "bound " + bound + " below " + score);
+    assertTrue(bound <= 1.0, "bound above 1");
+  }
+
+  /**
+   * Verifies the bound at equal, empty and growing length differences.
    *
    * @param metric The metric under test.
    */
   @ParameterizedTest
   @EnumSource(FuzzyMetric.class)
-  void testMaxSimilarityBoundsEveryScore(FuzzyMetric metric) {
-    final String[][] pairs = {{"a", "aaa"}, {"ab", "abcdef"}, {"par", "paris"},
-        {"lon", "london"}, {"springfeild", "springfield"}, {"xyz", "abcdefgh"},
-        {"aaaa", "aaaaaaaa"}};
-    for (final String[] pair : pairs) {
-      final double score = metric.similarity(pair[0], pair[1]);
-      final double bound = metric.maxSimilarity(pair[0].length(), pair[1].length());
-      assertTrue(bound >= score, metric + " bound " + bound + " below " + score
-          + " for " + pair[0] + ", " + pair[1]);
-      assertTrue(bound <= 1.0, metric + " bound above 1");
-    }
+  void testMaxSimilarityShape(FuzzyMetric metric) {
     assertEquals(1.0, metric.maxSimilarity(4, 4));
     assertEquals(0.0, metric.maxSimilarity(0, 4));
     assertTrue(metric.maxSimilarity(2, 3) > metric.maxSimilarity(2, 9));

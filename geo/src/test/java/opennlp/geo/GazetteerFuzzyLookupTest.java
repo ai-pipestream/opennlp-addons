@@ -26,7 +26,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
-import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import opennlp.tools.geo.FuzzyMetric;
@@ -100,19 +99,26 @@ class GazetteerFuzzyLookupTest {
   }
 
   /**
+   * {@return every searching gazetteer with an exact query, a capitalized one and one with
+   * an accent the folding removes}
+   */
+  static Stream<Arguments> exactQueries() {
+    return searchingGazetteers().flatMap(gazetteer -> Stream.of("Springfield", "SPRINGFIELD",
+        "Springfíeld").map(query -> Arguments.of(gazetteer, query)));
+  }
+
+  /**
    * Verifies that an exact name scores 1, and that the query is folded like the names.
    *
    * @param gazetteer The gazetteer under test.
+   * @param query     A query that folds to the name.
    */
   @ParameterizedTest
-  @MethodSource("searchingGazetteers")
-  void testExactAndFoldedNamesScoreOne(Gazetteer gazetteer) throws IOException {
-    for (final String query : new String[] {"Springfield", "SPRINGFIELD", "Springfíeld"}) {
-      final List<GazetteerMatch> hits = gazetteer.lookupFuzzy(query, FuzzyMetric.COMBINED, 1.0, 10);
-      assertEquals(List.of("mo", "il"), hits.stream().map(h -> h.entry().recordId()).toList(),
-          query);
-      assertEquals(1.0, hits.get(0).similarity());
-    }
+  @MethodSource("exactQueries")
+  void testExactAndFoldedNamesScoreOne(Gazetteer gazetteer, String query) throws IOException {
+    final List<GazetteerMatch> hits = gazetteer.lookupFuzzy(query, FuzzyMetric.COMBINED, 1.0, 10);
+    assertEquals(List.of("mo", "il"), hits.stream().map(h -> h.entry().recordId()).toList());
+    assertEquals(1.0, hits.get(0).similarity());
   }
 
   /**
@@ -130,24 +136,33 @@ class GazetteerFuzzyLookupTest {
   }
 
   /**
+   * {@return every metric with query and name pairs of different lengths, some of which
+   * score exactly the length bound}
+   */
+  static Stream<Arguments> thresholdPairs() {
+    return Stream.of(FuzzyMetric.values()).flatMap(metric -> Stream.of(
+        Arguments.of(metric, "a", "aaa"), Arguments.of(metric, "ab", "abcdef"),
+        Arguments.of(metric, "par", "paris"), Arguments.of(metric, "lon", "london")));
+  }
+
+  /**
    * Verifies that a match scoring exactly the threshold is kept: the length window the
    * search prunes with never cuts a name the metric would admit.
    *
    * @param metric The metric under test.
+   * @param query  The query.
+   * @param name   The only name of the gazetteer.
    */
   @ParameterizedTest
-  @EnumSource(FuzzyMetric.class)
-  void testThresholdEqualMatchIsKept(FuzzyMetric metric) throws IOException {
-    final String[][] pairs = {{"a", "aaa"}, {"ab", "abcdef"}, {"par", "paris"},
-        {"lon", "london"}};
-    for (final String[] pair : pairs) {
-      final InMemoryGazetteer gazetteer =
-          InMemoryGazetteer.fromEntries(List.of(place("1", pair[1], List.of(), 1_000)));
-      final double exact = metric.similarity(pair[0], pair[1]);
-      final List<GazetteerMatch> hits = gazetteer.lookupFuzzy(pair[0], metric, exact, 5);
-      assertEquals(1, hits.size(), metric + ": " + pair[0] + ", " + pair[1]);
-      assertEquals(exact, hits.get(0).similarity());
-    }
+  @MethodSource("thresholdPairs")
+  void testThresholdEqualMatchIsKept(FuzzyMetric metric, String query, String name)
+      throws IOException {
+    final InMemoryGazetteer gazetteer =
+        InMemoryGazetteer.fromEntries(List.of(place("1", name, List.of(), 1_000)));
+    final double exact = metric.similarity(query, name);
+    final List<GazetteerMatch> hits = gazetteer.lookupFuzzy(query, metric, exact, 5);
+    assertEquals(1, hits.size());
+    assertEquals(exact, hits.get(0).similarity());
   }
 
   /**
