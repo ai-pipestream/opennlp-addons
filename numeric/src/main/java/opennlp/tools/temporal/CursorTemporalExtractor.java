@@ -101,6 +101,7 @@ public final class CursorTemporalExtractor implements TemporalExtractor {
   private static final int MAX_YEAR = 2999;
 
   private static final String DAY_UNIT = "day";
+  private static final String TEXT = "text";
 
   /** The most digits a relative count may have, so its value fits an {@code int}. */
   private static final int MAX_COUNT_DIGITS = 9;
@@ -149,7 +150,7 @@ public final class CursorTemporalExtractor implements TemporalExtractor {
    */
   @Override
   public List<TemporalExpression> extract(CharSequence text) {
-    ParamChecks.requireNonNullArg(text, "text");
+    ParamChecks.requireNonNullArg(text, TEXT);
     return scan(scan.foldWidths(text), null);
   }
 
@@ -161,7 +162,7 @@ public final class CursorTemporalExtractor implements TemporalExtractor {
   @Override
   public List<TemporalExpression> extract(CharSequence text, LocalDate reference) {
     ParamChecks.requireNonNullArg(reference, "reference");
-    ParamChecks.requireNonNullArg(text, "text");
+    ParamChecks.requireNonNullArg(text, TEXT);
     return scan(scan.foldWidths(text), reference);
   }
 

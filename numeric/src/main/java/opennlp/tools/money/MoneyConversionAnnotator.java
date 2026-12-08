@@ -59,6 +59,9 @@ public final class MoneyConversionAnnotator implements DocumentAnnotator {
   public static final LayerKey<MoneyAmount> CONVERTED_MONEY =
       Layers.key("money.converted", MoneyAmount.class);
 
+  private static final String RATES = "rates";
+  private static final String TARGET = "target";
+
   private final FxRates rates;
   private final String target;
   private final LocalDate asOf;
@@ -77,8 +80,8 @@ public final class MoneyConversionAnnotator implements DocumentAnnotator {
    *         {@code target} is blank.
    */
   public MoneyConversionAnnotator(FxRates rates, String target, LocalDate asOf) {
-    ParamChecks.requireNonNullArg(rates, "rates");
-    ParamChecks.requireNonBlank(target, "target");
+    ParamChecks.requireNonNullArg(rates, RATES);
+    ParamChecks.requireNonBlank(target, TARGET);
     ParamChecks.requireNonNullArg(asOf, "asOf");
     this.rates = rates;
     this.target = target;
@@ -96,8 +99,8 @@ public final class MoneyConversionAnnotator implements DocumentAnnotator {
    *         {@code target} is {@code null} or blank.
    */
   public MoneyConversionAnnotator(FxRates rates, String target) {
-    ParamChecks.requireNonNullArg(rates, "rates");
-    ParamChecks.requireNonBlank(target, "target");
+    ParamChecks.requireNonNullArg(rates, RATES);
+    ParamChecks.requireNonBlank(target, TARGET);
     this.rates = rates;
     this.target = target;
     this.asOf = null;

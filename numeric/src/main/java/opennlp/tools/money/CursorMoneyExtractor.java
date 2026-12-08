@@ -119,6 +119,15 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
   private static final String ILS = "ILS";
   private static final String THB = "THB";
   private static final String CNY = "CNY";
+  private static final String AUD = "AUD";
+  private static final String CAD = "CAD";
+  private static final String SGD = "SGD";
+  private static final String TWD = "TWD";
+
+  /** The currency words of sterling, which also name a weight. */
+  private static final String POUND = "pound";
+  private static final String POUNDS = "pounds";
+  private static final String STERLING = "sterling";
 
   private static final Map<Integer, String> DEFAULT_SYMBOLS = Map.ofEntries(
       Map.entry((int) '$', USD),
@@ -157,9 +166,9 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
       Map.entry("dollars", USD),
       Map.entry("euro", EUR),
       Map.entry("euros", EUR),
-      Map.entry("pound", GBP),
-      Map.entry("pounds", GBP),
-      Map.entry("sterling", GBP),
+      Map.entry(POUND, GBP),
+      Map.entry(POUNDS, GBP),
+      Map.entry(STERLING, GBP),
       Map.entry("yen", JPY),
       Map.entry("rupee", INR),
       Map.entry("rupees", INR),
@@ -178,18 +187,18 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
    * denotes by convention. The symbol is the prefix followed by {@code $}.
    */
   private static final Map<String, String> DOLLAR_PREFIXES = Map.ofEntries(
-      Map.entry("A", "AUD"),
-      Map.entry("AU", "AUD"),
-      Map.entry("C", "CAD"),
-      Map.entry("CA", "CAD"),
+      Map.entry("A", AUD),
+      Map.entry("AU", AUD),
+      Map.entry("C", CAD),
+      Map.entry("CA", CAD),
       Map.entry("HK", "HKD"),
       Map.entry("MX", "MXN"),
-      Map.entry("NT", "TWD"),
+      Map.entry("NT", TWD),
       Map.entry("NZ", "NZD"),
       Map.entry("R", "BRL"),
-      Map.entry("S", "SGD"),
-      Map.entry("SG", "SGD"),
-      Map.entry("TW", "TWD"),
+      Map.entry("S", SGD),
+      Map.entry("SG", SGD),
+      Map.entry("TW", TWD),
       Map.entry("US", USD),
       Map.entry("Z", "ZWL"));
 
@@ -201,9 +210,6 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
 
   /** The parameter name of the symbol table. */
   private static final String SYMBOL_CURRENCIES = "symbolCurrencies";
-
-  /** The prefix of the failure naming a region without a currency. */
-  private static final String NO_REGION_CURRENCY = "region has no currency: ";
 
   private static final Set<String> ISO_CODES = isoCodes();
 
@@ -341,14 +347,15 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
    */
   public static CursorMoneyExtractor forRegion(Locale region) {
     ParamChecks.requireNonNullArg(region, "region");
-    final Currency currency;
+    Currency currency = null;
+    IllegalArgumentException unknownRegion = null;
     try {
       currency = Currency.getInstance(region);
     } catch (IllegalArgumentException e) {
-      throw new IllegalArgumentException(NO_REGION_CURRENCY + region, e);
+      unknownRegion = e;
     }
     if (currency == null) {
-      throw new IllegalArgumentException(NO_REGION_CURRENCY + region);
+      throw new IllegalArgumentException("region has no currency: " + region, unknownRegion);
     }
     final NumberNotation regionNotation = NumberNotation.forLocale(region);
     final String symbol =
@@ -578,7 +585,7 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
     if (currency == null) {
       return null;
     }
-    if ("pound".equals(word) || "pounds".equals(word)) {
+    if (POUND.equals(word) || POUNDS.equals(word)) {
       final int sterlingEnd = sterlingEnd(text, end);
       if (sterlingEnd > 0) {
         return new CurrencyWord(currency, sterlingEnd);
@@ -605,7 +612,7 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
       return -1;
     }
     final int end = scan.wordEnd(text, index + 1, MAX_CURRENCY_WORD_LENGTH);
-    return end > 0 && "sterling".equals(StringUtil.toLowerCase(text.subSequence(index + 1, end)))
+    return end > 0 && STERLING.equals(StringUtil.toLowerCase(text.subSequence(index + 1, end)))
         ? end : -1;
   }
 

@@ -93,6 +93,7 @@ public final class EcbFxRates implements FxRates {
   /** The split limit that keeps every empty field, including a trailing one. */
   private static final int KEEP_EMPTY_FIELDS = -1;
   private static final String HEADER_PREFIX = "Date,";
+  private static final String AS_OF = "asOf";
 
   private final TreeMap<LocalDate, Map<String, BigDecimal>> table;
 
@@ -329,14 +330,14 @@ public final class EcbFxRates implements FxRates {
      * @return The error, its message prefixed with the 1-based line number.
      */
     private InvalidFormatException malformed(String message) {
-      return new InvalidFormatException("line " + lineNumber + ": " + message);
+      return malformed(message, null);
     }
 
     /**
      * Creates the error for the line read last.
      *
      * @param message What is wrong with the line.
-     * @param cause The parse failure.
+     * @param cause The parse failure, or {@code null} if there is none.
      * @return The error, its message prefixed with the 1-based line number.
      */
     private InvalidFormatException malformed(String message, Exception cause) {
@@ -353,7 +354,7 @@ public final class EcbFxRates implements FxRates {
   public Optional<BigDecimal> rate(String from, String to, LocalDate asOf) {
     ParamChecks.requireNonBlank(from, "from");
     ParamChecks.requireNonBlank(to, "to");
-    ParamChecks.requireNonNullArg(asOf, "asOf");
+    ParamChecks.requireNonNullArg(asOf, AS_OF);
     final Map<String, BigDecimal> row = usableRow(asOf);
     if (row == null) {
       return Optional.empty();
@@ -381,7 +382,7 @@ public final class EcbFxRates implements FxRates {
   public Optional<MoneyAmount> convert(MoneyAmount money, String to, LocalDate asOf) {
     ParamChecks.requireNonNullArg(money, "money");
     ParamChecks.requireNonBlank(to, "to");
-    ParamChecks.requireNonNullArg(asOf, "asOf");
+    ParamChecks.requireNonNullArg(asOf, AS_OF);
     final Map<String, BigDecimal> row = usableRow(asOf);
     if (row == null) {
       return Optional.empty();

@@ -55,6 +55,8 @@ public final class TemporalAnnotator implements DocumentAnnotator {
   public static final LayerKey<TemporalExpression> TEMPORALS =
       Layers.key("temporals", TemporalExpression.class);
 
+  private static final String EXTRACTOR = "extractor";
+
   private final TemporalExtractor extractor;
 
   private final MentionLayer<TemporalExpression> layer =
@@ -71,7 +73,7 @@ public final class TemporalAnnotator implements DocumentAnnotator {
    * @throws IllegalArgumentException Thrown if {@code extractor} is {@code null}.
    */
   public TemporalAnnotator(TemporalExtractor extractor) {
-    ParamChecks.requireNonNullArg(extractor, "extractor");
+    ParamChecks.requireNonNullArg(extractor, EXTRACTOR);
     this.extractor = extractor;
     this.reference = null;
   }
@@ -87,7 +89,7 @@ public final class TemporalAnnotator implements DocumentAnnotator {
    * @throws IllegalArgumentException Thrown if a parameter is {@code null}.
    */
   public TemporalAnnotator(TemporalExtractor extractor, LocalDate reference) {
-    ParamChecks.requireNonNullArg(extractor, "extractor");
+    ParamChecks.requireNonNullArg(extractor, EXTRACTOR);
     ParamChecks.requireNonNullArg(reference, "reference");
     this.extractor = extractor;
     this.reference = reference;

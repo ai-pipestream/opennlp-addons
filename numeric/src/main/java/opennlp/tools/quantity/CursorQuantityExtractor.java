@@ -39,8 +39,9 @@ import opennlp.tools.util.StringUtil;
  * a unit token, without regular expressions.
  *
  * <p>Recognized forms: percentages as {@code 50%}, {@code 3.5 %}, or {@code 50 percent},
- * or with the Arabic percent sign U+066A (all reported with the unit {@code %}); unit quantities with the unit immediately
- * attached ({@code 2.5km}) or separated by one whitespace character ({@code 80 kg});
+ * or with the Arabic percent sign U+066A (all reported with the unit {@code %}); unit
+ * quantities with the unit immediately attached ({@code 2.5km}) or separated by one
+ * whitespace character ({@code 80 kg});
  * and an optional leading minus, a hyphen-minus or the minus sign U+2212. Digit grouping
  * follows the shared strict rule. A number grouped in a way the scanner cannot parse, for
  * example {@code 1,2345} in the US notation, is rejected entirely rather than truncated
