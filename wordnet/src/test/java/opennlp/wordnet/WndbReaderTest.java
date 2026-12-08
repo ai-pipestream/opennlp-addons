@@ -280,6 +280,7 @@ public class WndbReaderTest {
       "data.verb, 01 + 02 00 |, 01 + 02 xx |, w_num must be a 2-digit base-16 integer",
       "data.verb, 01 + 02 00 |, 01 + 02 02 |, Verb frame word 2 exceeds word count 1",
       "data.noun, | a domesticated canid, ! a domesticated canid, Expected the | gloss separator",
+      "data.noun, n 01 box 0, n 01 ___ 0, Blank word field: ___",
       "data.adj, short(p), short(x), Unknown syntactic marker on word: short(x)",
       "data.noun, dog 0, dog(p) 0, Syntactic marker (p) is only valid in data.adj",
       "index.noun, berry n 1, berry v 1, Index pos v does not belong in",

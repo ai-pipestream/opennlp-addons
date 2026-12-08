@@ -431,6 +431,11 @@ public class WnLmfReaderTest {
                 + "<Synset id=\"t-1\" partOfSpeech=\"n\"><Definition>a feline</Definition>"
                 + "</Synset>"),
             List.of("t-ghost-1")),
+        Arguments.of(Named.of("blank lemma",
+            "<LexicalEntry id=\"t-cat-n\"><Lemma writtenForm=\" _\u00a0\" partOfSpeech=\"n\"/>"
+                + "<Sense id=\"t-cat-n-1\" synset=\"t-1\"/></LexicalEntry>"
+                + "<Synset id=\"t-1\" partOfSpeech=\"n\"/>"),
+            List.of("Lemma writtenForm is blank in LexicalEntry t-cat-n", " at line ")),
         Arguments.of(Named.of("lemma outside lexical entry",
             "<Lemma writtenForm=\"cat\" partOfSpeech=\"n\"/>"),
             List.of("Lemma outside a LexicalEntry")),

@@ -119,6 +119,31 @@ public class MorphyExceptionsTest {
     assertTrue(e.getMessage().contains("line 2"));
   }
 
+  /**
+   * Rejects an inflected or base form made only of underscores, which would fold to an empty
+   * lemma.
+   *
+   * @param line    The malformed second line of {@code noun.exc}.
+   * @param form    The blank form the message names.
+   * @param tempDir The directory receiving the lists.
+   * @throws IOException Thrown if writing a list fails.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', value = {
+      "_ mouse| _",
+      "mice __| __",
+      "mice mouse _| _",
+  })
+  void testLoadRejectsBlankForm(String line, String form, @TempDir Path tempDir)
+      throws IOException {
+    writeStandardLists(tempDir);
+    Files.writeString(tempDir.resolve("noun.exc"), "oxen ox\n" + line + "\n");
+    final InvalidFormatException e = assertThrows(InvalidFormatException.class,
+        () -> MorphyExceptions.load(tempDir));
+    assertEquals("Malformed exception list noun.exc at line 2: blank form: " + form,
+        e.getMessage());
+  }
+
   @Test
   void testMultipleBaseFormsKeepFileOrder(@TempDir Path tempDir) throws IOException {
     writeStandardLists(tempDir);
