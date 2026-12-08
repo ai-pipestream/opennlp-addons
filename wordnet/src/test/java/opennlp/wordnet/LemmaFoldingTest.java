@@ -20,6 +20,8 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import opennlp.tools.util.WhitespaceMode;
 import opennlp.tools.wordnet.WordNetPOS;
@@ -48,6 +50,30 @@ public class LemmaFoldingTest {
     assertEquals("dog", LemmaFolding.fold(" dog\n"));
     assertEquals("domestic dog", LemmaFolding.fold("domestic_ dog"));
     assertEquals("", LemmaFolding.fold("\u00A0 "));
+  }
+
+  /**
+   * Canonically equivalent spellings fold to one form: a decomposed accent, conjoining jamo
+   * spelling Hangul syllables, combining marks in either order, and a Devanagari nukta letter
+   * whose precomposed form Unicode excludes from composition. A capital letter whose lowercase
+   * composes with the following mark folds like the precomposed lowercase letter.
+   *
+   * @param written  The spelling to fold.
+   * @param expected The folded form.
+   */
+  @ParameterizedTest
+  @CsvSource({
+      "cafe\u0301, caf\u00e9",
+      "CAFE\u0301, caf\u00e9",
+      "\u1112\u1161\u11ab\u1100\u116e\u11a8\u110b\u1165, \ud55c\uad6d\uc5b4",
+      "vie\u0323\u0302t, vi\u1ec7t",
+      "vie\u0302\u0323t, vi\u1ec7t",
+      "\u0958, \u0915\u093c",
+      "W\u030a, \u1e98",
+      "J\u030c, \u01f0",
+  })
+  void testFoldComposesCanonicallyEquivalentSpellings(String written, String expected) {
+    assertEquals(expected, LemmaFolding.fold(written));
   }
 
   @Test

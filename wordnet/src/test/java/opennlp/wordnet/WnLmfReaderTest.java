@@ -115,6 +115,29 @@ public class WnLmfReaderTest {
     assertEquals("mini-n1", lexicon.lookup("DOG", WordNetPOS.NOUN).get(0).id());
   }
 
+  /**
+   * Finds a lemma whatever canonically equivalent spelling the document or the query uses.
+   *
+   * @param written The written form in the document.
+   * @param query   The canonically equivalent query.
+   * @throws IOException If parsing fails.
+   */
+  @ParameterizedTest
+  @CsvSource({
+      "caf\u00e9, cafe\u0301",
+      "cafe\u0301, caf\u00e9",
+      "\u0958, \u0915\u093c",
+      "\ud55c\uad6d\uc5b4, \u1112\u1161\u11ab\u1100\u116e\u11a8\u110b\u1165",
+  })
+  void testLookupMatchesCanonicallyEquivalentSpelling(String written, String query)
+      throws IOException {
+    final LexicalKnowledgeBase lexicon =
+        parse(wrap(CAT_ENTRY.replace("\"cat\"", "\"" + written + "\"") + CAT_SYNSET));
+    assertEquals(List.of("t-1"),
+        lexicon.lookup(query, WordNetPOS.NOUN).stream().map(Synset::id).toList());
+    assertEquals(List.of(written), lexicon.synset("t-1").orElseThrow().lemmas());
+  }
+
   @Test
   void testLookupKeepsSenseOrder() {
     final List<Synset> runSenses = fixture().lookup("run", WordNetPOS.NOUN);
