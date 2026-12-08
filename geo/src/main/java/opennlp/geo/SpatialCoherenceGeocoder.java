@@ -40,9 +40,11 @@ import opennlp.tools.util.Span;
  * population-prior candidate, giving a provisional picture of the document. The second
  * pass revisits each ambiguous mention and chooses the candidate with the smallest mean
  * great-circle distance to the other mentions' provisional picks, with the prior as the
- * tie-breaker. A mention with no other resolved mention to cohere with keeps its prior
- * pick, so a lone {@code Paris} stays the population favorite while a {@code Paris}
- * next to {@code Dallas} and {@code Houston} moves to Texas.</p>
+ * tie-breaker. Mentions with the same candidates as the revisited one, such as repetitions
+ * of its name, are left out of its context, because they carry no independent evidence. A
+ * mention with no other resolved mention to cohere with keeps its prior pick, so a lone
+ * {@code Paris} stays the population favorite while a {@code Paris} next to {@code Dallas}
+ * and {@code Houston} moves to Texas, however often the document repeats it.</p>
  *
  * <p>Confidence reflects how decisive the choice was: a single candidate scores high,
  * and an ambiguous one scores by the separation between the best and second-best mean
@@ -116,9 +118,9 @@ public final class SpatialCoherenceGeocoder implements Geocoder {
         continue;
       }
       final List<GeoPoint> context = new ArrayList<>(resolvedMentions.size() - 1);
-      for (int other = 0; other < resolvedMentions.size(); other++) {
-        if (other != i) {
-          context.add(candidatesPerMention.get(other).get(0).location());
+      for (final List<GazetteerEntry> others : candidatesPerMention) {
+        if (!others.equals(candidates)) {
+          context.add(others.get(0).location());
         }
       }
       resolutions.add(resolveAmbiguous(resolvedMentions.get(i), candidates, context));
