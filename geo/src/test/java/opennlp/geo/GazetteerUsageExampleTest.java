@@ -46,7 +46,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 public class GazetteerUsageExampleTest {
 
-  /** The bundled table answers accented queries and serves a representative per country. */
+  /**
+   * The bundled table answers accented queries, serves a representative per country and finds
+   * no place by a country's code.
+   */
   @Test
   void testBundledGazetteer() throws IOException {
     final Gazetteer gazetteer = BundledGazetteer.getInstance();
@@ -58,6 +61,9 @@ public class GazetteerUsageExampleTest {
 
     final String largest = gazetteer.byRegion("jp").orElseThrow().name();
     assertEquals("Tokyo", largest);
+
+    assertEquals(List.of(), gazetteer.lookup("USA"));
+    assertEquals("GN", gazetteer.lookup("Mali").get(0).countryCode());
   }
 
   /** Caller-supplied entries are indexed by every name and served like a loaded table. */
