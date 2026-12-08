@@ -17,6 +17,9 @@
 
 package opennlp.tools.glossary;
 
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 import org.junit.jupiter.api.Assertions;
@@ -25,7 +28,11 @@ import org.junit.jupiter.api.Test;
 import opennlp.tools.document.Annotation;
 import opennlp.tools.document.Document;
 import opennlp.tools.document.DocumentAnalyzer;
+import opennlp.tools.document.DocumentAnnotator;
 import opennlp.tools.document.Layers;
+import opennlp.tools.lemmatizer.DictionaryLemmatizer;
+import opennlp.tools.lemmatizer.Lemmatizer;
+import opennlp.tools.lemmatizer.LemmatizerAnnotator;
 import opennlp.tools.stemmer.snowball.SnowballStemmer;
 import opennlp.tools.stemmer.snowball.SnowballStemmerFactory;
 import opennlp.tools.tokenize.TokenizerAnnotator;
@@ -35,6 +42,8 @@ import opennlp.tools.util.normalizer.GermanUmlautCharSequenceNormalizer;
 import opennlp.tools.util.normalizer.OffsetAwareNormalizer;
 import opennlp.tools.util.normalizer.TermAnalyzer;
 import opennlp.tools.util.normalizer.TextNormalizer;
+
+import static opennlp.tools.glossary.GlossaryTestSupport.WORDS;
 
 /**
  * Tests the pipeline and matching examples in the glossary manual.
@@ -77,6 +86,24 @@ public class GlossaryUsageExampleTest {
   }
 
   /**
+   * Matches terms in capitals, including a Greek final sigma and a capital I with dot
+   * above, with spans in the original text.
+   */
+  @Test
+  void testCaseInsensitiveManualExample() {
+    final AhoCorasickGlossaryMatcher matcher = new AhoCorasickGlossaryMatcher(List.of(
+        new GlossaryEntry("LOGOS", "\u03BB\u03CC\u03B3\u03BF\u03C2"),
+        new GlossaryEntry("IST", "istanbul")), true);
+
+    final List<GlossaryMatch> hits =
+        matcher.match("\u039B\u038C\u0393\u039F\u03A3 in \u0130STANBUL");
+
+    Assertions.assertEquals(List.of(
+        new GlossaryMatch(new Span(0, 5), "LOGOS", "\u03BB\u03CC\u03B3\u03BF\u03C2"),
+        new GlossaryMatch(new Span(9, 17), "IST", "istanbul")), hits);
+  }
+
+  /**
    * Matches an ASCII registration to German sharp-s text with source offsets.
    */
   @Test
@@ -116,6 +143,44 @@ public class GlossaryUsageExampleTest {
     Assertions.assertEquals("hot dog", hits.get(0).term());
     Assertions.assertEquals("hot dogs",
         text.substring(hits.get(0).span().getStart(), hits.get(0).span().getEnd()));
+  }
+
+  /**
+   * Matches an irregular plural through the lemma layer that a lemmatizer adds to a
+   * document whose sentences, tokens, and part-of-speech tags are already annotated.
+   *
+   * @throws IOException Thrown if the in-memory dictionary cannot be read.
+   */
+  @Test
+  void testLemmaLayerManualExample() throws IOException {
+    final Lemmatizer lemmatizer = new DictionaryLemmatizer(new ByteArrayInputStream(
+        "computer\tNN\tcomputer\nmice\tNNS\tmouse\nbroke\tVBD\tbreak\n"
+            .getBytes(StandardCharsets.UTF_8)));
+    final String text = "Two computer mice broke.";
+    final Document tagged = Document.of(text)
+        .with(Layers.SENTENCES, List.of(new Annotation<>(new Span(0, 24), text)))
+        .with(Layers.TOKENS, List.of(new Annotation<>(new Span(0, 3), "Two"),
+            new Annotation<>(new Span(4, 12), "computer"),
+            new Annotation<>(new Span(13, 17), "mice"),
+            new Annotation<>(new Span(18, 23), "broke"),
+            new Annotation<>(new Span(23, 24), ".")))
+        .with(Layers.POS_TAGS, List.of(new Annotation<>(new Span(0, 3), "CD"),
+            new Annotation<>(new Span(4, 12), "NN"),
+            new Annotation<>(new Span(13, 17), "NNS"),
+            new Annotation<>(new Span(18, 23), "VBD"),
+            new Annotation<>(new Span(23, 24), ".")));
+
+    final TokenValueGlossaryMatcher matcher = new TokenValueGlossaryMatcher(
+        List.of(new GlossaryEntry("HW", "computer mouse")), WORDS, true);
+    final DocumentAnnotator lemmas = new LemmatizerAnnotator(lemmatizer);
+    final DocumentAnnotator glossary =
+        new GlossaryAnnotator(matcher, LemmatizerAnnotator.LEMMAS);
+
+    final Document document = glossary.annotate(lemmas.annotate(tagged));
+
+    Assertions.assertEquals(List.of(new Annotation<>(new Span(4, 17),
+        new GlossaryMatch(new Span(4, 17), "HW", "computer mouse"))),
+        document.get(GlossaryAnnotator.GLOSSARY));
   }
 
   /**

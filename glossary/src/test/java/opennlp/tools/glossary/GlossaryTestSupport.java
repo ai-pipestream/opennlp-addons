@@ -18,6 +18,7 @@
 package opennlp.tools.glossary;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.function.Function;
 
@@ -45,14 +46,14 @@ final class GlossaryTestSupport {
   /** The message for missing input text. */
   static final String TEXT_NULL = "text must not be null";
 
-  /** Splits a registered term on Unicode whitespace and lower-cases each word. */
-  static final Function<String, List<String>> WORDS = term -> {
-    final List<String> words = new ArrayList<>();
-    for (final String word : StringUtil.splitOnUnicodeWhitespace(term)) {
-      words.add(StringUtil.toLowerCase(word));
-    }
-    return words;
-  };
+  /**
+   * Splits a registered term on Unicode whitespace and lower-cases each word, as the
+   * lemma example in the manual does.
+   */
+  static final Function<String, List<String>> WORDS = term ->
+      Arrays.stream(StringUtil.splitOnUnicodeWhitespace(term))
+          .map(StringUtil::toLowerCase)
+          .toList();
 
   /** Prevents construction of this test utility. */
   private GlossaryTestSupport() {

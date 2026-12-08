@@ -17,9 +17,6 @@
 
 package opennlp.tools.glossary;
 
-import java.io.ByteArrayInputStream;
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -31,7 +28,6 @@ import org.junit.jupiter.api.Test;
 import opennlp.tools.document.Annotation;
 import opennlp.tools.document.Document;
 import opennlp.tools.document.Layers;
-import opennlp.tools.lemmatizer.DictionaryLemmatizer;
 import opennlp.tools.lemmatizer.LemmatizerAnnotator;
 import opennlp.tools.stemmer.Stemmer;
 import opennlp.tools.stemmer.StemmerAnnotator;
@@ -57,35 +53,10 @@ public class GlossaryAnnotatorTokenValueTest {
    *
    * @return The annotator.
    */
-  private static GlossaryAnnotator lemmaAnnotator() {
+  private GlossaryAnnotator lemmaAnnotator() {
     return new GlossaryAnnotator(new TokenValueGlossaryMatcher(
         List.of(new GlossaryEntry("HW", "computer mouse")), WORDS, false),
         LemmatizerAnnotator.LEMMAS);
-  }
-
-  /**
-   * Matches an irregular plural through the lemmas a lemmatizer adds to the document.
-   *
-   * @throws IOException Thrown if the in-memory dictionary cannot be read.
-   */
-  @Test
-  void testMatchesLemmaLayerFromLemmatizer() throws IOException {
-    final DictionaryLemmatizer lemmatizer = new DictionaryLemmatizer(new ByteArrayInputStream(
-        "two\tCD\ttwo\ncomputer\tNN\tcomputer\nmice\tNNS\tmouse\n"
-            .getBytes(StandardCharsets.UTF_8)));
-    final Document tagged = Document.of(MICE)
-        .with(Layers.SENTENCES, List.of(new Annotation<>(new Span(0, 17), MICE)))
-        .with(Layers.TOKENS, MICE_TOKENS)
-        .with(Layers.POS_TAGS, List.of(new Annotation<>(new Span(0, 3), "CD"),
-            new Annotation<>(new Span(4, 12), "NN"),
-            new Annotation<>(new Span(13, 17), "NNS")));
-
-    final Document document =
-        lemmaAnnotator().annotate(new LemmatizerAnnotator(lemmatizer).annotate(tagged));
-
-    Assertions.assertEquals(List.of(new Annotation<>(new Span(4, 17),
-        new GlossaryMatch(new Span(4, 17), "HW", "computer mouse"))),
-        document.get(GlossaryAnnotator.GLOSSARY));
   }
 
   /**

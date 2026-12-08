@@ -21,11 +21,50 @@
 		<title>Introduction</title>
 		<para>
 			A glossary maps surface forms, including multiword terms, to stable
-			identifiers. The package <code>opennlp.tools.glossary</code> compiles a
-			list of <code>GlossaryEntry</code> values into an
-			<code>AhoCorasickGlossaryMatcher</code>. Use <code>GlossaryAnnotator</code>
-			to add the matches to a document. Results contain the registered identifier,
-			term, and span in the original text.
+			identifiers. The package <code>opennlp.tools.glossary</code> finds the
+			registered terms of a list of <code>GlossaryEntry</code> values in text. Every
+			hit is a <code>GlossaryMatch</code> with the registered identifier, the
+			registered term, and the span it covers in the original text, counted in
+			UTF-16 chars as Java strings count them.
+		</para>
+		<para>
+			Choose the matcher by what must be equal between a term and the text:
+		</para>
+		<itemizedlist>
+			<listitem>
+				<para>
+					<code>AhoCorasickGlossaryMatcher</code> compares characters, optionally
+					regardless of case or after an offset-aware normalizer, at Unicode word
+					boundaries.
+				</para>
+			</listitem>
+			<listitem>
+				<para>
+					<code>TermAnalyzingGlossaryMatcher</code> compares tokens after a core
+					<code>TermAnalyzer</code> has normalized and stemmed them, so inflected
+					forms match.
+				</para>
+			</listitem>
+			<listitem>
+				<para>
+					<code>TokenValueGlossaryMatcher</code> compares terms with the lemmas or
+					stems that earlier annotators stored in a document layer, so irregular
+					forms match.
+				</para>
+			</listitem>
+			<listitem>
+				<para>
+					<code>CompositeGlossaryMatcher</code> combines matchers by priority.
+				</para>
+			</listitem>
+		</itemizedlist>
+		<para>
+			<code>GlossaryAnnotator</code> writes the hits of a matcher as the
+			<code>glossary</code> layer of a document. <code>CsvGlossaryReader</code> and
+			<code>TbxGlossaryReader</code> load glossaries from files, and
+			<code>EnglishContractionCharSequenceNormalizer</code> expands English
+			contractions before matching. Case comparison and word boundaries work on Unicode
+			code points, so supplementary characters and combining marks are handled whole.
 		</para>
 	</section>
 
@@ -58,6 +97,9 @@ List<Annotation<GlossaryMatch>> hits = document.get(GlossaryAnnotator.GLOSSARY);
 // three hits: "Apache OpenNLP", "Maximum Entropy model", "perceptron model"]]>
 		</programlisting>
 		<para>
+			The example is checked by <code>GlossaryUsageExampleTest</code>.
+		</para>
+		<para>
 			After annotation, the glossary layer is present even when no matches are
 			found. Before annotation, <code>get(GlossaryAnnotator.GLOSSARY)</code>
 			returns an empty list but <code>layers()</code> does not contain the key.
@@ -66,11 +108,52 @@ List<Annotation<GlossaryMatch>> hits = document.get(GlossaryAnnotator.GLOSSARY);
 		</para>
 	</section>
 
+	<section xml:id="tools.glossary.case">
+		<title>Matching regardless of case</title>
+		<para>
+			When <code>AhoCorasickGlossaryMatcher</code> or
+			<code>TokenValueGlossaryMatcher</code> ignores case, terms and text are compared
+			code point by code point through the lowercase of each code point's uppercase
+			mapping, the comparison <code>String.equalsIgnoreCase</code> makes. Every
+			lowercase form of a capital letter therefore matches it: Greek final and
+			medial sigma both match capital sigma, long s matches s, the micro sign matches
+			Greek mu, and the Kelvin sign matches k. Capital I with dot above matches i, and
+			capital sharp s matches sharp s. Letters outside the Basic Multilingual Plane
+			fold as well, and offsets never move, because no fold changes the length of a
+			code point.
+		</para>
+		<programlisting language="java">
+				<![CDATA[
+AhoCorasickGlossaryMatcher matcher = new AhoCorasickGlossaryMatcher(List.of(
+    new GlossaryEntry("LOGOS", "λόγος"),
+    new GlossaryEntry("IST", "istanbul")), true);
+
+List<GlossaryMatch> hits = matcher.match("ΛΌΓΟΣ in İSTANBUL");
+// LOGOS at [0..5) and IST at [9..17), in the original capitals]]>
+		</programlisting>
+		<para>
+			The example is checked by <code>GlossaryUsageExampleTest</code>.
+		</para>
+		<para>
+			The comparison applies no locale rules. Dotless i matches only itself, as
+			Unicode case folding keeps it apart, so the Turkish capital <code>I</code> does
+			not match a term spelled with dotless i; register both spellings when Turkish
+			text is written in capitals. Folds that turn one character into several are not
+			applied either: sharp s does not match <code>ss</code>. Supply
+			<code>FullCaseFoldCharSequenceNormalizer</code> to the character matcher for
+			those, through the constructor described in the next section. Combining marks are compared as they are, so
+			precomposed and decomposed accented letters do not match each other. The core
+			NFC normalizer does not track offsets, so it cannot be supplied to a matcher;
+			normalize both terms and text to NFC first when the input mixes the two forms,
+			and the hit spans then refer to the normalized text.
+		</para>
+	</section>
+
 	<section xml:id="tools.glossary.normalizer">
 		<title>Matching with an offset-aware normalizer</title>
 		<para>
 			The two-argument matcher compares characters literally, aside from the
-			optional per-code-point case fold. Length-changing orthographic folds such
+			optional per-code-point case comparison. Length-changing orthographic folds such
 			as German umlaut expansion, full Unicode case folding, whitespace collapse,
 			or dash folding are supplied through the three-argument constructor that
 			takes a non-null <code>OffsetAwareNormalizer</code>. Terms and text are
@@ -87,6 +170,17 @@ AhoCorasickGlossaryMatcher matcher = new AhoCorasickGlossaryMatcher(
 List<GlossaryMatch> hits = matcher.match("Die Straße ist frei.");
 // one hit whose span covers the original "Straße"]]>
 		</programlisting>
+		<para>
+			The example is checked by <code>GlossaryUsageExampleTest</code>.
+		</para>
+		<para>
+			The whitespace normalizer lets a term registered with a plain space match
+			across no-break, ideographic, and other Unicode spaces, which the matcher
+			otherwise compares literally. Full case folding expands capital I with dot
+			above into i followed by a combining dot above, so with that normalizer a term
+			must keep the dot to match it, while the plain case comparison of the previous
+			section matches it with i.
+		</para>
 		<para>
 			A custom aligned normalizer may insert text without consuming source
 			characters. A match covering only inserted text has a zero-length source
@@ -153,7 +247,11 @@ TermAnalyzingGlossaryMatcher expanded = new TermAnalyzingGlossaryMatcher(
 List<GlossaryMatch> expandedHits = expanded.match("We 'can't ship orders' today.");
 // SHIPPING at [4..21), covering "can't ship orders"]]>
 		</programlisting>
+		<para>
+			Both examples are checked by <code>GlossaryUsageExampleTest</code>.
+		</para>
 	</section>
+
 	<section xml:id="tools.glossary.lemmas">
 		<title>Matching lemmas or stems from a document layer</title>
 		<para>
@@ -173,10 +271,17 @@ List<GlossaryMatch> expandedHits = expanded.match("We 'can't ship orders' today.
 			tokens are not compared. A lemmatizer that marks unknown words with a placeholder,
 			such as <code>O</code>, gives that placeholder as the token's value, so a term
 			containing an unknown word does not match. The third constructor argument compares
-			term and token values regardless of case, code point by code point, as
-			<code>AhoCorasickGlossaryMatcher</code> compares characters; stemmers do not fold
-			case themselves. The <code>GlossaryAnnotator</code> constructor that takes the
-			matcher and a layer key reads that layer and declares it as required.
+			term and token values regardless of case, as described in
+			<xref linkend="tools.glossary.case"/>; stemmers do not fold case themselves. The
+			<code>GlossaryAnnotator</code> constructor that takes the matcher and a layer key
+			reads that layer and declares it as required.
+		</para>
+		<para>
+			In a pipeline, add the lemmatizer and glossary annotators after the sentence,
+			token, and part-of-speech annotators. The example applies them to a document
+			that already holds those layers, and uses a <code>DictionaryLemmatizer</code>
+			whose dictionary lists <code>mice</code> as a plural noun with the lemma
+			<code>mouse</code>.
 		</para>
 		<programlisting language="java">
 				<![CDATA[
@@ -187,17 +292,18 @@ Function<String, List<String>> words = term ->
 
 TokenValueGlossaryMatcher matcher = new TokenValueGlossaryMatcher(
     List.of(new GlossaryEntry("HW", "computer mouse")), words, true);
+DocumentAnnotator lemmas = new LemmatizerAnnotator(lemmatizer);
+DocumentAnnotator glossary = new GlossaryAnnotator(matcher, LemmatizerAnnotator.LEMMAS);
 
-DocumentAnalyzer pipeline = DocumentAnalyzer.builder()
-    .add(sentences)
-    .add(tokens)
-    .add(posTags)
-    .add(new LemmatizerAnnotator(lemmatizer))
-    .add(new GlossaryAnnotator(matcher, LemmatizerAnnotator.LEMMAS))
-    .build();
-// "Two computer mice broke." gets one glossary hit covering "computer mice"]]>
+// tagged holds the sentences, tokens, and POS tags of "Two computer mice broke."
+Document document = glossary.annotate(lemmas.annotate(tagged));
+// one glossary hit, HW at [4..17), covering "computer mice"]]>
 		</programlisting>
+		<para>
+			The example is checked by <code>GlossaryUsageExampleTest</code>.
+		</para>
 	</section>
+
 	<section xml:id="tools.glossary.composite">
 		<title>Combining matchers with CompositeGlossaryMatcher</title>
 		<para>
@@ -228,19 +334,26 @@ List<GlossaryMatch> matches = composite.match("Hot dogs are sold across New York
 // two hits in text order: FOOD covering "Hot dogs" (inflected path),
 // NYC covering "New York City" (exact path wins over the inflected duplicate)]]>
 		</programlisting>
+		<para>
+			The example is checked by <code>GlossaryUsageExampleTest</code>.
+		</para>
 	</section>
-	<section xml:id="tools.glossary.cjk">
-		<title>Matching in unspaced CJK text</title>
+
+	<section xml:id="tools.glossary.boundaries">
+		<title>Word boundaries and scripts without spaces</title>
 		<para>
 			Word boundaries follow the complete default rules in
 			<link xlink:href="https://www.unicode.org/reports/tr29/">UAX #29</link>.
 			This includes apostrophes, combining marks, variation selectors, connector
-			punctuation, emoji ZWJ sequences, and supplementary-plane characters. Han
-			ideographs and hiragana receive character-granularity boundaries, so glossary
-			terms match inside unspaced Chinese and Japanese text without configuring
-			a tokenizer. Spans refer to the original characters. An English contraction
+			punctuation, emoji ZWJ sequences, and supplementary-plane characters. A hit
+			never ends between a letter and its combining marks. An English contraction
 			is a single word segment, so <code>can</code> does not match inside
-			<code>can't</code>.
+			<code>can't</code>. Boundaries between ASCII letters, digits, and spaces are
+			decided by a faster check that gives the same result as the full rules. Han
+			ideographs and hiragana receive
+			character-granularity boundaries, so glossary terms match inside unspaced
+			Chinese and Japanese text without configuring a tokenizer. Spans refer to the
+			original characters.
 		</para>
 		<programlisting language="java">
 				<![CDATA[
@@ -251,14 +364,24 @@ List<GlossaryMatch> hits = matcher.match("私は東京に住む");
 // one hit whose span covers 東京 inside the unspaced sentence]]>
 		</programlisting>
 		<para>
+			The example is checked by <code>GlossaryUsageExampleTest</code>.
+		</para>
+		<para>
 			The default UAX #29 rules define locale-neutral boundaries, not linguistic word
-			segmentation. Katakana and Hangul runs stay joined, and scripts such as Thai,
-			Lao, Khmer, and Myanmar need dictionary-based tailoring when callers require
-			language-specific words. The
-			<code>TermAnalyzingGlossaryMatcher</code> uses these boundaries too: both
+			segmentation, so in scripts written without spaces the boundaries are
+			approximate. Katakana and Hangul runs stay joined: a Korean noun followed by a
+			particle in the same run does not match the noun alone, so register the forms
+			with particles or match the values of a morphological analyzer with
+			<code>TokenValueGlossaryMatcher</code>. Thai, Lao, Khmer, and Myanmar get a
+			boundary after every grapheme cluster, so a term also matches inside a longer
+			word, as the Thai word for eye does at the start of the word for die. Check
+			such hits against a dictionary-based segmenter when that matters.
+			<code>AhoCorasickGlossaryMatcherTest</code> checks these boundaries.
+			<code>TermAnalyzingGlossaryMatcher</code> tokenizes with the same rules: both
 			matcher types use <code>WordSegmenter</code>.
 		</para>
 	</section>
+
 	<section xml:id="tools.glossary.loading">
 		<title>Loading glossaries from TBX and CSV files</title>
 		<para>
@@ -267,8 +390,8 @@ List<GlossaryMatch> hits = matcher.match("私は東京に住む");
 			<code>TbxGlossaryReader</code> accepts TBX 2 and TBX 3 element names;
 			<code>CsvGlossaryReader</code> loads delimited term lists. Both return
 			<code>GlossaryEntry</code> values in file order. Aliases use the same
-			identifier in multiple entries. <code>GlossaryLoadingExampleTest</code>
-			verifies the examples below.
+			identifier in multiple entries. The examples in this section are checked by
+			<code>GlossaryLoadingExampleTest</code>.
 		</para>
 		<para>
 			The TBX reader selects a language at construction, ignoring case and
@@ -317,10 +440,15 @@ List<GlossaryMatch> hits = matcher.match("A frankfurter, please.");
 // the hit reports the term's concept identifier]]>
 		</programlisting>
 		<para>
+			The test reads the same kind of file, a TBX 2 termbase that lists
+			<code>frankfurter</code> as an <code>en-US</code> term of concept
+			<code>c1</code>, from its resources.
+		</para>
+		<para>
 			The CSV reader takes the delimiter and header convention explicitly: the
 			first column is the identifier, the next is the term, and additional column
 			values are ignored. Quoting follows
-			<ulink url="https://www.rfc-editor.org/rfc/rfc4180#section-2">RFC 4180</ulink>:
+			<link xlink:href="https://www.rfc-editor.org/rfc/rfc4180#section-2">RFC 4180</link>:
 			quoted fields may contain delimiters, doubled quotes, and line breaks.
 			Unquoted fields cannot contain quotes. After a closing quote, only a
 			delimiter, record end, or input end is accepted. These checks also apply
@@ -330,10 +458,10 @@ List<GlossaryMatch> hits = matcher.match("A frankfurter, please.");
 			CSV input must be valid UTF-8; a leading byte order mark is removed.
 			Malformed encoded characters produce <code>InvalidFormatException</code>
 			instead of replacement characters. LF, CRLF, and CR record separators
-			are supported. Blank lines, which hold nothing but Unicode whitespace, are
-			skipped. Errors in the encoding, in quoting, missing columns, and blank
-			identifiers or terms name the physical line, accounting for line breaks
-			inside quoted fields.
+			are supported; other Unicode line separators are field data. Blank lines,
+			which hold nothing but Unicode whitespace, are skipped. Errors in the encoding,
+			in quoting, missing columns, and blank identifiers or terms name the physical
+			line, accounting for line breaks inside quoted fields.
 		</para>
 		<programlisting language="java">
 				<![CDATA[
@@ -381,14 +509,20 @@ List<GlossaryMatch> hits = matcher.match("From New York to Boston.");
 // NY: "New York" at [5..13)]]>
 		</programlisting>
 	</section>
-  <section xml:id="tools.glossary.contractions"><title>English contractions</title>
+
+	<section xml:id="tools.glossary.contractions">
+		<title>English contractions</title>
 		<para>
 			English contraction expansion is opt-in. A supported contraction must occupy
 			a complete word under the default
-			<ulink url="https://www.unicode.org/reports/tr29/#Word_Boundaries">UAX #29 word boundaries</ulink>.
-			Quoted contractions expand without changing their surrounding quotes.
-			Text such as <code>_can't</code>, <code>can't1</code>, and <code>can't've</code>
-			is not expanded. Use an offset-aware pipeline to report source spans:
+			<link xlink:href="https://www.unicode.org/reports/tr29/#Word_Boundaries">UAX #29 word boundaries</link>.
+			The apostrophe may be the ASCII apostrophe, the right single quotation mark,
+			the modifier letter apostrophe, or the fullwidth apostrophe. The letters must
+			be ASCII, in any case, which the expansion keeps; apply NFKC first to fold
+			fullwidth letters. Quoted contractions expand without changing their
+			surrounding quotes. Text such as <code>_can't</code>, <code>can't1</code>, and
+			<code>can't've</code> is not expanded. Use an offset-aware pipeline to report
+			source spans:
 		</para>
 		<programlisting language="java">
 <![CDATA[OffsetAwareNormalizer english = TextNormalizer.builder()
@@ -400,5 +534,8 @@ AlignedText expanded = english.normalizeAligned("we 'can't' leave");
 Span source = expanded.toOriginalSpan(4, 11);
 // source is [4..9), covering "can't" in the original text]]>
 		</programlisting>
-  </section>
+		<para>
+			The example is checked by <code>EnglishContractionCharSequenceNormalizerTest</code>.
+		</para>
+	</section>
 </chapter>
