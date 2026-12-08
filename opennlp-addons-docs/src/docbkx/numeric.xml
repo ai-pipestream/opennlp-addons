@@ -395,14 +395,23 @@ Document american = NumericPacks.fullPipeline().analyze(text);
 			same amount as ASCII digits. Three more groupings read in both notations, in any
 			digit script. <code>LATIN_US</code> reads the Indian lakh and crore groups: one or
 			two leading digits, groups of two, and a final group of three, as in
-			<code>12,34,567</code>. A no-break space (U+00A0), narrow no-break space (U+202F),
-			thin space (U+2009), apostrophe (U+0027), or right single quote (U+2019) may
-			separate groups of three, as in the Swiss <code>1'234'567</code>; such a number
-			may mark its fraction with a dot or a comma. The Arabic separators group digits
-			(U+066C) and mark the fraction (U+066B). One number uses one group separator, and
-			a malformed group rejects the whole amount rather than produce a partial value.
-			Ordinary spaces separate tokens and are not interpreted as grouping. Calendar dates
-			are read in ASCII digits only, as ISO 8601 writes them.
+			<code>12,34,567</code>. A grouping space, an apostrophe (U+0027), or a right single
+			quote (U+2019) may separate groups of three, as in the Swiss <code>1'234'567</code>;
+			such a number may mark its fraction with a dot or a comma. The grouping spaces are
+			the no-break spaces (U+00A0, the figure space U+2007, and the narrow U+202F) and the
+			spaces narrower than a word space: six-per-em (U+2006), punctuation (U+2008), thin
+			(U+2009), and hair (U+200A). The Arabic separators group digits (U+066C) and mark
+			the fraction (U+066B). One number uses one group separator, and a malformed group
+			rejects the whole amount rather than produce a partial value.
+		</para>
+		<para>
+			Word spaces, such as the ASCII, en, or ideographic space, separate tokens and do
+			not group digits. A number typed with word spaces between its groups, as in
+			<code>1 000 USD</code>, yields no mention: neither the leading <code>1</code> nor the
+			trailing <code>000</code> is read as an amount of its own. A run of four digits is
+			no leading group, so in <code>In 2026 100 USD were paid</code> the amount is 100 USD.
+			A tab or a line break is no word space; it separates table cells and lines.
+			Calendar dates are read in ASCII digits only, as ISO 8601 writes them.
 			<programlisting language="java"><![CDATA[
 MoneyAmount grouped = new CursorMoneyExtractor(NumberNotation.LATIN_US)
     .extract("1,234 USD").getFirst(); // amount: 1234

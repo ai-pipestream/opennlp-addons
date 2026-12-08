@@ -22,6 +22,7 @@ import java.math.BigDecimal;
 import opennlp.tools.commons.Internal;
 import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.StringUtil;
+import opennlp.tools.util.normalizer.UnicodeWhitespace;
 
 /**
  * Scans decimal digits with strict grouping, an optional fractional part, an optional
@@ -37,9 +38,11 @@ import opennlp.tools.util.StringUtil;
  * <ul>
  *   <li>In {@link NumberNotation#LATIN_US}, the Indian lakh and crore groups: one or two
  *   leading digits, groups of two, and a final group of three, as in {@code 12,34,567}.</li>
- *   <li>A no-break, thin, or narrow no-break space, an apostrophe, or a right single quote
- *   between groups of three, as in {@code 1'234'567}. Such a number may mark its fraction
- *   with a dot or a comma, since neither groups it.</li>
+ *   <li>A grouping space, an apostrophe, or a right single quote between groups of three,
+ *   as in {@code 1'234'567}. The grouping spaces are the no-break spaces U+00A0, U+2007
+ *   (figure space), and U+202F, and the spaces narrower than a word space: U+2006
+ *   (six-per-em), U+2008 (punctuation), U+2009 (thin), and U+200A (hair). Such a number may
+ *   mark its fraction with a dot or a comma, since neither groups it.</li>
  *   <li>The Arabic thousands separator U+066C between groups of three and the Arabic
  *   decimal separator U+066B before the fraction.</li>
  * </ul>
@@ -47,15 +50,19 @@ import opennlp.tools.util.StringUtil;
  * directly followed by a digit fails entirely instead of truncating, because the text
  * continues a number this scanner cannot parse, for example {@code 1,2345} in the US
  * notation, a repeated decimal separator, or a European {@code 1.234,56} read in
- * {@link NumberNotation#LATIN_US}. One Unicode whitespace character separates a number
- * from a following scale word. A scientific-notation exponent, {@code e} or {@code E} with
- * an optional sign ({@code +}, {@code -}, or the minus sign U+2212) and at most three
- * digits, scales the value by a power of ten, as in {@code 2.5e-3}; no scale marker may
- * follow it, and a separator before the marker or a
- * second exponent rejects the scan. With scaling enabled, an immediate suffix
- * ({@code k}, {@code m}, {@code b}, {@code bn}) or a following word ({@code thousand} to
- * {@code trillion}) multiplies the value, and an immediate letter that is no scale marker
- * invalidates the scan entirely.</p>
+ * {@link NumberNotation#LATIN_US}. A word space, such as the ASCII space, does not group
+ * digits; a word space between a leading group of one to three digits and a group of
+ * three fails the scan too, since the text may be a number typed with spaces between its
+ * groups and the leading group alone would be a partial value.</p>
+ *
+ * <p>One Unicode whitespace character separates a number from a following scale word. A
+ * scientific-notation exponent, {@code e} or {@code E} with an optional sign ({@code +},
+ * {@code -}, or the minus sign U+2212) and at most three digits, scales the value by a
+ * power of ten, as in {@code 2.5e-3}; no scale marker may follow it, and a separator
+ * before the marker or a second exponent rejects the scan. With scaling enabled, an
+ * immediate suffix ({@code k}, {@code m}, {@code b}, {@code bn}) or a following word
+ * ({@code thousand} to {@code trillion}) multiplies the value, and an immediate letter
+ * that is no scale marker invalidates the scan entirely.</p>
  *
  * @since 3.0.0
  */
@@ -70,6 +77,18 @@ public final class NumberScan {
 
   /** The Arabic thousands separator, U+066C. */
   private static final char ARABIC_GROUP_SEPARATOR = '\u066C';
+
+  /** The six-per-em space, U+2006, one of the spaces narrower than a word space. */
+  private static final char SIX_PER_EM_SPACE = '\u2006';
+
+  /** The punctuation space, U+2008, as wide as a period, used to align digits. */
+  private static final char PUNCTUATION_SPACE = '\u2008';
+
+  /** The thin space, U+2009, which ISO 80000-1 recommends between digit groups. */
+  private static final char THIN_SPACE = '\u2009';
+
+  /** The hair space, U+200A, the narrowest Unicode space. */
+  private static final char HAIR_SPACE = '\u200A';
 
   /** The Unicode minus sign, U+2212, which some locales write before negative numbers. */
   private static final char MINUS_SIGN = '\u2212';
@@ -139,6 +158,10 @@ public final class NumberScan {
           i = appendDigits(text, i + 1, normalized);
         }
         spaceGrouped = true;
+      } else if (wordSpace(separator) && groupOfThree(text, i + 1)) {
+        // Text typed on a keyboard may group with word spaces, and reading only the
+        // leading group would report a partial value.
+        return null;
       }
     }
     final char mark = charAt(text, i);
@@ -215,9 +238,11 @@ public final class NumberScan {
   }
 
   /**
-   * Detects a numeric continuation after a separator or exponent marker. This excludes
-   * partial mentions such as the final {@code 000} in {@code 1,00,000} or the signed
-   * exponent in {@code 1e-3}.
+   * Detects a numeric continuation after a separator, a word space, or an exponent marker.
+   * This excludes partial mentions such as the final {@code 000} in {@code 1,00,000} or in
+   * {@code 1 000}, or the signed exponent in {@code 1e-3}. A group of three behind a word
+   * space continues a number only when one to three digits stand before the space, so the
+   * {@code 100} of {@code 2026 100} starts a number of its own.
    *
    * @param text The text. Must not be {@code null}.
    * @param index The candidate start offset.
@@ -229,6 +254,9 @@ public final class NumberScan {
     if (numericSeparator(before) && digitBefore(text, index - 1)) {
       return true;
     }
+    if (wordSpace(before) && groupOfThree(text, index) && groupBefore(text, index - 1)) {
+      return true;
+    }
     final int exponent = index - (before == '+' || minusAt(text, index - 1) ? 2 : 1);
     final char marker = charAt(text, exponent);
     if (marker != 'e' && marker != 'E') {
@@ -238,6 +266,24 @@ public final class NumberScan {
     return digitBefore(text, exponent)
         || ((mantissaEnd == notation.groupSeparator() || mantissaEnd == notation.decimalSeparator())
             && digitBefore(text, exponent - 1));
+  }
+
+  /**
+   * Checks whether one to three decimal digits, not preceded by a further digit, end at a
+   * position: a leading group or a group of a number grouped with spaces.
+   *
+   * @param text The text. Must not be {@code null}.
+   * @param index The exclusive end offset of the candidate group.
+   * @return {@code true} if a run of one to three digits ends at {@code index}.
+   */
+  private boolean groupBefore(CharSequence text, int index) {
+    int i = index;
+    int digits = 0;
+    while (digitBefore(text, i) && digits <= 3) {
+      i -= Character.charCount(Character.codePointBefore(text, i));
+      digits++;
+    }
+    return digits >= 1 && digits <= 3;
   }
 
   /**
@@ -289,18 +335,45 @@ public final class NumberScan {
   }
 
   /**
-   * Identifies a group separator that no notation uses as a decimal mark: a no-break,
-   * thin, or narrow no-break space, an apostrophe, a right single quote, or the Arabic
-   * thousands separator.
+   * Identifies a group separator that no notation uses as a decimal mark: a grouping
+   * space, an apostrophe, a right single quote, or the Arabic thousands separator.
    *
    * @param separator The character between digits.
    * @return Whether the character can only group digits.
    */
   private boolean unambiguousGroupSeparator(char separator) {
     return switch (separator) {
-      case '\u00A0', '\u2009', '\u202F', '\'', '\u2019', ARABIC_GROUP_SEPARATOR -> true;
-      default -> false;
+      case '\'', '\u2019', ARABIC_GROUP_SEPARATOR -> true;
+      default -> groupingSpace(separator);
     };
+  }
+
+  /**
+   * Identifies a space that groups digits: a no-break space as {@link UnicodeWhitespace}
+   * classifies it (U+00A0, the figure space U+2007, and the narrow U+202F), or a space
+   * narrower than a word space, the six-per-em, punctuation, thin, or hair space.
+   *
+   * @param c The character between digits.
+   * @return Whether the character is a grouping space.
+   */
+  private boolean groupingSpace(char c) {
+    return switch (c) {
+      case SIX_PER_EM_SPACE, PUNCTUATION_SPACE, THIN_SPACE, HAIR_SPACE -> true;
+      default -> UnicodeWhitespace.byCodePoint(c)
+          .map(UnicodeWhitespace.WhitespaceCharacter::isNonBreaking).orElse(false);
+    };
+  }
+
+  /**
+   * Identifies a word space: a Unicode space separator (category {@code Zs}) that is no
+   * grouping space, such as the ASCII, en, em, or ideographic space. A tab or a line break
+   * is no word space; it separates table cells and lines.
+   *
+   * @param c The character to classify.
+   * @return Whether the character is a word space.
+   */
+  private boolean wordSpace(char c) {
+    return Character.getType(c) == Character.SPACE_SEPARATOR && !groupingSpace(c);
   }
 
   /**
