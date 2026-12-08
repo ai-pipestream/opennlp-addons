@@ -311,18 +311,21 @@ public final class BilstmPOSModel {
   }
 
   /**
-   * @return The maximum number of characters of a token fed to the character BiLSTM.
+   * @return The maximum number of leading characters of a token fed to the character
+   *         BiLSTM: code points, or UTF-16 units for a model loaded from a format
+   *         before {@code ONLP-BLPT-6}.
    */
   public int maxWordLength() {
     return maxWordLength;
   }
 
   /**
-   * Enables a model-scoped cache of up to 100,000 token representations. Repeated
-   * calls preserve existing entries, including calls from additional taggers.
-   * After the cache is full, uncached tokens are computed without being stored.
-   * The cache is not serialized and is released with the model; its memory use
-   * depends on token lengths and representation width.
+   * Enables a model-scoped cache of up to 100,000 token representations, keyed by the
+   * token as written. Repeated calls preserve existing entries, including calls from
+   * additional taggers. Entries are never evicted: after the cache is full, uncached
+   * tokens are computed without being stored. The cache is safe for concurrent use,
+   * is not serialized and is released with the model; its memory use depends on token
+   * lengths and representation width.
    */
   public void enableRepresentationCache() {
     synchronized (this) {

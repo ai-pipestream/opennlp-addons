@@ -98,7 +98,8 @@ public final class BilstmPOSTrainer {
    * @param threads Worker threads for sentence-parallel batches. Dropout masks are
    *                seeded per sentence and worker gradients are reduced in a fixed
    *                order. Changing the worker count can change floating-point
-   *                rounding through a different grouping of partial sums.
+   *                rounding through a different grouping of partial sums. Each worker
+   *                holds its own gradient buffers, as large as the model's parameters.
    * @param wordDropout Probability of replacing a training token's word embedding
    *                    with the unknown row, forcing the character and pretrained
    *                    paths to carry out-of-vocabulary words, which is exactly the
@@ -111,21 +112,27 @@ public final class BilstmPOSTrainer {
    * @param pretrainedDropout Probability of zeroing a training token's whole
    *                          pretrained-vector block, training the character path for
    *                          the tokens that resolve no vector at tagging time; word
-   *                          dropout alone keeps the pretrained block visible.
+   *                          dropout alone keeps the pretrained block visible. Takes
+   *                          effect only when training with word vectors.
    * @param encoderDropout Drop probability on the encoder outputs: between the
    *                       stacked layers and on the states feeding the tag scorer.
    * @param auxLossWeight Weight of the auxiliary tagging losses when training
-   *                      multi-task; zero disables the auxiliary heads.
+   *                      multi-task; zero disables the auxiliary heads. Takes effect
+   *                      only in {@link #trainMultiTask} on samples with auxiliary
+   *                      taggings.
    * @param pretrainedTuning Learning-rate multiplier for the frozen pretrained
    *                         vector table; zero keeps it frozen, a positive value
-   *                         fine-tunes it at that fraction of the base rate.
+   *                         fine-tunes it at that fraction of the base rate and stores
+   *                         the tuned table. Takes effect only when training with word
+   *                         vectors.
    * @param pretrainedAdapter Whether the frozen pretrained block enters the token
    *                          input through a learned linear projection (square
    *                          matrix plus bias, identity-initialized) instead of a
    *                          plain copy, letting training rotate the frozen space
    *                          toward what the encoder uses; starts as the exact
    *                          pass-through and cannot be combined with
-   *                          {@code pretrainedTuning}.
+   *                          {@code pretrainedTuning}. Takes effect only when training
+   *                          with word vectors.
    */
   public record Settings(int wordEmbeddingSize, int charEmbeddingSize, int charHiddenSize,
       int hiddenSize, int epochs, int batchSize, double learningRate, double clipNorm,
