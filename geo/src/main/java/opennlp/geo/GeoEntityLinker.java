@@ -58,7 +58,7 @@ import opennlp.tools.util.Span;
  *
  * <p>{@link #resolve(CharSequence, List)} returns each mention's best candidate with its
  * combined score as the confidence; {@link #link(CharSequence, List)} returns the ranked
- * candidates with every score. Distances in the text are counted in UTF-16 characters.
+ * candidates with every score. Distances in the text are counted in code points.
  * Instances are immutable and thread-safe when the supplied {@link Gazetteer} is.</p>
  *
  * @since 3.0.0
@@ -71,7 +71,7 @@ public final class GeoEntityLinker implements Geocoder {
   /** The default Geohash length, cells about 40 km wide. */
   public static final int DEFAULT_GEOHASH_PRECISION = 4;
 
-  /** The default gap, in characters, at which country and region evidence weight drops to 0.5. */
+  /** The default gap, in code points, at which country and region evidence weight drops to 0.5. */
   public static final double DEFAULT_DECAY = 250.0;
 
   /** The default number of ranked candidates per mention. */
@@ -228,7 +228,7 @@ public final class GeoEntityLinker implements Geocoder {
       for (int c = 0; c < found.size(); c++) {
         final GazetteerEntry entry = found.get(c).entry();
         final double fuzzyScore = found.get(c).similarity();
-        final double countryScore = country.score(mention, entry.countryCode(), countries);
+        final double countryScore = country.score(mention, entry.countryCode(), countries, words);
         final double provinceScore =
             province.score(mention, foldAll(entry.containment()), regions, words);
         final double populationScore = maxLogPopulation <= 0.0 ? 0.5
@@ -432,9 +432,8 @@ public final class GeoEntityLinker implements Geocoder {
     }
 
     /**
-     * Sets the gap, in characters, at which the weight of country evidence drops to
-     * 0.5; the default
-     * is {@value #DEFAULT_DECAY}.
+     * Sets the gap, in code points, at which the weight of country evidence drops to 0.5;
+     * the default is {@value #DEFAULT_DECAY}.
      *
      * @param decay The gap. Must be finite and at least 1.
      * @return This builder.
@@ -446,9 +445,8 @@ public final class GeoEntityLinker implements Geocoder {
     }
 
     /**
-     * Sets the gap, in characters, at which the weight of region evidence drops to
-     * 0.5; the default is
-     * {@value #DEFAULT_DECAY}.
+     * Sets the gap, in code points, at which the weight of region evidence drops to 0.5;
+     * the default is {@value #DEFAULT_DECAY}.
      *
      * @param decay The gap. Must be finite and at least 1.
      * @return This builder.

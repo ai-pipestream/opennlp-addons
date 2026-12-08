@@ -72,7 +72,8 @@ final class CountryProximity {
   /**
    * Initializes the scorer.
    *
-   * @param decay The gap, in characters, at which the weight of evidence drops to 0.5. At least 1.
+   * @param decay The gap, in code points, at which the weight of evidence drops to 0.5. At
+   *              least 1.
    */
   CountryProximity(double decay) {
     this.decay = decay;
@@ -160,10 +161,11 @@ final class CountryProximity {
    * @param mention The mention span.
    * @param country The candidate's ISO 3166-1 alpha-2 code, or {@code null}.
    * @param signals The country evidence.
+   * @param words   The words of the document text, which measure the gaps.
    * @return The score in {@code [0, 1]}; {@link #NEUTRAL} for a candidate without a
    *     country or without evidence.
    */
-  double score(Span mention, String country, Iterable<Signal> signals) {
+  double score(Span mention, String country, Iterable<Signal> signals, DocumentWords words) {
     if (country == null) {
       return NEUTRAL;
     }
@@ -174,7 +176,7 @@ final class CountryProximity {
         continue;
       }
       final double weight =
-          signal.weight() / (1.0 + ProvinceProximity.gap(mention, signal.span()) / decay);
+          signal.weight() / (1.0 + words.gap(mention, signal.span()) / decay);
       total += weight;
       if (country.equals(signal.country())) {
         matched += weight;

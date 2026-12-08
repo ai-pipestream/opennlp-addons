@@ -173,20 +173,20 @@ class LinkerScoringTest {
   @Test
   void testCountryScores() {
     final CountryProximity country = new CountryProximity(250);
-    final String text = "We drove from Paris, Texas in the United States.";
+    final DocumentWords words =
+        new DocumentWords("We drove from Paris, Texas in the United States.", List.of());
     final Span paris = new Span(14, 19);
-    final List<CountryProximity.Signal> signals =
-        country.textSignals(new DocumentWords(text, List.of()));
-    assertTrue(country.score(paris, "US", signals) > 0.9);
-    assertTrue(country.score(paris, "FR", signals) < 0.1);
-    assertEquals(0.5, country.score(paris, null, signals));
+    final List<CountryProximity.Signal> signals = country.textSignals(words);
+    assertTrue(country.score(paris, "US", signals, words) > 0.9);
+    assertTrue(country.score(paris, "FR", signals, words) < 0.1);
+    assertEquals(0.5, country.score(paris, null, signals, words));
 
-    final String panama = "Panama City, Florida";
-    final List<CountryProximity.Signal> overlapping =
-        country.textSignals(new DocumentWords(panama, List.of()));
-    assertEquals(List.of("PA"), codes(country, panama));
-    assertEquals(0.5, country.score(new Span(0, 11), "US", overlapping));
-    assertEquals(0.5, country.score(new Span(0, 11), "PA", overlapping));
+    final DocumentWords panama = new DocumentWords("Panama City, Florida", List.of());
+    final List<CountryProximity.Signal> overlapping = country.textSignals(panama);
+    assertEquals(List.of("PA"),
+        overlapping.stream().map(CountryProximity.Signal::country).toList());
+    assertEquals(0.5, country.score(new Span(0, 11), "US", overlapping, panama));
+    assertEquals(0.5, country.score(new Span(0, 11), "PA", overlapping, panama));
   }
 
   /**

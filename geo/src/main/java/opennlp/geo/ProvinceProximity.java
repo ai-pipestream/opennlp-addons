@@ -25,7 +25,7 @@ import opennlp.tools.util.Span;
  * Scores a candidate by how much region evidence near the mention names one of the
  * regions that contain it: a region name in the text, or a region of another mention's
  * candidate. Each piece of evidence weighs {@code weight / (1 + gap / decay)}, where the
- * gap is the number of characters between it and the mention. The score moves from 0.5
+ * gap is the number of code points between it and the mention. The score moves from 0.5
  * toward the matching share of the evidence by the evidence's total weight, capped at 1.
  */
 final class ProvinceProximity {
@@ -38,7 +38,8 @@ final class ProvinceProximity {
   /**
    * Initializes the scorer.
    *
-   * @param decay The gap, in characters, at which the weight of evidence drops to 0.5. At least 1.
+   * @param decay The gap, in code points, at which the weight of evidence drops to 0.5. At
+   *              least 1.
    */
   ProvinceProximity(double decay) {
     this.decay = decay;
@@ -80,7 +81,8 @@ final class ProvinceProximity {
       if (overlaps(signal.span(), mention)) {
         continue;
       }
-      final double weight = signal.weight() / (1.0 + gap(mention, signal.span()) / decay);
+      final double weight =
+          signal.weight() / (1.0 + words.gap(mention, signal.span()) / decay);
       total += weight;
       if (containment.contains(signal.foldedName())) {
         matched += weight;
@@ -89,7 +91,7 @@ final class ProvinceProximity {
     for (final String region : containment) {
       for (final Span occurrence : words.occurrences(region)) {
         if (!overlaps(occurrence, mention)) {
-          final double weight = 1.0 / (1.0 + gap(mention, occurrence) / decay);
+          final double weight = 1.0 / (1.0 + words.gap(mention, occurrence) / decay);
           matched += weight;
           total += weight;
         }
@@ -124,14 +126,4 @@ final class ProvinceProximity {
     return a.getStart() < b.getEnd() && b.getStart() < a.getEnd();
   }
 
-  /**
-   * Counts the characters between two spans.
-   *
-   * @param a The first span.
-   * @param b The second span.
-   * @return The gap, 0 for touching or overlapping spans.
-   */
-  static double gap(Span a, Span b) {
-    return Math.max(0, Math.max(b.getStart() - a.getEnd(), a.getStart() - b.getEnd()));
-  }
 }

@@ -42,6 +42,8 @@ final class DocumentWords {
 
   private final List<GazetteerIndex.FoldedWord> words;
   private final List<Span> mentions;
+  /** The number of code points before each UTF-16 index of the text, and in all of it. */
+  private final int[] codePointsBefore;
 
   /**
    * Splits and folds a document.
@@ -52,6 +54,31 @@ final class DocumentWords {
   DocumentWords(CharSequence text, List<Span> mentions) {
     this.words = GazetteerIndex.foldWords(text);
     this.mentions = mentions;
+    this.codePointsBefore = new int[text.length() + 1];
+    int count = 0;
+    int i = 0;
+    while (i < text.length()) {
+      final int width = Character.charCount(Character.codePointAt(text, i));
+      for (int k = i; k < i + width; k++) {
+        codePointsBefore[k] = count;
+      }
+      count++;
+      i += width;
+    }
+    codePointsBefore[text.length()] = count;
+  }
+
+  /**
+   * Counts the code points between two spans of the text, so a supplementary character
+   * counts once.
+   *
+   * @param a The first span.
+   * @param b The second span.
+   * @return The gap, 0 for touching or overlapping spans.
+   */
+  int gap(Span a, Span b) {
+    return Math.max(0, Math.max(codePointsBefore[b.getStart()] - codePointsBefore[a.getEnd()],
+        codePointsBefore[a.getStart()] - codePointsBefore[b.getEnd()]));
   }
 
   /** {@return the number of words} */
