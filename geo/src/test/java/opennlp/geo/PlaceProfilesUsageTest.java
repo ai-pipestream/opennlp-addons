@@ -94,6 +94,17 @@ public class PlaceProfilesUsageTest {
   }
 
   /**
+   * A place scores exactly one against itself, so a caller can test a score for identity.
+   *
+   * @param id The place compared with itself.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"metroville", "harborview", "suburb-glen", "farmdale", "mill-city"})
+  void testSelfSimilarityIsExactlyOne(String id) {
+    Assertions.assertEquals(1.0, profiles.similarity(id, id));
+  }
+
+  /**
    * Checks the complete neighbor ranking and excludes the query place.
    */
   @Test
