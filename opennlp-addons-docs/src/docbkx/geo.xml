@@ -702,9 +702,10 @@ document = new RegionAwareMoneyAnnotator().annotate(document);]]>
 		<para>
 			The outcome shows why the overlay matters. The customer site resolves from
 			the overlay as a single candidate at confidence <code>0.9</code>; Guadalajara
-			resolves to the Mexican city from the bundled table. The United States
-			wins the region ballot by a hair, and the ambiguous <code>$8</code> is
-			read as USD. Run the identical pipeline without the overlay and the
+			resolves to the Mexican city from the bundled table at about
+			<code>0.886</code>, because the table also knows a small Guadalajara in
+			Spain. The United States wins the region ballot by a hair, about 0.504 to
+			0.496, and the ambiguous <code>$8</code> is read as USD. Run the identical pipeline without the overlay and the
 			customer site resolves to nothing, Mexico takes the whole ballot, and the
 			same <code>$8</code> is a peso amount. One user-supplied file flips how
 			the document's money is read, and no component in the chain knows the
