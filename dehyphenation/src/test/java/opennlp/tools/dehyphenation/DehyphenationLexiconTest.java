@@ -31,6 +31,8 @@ import java.util.function.Predicate;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import opennlp.tools.util.Span;
 import opennlp.tools.util.normalizer.AlignedText;
@@ -209,6 +211,152 @@ class DehyphenationLexiconTest {
     Assertions.assertEquals("McDonald", normalizer.normalize("Mc\u00AD\nDonald").toString());
     Assertions.assertEquals("abc", normalizer.normalize("a\u00AD\nb\u00AD\nc").toString());
     Assertions.assertEquals(List.of(), known.asked);
+  }
+
+  /**
+   * Text without a hyphenation break comes back unchanged, and the lexicon is not asked.
+   *
+   * @param text The text without a break.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"well-known", "litiga-", "litiga-\n", "litiga- \r\n ",
+      "litiga-\n\ntion", "litiga-\n\ftion", "litiga -\ntion", "ver-\n3", "end-\n.",
+      "well\u2011\nknown", "litiga\u2013\ntion", "\u6771\u4EAC-\n\u5927\u962A", "3-\nword",
+      "a\uD800-\nb", "-\nword"})
+  void testTextWithoutABreakIsNotLookedUp(String text) {
+    final RecordingLexicon known = new RecordingLexicon("well", "known", "litigation");
+
+    Assertions.assertSame(text, new DehyphenationCharSequenceNormalizer(known).normalize(text));
+    Assertions.assertEquals(List.of(), known.asked);
+  }
+
+  /**
+   * An apostrophe ends the word, so an elided article or a possessive is not part of the
+   * lookup.
+   */
+  @Test
+  void testApostrophesEndTheWord() {
+    final RecordingLexicon known = new RecordingLexicon("application", "McDonald");
+    final DehyphenationCharSequenceNormalizer normalizer =
+        new DehyphenationCharSequenceNormalizer(known);
+
+    Assertions.assertEquals("l'application", normalizer.normalize("l'appli-\ncation").toString());
+    Assertions.assertEquals("l\u2019application",
+        normalizer.normalize("l\u2019appli-\ncation").toString());
+    Assertions.assertEquals("McDonald's", normalizer.normalize("Mc-\nDonald's").toString());
+    Assertions.assertEquals(List.of("application", "application", "McDonald"), known.asked);
+  }
+
+  /** Supplementary letters are looked up whole and their offsets are UTF-16 code units. */
+  @Test
+  void testSupplementaryLettersAreLookedUpWhole() {
+    final String joined = "\uD801\uDC00\uD801\uDC01\uD801\uDC02";
+    final RecordingLexicon known = new RecordingLexicon(joined);
+    final String text = "\uD801\uDC00\uD801\uDC01-\n\uD801\uDC02 x";
+
+    final AlignedText aligned = new DehyphenationCharSequenceNormalizer(known)
+        .normalizeAligned(text);
+
+    Assertions.assertEquals(joined + " x", aligned.normalizedString());
+    Assertions.assertEquals(joined, known.asked.getFirst());
+    Assertions.assertEquals(new Span(0, 8), aligned.toOriginalSpan(0, 6));
+    Assertions.assertEquals(new Span(9, 10), aligned.toOriginalSpan(7, 8));
+  }
+
+  /** A kept hyphen of a supplementary code point is kept as written. */
+  @Test
+  void testSupplementaryHyphenIsKeptAsWritten() {
+    final String text = "\uD803\uDE80\uD803\uDE81\uD803\uDEAD\n\uD803\uDE82";
+    final DehyphenationCharSequenceNormalizer normalizer =
+        lexicon("\uD803\uDE80\uD803\uDE81", "\uD803\uDE82");
+
+    final AlignedText aligned = normalizer.normalizeAligned(text);
+
+    Assertions.assertEquals("\uD803\uDE80\uD803\uDE81\uD803\uDEAD\uD803\uDE82",
+        aligned.normalizedString());
+    Assertions.assertEquals(new Span(4, 6), aligned.toOriginalSpan(4, 6));
+    Assertions.assertEquals(new Span(7, 9), aligned.toOriginalSpan(6, 8));
+  }
+
+  /** Every line break, with trailing whitespace and indentation, is removed at a kept hyphen. */
+  @Test
+  void testEveryLineBreakIsRemovedWithItsWhitespace() {
+    final DehyphenationCharSequenceNormalizer normalizer = lexicon("well", "known");
+    for (final String lineBreak : List.of("\n", "\u000B", "\f", "\r", "\r\n", "\u0085",
+        "\u2028", "\u2029")) {
+      final String text = "a well- \t" + lineBreak + "\u00A0 known b";
+      final AlignedText aligned = normalizer.normalizeAligned(text);
+      Assertions.assertEquals("a well-known b", aligned.normalizedString());
+      Assertions.assertEquals(new Span(2, text.length() - 2), aligned.toOriginalSpan(2, 12));
+    }
+  }
+
+  /** The spans of the parts of a kept-hyphen word leave out the deleted line break. */
+  @Test
+  void testKeptHyphenPartsMapToTightSpans() {
+    final String text = "a well-\n  known firm";
+    final AlignedText aligned = lexicon("well", "known").normalizeAligned(text);
+
+    Assertions.assertEquals("a well-known firm", aligned.normalizedString());
+    Assertions.assertEquals(new Span(2, 6), aligned.toOriginalSpan(2, 6));
+    Assertions.assertEquals(new Span(6, 7), aligned.toOriginalSpan(6, 7));
+    Assertions.assertEquals(new Span(10, 15), aligned.toOriginalSpan(7, 12));
+    Assertions.assertEquals(new Span(2, 15), aligned.toOriginalSpan(2, 12));
+    Assertions.assertEquals(new Span(7, 7), aligned.toNormalizedSpan(7, 10));
+  }
+
+  /**
+   * A capitalized continuation keeps the hyphen when the lexicon does not know the word, and
+   * text in capitals joins.
+   */
+  @Test
+  void testCapitalizedContinuationsWithALexicon() {
+    final DehyphenationCharSequenceNormalizer normalizer = lexicon();
+
+    Assertions.assertEquals("NATO-Gipfel", normalize(normalizer, "NATO-\nGipfel"));
+    Assertions.assertEquals("x-\u01C5ab", normalize(normalizer, "x-\n\u01C5ab"));
+    Assertions.assertEquals("\u0421\u0430\u043D\u043A\u0442-\u041F\u0435\u0442\u0435\u0440",
+        normalize(normalizer, "\u0421\u0430\u043D\u043A\u0442-\n\u041F\u0435\u0442\u0435\u0440"));
+    Assertions.assertEquals("\u041F\u0415\u0422\u0415\u0420\u0411\u0423\u0420\u0413",
+        normalize(normalizer, "\u041F\u0415\u0422\u0415\u0420-\n\u0411\u0423\u0420\u0413"));
+    Assertions.assertEquals("McDonald", normalize(lexicon("mcdonald"), "Mc-\nDonald"));
+  }
+
+  /**
+   * A chain of eight breaks is searched as one word, and a chain of nine falls back to the
+   * rule for each break.
+   */
+  @Test
+  void testChainSearchCoversEightBreaks() {
+    Assertions.assertEquals("a-b-c-d-e-f-g-h-i",
+        normalize(lexicon("a-b-c-d-e-f-g-h-i"), "a-\nb-\nc-\nd-\ne-\nf-\ng-\nh-\ni"));
+    Assertions.assertEquals("abcdefghij",
+        normalize(lexicon("a-b-c-d-e-f-g-h-i-j"), "a-\nb-\nc-\nd-\ne-\nf-\ng-\nh-\ni-\nj"));
+    Assertions.assertEquals("abcdefghij",
+        normalize(lexicon("abcdefghij"), "a-\nb-\nc-\nd-\ne-\nf-\ng-\nh-\ni-\nj"));
+  }
+
+  /**
+   * The lookups for one chain are bounded: an unknown word with eight breaks takes 279
+   * distinct words, one with nine breaks takes 19, and each chain is looked up on its own.
+   */
+  @Test
+  void testLookupsPerChainAreBounded() {
+    final RecordingLexicon known = new RecordingLexicon();
+    final DehyphenationCharSequenceNormalizer normalizer =
+        new DehyphenationCharSequenceNormalizer(known);
+
+    normalizer.normalize("a-\nb-\nc-\nd-\ne-\nf-\ng-\nh-\ni");
+    Assertions.assertEquals(279, known.asked.size());
+    Assertions.assertEquals(279, Set.copyOf(known.asked).size());
+
+    known.asked.clear();
+    normalizer.normalize("a-\nb-\nc-\nd-\ne-\nf-\ng-\nh-\ni-\nj");
+    Assertions.assertEquals(19, known.asked.size());
+
+    known.asked.clear();
+    normalizer.normalize("litiga-\ntion ".repeat(1000));
+    Assertions.assertEquals(3000, known.asked.size());
   }
 
   @Test

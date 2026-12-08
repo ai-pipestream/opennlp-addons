@@ -370,9 +370,9 @@ public class DehyphenationCharSequenceNormalizerTest {
   void testSupplementaryCharactersKeepCodeUnitOffsets() {
     // The emoji after the join occupies two UTF-16 code units; the trailing letter's
     // original span must still be reported in code units.
-    final String text = "a-\nb😀c";
+    final String text = "a-\nb\uD83D\uDE00c";
     final AlignedText aligned = NORMALIZER.normalizeAligned(text);
-    assertEquals("ab😀c", aligned.normalizedString());
+    assertEquals("ab\uD83D\uDE00c", aligned.normalizedString());
     assertEquals(new Span(6, 7), aligned.toOriginalSpan(4, 5));
     assertEquals(new Span(0, 6), aligned.toOriginalSpan(0, 4));
   }
@@ -436,6 +436,134 @@ public class DehyphenationCharSequenceNormalizerTest {
         assertEquals(expected.get(i % texts.size()), results.get(i).get());
       }
     }
+  }
+
+  /**
+   * A page break written after or before the line break is a second break, so a word split
+   * across pages is not joined. A form feed alone is one break.
+   *
+   * @param text The text to leave unchanged.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"litiga-\n\ftion", "litiga-\r\n\ftion", "litiga-\f\ntion",
+      "litiga-\n\f\ntion", "litiga-\r\rtion", "litiga-\n\rtion", "litiga-\r\n\r\ntion",
+      "litiga-\u2028\u2029tion"})
+  void testPageBreakNextToTheLineBreakIsLeftAlone(String text) {
+    assertSame(text, NORMALIZER.normalize(text));
+    assertEquals("litigation", NORMALIZER.normalize("litiga-\ftion").toString());
+  }
+
+  /**
+   * A hyphen and a line break at the end of the text, with or without trailing whitespace,
+   * have no continuation to join.
+   *
+   * @param text The text to leave unchanged.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"word-\n", "word- \r\n ", "word-\u2028", "word\u00AD\n",
+      "word\u2010\r\n\t", "word-\u0085\u00A0"})
+  void testHyphenAndBreakAtTheEndOfTheTextAreLeftAlone(String text) {
+    assertSame(text, NORMALIZER.normalize(text));
+  }
+
+  /**
+   * An unpaired surrogate is not a letter, so it blocks the join on either side.
+   *
+   * @param text The text to leave unchanged.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"a\uD800-\nb", "a\uDC00-\nb", "a-\n\uDC00b", "a-\n\uD800"})
+  void testUnpairedSurrogatesAreLeftAlone(String text) {
+    assertSame(text, NORMALIZER.normalize(text));
+    assertEquals(text, NORMALIZER.normalizeAligned(text).normalizedString());
+  }
+
+  /** A continuation that starts with a combining mark has no letter to join. */
+  @Test
+  void testContinuationStartingWithAMarkIsLeftAlone() {
+    assertEquals("ab-\n\u0301x", NORMALIZER.normalize("ab-\n\u0301x").toString());
+  }
+
+  /** A word that ends in a vowel sign, a spacing mark, joins like one that ends in a letter. */
+  @Test
+  void testJoinAfterADevanagariVowelSign() {
+    final String text = "\u0939\u093F\u0928\u094D\u0926\u0940-\n\u092D\u093E\u0937\u093E";
+    final AlignedText aligned = NORMALIZER.normalizeAligned(text);
+    assertEquals("\u0939\u093F\u0928\u094D\u0926\u0940\u092D\u093E\u0937\u093E",
+        aligned.normalizedString());
+    assertEquals(new Span(0, text.length()), aligned.toOriginalSpan(0, 10));
+  }
+
+  /** Indentation may mix any whitespace that does not break a line. */
+  @Test
+  void testJoinConsumesIdeographicAndThinSpaceIndentation() {
+    assertEquals("complete", NORMALIZER.normalize("com-\n\u3000\u2009plete").toString());
+    assertEquals("complete", NORMALIZER.normalize("com-\u2029\u1680\u202Fplete").toString());
+  }
+
+  /** A word broken over several lines joins at each break, and maps back as one word. */
+  @Test
+  void testWordBrokenOverSeveralLinesJoinsAtEachBreak() {
+    final String text = "inter-\nnation-\r\n  al law";
+    final AlignedText aligned = NORMALIZER.normalizeAligned(text);
+    assertEquals("international law", aligned.normalizedString());
+    assertEquals(new Span(0, 20), aligned.toOriginalSpan(0, 13));
+    assertEquals(new Span(21, 24), aligned.toOriginalSpan(14, 17));
+    assertEquals("abc", NORMALIZER.normalize("a-\nb-\nc").toString());
+  }
+
+  /**
+   * Digits and apostrophes are not letters: a hyphen after a digit or apostrophe is not a
+   * break, and a word that ends in letters joins whatever precedes them.
+   */
+  @Test
+  void testDigitsAndApostrophesAroundTheHyphen() {
+    assertSame("MP3-\nplayer", NORMALIZER.normalize("MP3-\nplayer"));
+    assertSame("rock'-\nn'roll", NORMALIZER.normalize("rock'-\nn'roll"));
+    assertEquals("B2Bmarket", NORMALIZER.normalize("B2B-\nmarket").toString());
+    assertEquals("l'application", NORMALIZER.normalize("l'appli-\ncation").toString());
+  }
+
+  /** A soft hyphen joins before a capital letter, which keeps any other hyphen. */
+  @Test
+  void testSoftHyphenJoinsBeforeACapitalAndOtherHyphensDoNot() {
+    assertEquals("AngloAmerican", NORMALIZER.normalize("Anglo\u00AD\nAmerican").toString());
+    assertSame("Anglo\u2010\nAmerican", NORMALIZER.normalize("Anglo\u2010\nAmerican"));
+    assertSame("Anglo\u2E17\nAmerican", NORMALIZER.normalize("Anglo\u2E17\nAmerican"));
+  }
+
+  /**
+   * A new instance behaves like the shared one and deserializes to it.
+   *
+   * @throws IOException Thrown if serialization fails.
+   * @throws ClassNotFoundException Thrown if the normalizer class cannot be loaded.
+   */
+  @Test
+  void testNewDefaultInstanceDeserializesToTheSharedInstance()
+      throws IOException, ClassNotFoundException {
+    final DehyphenationCharSequenceNormalizer created = new DehyphenationCharSequenceNormalizer();
+    assertEquals("litigation", created.normalize("litiga-\ntion").toString());
+    final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    try (ObjectOutputStream output = new ObjectOutputStream(bytes)) {
+      output.writeObject(created);
+    }
+    try (ObjectInputStream input = new ObjectInputStream(
+        new ByteArrayInputStream(bytes.toByteArray()))) {
+      assertSame(NORMALIZER, input.readObject());
+    }
+  }
+
+  /** A text of a million characters with a join every few words is normalized in one pass. */
+  @Test
+  void testLongTextJoinsEveryBreak() {
+    final String line = "the litiga-\ntion of inter-\r\n  national law ";
+    final String text = line.repeat(25_000);
+    final AlignedText aligned = NORMALIZER.normalizeAligned(text);
+    assertEquals("the litigation of international law ".repeat(25_000),
+        aligned.normalizedString());
+    final int last = aligned.normalizedString().lastIndexOf("international");
+    assertEquals(new Span(text.lastIndexOf("inter-"), text.lastIndexOf(" law")),
+        aligned.toOriginalSpan(last, last + 13));
   }
 
   /** Retains empty-input coverage from core's shared normalizer contract suite. */

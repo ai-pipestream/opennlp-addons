@@ -28,6 +28,7 @@ import opennlp.tools.document.Document;
 import opennlp.tools.document.Layers;
 import opennlp.tools.termvector.TermVector;
 import opennlp.tools.termvector.TermVectorAnnotator;
+import opennlp.tools.tokenize.SimpleTokenizer;
 import opennlp.tools.tokenize.WhitespaceTokenizer;
 import opennlp.tools.util.Span;
 import opennlp.tools.util.normalizer.OffsetAwareNormalizer;
@@ -139,6 +140,28 @@ public class RetokenizingTermVectorAnnotatorTest {
 
     assertEquals(rolledUp.get(TermVectorAnnotator.TERM_VECTORS),
         retokenized.get(TermVectorAnnotator.TERM_VECTORS));
+  }
+
+  /**
+   * With a lexicon that keeps the hyphen, a tokenizer that splits at the hyphen gets spans
+   * that leave out the deleted line break.
+   */
+  @Test
+  void testKeptHyphenTokensMapToTightSpans() {
+    final Set<String> words = Set.of("well", "known");
+    final String text = "a well-\n  known firm";
+    final Document document = new RetokenizingTermVectorAnnotator(
+        new DehyphenationCharSequenceNormalizer(words::contains), SimpleTokenizer.INSTANCE)
+        .annotate(Document.of(text));
+
+    final List<TermVector> vectors = document.get(TermVectorAnnotator.TERM_VECTORS).stream()
+        .map(Annotation::value).toList();
+    assertEquals(List.of(
+        new TermVector("a", 1, List.of(new Span(0, 1))),
+        new TermVector("well", 1, List.of(new Span(2, 6))),
+        new TermVector("-", 1, List.of(new Span(6, 7))),
+        new TermVector("known", 1, List.of(new Span(10, 15))),
+        new TermVector("firm", 1, List.of(new Span(16, 20)))), vectors);
   }
 
   @Test
