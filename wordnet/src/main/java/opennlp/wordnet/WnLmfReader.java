@@ -785,8 +785,9 @@ public final class WnLmfReader {
 
     /**
      * Resolves a synset's member sense ids to their entry lemmas, from the {@code members}
-     * attribute when present and otherwise from the senses that pointed at the synset. Legacy
-     * documents that put lexical-entry ids in {@code members} remain accepted.
+     * attribute when it lists at least one id and otherwise from the senses that point at the
+     * synset. A {@code members} attribute that lists lexical-entry ids instead of sense ids is
+     * also accepted.
      *
      * @param raw The raw synset.
      * @return The member lemmas in source order, deduplicated.
@@ -795,12 +796,9 @@ public final class WnLmfReader {
      */
     private List<String> memberLemmas(RawSynset raw) throws InvalidFormatException {
       final List<String> senseIds = senseIdsBySynset.getOrDefault(raw.id, List.of());
-      final List<String> memberIds;
-      if (raw.members != null && !raw.members.isEmpty()) {
-        memberIds = LemmaFolding.splitOnSpaces(raw.members);
-      } else {
-        memberIds = senseIds;
-      }
+      final List<String> listedIds =
+          raw.members == null ? List.of() : LemmaFolding.splitOnSpaces(raw.members);
+      final List<String> memberIds = listedIds.isEmpty() ? senseIds : listedIds;
       final List<String> lemmas = new ArrayList<>(memberIds.size());
       final Set<String> foldedLemmas = new HashSet<>();
       for (final String memberId : memberIds) {
