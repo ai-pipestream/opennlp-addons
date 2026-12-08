@@ -132,6 +132,27 @@ class NoiseStatsTest {
     Assertions.assertEquals(new NoiseStats(3, 1, 3, 1, 0, 0, 0, 0), NoiseStats.of("abc"));
   }
 
+  /**
+   * Counts no text can produce are rejected: a line and a symbol take at least one code
+   * point each, and a repeated line needs an earlier line.
+   */
+  @Test
+  void testRejectsCountsNoTextProduces() {
+    Assertions.assertEquals("lines and symbols must not exceed chars",
+        Assertions.assertThrows(IllegalArgumentException.class,
+            () -> new NoiseStats(1, 0, 0, 2, 0, 0, 0, 0)).getMessage());
+    Assertions.assertEquals("lines and symbols must not exceed chars",
+        Assertions.assertThrows(IllegalArgumentException.class,
+            () -> new NoiseStats(1, 0, 0, 0, 2, 0, 0, 0)).getMessage());
+    Assertions.assertEquals("duplicateLines must be less than lines",
+        Assertions.assertThrows(IllegalArgumentException.class,
+            () -> new NoiseStats(4, 0, 0, 2, 0, 0, 2, 2)).getMessage());
+    Assertions.assertEquals("terminalLines must not exceed lines",
+        Assertions.assertThrows(IllegalArgumentException.class,
+            () -> new NoiseStats(4, 0, 0, 1, 0, 2, 0, 0)).getMessage());
+    Assertions.assertEquals(new NoiseStats(5, 2, 2, 2, 2, 2, 1, 2), NoiseStats.of("#.\n#."));
+  }
+
   @Test
   void testEmptyTextHasZeroRatios() {
     final NoiseStats stats = NoiseStats.of("");

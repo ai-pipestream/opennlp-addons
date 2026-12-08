@@ -60,8 +60,10 @@ public record NoiseStats(int chars, int words, int wordChars, int lines, int sym
    * Validates the counts.
    *
    * @throws IllegalArgumentException Thrown if a count is negative, a word count
-   *         exceeds the characters it is made of, or a line count exceeds
-   *         {@code lines}.
+   *         exceeds the characters it is made of, {@code lines} or {@code symbols}
+   *         exceeds {@code chars}, {@code terminalLines} exceeds {@code lines}, or
+   *         {@code duplicateLines} is positive and not less than {@code lines}, or
+   *         exceeds {@code duplicateLineChars}.
    */
   public NoiseStats {
     ParamChecks.requireNonNegative(chars, "chars");
@@ -75,8 +77,14 @@ public record NoiseStats(int chars, int words, int wordChars, int lines, int sym
     if (words > wordChars || wordChars > chars) {
       throw new IllegalArgumentException("words must not exceed wordChars or chars");
     }
-    if (terminalLines > lines || duplicateLines > lines) {
-      throw new IllegalArgumentException("terminalLines and duplicateLines must not exceed lines");
+    if (lines > chars || symbols > chars) {
+      throw new IllegalArgumentException("lines and symbols must not exceed chars");
+    }
+    if (terminalLines > lines) {
+      throw new IllegalArgumentException("terminalLines must not exceed lines");
+    }
+    if (duplicateLines > 0 && duplicateLines >= lines) {
+      throw new IllegalArgumentException("duplicateLines must be less than lines");
     }
     if (duplicateLines > duplicateLineChars || duplicateLineChars > chars) {
       throw new IllegalArgumentException(
