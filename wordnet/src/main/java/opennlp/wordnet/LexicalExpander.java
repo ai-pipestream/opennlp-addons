@@ -19,6 +19,7 @@ package opennlp.wordnet;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -206,18 +207,22 @@ public final class LexicalExpander {
     if (StringUtil.isUnicodeBlank(term)) {
       throw new IllegalArgumentException(TERM_BLANK);
     }
-    final Map<String, Expansion> best = new HashMap<>();
+    final Map<WordNetPOS, String> subjects = new EnumMap<>(WordNetPOS.class);
     final Set<String> excluded = new HashSet<>();
     excluded.add(LemmaFolding.fold(term));
-
     for (final WordNetPOS pos : poses) {
       final String subject = resolveSubject(term, pos);
-      if (subject == null) {
-        continue;
+      if (subject != null) {
+        subjects.put(pos, subject);
+        // The lemma is the input in another form, so it is excluded like the input itself,
+        // from the expansions of every part of speech.
+        excluded.add(LemmaFolding.fold(subject));
       }
-      // The lemma is the input in another form, so it is excluded like the input itself.
-      excluded.add(LemmaFolding.fold(subject));
-      final List<Synset> senses = lexicon.lookup(subject, pos);
+    }
+
+    final Map<String, Expansion> best = new HashMap<>();
+    for (final Map.Entry<WordNetPOS, String> subject : subjects.entrySet()) {
+      final List<Synset> senses = lexicon.lookup(subject.getValue(), subject.getKey());
       final int senseCount = Math.min(senses.size(), maxSenses);
       for (int rank = 0; rank < senseCount; rank++) {
         final double senseWeight = Math.pow(senseDecay, rank);
