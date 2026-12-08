@@ -18,10 +18,12 @@
 package opennlp.tools.extraction;
 
 import java.math.BigDecimal;
+import java.text.Normalizer;
 
 import opennlp.tools.commons.Internal;
 import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.StringUtil;
+import opennlp.tools.util.normalizer.CharClass;
 import opennlp.tools.util.normalizer.UnicodeWhitespace;
 
 /**
@@ -78,6 +80,12 @@ public final class NumberScan {
   /** The Arabic thousands separator, U+066C. */
   private static final char ARABIC_GROUP_SEPARATOR = '\u066C';
 
+  /** The first code point of the Unicode Halfwidth and Fullwidth Forms block. */
+  private static final char FORMS_BLOCK_START = '\uFF00';
+
+  /** The last code point of the Unicode Halfwidth and Fullwidth Forms block. */
+  private static final char FORMS_BLOCK_END = '\uFFEF';
+
   /** The six-per-em space, U+2006, one of the spaces narrower than a word space. */
   private static final char SIX_PER_EM_SPACE = '\u2006';
 
@@ -119,6 +127,56 @@ public final class NumberScan {
    * @param end The exclusive offset of the first character after the number.
    */
   public record Result(BigDecimal value, int end) {
+  }
+
+  /**
+   * Folds the characters of the Unicode Halfwidth and Fullwidth Forms block to their
+   * compatibility form (NFKC), so a fullwidth digit, separator, sign, letter, or currency
+   * symbol reads like its ASCII or narrow counterpart: {@code \uFF11\uFF0C\uFF10\uFF10\uFF10}
+   * becomes {@code 1,000} and {@code \uFFE5} the yen sign U+00A5. Every folded character
+   * is one UTF-16 code unit, like the character it replaces, so an offset into the folded
+   * text is the same offset into {@code text}. The fullwidth macron, whose compatibility
+   * form is two characters, is kept.
+   *
+   * @param text The text to fold. Must not be {@code null}.
+   * @return The folded text, or {@code text} itself when it holds no such form. Never
+   *         {@code null}.
+   * @throws IllegalArgumentException Thrown if {@code text} is {@code null}.
+   */
+  public CharSequence foldWidths(CharSequence text) {
+    ParamChecks.requireNonNullArg(text, "text");
+    for (int i = 0; i < text.length(); i++) {
+      if (widthForm(text.charAt(i))) {
+        return CharClass.substitute(text, this::narrowForm);
+      }
+    }
+    return text;
+  }
+
+  /**
+   * Checks for a character of the Halfwidth and Fullwidth Forms block, U+FF00 to U+FFEF.
+   * The block lies in the Basic Multilingual Plane, so no surrogate is in it.
+   *
+   * @param cp The code point or UTF-16 code unit to classify.
+   * @return {@code true} if {@code cp} is in the block.
+   */
+  private boolean widthForm(int cp) {
+    return cp >= FORMS_BLOCK_START && cp <= FORMS_BLOCK_END;
+  }
+
+  /**
+   * Maps one code point of the Halfwidth and Fullwidth Forms block to its compatibility
+   * form.
+   *
+   * @param cp The code point to fold.
+   * @return The one-character compatibility form, or {@code null} to keep {@code cp}.
+   */
+  private String narrowForm(int cp) {
+    if (!widthForm(cp)) {
+      return null;
+    }
+    final String folded = Normalizer.normalize(Character.toString(cp), Normalizer.Form.NFKC);
+    return folded.length() == 1 ? folded : null;
   }
 
   /**

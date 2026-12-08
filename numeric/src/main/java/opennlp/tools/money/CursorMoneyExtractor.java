@@ -28,6 +28,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 
 import opennlp.tools.commons.ThreadSafe;
 import opennlp.tools.extraction.NumberNotation;
@@ -84,6 +85,12 @@ import opennlp.tools.util.StringUtil;
  * {@code NT$} and {@code TW$}, {@code MX$}, {@code R$} for the Brazilian real, and
  * {@code Z$}. The prefix must start at a word boundary, so {@code wordA$50} names
  * nothing.</p>
+ *
+ * <p>Fullwidth forms read like their ASCII and narrow counterparts, as
+ * {@link NumberScan#foldWidths(CharSequence)} folds them: {@code \uFF04\uFF11\uFF10\uFF10}
+ * is 100 USD, {@code \uFFE5} reads as the yen sign U+00A5, and a fullwidth ISO code
+ * names its currency. A symbol table is folded the same way, so the two widths of one
+ * symbol always denote one currency.</p>
  *
  * <p>Not recognized: accounting negatives in parentheses and other multi-character
  * symbols such as {@code kr}. A known symbol directly preceded by a Latin letter is read
@@ -172,6 +179,9 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
   /** The length of the longest currency word, {@code sterling} and {@code renminbi}. */
   private static final int MAX_CURRENCY_WORD_LENGTH = 8;
 
+  /** The parameter name of the symbol table. */
+  private static final String SYMBOL_CURRENCIES = "symbolCurrencies";
+
   /** The prefix of the failure naming a region without a currency. */
   private static final String NO_REGION_CURRENCY = "region has no currency: ";
 
@@ -228,7 +238,8 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
    *                         {@code null}, every key must be a Unicode currency-symbol
    *                         code point, and every value must be a known ISO 4217 code.
    * @throws IllegalArgumentException Thrown if the map is {@code null} or empty, maps a
-   *         {@code null} or non-currency-symbol code point, or names an unknown code.
+   *         {@code null} or non-currency-symbol code point, names an unknown code, or
+   *         maps a fullwidth symbol and its narrow form to different currencies.
    */
   public CursorMoneyExtractor(Map<Integer, String> symbolCurrencies) {
     this(symbolCurrencies, NumberNotation.LATIN_US);
@@ -245,18 +256,17 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
    *                 Must not be {@code null}.
    * @throws IllegalArgumentException Thrown if the map is {@code null} or empty, maps a
    *         {@code null} or non-currency-symbol code point, names an unknown currency
-   *         code, or {@code notation} is {@code null}.
+   *         code, maps a fullwidth symbol and its narrow form to different currencies,
+   *         or {@code notation} is {@code null}.
    */
   public CursorMoneyExtractor(Map<Integer, String> symbolCurrencies, NumberNotation notation) {
-    if (symbolCurrencies == null || symbolCurrencies.isEmpty()) {
-      throw new IllegalArgumentException("symbolCurrencies must not be null or empty");
-    }
+    ParamChecks.requireNonNullArg(symbolCurrencies, SYMBOL_CURRENCIES);
+    ParamChecks.requireNonEmpty(symbolCurrencies.keySet(), SYMBOL_CURRENCIES);
     ParamChecks.requireNonNullArg(notation, "notation");
     this.notation = notation;
     this.scan = new NumberScan(notation);
-    final List<Map.Entry<Integer, String>> symbols =
-        new ArrayList<>(symbolCurrencies.entrySet());
-    for (final Map.Entry<Integer, String> symbol : symbols) {
+    final TreeMap<Integer, String> symbols = new TreeMap<>();
+    for (final Map.Entry<Integer, String> symbol : symbolCurrencies.entrySet()) {
       if (symbol.getKey() == null) {
         throw new IllegalArgumentException("symbolCurrencies must not map a null code point");
       }
@@ -271,12 +281,18 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
       if (code == null || !ISO_CODES.contains(code)) {
         throw new IllegalArgumentException("not an ISO 4217 currency code: " + code);
       }
+      final int narrow = Character.codePointAt(
+          scan.foldWidths(Character.toString(symbol.getKey())), 0);
+      final String previous = symbols.put(narrow, code);
+      if (previous != null && !previous.equals(code)) {
+        throw new IllegalArgumentException("symbolCurrencies maps the fullwidth and narrow "
+            + "forms of code point " + narrow + " to different currencies");
+      }
     }
-    symbols.sort(Map.Entry.comparingByKey());
     this.symbolCodePoints = new int[symbols.size()];
     this.currencyCodes = new String[symbols.size()];
     int i = 0;
-    for (final Map.Entry<Integer, String> symbol : symbols) {
+    for (final Map.Entry<Integer, String> symbol : symbols.entrySet()) {
       symbolCodePoints[i] = symbol.getKey();
       currencyCodes[i] = symbol.getValue();
       i++;
@@ -318,7 +334,8 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
       throw new IllegalArgumentException(NO_REGION_CURRENCY + region);
     }
     final NumberNotation regionNotation = NumberNotation.forLocale(region);
-    final String symbol = currency.getSymbol(region);
+    final String symbol =
+        new NumberScan(regionNotation).foldWidths(currency.getSymbol(region)).toString();
     if (symbol.codePointCount(0, symbol.length()) != 1) {
       return new CursorMoneyExtractor(regionNotation);
     }
@@ -339,6 +356,16 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
   @Override
   public List<MoneyAmount> extract(CharSequence text) {
     ParamChecks.requireNonNullArg(text, "text");
+    return scan(scan.foldWidths(text));
+  }
+
+  /**
+   * Scans width-folded text, whose offsets are those of the original text.
+   *
+   * @param text The text with fullwidth forms folded. Must not be {@code null}.
+   * @return The mentions in text order, non-overlapping. Never {@code null}.
+   */
+  private List<MoneyAmount> scan(CharSequence text) {
     final List<MoneyAmount> mentions = new ArrayList<>();
     int i = 0;
     while (i < text.length()) {

@@ -22,10 +22,13 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import opennlp.tools.extraction.NumberNotation;
@@ -671,10 +674,10 @@ public class CursorMoneyExtractorTest {
 
   @Test
   void testNotationValidation() {
-    assertThrows(IllegalArgumentException.class,
-        () -> new CursorMoneyExtractor((NumberNotation) null));
-    assertThrows(IllegalArgumentException.class,
-        () -> new CursorMoneyExtractor(Map.of((int) '$', "USD"), null));
+    assertEquals("notation must not be null", assertThrows(IllegalArgumentException.class,
+        () -> new CursorMoneyExtractor((NumberNotation) null)).getMessage());
+    assertEquals("notation must not be null", assertThrows(IllegalArgumentException.class,
+        () -> new CursorMoneyExtractor(Map.of((int) '$', "USD"), null)).getMessage());
   }
 
   @Test
@@ -700,23 +703,38 @@ public class CursorMoneyExtractorTest {
         mentions.stream().map(MoneyAmount::currency).toList());
   }
 
-  @Test
-  void testCustomSymbolTableValidation() {
-    assertThrows(IllegalArgumentException.class,
-        () -> new CursorMoneyExtractor((Map<Integer, String>) null));
-    assertThrows(IllegalArgumentException.class, () -> new CursorMoneyExtractor(Map.of()));
-    assertThrows(IllegalArgumentException.class,
-        () -> new CursorMoneyExtractor(Map.of((int) '$', "DOLLARS")));
-    assertThrows(IllegalArgumentException.class,
-        () -> new CursorMoneyExtractor(Map.of(-1, "USD")));
-    assertThrows(IllegalArgumentException.class,
-        () -> new CursorMoneyExtractor(Map.of(Character.MAX_CODE_POINT + 1, "USD")));
-    assertThrows(IllegalArgumentException.class,
-        () -> new CursorMoneyExtractor(Map.of((int) 'A', "USD")));
+  /** {@return invalid symbol tables paired with the message each is rejected with} */
+  private static Stream<Arguments> invalidSymbolTables() {
     final Map<Integer, String> nullCodePoint = new HashMap<>();
     nullCodePoint.put(null, "USD");
-    assertThrows(IllegalArgumentException.class,
-        () -> new CursorMoneyExtractor(nullCodePoint));
+    final Map<Integer, String> nullCode = new HashMap<>();
+    nullCode.put((int) '$', null);
+    return Stream.of(
+        Arguments.of(null, "symbolCurrencies must not be null"),
+        Arguments.of(Map.of(), "symbolCurrencies must not be null or empty"),
+        Arguments.of(nullCodePoint, "symbolCurrencies must not map a null code point"),
+        Arguments.of(Map.of(-1, "USD"), "not a valid Unicode code point: -1"),
+        Arguments.of(Map.of(Character.MAX_CODE_POINT + 1, "USD"),
+            "not a valid Unicode code point: 1114112"),
+        Arguments.of(Map.of((int) 'A', "USD"), "not a currency symbol code point: 65"),
+        Arguments.of(Map.of((int) '$', "DOLLARS"), "not an ISO 4217 currency code: DOLLARS"),
+        Arguments.of(nullCode, "not an ISO 4217 currency code: null"),
+        Arguments.of(Map.of(0xFFE5, "CNY", 0x00A5, "JPY"), "symbolCurrencies maps the "
+            + "fullwidth and narrow forms of code point 165 to different currencies"));
+  }
+
+  /**
+   * Verifies that an invalid symbol table is rejected with a message naming the problem.
+   *
+   * @param symbols The invalid table.
+   * @param message The expected message.
+   */
+  @ParameterizedTest
+  @MethodSource("invalidSymbolTables")
+  void testCustomSymbolTableValidation(Map<Integer, String> symbols, String message) {
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> new CursorMoneyExtractor(symbols));
+    assertEquals(message, e.getMessage());
   }
 
   /** Verifies that malformed repeated-decimal amounts fail closed in every position. */

@@ -73,6 +73,12 @@ import opennlp.tools.util.StringUtil;
  * years have at least 4 digits, a negative sign before year zero, and a positive sign
  * after year 9999. Week values use the ISO week-based year.</p>
  *
+ * <p>Dates and counts are read in ASCII digits, as RFC 3339 and the English calendar forms
+ * write them. Fullwidth digits, letters, and hyphens read like their ASCII counterparts,
+ * as {@link NumberScan#foldWidths(CharSequence)} folds them, so
+ * {@code \uFF12\uFF10\uFF12\uFF16\uFF0D\uFF10\uFF17\uFF0D\uFF11\uFF14} is
+ * {@code 2026-07-14}. Decimal digits of other scripts are not read in dates.</p>
+ *
  * <p>Not recognized: named weekdays such as {@code next Tuesday}, times of day (the
  * time part of a timestamp is not reported), years without a month, day-and-month
  * without a year, and numeric dates with slashes. Phrases use one Unicode whitespace
@@ -144,7 +150,7 @@ public final class CursorTemporalExtractor implements TemporalExtractor {
   @Override
   public List<TemporalExpression> extract(CharSequence text) {
     ParamChecks.requireNonNullArg(text, "text");
-    return scan(text, null);
+    return scan(scan.foldWidths(text), null);
   }
 
   /**
@@ -156,13 +162,13 @@ public final class CursorTemporalExtractor implements TemporalExtractor {
   public List<TemporalExpression> extract(CharSequence text, LocalDate reference) {
     ParamChecks.requireNonNullArg(reference, "reference");
     ParamChecks.requireNonNullArg(text, "text");
-    return scan(text, reference);
+    return scan(scan.foldWidths(text), reference);
   }
 
   /**
    * The shared forward scan.
    *
-   * @param text The text to scan. Must not be {@code null}.
+   * @param text The text to scan, with fullwidth forms folded. Must not be {@code null}.
    * @param reference The date relative expressions resolve against, or {@code null} to
    *                  not recognize relative expressions at all.
    * @return The mentions in text order, non-overlapping. Never {@code null}.

@@ -412,6 +412,16 @@ Document american = NumericPacks.fullPipeline().analyze(text);
 			no leading group, so in <code>In 2026 100 USD were paid</code> the amount is 100 USD.
 			A tab or a line break is no word space; it separates table cells and lines.
 			Calendar dates are read in ASCII digits only, as ISO 8601 writes them.
+		</para>
+		<para>
+			Fullwidth forms, which East Asian text often uses, read like their ASCII and
+			narrow counterparts in all three extractors: the characters of the Unicode
+			Halfwidth and Fullwidth Forms block are folded to their compatibility form
+			(NFKC) before the scan, one character for one, so spans keep the offsets of the
+			original text. Fullwidth digits with a fullwidth comma, the Java string
+			<code>"\uFF11\uFF0C\uFF10\uFF10\uFF10 USD"</code>, are 1000 USD; the fullwidth
+			yen sign U+FFE5 reads as the yen sign U+00A5; a fullwidth unit is reported in
+			ASCII; and a fullwidth ISO date is a date.
 			<programlisting language="java"><![CDATA[
 MoneyAmount grouped = new CursorMoneyExtractor(NumberNotation.LATIN_US)
     .extract("1,234 USD").getFirst(); // amount: 1234

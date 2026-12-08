@@ -20,6 +20,7 @@ package opennlp.tools.quantity;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -39,11 +40,17 @@ import opennlp.tools.util.Span;
  * <p>Recognized forms: percentages as {@code 50%}, {@code 3.5 %}, or {@code 50 percent}
  * (all reported with the unit {@code %}); unit quantities with the unit immediately
  * attached ({@code 2.5km}) or separated by one whitespace character ({@code 80 kg});
- * and an optional leading minus, a hyphen-minus or the minus sign U+2212. Digit grouping follows the shared strict rule. A number
- * grouped in a way the scanner cannot parse, for example {@code 1,2345} in the US
- * notation, is rejected entirely rather than truncated to a wrong value, and the
- * separator-adjoined tail of such a number never seeds a mention of its own. A bare
- * number without a percent marker or unit is never a quantity.</p>
+ * and an optional leading minus, a hyphen-minus or the minus sign U+2212. Digit grouping
+ * follows the shared strict rule. A number grouped in a way the scanner cannot parse, for
+ * example {@code 1,2345} in the US notation, is rejected entirely rather than truncated
+ * to a wrong value, and the separator-adjoined tail of such a number never seeds a
+ * mention of its own. A bare number without a percent marker or unit is never a
+ * quantity.</p>
+ *
+ * <p>Fullwidth forms read like their ASCII counterparts, as
+ * {@link NumberScan#foldWidths(CharSequence)} folds them: {@code \uFF15\uFF10\uFF05} is
+ * 50 % and {@code \uFF13\uFF4B\uFF47} is 3 kg. The reported unit is the ASCII form, and
+ * a custom unit given in fullwidth letters is folded the same way.</p>
  *
  * <p>Numbers are read in one {@link NumberNotation}, {@link NumberNotation#LATIN_US} by
  * default, so {@code 1,250 GB} is a little over a thousand gigabytes. A document written
@@ -153,9 +160,13 @@ public final class CursorQuantityExtractor implements QuantityExtractor {
       }
     }
     ParamChecks.requireNonNullArg(notation, "notation");
-    this.units = Set.copyOf(units);
     this.notation = notation;
     this.scan = new NumberScan(notation);
+    final Set<String> folded = new HashSet<>();
+    for (final String unit : units) {
+      folded.add(scan.foldWidths(unit).toString());
+    }
+    this.units = Set.copyOf(folded);
     this.moneyExtractor = new CursorMoneyExtractor(notation);
   }
 
@@ -188,6 +199,16 @@ public final class CursorQuantityExtractor implements QuantityExtractor {
   @Override
   public List<Quantity> extract(CharSequence text) {
     ParamChecks.requireNonNullArg(text, "text");
+    return scan(scan.foldWidths(text));
+  }
+
+  /**
+   * Scans width-folded text, whose offsets are those of the original text.
+   *
+   * @param text The text with fullwidth forms folded. Must not be {@code null}.
+   * @return The mentions in text order, non-overlapping. Never {@code null}.
+   */
+  private List<Quantity> scan(CharSequence text) {
     final List<MoneyAmount> amounts = moneyExtractor.extract(text);
     final List<Quantity> mentions = new ArrayList<>();
     int i = 0;
