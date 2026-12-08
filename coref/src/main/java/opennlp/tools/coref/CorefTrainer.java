@@ -19,15 +19,12 @@ package opennlp.tools.coref;
 
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
-import java.util.Set;
 
 import opennlp.tools.document.Annotation;
 import opennlp.tools.document.Document;
@@ -48,7 +45,9 @@ import opennlp.tools.util.TrainingParameters;
  *
  * <p>Training uses the annotator's mention detection, candidate order, and speaker and
  * string sieves. Gold chains match detected mentions by exact span. An anaphor is
- * omitted when its gold antecedent was not detected.</p>
+ * omitted when its gold antecedent was not detected. Gold chain identifiers are only
+ * labels: they need not start at zero or follow the order of first mentions, but no two
+ * gold mentions may share a span.</p>
  *
  * <p>{@link #trainRanking} learns a mention ranker instead, after
  * <a href="https://aclanthology.org/D13-1203/">Durrett and Klein (EMNLP 2013)</a>: for
@@ -98,6 +97,19 @@ public final class CorefTrainer {
    */
   private record RankingInstance(int[][] options, float[] anaphor, float[][] antecedents,
       boolean[] gold) {
+  }
+
+  /**
+   * The gold chains of one document matched to its detected mentions, with the chains
+   * numbered from zero in the order of their first mention.
+   *
+   * @param ofMention The gold chain of each detected mention, or {@code -1} for a mention
+   *                  the gold layer does not contain.
+   * @param starts The offset of the first mention of each gold chain.
+   * @param complete Whether a gold chain has a single mention, which marks a corpus that
+   *                 annotates every mention of its scheme.
+   */
+  private record GoldChains(int[] ofMention, int[] starts, boolean complete) {
   }
 
   /** The weights of the ranker: one per binary feature and three dense blocks. */
@@ -159,8 +171,8 @@ public final class CorefTrainer {
    * @param parameters The training parameters. Must not be {@code null}.
    * @return The model. Never {@code null}.
    * @throws IOException Thrown if reading the documents fails.
-   * @throws IllegalArgumentException Thrown if an argument is invalid or a document
-   *         lacks a required layer.
+   * @throws IllegalArgumentException Thrown if an argument is invalid, a document lacks
+   *         a required layer, or two of its gold mentions share a span.
    * @throws IllegalStateException Thrown if a vector provider violates its return
    *         contract.
    */
@@ -180,8 +192,8 @@ public final class CorefTrainer {
    *                  sieve the model is trained against. Must not be {@code null}.
    * @return The model. Never {@code null}.
    * @throws IOException Thrown if reading the documents fails.
-   * @throws IllegalArgumentException Thrown if an argument is invalid or a document
-   *         lacks a required layer.
+   * @throws IllegalArgumentException Thrown if an argument is invalid, a document lacks
+   *         a required layer, or two of its gold mentions share a span.
    * @throws IllegalStateException Thrown if a vector provider violates its return
    *         contract.
    */
@@ -219,7 +231,8 @@ public final class CorefTrainer {
    * @return The model. Never {@code null}.
    * @throws IOException Thrown if reading the documents fails.
    * @throws IllegalArgumentException Thrown if an argument is invalid, a document lacks
-   *         a required layer, or the data produces no ranking instances.
+   *         a required layer or repeats a gold mention span, or the data produces no
+   *         ranking instances.
    * @throws IllegalStateException Thrown if a vector provider violates its return
    *         contract.
    */
@@ -244,8 +257,9 @@ public final class CorefTrainer {
    *                  Must not be {@code null}.
    * @return The model. Never {@code null}.
    * @throws IOException Thrown if reading the documents fails.
-   * @throws IllegalArgumentException Thrown if an argument is invalid or a document
-   *         lacks a required layer, or the data produces no ranking instances.
+   * @throws IllegalArgumentException Thrown if an argument is invalid, a document lacks
+   *         a required layer or repeats a gold mention span, or the data produces no
+   *         ranking instances.
    * @throws IllegalStateException Thrown if a vector provider violates its return
    *         contract.
    */
@@ -451,7 +465,8 @@ public final class CorefTrainer {
    * @param annotator The mention detector and resolver configuration.
    * @param featureIds The feature dictionary to extend.
    * @return The document's ranking instances.
-   * @throws IllegalArgumentException Thrown if the gold chains layer is absent.
+   * @throws IllegalArgumentException Thrown if the gold chains layer is absent or two of
+   *         its mentions share a span.
    */
   private static List<RankingInstance> rankingInstances(Document document,
       CorefAnnotator annotator, Map<String, Integer> featureIds) {
@@ -466,9 +481,10 @@ public final class CorefTrainer {
     resolver.resolvePrecise();
     final List<Mention> mentions = resolver.mentions();
     final Clusters clusters = resolver.clusters();
-    final int[] gold = goldChains(document, mentions);
-    final int[] chainStarts = chainStarts(document);
-    final boolean completeGold = annotatesSingletons(document);
+    final GoldChains goldChains = goldChains(document, mentions);
+    final int[] gold = goldChains.ofMention();
+    final int[] chainStarts = goldChains.starts();
+    final boolean completeGold = goldChains.complete();
     final CorefContextGenerator features = new CorefContextGenerator(resolver);
     for (int j = 0; j < mentions.size(); j++) {
       if (clusters.find(j) != j || !resolver.rankable(j) || completeGold && gold[j] < 0) {
@@ -530,7 +546,8 @@ public final class CorefTrainer {
    * @param document The document with its gold chains.
    * @param annotator The annotator supplying mention detection.
    * @return The pair events in text order of their anaphors. Never {@code null}.
-   * @throws IllegalArgumentException Thrown if the gold chains layer is absent.
+   * @throws IllegalArgumentException Thrown if the gold chains layer is absent or two of
+   *         its mentions share a span.
    */
   static List<Event> pairs(Document document, CorefAnnotator annotator) {
     if (document == null || !document.layers().contains(CorefAnnotator.GOLD_CHAINS)) {
@@ -544,9 +561,10 @@ public final class CorefTrainer {
     resolver.resolvePrecise();
     final List<Mention> mentions = resolver.mentions();
     final Clusters clusters = resolver.clusters();
-    final int[] gold = goldChains(document, mentions);
-    final int[] chainStarts = chainStarts(document);
-    final boolean completeGold = annotatesSingletons(document);
+    final GoldChains goldChains = goldChains(document, mentions);
+    final int[] gold = goldChains.ofMention();
+    final int[] chainStarts = goldChains.starts();
+    final boolean completeGold = goldChains.complete();
     final CorefContextGenerator features = new CorefContextGenerator(resolver);
     for (int j = 0; j < mentions.size(); j++) {
       if (clusters.find(j) != j || !resolver.rankable(j) || completeGold && gold[j] < 0) {
@@ -580,20 +598,6 @@ public final class CorefTrainer {
   }
 
   /**
-   * Checks whether the gold layer includes singleton chains.
-   *
-   * @param document The training document.
-   * @return Whether any gold chain contains one mention.
-   */
-  private static boolean annotatesSingletons(Document document) {
-    final Map<Integer, Integer> sizes = new HashMap<>();
-    for (final Annotation<CorefMention> mention : document.get(CorefAnnotator.GOLD_CHAINS)) {
-      sizes.merge(mention.value().chain(), 1, Integer::sum);
-    }
-    return sizes.containsValue(1);
-  }
-
-  /**
    * Checks whether an anaphor's gold antecedents are all missing from the detected
    * mentions: its gold chain starts before it, yet no candidate shares the chain. Such
    * an anaphor is coreferent in the annotation, so treating it as a first mention or an
@@ -609,56 +613,45 @@ public final class CorefTrainer {
   }
 
   /**
-   * Finds the first mention offset of each gold chain.
-   *
-   * @param document The training document.
-   * @return The first mention offset of each gold chain.
-   */
-  private static int[] chainStarts(Document document) {
-    int chains = 0;
-    for (final Annotation<CorefMention> gold : document.get(CorefAnnotator.GOLD_CHAINS)) {
-      chains = Math.max(chains, gold.value().chain() + 1);
-    }
-    final int[] starts = new int[chains];
-    Arrays.fill(starts, Integer.MAX_VALUE);
-    for (final Annotation<CorefMention> gold : document.get(CorefAnnotator.GOLD_CHAINS)) {
-      starts[gold.value().chain()] = Math.min(starts[gold.value().chain()], gold.span().getStart());
-    }
-    return starts;
-  }
-
-  /**
-   * Maps detected mentions to gold chains by exact span.
+   * Matches detected mentions to the gold chains by exact span. Gold chain identifiers
+   * are labels: the chains are numbered anew from zero in the order of their first
+   * mention, so any non-negative numbering of the same partition gives the same result.
    *
    * @param document The training document.
    * @param mentions The detected mentions.
-   * @return The gold chain id of each mention, or {@code -1}.
-   * @throws IllegalArgumentException Thrown if gold mention spans repeat or chain ids
-   *         are not consecutive in first-mention order.
+   * @return The gold chains of the document. Never {@code null}.
+   * @throws IllegalArgumentException Thrown if two gold mentions share a span.
    */
-  private static int[] goldChains(Document document, List<Mention> mentions) {
-    final Map<Span, Integer> chainOfSpan = new HashMap<>();
+  private static GoldChains goldChains(Document document, List<Mention> mentions) {
     final List<Annotation<CorefMention>> annotations =
         new ArrayList<>(document.get(CorefAnnotator.GOLD_CHAINS));
     annotations.sort((first, second) -> first.span().compareTo(second.span()));
-    final Set<Integer> seenChains = new HashSet<>();
+    final Map<Integer, Integer> numbers = new HashMap<>();
+    final List<Integer> starts = new ArrayList<>();
+    final List<Integer> sizes = new ArrayList<>();
+    final Map<Span, Integer> chainOfSpan = new HashMap<>();
     for (final Annotation<CorefMention> gold : annotations) {
       final Span span = new Span(gold.span().getStart(), gold.span().getEnd());
-      if (chainOfSpan.putIfAbsent(span, gold.value().chain()) != null) {
+      final int chain = numbers.computeIfAbsent(gold.value().chain(), key -> numbers.size());
+      if (chain == starts.size()) {
+        starts.add(span.getStart());
+        sizes.add(0);
+      }
+      sizes.set(chain, sizes.get(chain) + 1);
+      if (chainOfSpan.putIfAbsent(span, chain) != null) {
         throw new IllegalArgumentException("duplicate gold mention span: " + span);
       }
-      if (seenChains.add(gold.value().chain())
-          && gold.value().chain() != seenChains.size() - 1) {
-        throw new IllegalArgumentException("gold chain identifiers must start at zero in "
-            + "first-mention order: expected " + (seenChains.size() - 1) + ", found "
-            + gold.value().chain() + " at " + span);
-      }
     }
-    final int[] chains = new int[mentions.size()];
-    for (int m = 0; m < chains.length; m++) {
+    final int[] ofMention = new int[mentions.size()];
+    for (int m = 0; m < ofMention.length; m++) {
       final Span span = mentions.get(m).span();
-      chains[m] = chainOfSpan.getOrDefault(new Span(span.getStart(), span.getEnd()), -1);
+      ofMention[m] = chainOfSpan.getOrDefault(new Span(span.getStart(), span.getEnd()), -1);
     }
-    return chains;
+    final int[] firstOffsets = new int[starts.size()];
+    for (int c = 0; c < firstOffsets.length; c++) {
+      firstOffsets[c] = starts.get(c);
+    }
+    return new GoldChains(ofMention, firstOffsets, sizes.contains(1));
   }
+
 }

@@ -22,8 +22,10 @@ import opennlp.tools.util.StringUtil;
 /**
  * One mention in a coreference chain, including its kind and optional source entity.
  *
- * <p>Chain identifiers start at zero in first-mention order. Singleton chains preserve
- * mentions without a coreferent partner. The kind is an open string; the constants on
+ * <p>Two mentions corefer exactly when their chain identifiers are equal. The layers
+ * this add-on produces number their chains from zero in first-mention order, but any
+ * non-negative identifier is valid. Singleton chains preserve mentions without a
+ * coreferent partner. The kind is an open string; the constants on
  * this record name the kinds produced by {@code CorefAnnotator}. An entity-backed
  * mention refers to its entity by layer index.</p>
  *

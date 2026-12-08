@@ -245,7 +245,7 @@ public class ConlluCorefDocumentStreamTest {
   /**
    * The chain numbers follow the first mention of each entity in span order, longest
    * first at the same start, even when the source lists a shorter bracket before the
-   * one that encloses it. CorefTrainer rejects a layer numbered any other way.
+   * one that encloses it, so the layer reads like the chains layer of the annotator.
    */
   @Test
   void testChainsAreNumberedInSpanOrderNotBracketOrder() throws IOException {
