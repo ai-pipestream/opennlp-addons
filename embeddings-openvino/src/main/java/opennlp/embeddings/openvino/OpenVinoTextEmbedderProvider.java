@@ -60,8 +60,10 @@ import opennlp.tools.util.java.Experimental;
  * <p>Both providers support {@code *.onnx} files. This provider has the priority
  * {@value #PRIORITY}, below the default {@code 0} of the {@code onnx} provider, so for an
  * {@code *.onnx} file it is selected only if it is pinned by name, for example with the system
- * property {@code opennlp.provider.opennlp.tools.embeddings.TextEmbedderProvider=openvino}, or if
- * no {@code onnx} provider is available. An IR {@code *.xml} file is supported by this provider
+ * property {@code opennlp.provider.opennlp.tools.embeddings.TextEmbedderProvider=openvino}, if
+ * the spec has one of the options {@value #DEVICE_OPTION}, {@value #INFERENCE_PRECISION_OPTION}
+ * and {@value #LIBRARY_DIR_OPTION}, which the {@code onnx} provider does not support, or if no
+ * {@code onnx} provider is available. An IR {@code *.xml} file is supported by this provider
  * alone.</p>
  *
  * <p>{@link #supports(ProviderSpec)} accepts a spec without the {@value #LIBRARY_DIR_OPTION}
