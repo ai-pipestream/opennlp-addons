@@ -31,6 +31,10 @@ A gazetteer maps place names to place records. The module provides:
   replaces base records;
 - `PopulationPriorGeocoder` and `SpatialCoherenceGeocoder`, which resolve location
   mentions in a text to gazetteer entries;
+- `GeoEntityLinker`, a geocoder that weighs name similarity, the other mentions,
+  and country and region names near each mention, over the fuzzy lookup that
+  finds misspelled names, described in
+  [README-geo-linker.md](README-geo-linker.md);
 - `ContainmentSpine`, a place hierarchy over user-supplied tables;
 - `GeocodeAnnotator`, which geocodes the location entities of a document into a
   locations layer, described in

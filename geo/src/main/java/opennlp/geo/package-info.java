@@ -48,5 +48,10 @@
  * skipped, and so are lines starting with {@code #} in the formats that allow comments. A
  * malformed row fails the load with an {@link opennlp.tools.util.InvalidFormatException} whose
  * message names the line.</p>
+ *
+ * <p>{@link opennlp.geo.GeoEntityLinker} is a geocoder that ranks the candidates of each
+ * mention by name similarity, closeness to the other mentions, the country and region names
+ * near the mention, and population. It finds misspelled names through the fuzzy lookup the
+ * gazetteers of this package implement.</p>
  */
 package opennlp.geo;

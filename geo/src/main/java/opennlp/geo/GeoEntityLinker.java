@@ -53,13 +53,19 @@ import opennlp.tools.util.Span;
  *
  * <p>{@link LinkerWeights} combines the scores into one in {@code [0, 1]}; ties go to the
  * population prior. A context score without evidence is 0.5, so a lone mention keeps the
- * population favorite. Mentions with the same normalized name do not count as evidence for each
+ * population favorite. Mentions with the same folded name do not count as evidence for each
  * other, so a repeated name cannot confirm itself.</p>
+ *
+ * <p>Country and region names are matched over the words of the text as the gazetteers fold
+ * them, so a name before the English possessive {@code 's} or a hyphen counts, and region
+ * names of scripts written without spaces are found. A name inside a longer location mention,
+ * as {@code Mexico} in {@code New Mexico}, belongs to that mention and is no evidence. The gap
+ * between a mention and its evidence is counted in code points.</p>
  *
  * <p>{@link #resolve(CharSequence, List)} returns each mention's best candidate with its
  * combined score as the confidence; {@link #link(CharSequence, List)} returns the ranked
- * candidates with every score. Distances in the text are counted in code points.
- * Instances are immutable and thread-safe when the supplied {@link Gazetteer} is.</p>
+ * candidates with every score. Instances are immutable and thread-safe when the supplied
+ * {@link Gazetteer} is.</p>
  *
  * @since 3.0.0
  */

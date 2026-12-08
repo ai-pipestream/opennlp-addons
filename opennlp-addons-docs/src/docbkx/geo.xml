@@ -567,43 +567,144 @@ List<GeoResolution> resolutions = geocoder.resolve(text, mentions);
 		</para>
 	</section>
 
+	<section xml:id="tools.geo.fuzzy">
+		<title>Fuzzy lookup</title>
+		<para>
+			<code>Gazetteer.lookupFuzzy(name, metric, minSimilarity, limit)</code> finds the
+			entries with a name equal or close to a misspelled or variant query. The query
+			and the names are folded as for exact lookup (see
+			<xref linkend="tools.geo.matching"/>) and then compared with a
+			<code>FuzzyMetric</code>. Each result is a <code>GazetteerMatch</code>: an entry
+			and the similarity of its closest name, from 0 to 1, where 1 means the folded
+			names are equal. Results come by similarity descending and then in the order
+			exact lookup ranks candidates, each entry once and at most <code>limit</code>
+			of them.
+		</para>
+		<para>
+			The metrics compare code points, so a supplementary character, such as an
+			ideograph outside the Basic Multilingual Plane, is one character and not two
+			UTF-16 units. <code>NORMALIZED_LEVENSHTEIN</code> is one minus the edit
+			distance over the longer length. <code>JARO_WINKLER</code> rewards characters
+			that match in order and a common prefix of up to four.
+			<code>COMBINED</code>, the mean of the two, is what the entity linker uses by
+			default. A folded name keeps one space between its words, and the space counts
+			like any other character. Chinese and Japanese names fold to one word per
+			ideograph and Thai names to one word per syllable cluster, so their keys carry a
+			space between characters: a three-ideograph town name is five code points long,
+			and a variant form of one of its ideographs is one edit in five.
+		</para>
+		<para>
+			The bundled, in-memory, user, GeoNames and Overture gazetteers compare the query
+			with every name whose length lets it reach the threshold, which each metric
+			bounds from the two lengths alone, so a search costs one comparison per name of
+			a similar length. <code>OverlayGazetteer</code> searches both sides and leaves
+			out suppressed and replaced base records, as its exact lookup does. A gazetteer
+			that does not override the method finds exact names only, each at similarity
+			1. The example is checked by <code>FuzzyLookupUsageExampleTest</code>, which
+			also finds the Cyrillic name of Moscow from a query with one wrong vowel, at a
+			similarity of 5/6.
+			<programlisting language="java"><![CDATA[
+Gazetteer gazetteer = BundledGazetteer.getInstance();
+List<GazetteerMatch> matches =
+    gazetteer.lookupFuzzy("Londn", FuzzyMetric.COMBINED, 0.8, 3);
+// three Londons at similarity 0.9, by population: England, Ontario, Kentucky]]>
+			</programlisting>
+		</para>
+	</section>
+
 	<section xml:id="tools.geo.linker">
 		<title>Entity linker</title>
 		<para>
-			<code>GeoEntityLinker</code> ranks each mention's candidates by five scores
-			and combines them with <code>LinkerWeights</code>: the similarity of the
-			mention to the candidate's closest name, the closeness of the candidate to
-			the other mentions' candidates, English country names and flag emoji near
-			the mention, the names of the candidate's enclosing regions near the
-			mention, and the candidate's log population. Evidence weighs less the
-			further it stands from the mention. A score without evidence is 0.5, so a
-			lone mention keeps the population favorite, and a repeated name does not
-			count as evidence for itself. <code>GeoEntityLinkerTest</code> covers the
-			behavior shown here.
+			<code>GeoEntityLinker</code> is a <code>Geocoder</code> that ranks the candidates
+			of each mention by five scores, each from 0 to 1, so that the place the rest of
+			the document points to wins over a larger namesake:
+		</para>
+		<itemizedlist>
+			<listitem><para>name similarity: candidates come from <code>lookupFuzzy</code>
+				(see <xref linkend="tools.geo.fuzzy"/>), so a misspelled mention still finds
+				its place, and the score is the similarity of the closest name;</para></listitem>
+			<listitem><para>spatial closeness to the candidates of the other mentions, by the
+				share of Geohash prefix they have in common or by great-circle distance,
+				whichever is higher;</para></listitem>
+			<listitem><para>country evidence: English country names and flag emoji in the
+				text, and the countries of the other mentions' candidates;</para></listitem>
+			<listitem><para>region evidence: the names of the regions that contain the
+				candidate, in the text or among the regions of the other mentions'
+				candidates;</para></listitem>
+			<listitem><para>population: the log population of the candidate over that of the
+				most populous candidate of the mention.</para></listitem>
+		</itemizedlist>
+		<para>
+			<code>LinkerWeights</code> combines the scores into their weighted mean, so only
+			the ratios between the weights matter. The default weights are 0.30 for the
+			name, 0.20 for closeness, 0.20 for countries, 0.15 for regions and 0.15 for
+			population, and ties go to the population prior. A context score without
+			evidence is 0.5, so a lone mention keeps the population favorite. Mentions with
+			the same folded name are no evidence for each other, and neither are mentions
+			with the same several candidates, so a repeated or misspelled name cannot
+			confirm itself.
+		</para>
+		<para>
+			A piece of country or region evidence weighs <code>w / (1 + gap / decay)</code>,
+			where the gap is the number of code points between it and the mention and the
+			decay is 250 by default: a name next to the mention counts fully, one 250 code
+			points away counts half. A name in the text has a weight of 1; the country or a
+			region of another mention's candidate has half the candidate's similarity,
+			divided by its rank among that mention's candidates. The score moves from 0.5
+			toward the share of the evidence that names the candidate's country or region:
+			all the way when the evidence weighs 1 or more in total, part of the way when it
+			weighs less.
+		</para>
+		<para>
+			Names are matched over the words of the text as the gazetteers fold them, so
+			case, accents, punctuation and the apostrophe style do not matter, a name
+			before the English possessive <code>'s</code> or a hyphen still counts, as in
+			<code>Spain's</code> and <code>Canada-based</code>, and a region name of a
+			script written without spaces, such as a prefecture in a Japanese sentence, is
+			found. Country names are the English names of the JDK locale data for every ISO
+			3166-1 code, matched longest first, so <code>Guinea-Bissau</code> is not
+			Guinea; aliases such as <code>USA</code> are not names. A flag is a regional
+			indicator pair of an assigned code; subdivision flags name no country. A name
+			that is only part of a longer location mention, such as Mexico in New Mexico,
+			belongs to that mention and is no evidence.
+		</para>
+		<para>
+			<code>resolve</code> returns the best candidate of each mention with its
+			combined score as the confidence and leaves out mentions without candidates, so
+			the linker serves <code>GeocodeAnnotator</code> like any geocoder.
+			<code>link</code> returns one list per mention, empty when the gazetteer has no
+			candidate, of at most <code>maxCandidates</code> <code>LinkedCandidate</code>
+			rows, best first, each with the combined score and the five scores it was
+			combined from. The builder also sets the metric, the similarity threshold
+			(0.8), the Geohash length (4, cells about 40 km wide; distances are measured
+			between cell centres) and the two decays; at least 25 candidates are
+			retrieved per mention for context, whatever the cap. A linker is immutable and
+			as thread-safe as its gazetteer. The example is checked by
+			<code>GeoEntityLinkerUsageExampleTest</code>.
 			<programlisting language="java"><![CDATA[
+Gazetteer gazetteer = BundledGazetteer.getInstance();
 GeoEntityLinker linker = GeoEntityLinker.builder(gazetteer)
     .maxCandidates(3)
     .build();
 String text = "Officials met in Springfield, Illinois after stops in Decatur and Chicago.";
-List<Span> mentions = new ArrayList<>();
-for (String name : List.of("Springfield", "Decatur", "Chicago")) {
-  mentions.add(new Span(text.indexOf(name), text.indexOf(name) + name.length()));
-}
+List<Span> mentions = List.of(new Span(17, 28), new Span(54, 61), new Span(66, 73));
 
 List<GeoResolution> resolutions = linker.resolve(text, mentions);
-// resolutions.get(0).entry() is Springfield, Illinois, although Springfield,
-// Missouri is larger: Decatur, Chicago and the word Illinois point to it.
-List<List<LinkedCandidate>> ranked = linker.link(text, mentions);
-// ranked.get(0) lists both Springfields with every score, best first.]]>
+// resolutions.get(0).entry() is Springfield, Illinois; the population prior
+// alone picks the larger Springfield, Massachusetts
+List<LinkedCandidate> springfield = linker.link(text, mentions).get(0);
+// Illinois, Ohio, Massachusetts: Illinois scores higher for closeness and
+// region, Massachusetts for population
+
+linker.resolve("The Thames runs through London, Ontario.", List.of(new Span(24, 30)));
+// London, Ontario: the region name next to the mention outweighs the
+// population of London, England]]>
 			</programlisting>
 		</para>
 		<para>
-			Candidates come from <code>Gazetteer.lookupFuzzy</code>, which finds names
-			within a <code>FuzzyMetric</code> similarity of the mention, so a misspelled
-			<code>Springfeild</code> still finds Springfield. The gazetteers of this
-			module search near names; a gazetteer that does not override the method
-			finds exact names only. The default metric is the mean of normalized
-			Levenshtein and Jaro-Winkler similarity with a threshold of 0.8.
+			Weights that keep a single score show its effect alone: with
+			<code>new LinkerWeights(0, 0, 0, 0, 1)</code> the linker ranks by population
+			only and picks Springfield, Massachusetts again.
 		</para>
 	</section>
 

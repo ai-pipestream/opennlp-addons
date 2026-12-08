@@ -28,5 +28,10 @@
  * {@link opennlp.tools.geo.PlaceAncestor} places enclosing a resolved mention. The gazetteer,
  * geocoder and hierarchy implementations, and the annotator adding containment chains to a
  * document, are in {@code opennlp.geo}.
+ *
+ * <p>{@link opennlp.tools.geo.Gazetteer#lookupFuzzy(CharSequence, FuzzyMetric, double, int)}
+ * finds misspelled or variant names: a {@link opennlp.tools.geo.FuzzyMetric} scores the folded
+ * query against the folded names by code point, and each result is a
+ * {@link opennlp.tools.geo.GazetteerMatch} with its similarity.</p>
  */
 package opennlp.tools.geo;
