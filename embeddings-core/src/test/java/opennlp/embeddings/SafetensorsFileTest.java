@@ -164,11 +164,15 @@ class SafetensorsFileTest {
     final Path file = dir.resolve(MODEL_FILE_NAME);
     SafetensorsTestFiles.write(file,
         SafetensorsTestFiles.matrix("a", new float[][] {{1f, 2f}, {3f, 4f}}),
+        SafetensorsTestFiles.vector("bias", new float[] {9f}),
         SafetensorsTestFiles.matrix("b", new float[][] {{5f, 6f}, {7f, 8f}}));
 
     final SafetensorsFile parsed = SafetensorsFile.read(file);
 
-    assertThrows(InvalidFormatException.class, parsed::singleMatrixTensorName);
+    final InvalidFormatException e =
+        assertThrows(InvalidFormatException.class, parsed::singleMatrixTensorName);
+    assertEquals("More than one 2-D float tensor in this file; specify the name explicitly. "
+        + "Candidates: [a, b]", e.getMessage());
   }
 
   @Test
