@@ -65,6 +65,17 @@ class JsonTextTest {
         JsonText.parse("\"\\u0041\\u00E9\\ud83d\\uDE00\"", "test input"));
   }
 
+  /**
+   * The JSON grammar allows any four-digit escape, so an unpaired surrogate escape is accepted
+   * and kept as that UTF-16 unit, as {@link JsonText#quote(CharSequence)} writes it.
+   */
+  @Test
+  void testAcceptsUnpairedSurrogateEscapes() throws InvalidFormatException {
+    assertEquals("\uD83D", JsonText.parse("\"\\uD83D\"", "test input"));
+    assertEquals("\uDE00x", JsonText.parse("\"\\uDE00x\"", "test input"));
+    assertEquals("\uDE00\uD83D", JsonText.parse("\"\\uDE00\\uD83D\"", "test input"));
+  }
+
   @Test
   void testRejectsDuplicateObjectMembers() {
     final InvalidFormatException e = assertThrows(InvalidFormatException.class,
