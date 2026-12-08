@@ -18,6 +18,7 @@ package opennlp.embeddings.index;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.Writer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
@@ -49,6 +50,8 @@ final class IndexFiles {
   private static final String MANIFEST_MAGIC = "OPENNLP-VECTOR-INDEX-1";
   private static final String VECTORS_PREFIX = "vectors=";
   private static final String IDS_PREFIX = "ids=";
+  // Every line ends in a line feed on every platform, so an index writes the same bytes anywhere.
+  private static final char LINE_FEED = '\n';
 
   private final Path directory;
   private final String vectorsName;
@@ -100,12 +103,12 @@ final class IndexFiles {
       manifestTemporary =
           Files.createTempFile(directory, "." + MANIFEST_FILE + "-", ".tmp");
       vectorWriter.write(vectorsTemporary);
-      Files.write(idsTemporary, ids, StandardCharsets.UTF_8);
+      writeLines(idsTemporary, ids, StandardCharsets.UTF_8);
       final List<String> manifest = List.of(
           MANIFEST_MAGIC,
           VECTORS_PREFIX + sha256(vectorsTemporary),
           IDS_PREFIX + sha256(idsTemporary));
-      Files.write(manifestTemporary, manifest, StandardCharsets.US_ASCII);
+      writeLines(manifestTemporary, manifest, StandardCharsets.US_ASCII);
 
       replace(vectorsTemporary, directory.resolve(vectorsName));
       replace(idsTemporary, directory.resolve(idsName));
@@ -164,6 +167,23 @@ final class IndexFiles {
       }
     }
     return List.copyOf(ids);
+  }
+
+  /**
+   * Writes text lines, each followed by a line feed.
+   *
+   * @param file The text file.
+   * @param lines The lines, none containing a line break.
+   * @param charset The character encoding.
+   * @throws IOException Thrown if writing fails or a line cannot be encoded.
+   */
+  private void writeLines(Path file, List<String> lines, Charset charset) throws IOException {
+    try (Writer writer = Files.newBufferedWriter(file, charset)) {
+      for (final String line : lines) {
+        writer.write(line);
+        writer.write(LINE_FEED);
+      }
+    }
   }
 
   /**

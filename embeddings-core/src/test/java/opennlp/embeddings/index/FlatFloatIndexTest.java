@@ -18,8 +18,10 @@ package opennlp.embeddings.index;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HexFormat;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
@@ -27,6 +29,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import opennlp.tools.util.InvalidFormatException;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -118,6 +121,28 @@ class FlatFloatIndexTest {
     assertTrue(Files.isRegularFile(dir.resolve(FlatFloatIndex.MANIFEST_FILE)));
     assertThrows(IllegalStateException.class,
         () -> reloaded.add("new", new float[] {0f, 0f, 1f}));
+  }
+
+  /**
+   * Pins the bytes of a written index: the big-endian vector file, the UTF-8 ids with a line
+   * feed after each, and the ASCII manifest of SHA-256 checksums, the same on every platform.
+   */
+  @Test
+  void testTheWrittenFilesFollowTheDocumentedLayout(@TempDir Path dir) throws IOException {
+    final FlatFloatIndex index = new FlatFloatIndex(2);
+    index.add("Alice", new float[] {1f, 0f});
+    index.add("\u5973\u738b", new float[] {0.5f, -2f});
+    index.freeze();
+    index.write(dir);
+
+    assertEquals("4f4e463100000002000000023f800000000000003f000000c0000000",
+        HexFormat.of().formatHex(Files.readAllBytes(dir.resolve(FlatFloatIndex.VECTORS_FILE))));
+    assertArrayEquals("Alice\n\u5973\u738b\n".getBytes(StandardCharsets.UTF_8),
+        Files.readAllBytes(dir.resolve(FlatFloatIndex.IDS_FILE)));
+    assertEquals("OPENNLP-VECTOR-INDEX-1\n"
+            + "vectors=fa111dcd92c8a34672ac69b4893e900b3676841b05b683db2dcffd45b712e050\n"
+            + "ids=556ceeb53d6cf466ed86013d90d4e1e5cbab8be9ccc56d1526674699f1068540\n",
+        Files.readString(dir.resolve(FlatFloatIndex.MANIFEST_FILE), StandardCharsets.US_ASCII));
   }
 
   @Test
