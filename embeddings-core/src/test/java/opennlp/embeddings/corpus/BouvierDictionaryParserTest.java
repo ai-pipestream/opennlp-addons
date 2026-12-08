@@ -144,6 +144,27 @@ public class BouvierDictionaryParserTest {
         entries.get(0).definition());
   }
 
+  /**
+   * A page saved by a case-insensitive file system may carry the extension in any case. Other
+   * extensions, a bare {@code .htm} name and a directory are not pages.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"bouvier_a.htm", "BOUVIER_A.HTM", "bouvier_a.Htm"})
+  void testParseDirectoryMatchesTheExtensionWithoutCase(String fileName, @TempDir Path dir)
+      throws IOException {
+    Files.writeString(dir.resolve(fileName),
+        "<p><b>ALPHA</b>, a fictional definition long enough to pass the filter.</p>");
+    Files.writeString(dir.resolve("bouvier_b.html"),
+        "<p><b>BETA</b>, a page with another extension that the directory scan skips.</p>");
+    Files.writeString(dir.resolve(".htm"),
+        "<p><b>GAMMA</b>, a hidden file with no name ahead of the extension, skipped.</p>");
+    Files.createDirectory(dir.resolve("letters.htm"));
+
+    final List<DictionaryEntry> entries = BouvierDictionaryParser.parseDirectory(dir);
+
+    assertEquals(List.of("ALPHA"), entries.stream().map(DictionaryEntry::headword).toList());
+  }
+
   @Test
   void testEmptyDirectoryIsRejected(@TempDir Path dir) {
     assertThrows(IOException.class, () -> BouvierDictionaryParser.parseDirectory(dir));
