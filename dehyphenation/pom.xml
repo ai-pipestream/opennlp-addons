@@ -29,7 +29,7 @@
 
 	<artifactId>dehyphenation</artifactId>
 	<name>Apache OpenNLP dehyphenation</name>
-	<description>dehyphenation components for OpenNLP documents.</description>
+	<description>Joins words split by a hyphen at a line break, with offsets mapped to the original text.</description>
 	<packaging>jar</packaging>
 
 	<dependencies>

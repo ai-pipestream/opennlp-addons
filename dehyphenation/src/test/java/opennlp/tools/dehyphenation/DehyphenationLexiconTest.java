@@ -27,6 +27,11 @@ import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.function.Predicate;
 
 import org.junit.jupiter.api.Assertions;
@@ -346,6 +351,35 @@ class DehyphenationLexiconTest {
     known.asked.clear();
     normalizer.normalize("litiga-\ntion ".repeat(1000));
     Assertions.assertEquals(3000, known.asked.size());
+  }
+
+  /**
+   * A normalizer with a thread-safe lexicon gives the serial results from several threads.
+   *
+   * @throws InterruptedException Thrown if the test is interrupted.
+   * @throws ExecutionException Thrown if a normalization task fails.
+   */
+  @Test
+  void testConcurrentCallsMatchSerialResults() throws InterruptedException, ExecutionException {
+    final DehyphenationCharSequenceNormalizer normalizer =
+        lexicon("well", "known", "litigation", "co-op", "mother-in-law");
+    final List<String> texts = List.of("a well-\nknown litiga-\ntion", "the co-\nop",
+        "my mother-\nin-\nlaw", "Anglo-\nAmerican", "inter-\nnation-\nal");
+    final List<String> expected = new ArrayList<>();
+    for (final String text : texts) {
+      expected.add(normalizer.normalize(text).toString());
+    }
+    final List<Callable<String>> tasks = new ArrayList<>();
+    for (int i = 0; i < 64; i++) {
+      final String text = texts.get(i % texts.size());
+      tasks.add(() -> normalizer.normalizeAligned(new StringBuilder(text)).normalizedString());
+    }
+    try (ExecutorService executor = Executors.newFixedThreadPool(4)) {
+      final List<Future<String>> results = executor.invokeAll(tasks);
+      for (int i = 0; i < results.size(); i++) {
+        Assertions.assertEquals(expected.get(i % texts.size()), results.get(i).get());
+      }
+    }
   }
 
   @Test
