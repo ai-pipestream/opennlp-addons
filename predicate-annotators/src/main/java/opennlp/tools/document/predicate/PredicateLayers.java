@@ -36,17 +36,24 @@ final class PredicateLayers {
    * Returns the union of the required layers and the extra layers, in that order.
    *
    * @param required The layers already required. Never {@code null}.
-   * @param layers The extra layers. Must not be {@code null} or contain {@code null}.
+   * @param provided The layers the annotator provides. Never {@code null}.
+   * @param layers The extra layers. Must not be {@code null}, contain {@code null}, or
+   *               contain a layer of {@code provided}.
    * @return An unmodifiable set in iteration order. Never {@code null}.
-   * @throws IllegalArgumentException Thrown if {@code layers} is {@code null} or contains
-   *         {@code null}.
+   * @throws IllegalArgumentException Thrown if {@code layers} is {@code null}, contains
+   *         {@code null}, or contains a provided layer.
    */
-  static Set<LayerKey<?>> union(Set<LayerKey<?>> required, LayerKey<?>... layers) {
+  static Set<LayerKey<?>> union(Set<LayerKey<?>> required, Set<LayerKey<?>> provided,
+      LayerKey<?>... layers) {
     ParamChecks.requireNonNullArg(layers, "layers");
     final Set<LayerKey<?>> union = new LinkedHashSet<>(required);
     for (final LayerKey<?> layer : layers) {
       if (layer == null) {
         throw new IllegalArgumentException("layers must not contain null");
+      }
+      if (provided.contains(layer)) {
+        throw new IllegalArgumentException("layers must not contain the provided layer "
+            + layer);
       }
       union.add(layer);
     }

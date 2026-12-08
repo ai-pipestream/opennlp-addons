@@ -120,15 +120,15 @@ public final class ConditionalAnnotator implements DocumentAnnotator {
    * so a pipeline sees the dependency and a document without one of them is rejected
    * before the condition runs.
    *
-   * @param layers The layers the condition reads. Must not be {@code null} or contain
-   *               {@code null}.
+   * @param layers The layers the condition reads. Must not be {@code null}, contain
+   *               {@code null}, or contain a layer the branches provide.
    * @return A new conditional annotator with the same condition and branches. Never
    *         {@code null}.
-   * @throws IllegalArgumentException Thrown if {@code layers} is {@code null} or contains
-   *         {@code null}.
+   * @throws IllegalArgumentException Thrown if {@code layers} is {@code null}, contains
+   *         {@code null}, or contains a provided layer.
    */
   public ConditionalAnnotator requiring(LayerKey<?>... layers) {
-    return new ConditionalAnnotator(this, PredicateLayers.union(required, layers));
+    return new ConditionalAnnotator(this, PredicateLayers.union(required, provided, layers));
   }
 
   /**

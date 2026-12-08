@@ -115,13 +115,13 @@ public final class FilterAnnotator<T> implements DocumentAnnotator {
    * predicate runs.
    *
    * @param layers The layers the predicate reads besides the source. Must not be
-   *               {@code null} or contain {@code null}.
+   *               {@code null}, contain {@code null}, or contain the target layer.
    * @return A new filter with the same layers and predicate. Never {@code null}.
-   * @throws IllegalArgumentException Thrown if {@code layers} is {@code null} or contains
-   *         {@code null}.
+   * @throws IllegalArgumentException Thrown if {@code layers} is {@code null}, contains
+   *         {@code null}, or contains the target layer.
    */
   public FilterAnnotator<T> requiring(LayerKey<?>... layers) {
-    return new FilterAnnotator<>(this, PredicateLayers.union(required, layers));
+    return new FilterAnnotator<>(this, PredicateLayers.union(required, provides(), layers));
   }
 
   /**
