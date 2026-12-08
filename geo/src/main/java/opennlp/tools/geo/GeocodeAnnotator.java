@@ -36,12 +36,13 @@ import opennlp.tools.util.Span;
 
 /**
  * Geocodes the location entities of a document: reads {@link Layers#ENTITIES} and
- * provides {@link #LOCATIONS}, one annotation per resolved mention carrying its full
+ * provides {@link #LOCATIONS}, one annotation per resolution carrying the full
  * {@link GeoResolution}, so the gazetteer entry, coordinates, and confidence stay
  * available to every downstream consumer.
  *
  * <p>All qualifying mentions are handed to the {@link Geocoder} in a single call, which
- * lets an implementation use co-occurring mentions to disambiguate. A mention the
+ * lets an implementation use co-occurring mentions to disambiguate. A span that several
+ * location entities cover is one mention. A mention the
  * geocoder cannot resolve simply has no annotation in the layer, and a mention the
  * geocoder ranks against several candidates gets one annotation per candidate, in the
  * geocoder's order, so the candidates of a mention stay ranked best first in the layer.</p>
@@ -65,8 +66,8 @@ import opennlp.tools.util.Span;
 public final class GeocodeAnnotator implements DocumentAnnotator {
 
   /**
-   * Resolved location mentions; each annotation covers one mention and carries its
-   * {@link GeoResolution}.
+   * Resolved location mentions; each annotation covers one mention and carries one
+   * {@link GeoResolution} of it, the candidates of a mention in the geocoder's order.
    */
   public static final LayerKey<GeoResolution> LOCATIONS =
       Layers.key("locations", GeoResolution.class);
