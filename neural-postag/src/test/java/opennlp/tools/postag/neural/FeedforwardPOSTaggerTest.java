@@ -421,8 +421,10 @@ public class FeedforwardPOSTaggerTest {
    */
   @Test
   void testArgumentValidation() {
-    assertThrows(IllegalArgumentException.class, () -> new FeedforwardPOSTagger(null));
-    assertThrows(IllegalArgumentException.class,
-        () -> FeedforwardPOSTrainer.train(null, FeedforwardPOSTrainer.Settings.defaults()));
+    assertEquals("model must not be null", assertThrows(IllegalArgumentException.class,
+        () -> new FeedforwardPOSTagger(null)).getMessage());
+    assertEquals("samples must not be null", assertThrows(IllegalArgumentException.class,
+        () -> FeedforwardPOSTrainer.train(null, FeedforwardPOSTrainer.Settings.defaults()))
+        .getMessage());
   }
 }

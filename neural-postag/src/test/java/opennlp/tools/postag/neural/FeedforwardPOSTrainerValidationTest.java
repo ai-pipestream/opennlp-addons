@@ -36,7 +36,6 @@ import opennlp.tools.util.ObjectStreamUtils;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Checks numerical inputs and failure reporting during feedforward POS training. */
 class FeedforwardPOSTrainerValidationTest {
@@ -68,7 +67,8 @@ class FeedforwardPOSTrainerValidationTest {
             field.equals("learningRate") ? value : 0.05,
             field.equals("l2") ? value : 0,
             field.equals("dropout") ? value : 0, 1, 1, 17));
-    assertTrue(error.getMessage().contains(field));
+    assertEquals(field.equals("dropout") ? "dropout must be in [0, 1)"
+        : field + " must be finite", error.getMessage());
   }
 
   /** {@return non-finite vector components in training and additional words} */
@@ -102,8 +102,8 @@ class FeedforwardPOSTrainerValidationTest {
             settings(0.05, 0), vectors, List.of("OWL"));
       }
     });
-    assertTrue(error.getMessage().contains(word), error.getMessage());
-    assertTrue(error.getMessage().contains("index " + index), error.getMessage());
+    assertEquals("wordVectors returned a non-finite value at index " + index + " for: " + word,
+        error.getMessage());
     assertEquals(Float.floatToIntBits(value), Float.floatToIntBits(invalid[index]));
   }
 
@@ -127,7 +127,8 @@ class FeedforwardPOSTrainerValidationTest {
     final IllegalStateException error = assertThrows(IllegalStateException.class,
         () -> FeedforwardPOSTrainer.train(ObjectStreamUtils.createObjectStream(SAMPLES),
             settings(learningRate, l2)));
-    assertTrue(error.getMessage().contains("non-finite"), error.getMessage());
+    assertEquals("training produced non-finite values; check learningRate, l2 and word vectors",
+        error.getMessage());
   }
 
   /**

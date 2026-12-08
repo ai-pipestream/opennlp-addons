@@ -32,6 +32,7 @@ import org.slf4j.LoggerFactory;
 
 import opennlp.tools.postag.POSSample;
 import opennlp.tools.util.ObjectStream;
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.StringUtil;
 
 /**
@@ -129,33 +130,19 @@ public final class FeedforwardPOSTrainer {
      *         range.
      */
     public Settings {
-      if (embeddingSize <= 0) {
-        throw new IllegalArgumentException("embeddingSize must be positive: " + embeddingSize);
-      }
-      if (hiddenSize <= 0) {
-        throw new IllegalArgumentException("hiddenSize must be positive: " + hiddenSize);
-      }
-      if (epochs <= 0) {
-        throw new IllegalArgumentException("epochs must be positive: " + epochs);
-      }
-      if (batchSize <= 0) {
-        throw new IllegalArgumentException("batchSize must be positive: " + batchSize);
-      }
-      if (!Double.isFinite(learningRate) || learningRate <= 0.0) {
-        throw new IllegalArgumentException("learningRate must be finite and positive: " + learningRate);
-      }
-      if (!Double.isFinite(l2) || l2 < 0.0) {
-        throw new IllegalArgumentException("l2 must be finite and non-negative: " + l2);
-      }
+      ParamChecks.requirePositive(embeddingSize, "embeddingSize");
+      ParamChecks.requirePositive(hiddenSize, "hiddenSize");
+      ParamChecks.requirePositive(epochs, "epochs");
+      ParamChecks.requirePositive(batchSize, "batchSize");
+      ParamChecks.requireFinite(learningRate, "learningRate");
+      ParamChecks.requirePositive(learningRate, "learningRate");
+      ParamChecks.requireFinite(l2, "l2");
+      ParamChecks.requireNonNegative(l2, "l2");
       if (!(dropout >= 0.0 && dropout < 1.0)) {
-        throw new IllegalArgumentException("dropout must be in [0, 1): " + dropout);
+        throw new IllegalArgumentException("dropout must be in [0, 1)");
       }
-      if (wordCutoff < 0) {
-        throw new IllegalArgumentException("wordCutoff must not be negative: " + wordCutoff);
-      }
-      if (suffixCutoff < 0) {
-        throw new IllegalArgumentException("suffixCutoff must not be negative: " + suffixCutoff);
-      }
+      ParamChecks.requireNonNegative(wordCutoff, "wordCutoff");
+      ParamChecks.requireNonNegative(suffixCutoff, "suffixCutoff");
     }
 
     /**
@@ -204,9 +191,7 @@ public final class FeedforwardPOSTrainer {
    */
   public static FeedforwardPOSModel train(ObjectStream<POSSample> samples,
       Settings settings, Function<CharSequence, float[]> wordVectors) throws IOException {
-    if (wordVectors == null) {
-      throw new IllegalArgumentException("wordVectors must not be null");
-    }
+    ParamChecks.requireNonNullArg(wordVectors, "wordVectors");
     return trainWith(samples, settings, wordVectors, null);
   }
 
@@ -232,12 +217,8 @@ public final class FeedforwardPOSTrainer {
   public static FeedforwardPOSModel train(ObjectStream<POSSample> samples,
       Settings settings, Function<CharSequence, float[]> wordVectors,
       Iterable<? extends CharSequence> lexicon) throws IOException {
-    if (wordVectors == null) {
-      throw new IllegalArgumentException("wordVectors must not be null");
-    }
-    if (lexicon == null) {
-      throw new IllegalArgumentException("lexicon must not be null");
-    }
+    ParamChecks.requireNonNullArg(wordVectors, "wordVectors");
+    ParamChecks.requireNonNullArg(lexicon, "lexicon");
     return trainWith(samples, settings, wordVectors, lexicon);
   }
 
@@ -259,9 +240,8 @@ public final class FeedforwardPOSTrainer {
   private static FeedforwardPOSModel trainWith(ObjectStream<POSSample> samples,
       Settings settings, Function<CharSequence, float[]> wordVectors,
       Iterable<? extends CharSequence> lexicon) throws IOException {
-    if (samples == null || settings == null) {
-      throw new IllegalArgumentException("samples and settings must not be null");
-    }
+    ParamChecks.requireNonNullArg(samples, "samples");
+    ParamChecks.requireNonNullArg(settings, "settings");
     final List<POSSample> corpus = new ArrayList<>();
     POSSample sample;
     while ((sample = samples.read()) != null) {

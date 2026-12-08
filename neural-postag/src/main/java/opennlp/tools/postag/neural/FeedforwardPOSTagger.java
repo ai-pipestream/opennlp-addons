@@ -18,6 +18,7 @@
 package opennlp.tools.postag.neural;
 
 import opennlp.tools.postag.POSTagger;
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.Sequence;
 
 /**
@@ -46,10 +47,7 @@ public class FeedforwardPOSTagger implements POSTagger {
    * @throws IllegalArgumentException Thrown if {@code model} is {@code null}.
    */
   public FeedforwardPOSTagger(FeedforwardPOSModel model) {
-    if (model == null) {
-      throw new IllegalArgumentException("model must not be null");
-    }
-    this.model = model;
+    this.model = ParamChecks.requireNonNullArg(model, "model");
     this.tags = model.tags();
     model.enableScoringCache();
   }
@@ -121,9 +119,7 @@ public class FeedforwardPOSTagger implements POSTagger {
    * @throws IllegalStateException Thrown if the model produces a non-finite score.
    */
   private String[] decode(String[] sentence, Sequence collected) {
-    if (sentence == null) {
-      throw new IllegalArgumentException("sentence must not be null");
-    }
+    ParamChecks.requireNonNullArg(sentence, "sentence");
     for (int i = 0; i < sentence.length; i++) {
       if (sentence[i] == null) {
         throw new IllegalArgumentException("sentence[" + i + "] must not be null");

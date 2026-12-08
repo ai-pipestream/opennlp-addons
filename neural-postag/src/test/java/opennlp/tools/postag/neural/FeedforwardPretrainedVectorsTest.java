@@ -193,13 +193,15 @@ public class FeedforwardPretrainedVectorsTest {
   /** The lexicon overload must reject a {@code null} lexicon and a contained {@code null}. */
   @Test
   void testLexiconRejectsContractViolations() {
-    assertThrows(IllegalArgumentException.class, () -> FeedforwardPOSTrainer.train(
-        ObjectStreamUtils.createObjectStream(corpus()), settings(), VECTORS, null),
-        "a null lexicon must fail loud on the lexicon overload");
-    assertThrows(IllegalArgumentException.class, () -> FeedforwardPOSTrainer.train(
-        ObjectStreamUtils.createObjectStream(corpus()), settings(), VECTORS,
-        Arrays.asList("aazqy", null)),
-        "a lexicon containing null must fail loud");
+    assertEquals("lexicon must not be null", assertThrows(IllegalArgumentException.class,
+        () -> FeedforwardPOSTrainer.train(
+            ObjectStreamUtils.createObjectStream(corpus()), settings(), VECTORS, null))
+        .getMessage());
+    assertEquals("lexicon must not contain null", assertThrows(IllegalArgumentException.class,
+        () -> FeedforwardPOSTrainer.train(
+            ObjectStreamUtils.createObjectStream(corpus()), settings(), VECTORS,
+            Arrays.asList("aazqy", null)))
+        .getMessage());
   }
 
   /**
@@ -225,19 +227,24 @@ public class FeedforwardPretrainedVectorsTest {
    */
   @Test
   void testRejectsContractViolations() throws IOException {
-    assertThrows(IllegalArgumentException.class, () -> FeedforwardPOSTrainer.train(
-        ObjectStreamUtils.createObjectStream(corpus()), settings(), null));
-    assertThrows(IllegalArgumentException.class, () -> FeedforwardPOSTrainer.train(
-        ObjectStreamUtils.createObjectStream(corpus()), settings(), word -> null),
-        "an embedder without a single vector must fail loud");
-    assertThrows(IllegalArgumentException.class, () -> FeedforwardPOSTrainer.train(
-        ObjectStreamUtils.createObjectStream(corpus()), settings(), word -> new float[0]),
-        "an empty vector must fail loud");
+    assertEquals("wordVectors must not be null", assertThrows(IllegalArgumentException.class,
+        () -> FeedforwardPOSTrainer.train(
+            ObjectStreamUtils.createObjectStream(corpus()), settings(), null))
+        .getMessage());
+    assertEquals("wordVectors supplied no vector for any training word",
+        assertThrows(IllegalArgumentException.class, () -> FeedforwardPOSTrainer.train(
+            ObjectStreamUtils.createObjectStream(corpus()), settings(), word -> null))
+        .getMessage());
+    assertEquals("wordVectors returned an empty vector for: aazqx",
+        assertThrows(IllegalArgumentException.class, () -> FeedforwardPOSTrainer.train(
+            ObjectStreamUtils.createObjectStream(corpus()), settings(), word -> new float[0]))
+        .getMessage());
     final Function<CharSequence, float[]> inconsistent =
         word -> word.charAt(0) == 'a' ? new float[] {1f} : new float[] {1f, 2f};
-    assertThrows(IllegalArgumentException.class, () -> FeedforwardPOSTrainer.train(
-        ObjectStreamUtils.createObjectStream(corpus()), settings(), inconsistent),
-        "vectors of two different lengths must fail loud");
+    assertEquals("wordVectors returned a vector of length 2 after length 1 for: bazqx",
+        assertThrows(IllegalArgumentException.class, () -> FeedforwardPOSTrainer.train(
+            ObjectStreamUtils.createObjectStream(corpus()), settings(), inconsistent))
+        .getMessage());
 
     final FeedforwardPOSModel plain = FeedforwardPOSTrainer.train(
         ObjectStreamUtils.createObjectStream(corpus()), settings());
@@ -245,9 +252,14 @@ public class FeedforwardPretrainedVectorsTest {
         ObjectStreamUtils.createObjectStream(corpus()), settings(), VECTORS);
     final int[] features = plain.featureIds(
         FeedforwardPOSContext.extract(new String[] {"aazqx"}, 0, null, null));
-    assertThrows(IllegalArgumentException.class, () -> plain.score(features, new int[3]),
-        "a plain model must reject vector rows");
-    assertThrows(IllegalArgumentException.class, () -> vectored.score(features),
-        "a vectored model must refuse to score without its block");
+    assertEquals("this model was trained without word vectors and cannot score vector rows",
+        assertThrows(IllegalArgumentException.class, () -> plain.score(features, new int[3]))
+        .getMessage());
+    assertEquals("this model was trained with word vectors and needs their rows to score",
+        assertThrows(IllegalArgumentException.class, () -> vectored.score(features))
+        .getMessage());
+    assertEquals("the vector window has 5 slots, got: 3",
+        assertThrows(IllegalArgumentException.class, () -> vectored.score(features, new int[3]))
+        .getMessage());
   }
 }

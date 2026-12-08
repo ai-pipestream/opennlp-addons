@@ -39,6 +39,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 
 import opennlp.tools.util.InvalidFormatException;
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.StringUtil;
 
 /**
@@ -213,9 +214,7 @@ public class FeedforwardPOSModel {
    *         hold {@link FeedforwardPOSContext#PRETRAINED_SLOTS} rows.
    */
   double[] score(int[] features, int[] pretrainedRows) {
-    if (features == null) {
-      throw new IllegalArgumentException("features must not be null");
-    }
+    ParamChecks.requireNonNullArg(features, "features");
     if ((pretrainedSize > 0) != (pretrainedRows != null)) {
       throw new IllegalArgumentException(pretrainedSize > 0
           ? "this model was trained with word vectors and needs their rows to score"
@@ -395,9 +394,7 @@ public class FeedforwardPOSModel {
    *         not hold {@link FeedforwardPOSContext#SLOTS} symbols.
    */
   int[] featureIds(String[] symbols) {
-    if (symbols == null) {
-      throw new IllegalArgumentException("symbols must not be null");
-    }
+    ParamChecks.requireNonNullArg(symbols, "symbols");
     if (symbols.length != FeedforwardPOSContext.SLOTS) {
       throw new IllegalArgumentException("the feature template has "
           + FeedforwardPOSContext.SLOTS + " slots, got: " + symbols.length);
@@ -447,9 +444,7 @@ public class FeedforwardPOSModel {
    * @throws IllegalArgumentException Thrown if {@code sentence} is {@code null}.
    */
   int[] pretrainedRows(String[] sentence, int index) {
-    if (sentence == null) {
-      throw new IllegalArgumentException("sentence must not be null");
-    }
+    ParamChecks.requireNonNullArg(sentence, "sentence");
     if (pretrainedSize == 0) {
       return null;
     }
@@ -533,9 +528,7 @@ public class FeedforwardPOSModel {
    * @throws IllegalArgumentException Thrown if {@code out} is {@code null}.
    */
   public void serialize(OutputStream out) throws IOException {
-    if (out == null) {
-      throw new IllegalArgumentException("out must not be null");
-    }
+    ParamChecks.requireNonNullArg(out, "out");
     final DataOutputStream data = new DataOutputStream(new BufferedOutputStream(out));
     data.writeUTF(pretrainedSize > 0 ? MAGIC_PRETRAINED : MAGIC);
     writeVocabulary(data, wordIds);
@@ -573,9 +566,7 @@ public class FeedforwardPOSModel {
    * @throws IllegalArgumentException Thrown if {@code in} is {@code null}.
    */
   public static FeedforwardPOSModel load(InputStream in) throws IOException {
-    if (in == null) {
-      throw new IllegalArgumentException("in must not be null");
-    }
+    ParamChecks.requireNonNullArg(in, "in");
     final DataInputStream data = new DataInputStream(new BufferedInputStream(in));
     final String magic;
     try {
@@ -731,9 +722,7 @@ public class FeedforwardPOSModel {
    * @throws IllegalArgumentException Thrown if {@code path} is {@code null}.
    */
   public static FeedforwardPOSModel load(Path path) throws IOException {
-    if (path == null) {
-      throw new IllegalArgumentException("path must not be null");
-    }
+    ParamChecks.requireNonNullArg(path, "path");
     try (InputStream in = Files.newInputStream(path)) {
       return load(in);
     }

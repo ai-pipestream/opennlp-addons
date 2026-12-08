@@ -173,8 +173,9 @@ public class FeedforwardPOSTaggerEdgeCaseTest {
    */
   @Test
   void testTrainRejectsNullSettings() {
-    assertThrows(IllegalArgumentException.class, () -> FeedforwardPOSTrainer.train(
-        ObjectStreamUtils.createObjectStream(corpus()), null));
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> FeedforwardPOSTrainer.train(ObjectStreamUtils.createObjectStream(corpus()), null));
+    assertEquals("settings must not be null", e.getMessage());
   }
 
   /**
@@ -183,9 +184,11 @@ public class FeedforwardPOSTaggerEdgeCaseTest {
    */
   @Test
   void testTrainRejectsEmptySampleStream() {
-    assertThrows(IllegalArgumentException.class, () -> FeedforwardPOSTrainer.train(
-        ObjectStreamUtils.createObjectStream(List.<POSSample>of()),
-        FeedforwardPOSTrainer.Settings.defaults()));
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> FeedforwardPOSTrainer.train(
+            ObjectStreamUtils.createObjectStream(List.<POSSample>of()),
+            FeedforwardPOSTrainer.Settings.defaults()));
+    assertEquals("no trainable examples in the samples", e.getMessage());
   }
 
   /**
@@ -195,9 +198,11 @@ public class FeedforwardPOSTaggerEdgeCaseTest {
   @Test
   void testTrainRejectsOnlyEmptySentences() {
     final POSSample empty = new POSSample(new String[0], new String[0]);
-    assertThrows(IllegalArgumentException.class, () -> FeedforwardPOSTrainer.train(
-        ObjectStreamUtils.createObjectStream(List.of(empty, empty)),
-        FeedforwardPOSTrainer.Settings.defaults()));
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> FeedforwardPOSTrainer.train(
+            ObjectStreamUtils.createObjectStream(List.of(empty, empty)),
+            FeedforwardPOSTrainer.Settings.defaults()));
+    assertEquals("no trainable examples in the samples", e.getMessage());
   }
 
   /**
@@ -205,26 +210,39 @@ public class FeedforwardPOSTaggerEdgeCaseTest {
    * non-positive sizes and counts, a non-positive learning rate, a negative L2
    * penalty, a dropout outside {@code [0, 1)}, and negative frequency cutoffs. One
    * case per row, so a regression names the offending parameter.
+   *
+   * @param embeddingSize The embedding dimensionality.
+   * @param hiddenSize The hidden layer width.
+   * @param epochs The number of passes.
+   * @param batchSize The minibatch size.
+   * @param learningRate The step size.
+   * @param l2 The L2 penalty.
+   * @param dropout The dropout probability.
+   * @param wordCutoff The word frequency cutoff.
+   * @param suffixCutoff The suffix frequency cutoff.
+   * @param message The expected exception message.
    */
   @ParameterizedTest
   @CsvSource({
-      "-1, 32, 10, 32, 0.05,  0.0,  0.0,  1,  1",
-      " 0, 32, 10, 32, 0.05,  0.0,  0.0,  1,  1",
-      "16,  0, 10, 32, 0.05,  0.0,  0.0,  1,  1",
-      "16, 32,  0, 32, 0.05,  0.0,  0.0,  1,  1",
-      "16, 32, 10,  0, 0.05,  0.0,  0.0,  1,  1",
-      "16, 32, 10, 32, 0.0,   0.0,  0.0,  1,  1",
-      "16, 32, 10, 32, 0.05, -0.1,  0.0,  1,  1",
-      "16, 32, 10, 32, 0.05,  0.0, -0.1,  1,  1",
-      "16, 32, 10, 32, 0.05,  0.0,  1.0,  1,  1",
-      "16, 32, 10, 32, 0.05,  0.0,  0.0, -1,  1",
-      "16, 32, 10, 32, 0.05,  0.0,  0.0,  1, -1"})
+      "-1, 32, 10, 32, 0.05,  0.0,  0.0,  1,  1, embeddingSize must be positive",
+      " 0, 32, 10, 32, 0.05,  0.0,  0.0,  1,  1, embeddingSize must be positive",
+      "16,  0, 10, 32, 0.05,  0.0,  0.0,  1,  1, hiddenSize must be positive",
+      "16, 32,  0, 32, 0.05,  0.0,  0.0,  1,  1, epochs must be positive",
+      "16, 32, 10,  0, 0.05,  0.0,  0.0,  1,  1, batchSize must be positive",
+      "16, 32, 10, 32, 0.0,   0.0,  0.0,  1,  1, learningRate must be positive",
+      "16, 32, 10, 32, -0.05, 0.0,  0.0,  1,  1, learningRate must be positive",
+      "16, 32, 10, 32, 0.05, -0.1,  0.0,  1,  1, l2 must not be negative",
+      "16, 32, 10, 32, 0.05,  0.0, -0.1,  1,  1, 'dropout must be in [0, 1)'",
+      "16, 32, 10, 32, 0.05,  0.0,  1.0,  1,  1, 'dropout must be in [0, 1)'",
+      "16, 32, 10, 32, 0.05,  0.0,  0.0, -1,  1, wordCutoff must not be negative",
+      "16, 32, 10, 32, 0.05,  0.0,  0.0,  1, -1, suffixCutoff must not be negative"})
   void testSettingsRejectNonsenseValues(int embeddingSize, int hiddenSize, int epochs,
       int batchSize, double learningRate, double l2, double dropout, int wordCutoff,
-      int suffixCutoff) {
-    assertThrows(IllegalArgumentException.class,
+      int suffixCutoff, String message) {
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
         () -> new FeedforwardPOSTrainer.Settings(embeddingSize, hiddenSize, epochs,
             batchSize, learningRate, l2, dropout, wordCutoff, suffixCutoff, 17L));
+    assertEquals(message, e.getMessage());
   }
 
   /**
@@ -233,10 +251,11 @@ public class FeedforwardPOSTaggerEdgeCaseTest {
    */
   @Test
   void testSerializationRejectsNullArguments() {
-    assertThrows(IllegalArgumentException.class, () -> model.serialize(null));
-    assertThrows(IllegalArgumentException.class,
-        () -> FeedforwardPOSModel.load((InputStream) null));
-    assertThrows(IllegalArgumentException.class,
-        () -> FeedforwardPOSModel.load((Path) null));
+    assertEquals("out must not be null", assertThrows(IllegalArgumentException.class,
+        () -> model.serialize(null)).getMessage());
+    assertEquals("in must not be null", assertThrows(IllegalArgumentException.class,
+        () -> FeedforwardPOSModel.load((InputStream) null)).getMessage());
+    assertEquals("path must not be null", assertThrows(IllegalArgumentException.class,
+        () -> FeedforwardPOSModel.load((Path) null)).getMessage());
   }
 }
