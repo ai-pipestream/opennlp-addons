@@ -53,9 +53,10 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * checked; the test is skipped when no model has fixtures.</p>
  *
  * <p>The threshold is exact parity: every fixture of every model must match in pieces, ids,
- * spans and normalized form. The fixture reader here mirrors the one in the subword test
- * tree, which is not on the compile path of this module; moving it into subword's main code
- * is listed as a follow-up in the README.</p>
+ * spans and normalized form. The fixture reader here reads the format of the one in the
+ * subword test tree, which is not on the compile path of this module, and rejects a
+ * malformed line with the file and line; moving a reader into subword's main code is listed
+ * as a follow-up in the README.</p>
  */
 class SentencePieceParityEvalTest {
 

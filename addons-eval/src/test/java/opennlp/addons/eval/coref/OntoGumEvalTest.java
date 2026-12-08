@@ -71,7 +71,7 @@ class OntoGumEvalTest {
   static final String SOURCE = "copy the " + CONLLU_SUFFIX + " files of one split from "
       + "coref/ontogum/conllu of a GUM checkout, https://github.com/amir-zeldes/gum";
 
-  /** The CoNLL average floor; the measured value is around 0.47 on the test split. */
+  /** The CoNLL average floor; the measured value is 0.4677 on the 32 test documents. */
   static final double MIN_CONLL = 0.30;
 
   @Test

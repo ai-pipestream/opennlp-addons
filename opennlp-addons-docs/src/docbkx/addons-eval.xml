@@ -21,88 +21,280 @@
    under the License.
 -->
 <chapter xml:id="tools.addons.eval">
-	<title>Add-on evaluation suite</title>
-	<para>The addon artifact is <code>org.apache.opennlp.addons:addons-eval</code>. It holds the
-		evaluation suite of the add-ons: tests that run the production evaluators of each
-		add-on on downloaded data, skip when the data is absent, and hold the measured figures
-		against documented regression floors when it is present. It mirrors the
-		<code>opennlp-eval-tests</code> module of OpenNLP core and depends on the add-ons it
-		evaluates, so it is the last add-on module in the build.
-	</para>
-	<section xml:id="tools.addons.eval.data">
-		<title>Locating the data</title>
-		<para>
-			<code>EvalData</code> resolves two directories. The model directory is the
-			<code>.opennlp</code> directory below the <code>OPENNLP_DOWNLOAD_HOME</code> system
-			property, else the environment variable of the same name, else the user's home,
-			which is where core's <code>DownloadUtil</code> stores downloaded models. The eval
-			root is the <code>opennlp.addons.eval.dir</code> system property, else the
-			<code>OPENNLP_ADDONS_EVAL_DIR</code> environment variable, else the <code>eval</code>
-			directory below the model directory. A blank setting counts as unset. Each
-			evaluation reads one subdirectory of the root: <code>vector-search</code>,
-			<code>sentencepiece</code>, <code>ud</code>, <code>coref/ontogum</code> and
-			<code>coref/gap</code>; the module README lists the files each one expects.
-		</para>
-		<para>
-			The eval tests use JUnit assumptions, so a missing directory or file skips the
-			test with a message naming the path, and a plain build never fails for want of
-			data. When an evaluation runs, it writes one tab-separated report per evaluation
-			under <code>target/eval-reports</code> through <code>EvalReport</code>, with the
-			columns <code>metric</code>, <code>dataset</code>, <code>model</code>,
-			<code>value</code>, <code>threshold</code> and <code>pass</code>, and prints one
-			summary line per metric.
-		</para>
-		<programlisting language="java">
-				<![CDATA[
-EvalData data = EvalData.fromEnvironment();
-Path treebank = data.dataset("ud");                 // <eval root>/ud
-Path chunker = data.model("en-chunker.bin");        // <models>/en-chunker.bin
+  <title>Add-on evaluation suite</title>
+  <para>The addon artifact is <code>org.apache.opennlp.addons:addons-eval</code>. It holds the
+    evaluation suite of the add-ons and mirrors the <code>opennlp-eval-tests</code> module of
+    OpenNLP core. Each eval test runs the production code of one add-on on downloaded data
+    and holds the measured figures against regression floors. Without the data the test is
+    skipped with a message that names the missing file and where to get it, so a plain build
+    never fails for want of data. Each evaluation also has fixture tests that run the same
+    reading and scoring code on a few lines of data in the test resources, so a plain build
+    still checks the parsing and the metrics. The module depends on the add-ons it evaluates:
+    subword, embeddings-core, neural-postag, coref and coref-formats.</para>
 
-EvalReport report = EvalReport.atLeast("upos.accuracy", "ud", "bilstm", 0.953, 0.85);
-EvalReport.write(Path.of("target", "eval-reports", "ud.tsv"), List.of(report));]]>
-		</programlisting>
-	</section>
-	<section xml:id="tools.addons.eval.suite">
-		<title>The evaluations</title>
-		<itemizedlist>
-			<listitem>
-				<para><code>VectorSearchEvalTest</code> runs <code>SearchEvaluator</code> of
-					embeddings-core over a static embedding model and a normalized passage corpus
-					at 4 bits and depth 10, as the <code>EvalVectorSearch</code> command does, and
-					records index fidelity, half-passage and definition-to-headword retrieval and
-					throughput.</para>
-			</listitem>
-			<listitem>
-				<para><code>SentencePieceParityEvalTest</code> encodes the reference fixtures of
-					real SentencePiece models with <code>SentencePieceTokenizer</code> of subword and
-					requires exact parity of pieces, ids, spans and normalized forms.</para>
-			</listitem>
-			<listitem>
-				<para><code>BilstmPosEvalTest</code> trains the BiLSTM tagger of neural-postag on a
-					Universal Dependencies treebank with the default settings and scores its UPOS
-					word accuracy on the test split with core's <code>POSEvaluator</code>.</para>
-			</listitem>
-			<listitem>
-				<para><code>OntoGumEvalTest</code> reads OntoGUM or CorefUD documents with
-					<code>ConlluCorefDocumentStream</code>, predicts entities and chunks with core's
-					document annotators, resolves them with the rule-based
-					<code>CorefAnnotator</code> and scores the CoNLL average with
-					<code>CorefScorer</code>.</para>
-			</listitem>
-			<listitem>
-				<para><code>GapEvalTest</code> scores pronoun resolution on the GAP development
-					split with every layer predicted, reporting F1 overall and by the pronoun's
-					gender.</para>
-			</listitem>
-		</itemizedlist>
-		<para>
-			The thresholds are regression floors well below the figures the add-on chapters
-			report; the report files are the measurement. Run the suite with
-			<code>mvn -pl addons-eval verify -Dopennlp.addons.eval.dir=/path/to/eval</code>, or
-			one evaluation with <code>-Dtest=&lt;name&gt;</code>. The continuous integration
-			workflow caches the <code>.opennlp</code> directory, including the eval root below
-			it, keyed on the hash of <code>.github/models-manifest.txt</code>, so downloaded
-			models and data survive between builds until that manifest changes.
-		</para>
-	</section>
+  <section xml:id="tools.addons.eval.running">
+    <title>Running the suite</title>
+    <para>A plain build runs the unit and fixture tests and skips the five data-gated
+      tests:</para>
+    <screen><![CDATA[mvn -pl addons-eval -am verify]]></screen>
+    <para>With the data in place, name the eval root, or set the
+      <code>OPENNLP_ADDONS_EVAL_DIR</code> environment variable, and pick one evaluation with
+      <code>-Dtest</code> if needed:</para>
+    <screen><![CDATA[mvn -pl addons-eval -am verify -Dopennlp.addons.eval.dir=/data/eval
+
+mvn -pl addons-eval -am test -Dtest=GapEvalTest -Dsurefire.failIfNoSpecifiedTests=false \
+  -Dopennlp.addons.eval.dir=/data/eval]]></screen>
+    <para>The <code>-am</code> option builds the evaluated add-ons from the same checkout;
+      without it Maven takes them from the local repository, which may hold older builds. The
+      second flag keeps the modules that <code>-am</code> adds from failing because they have
+      no test of that name.</para>
+    <para>Each evaluation that runs writes its report to
+      <code>addons-eval/target/eval-reports/&lt;evaluation&gt;.tsv</code>, prints one line per
+      metric and fails if any gated metric misses its threshold, listing every missed metric.
+      A run of the SentencePiece evaluation on one model prints:</para>
+    <screen><![CDATA[[sentencepiece] PASS fixtures on sentencepiece with tiny-unigram-identity.model: 40.0000 (threshold 30.0000)
+[sentencepiece] PASS piece.parity on sentencepiece with tiny-unigram-identity.model: 1.0000 (threshold 1.0000)
+[sentencepiece] PASS normalized.parity on sentencepiece with tiny-unigram-identity.model: 1.0000 (threshold 1.0000)
+[sentencepiece] report written to /path/to/checkout/addons-eval/target/eval-reports/sentencepiece.tsv]]></screen>
+    <para><code>testFixtureModelHasFullParity</code> in
+      <code>SentencePieceParityEvalTest</code> computes these three figures for the fixture
+      model.</para>
+  </section>
+
+  <section xml:id="tools.addons.eval.data">
+    <title>Locating the data</title>
+    <para><code>EvalData</code> resolves two directories. The model directory is the
+      <code>.opennlp</code> directory below the <code>OPENNLP_DOWNLOAD_HOME</code> system
+      property, else the environment variable of the same name, else the user's home. Core's
+      <code>DownloadUtil</code> stores models in the same directory but reads only the system
+      property. The eval root is the <code>opennlp.addons.eval.dir</code> system property, else
+      the <code>OPENNLP_ADDONS_EVAL_DIR</code> environment variable, else the
+      <code>eval</code> directory below the model directory. A blank setting counts as
+      unset.</para>
+    <programlisting language="java"><![CDATA[Map<String, String> properties = Map.of("user.home", "/home/me");
+Map<String, String> environment = Map.of("OPENNLP_ADDONS_EVAL_DIR", "/data/eval");
+
+EvalData data = EvalData.resolve(properties::get, environment::get);
+Path models = data.models();                  // /home/me/.opennlp
+Path treebank = data.dataset("ud");           // /data/eval/ud
+Path chunker = data.model("en-chunker.bin");  // /home/me/.opennlp/en-chunker.bin]]></programlisting>
+    <para><code>testLocatingTheData</code> in <code>EvalSuiteExampleTest</code> runs this
+      listing. The eval tests use <code>EvalData.fromEnvironment()</code>, which reads the
+      system properties and the environment of the running JVM. Each evaluation reads one
+      directory below the root:</para>
+    <screen><![CDATA[<eval root>/
+  vector-search/   model/ (a StaticEmbeddingModel directory), passages.jsonl, dictionary.tsv
+  sentencepiece/   <name>.model and <name>.fixtures.tsv
+  ud/              train.conllu, test.conllu
+  coref/ontogum/   *.conllu
+  coref/gap/       gap-development.tsv]]></screen>
+    <para>The coreference evaluations also load models from the model directory. When a
+      directory, file or model is missing the test is skipped, and the skip message names the
+      first missing path and how to get it:</para>
+    <screen><![CDATA[skipped: model not found: /home/me/.opennlp/en-chunker.bin; download
+https://downloads.sourceforge.net/project/opennlp/models-1.5/en-chunker.bin into /home/me/.opennlp]]></screen>
+    <para><code>EvalRunsTest</code> pins the message of each kind of skip, such as this one in
+      <code>testSkipNamesTheMissingModelAndWhereToDownloadIt</code>. The data is downloaded by
+      the person running the suite and never enters the repository. Check each corpus's
+      license before any use beyond measurement: the GUM annotations are CC BY 4.0 and its
+      texts carry their own licenses, GAP is under the Apache License 2.0, each Universal
+      Dependencies treebank has its own license, and <code>dev/legal-corpus/LICENSING.md</code>
+      lists the sources of the legal corpus.</para>
+  </section>
+
+  <section xml:id="tools.addons.eval.reports">
+    <title>Reports</title>
+    <para>An <code>EvalReport</code> is one measured metric with the dataset, the model, the
+      threshold and the verdict. <code>EvalReport.atLeast</code> passes when the value reaches
+      the threshold. A report file is tab-separated, one row per metric, with the columns
+      <code>metric</code>, <code>dataset</code>, <code>model</code>, <code>value</code>,
+      <code>threshold</code> and <code>pass</code>, numbers with four decimals in every
+      locale.</para>
+    <programlisting language="java"><![CDATA[EvalReport accuracy = EvalReport.atLeast("upos.accuracy", "ud", "bilstm", 0.9531, 0.85);
+EvalReport time = EvalReport.atLeast("train.seconds", "ud", "bilstm", 812.5, 0.0);
+EvalReport.write(file, List.of(accuracy, time));
+
+accuracy.summary(); // PASS upos.accuracy on ud with bilstm: 0.9531 (threshold 0.8500)
+
+// file:
+// metric         dataset  model   value     threshold  pass
+// upos.accuracy  ud       bilstm  0.9531    0.8500     true
+// train.seconds  ud       bilstm  812.5000  0.0000     true]]></programlisting>
+    <para><code>testWritingAReport</code> in <code>EvalSuiteExampleTest</code> runs this
+      listing; the file has tabs where the listing aligns columns with spaces. A metric with
+      threshold <code>0.0000</code>, such as a time or a speed, is recorded for comparison
+      across runs and never fails. The text fields must not be blank and must not hold a tab,
+      a line terminator or an unpaired surrogate, so every row stays one line of valid
+      UTF-8. The thresholds are regression floors below the measured figures: they catch a
+      broken pipeline, not a small loss, so compare the report files across commits to see
+      smaller changes.</para>
+  </section>
+
+  <section xml:id="tools.addons.eval.vector">
+    <title>Vector search</title>
+    <para><code>VectorSearchEvalTest</code> loads a <code>StaticEmbeddingModel</code> from
+      <code>vector-search/model</code>, reads the passages and the dictionary, and runs
+      <code>SearchEvaluator</code> of embeddings-core with 4-bit TurboQuant quantization,
+      seed 42 and depth 10, as the <code>EvalVectorSearch</code> command does.
+      <code>dev/legal-corpus/README.md</code> shows how to make the data: its fetch scripts
+      download the Bouvier law dictionary and case law volumes, and the embeddings commands
+      <code>NormalizeDictionary</code>, <code>NormalizeReporter</code> and
+      <code>DistillModel</code> write <code>dictionary.tsv</code>,
+      <code>passages.jsonl</code> and the model directory; link the three into
+      <code>vector-search</code>.</para>
+    <para>No query needs a relevance judgment; each target comes from the input. A query
+      whose embedding is the zero vector is not counted.</para>
+    <itemizedlist>
+      <listitem><para><code>fidelity.recallAt10</code>: every passage vector queries the exact
+        and the quantized index; the share of the quantized top 10 that is also in the exact
+        top 10. It measures quantization loss alone. Floor 0.80.</para></listitem>
+      <listitem><para><code>fidelity.rank1Agreement</code>: the share of those queries where
+        both indexes rank the same passage first. Floor 0.50.</para></listitem>
+      <listitem><para><code>halfPassage.recallAt10</code> and <code>halfPassage.mrr</code>:
+        the first half of each passage queries the passage index and the passage itself is
+        the answer. Recall at 10 is the share of queries whose passage ranks in the top 10,
+        and the mean reciprocal rank averages 1/rank, with 0 beyond rank 10. One row each for
+        the exact and the quantized index; recall floors 0.50 and 0.40, MRR
+        recorded.</para></listitem>
+      <listitem><para><code>definitionToHeadword.mrr</code>: each definition queries an index
+        of the headword embeddings and its own headword is the answer. One row per index,
+        floor 0.02.</para></listitem>
+      <listitem><para><code>exact.qps</code> and <code>turboquant.qps</code>: single-thread
+        queries per second after a warm-up pass, recorded; and
+        <code>passages.indexed</code>, the passages with a usable embedding, at least
+        1.</para></listitem>
+    </itemizedlist>
+    <para><code>testFixtureCorpusWithATinyModel</code> runs the evaluation on three passages,
+      two dictionary entries and a two-dimensional model whose words differ in direction.
+      Every passage is in each top 10, so fidelity is 1, and the exact index ranks every half
+      passage and every headword first, so recall and MRR are 1.</para>
+  </section>
+
+  <section xml:id="tools.addons.eval.sentencepiece">
+    <title>SentencePiece parity</title>
+    <para><code>SentencePieceParityEvalTest</code> checks that
+      <code>SentencePieceTokenizer</code> of subword encodes like the reference SentencePiece
+      library. Copy pre-trained <code>.model</code> files into <code>sentencepiece</code>,
+      then run
+      <code>subword/src/test/resources/opennlp/subword/sentencepiece/gen_real_fixtures.py</code>
+      on that directory with the Python <code>sentencepiece</code> package; it writes a
+      <code>.fixtures.tsv</code> with 65 reference encodings next to each model. A model
+      without fixtures is left out with a message and the other models are still
+      checked.</para>
+    <para>A fixture line holds the input, the piece count <code>c</code>, then <code>c</code>
+      groups of piece, id, start and end, then the normalized input: <code>3 + 4c</code>
+      columns. Cells use the escapes of the generator: <code>\t</code>, <code>\n</code> and
+      <code>\r</code> for the controls, <code>\s</code> for a space, <code>\d</code> for
+      U+2014, <code>\\</code> for a backslash and <code>\e</code> for the empty value. A
+      line of the fixture model's file:</para>
+    <screen><![CDATA[a	1	▁a	18	0	1	▁a]]></screen>
+    <para>Per model the report has <code>fixtures</code>, the number of lines, at least 30;
+      <code>piece.parity</code>, the share of inputs whose pieces, ids and character spans all
+      match; and <code>normalized.parity</code>, the share whose normalized form matches. Both
+      parities must be 1. The reader rejects a malformed line with an
+      <code>InvalidFormatException</code> that names the file and line, and drops a byte order
+      mark at the start; <code>testRejectsMalformedFixtureLines</code> lists the cases.
+      <code>testFixtureModelHasFullParity</code> checks the 40 fixtures of a tiny model from
+      subword's test resources.</para>
+  </section>
+
+  <section xml:id="tools.addons.eval.postag">
+    <title>BiLSTM part-of-speech tagging</title>
+    <para><code>BilstmPosEvalTest</code> trains the BiLSTM tagger of neural-postag on
+      <code>ud/train.conllu</code> with <code>BilstmPOSTrainer.Settings.defaults()</code> and
+      scores it on <code>ud/test.conllu</code> with core's <code>POSEvaluator</code>. Link the
+      train and test splits of a Universal Dependencies treebank under those names, such as
+      <code>en_ewt-ud-train.conllu</code> and <code>en_ewt-ud-test.conllu</code> of
+      UD_English-EWT, https://github.com/UniversalDependencies/UD_English-EWT.</para>
+    <para>The samples come from core's <code>ConlluStream</code>, which merges a multiword
+      token into one word whose tag joins the tags of its parts, such as
+      <code>AUX+PART</code> for <emphasis>didn't</emphasis>. <code>upos.accuracy</code> is the
+      share of these words that get the gold tag, floor 0.85; <code>test.words</code> is their
+      number and <code>train.seconds</code> the training time, recorded. Training is
+      reproducible for one seed and thread count, and the default thread count is the number
+      of processors, so the model column names the hidden size, epochs, seed and threads;
+      compare figures with the same thread count.
+      <code>testFixtureTreebankWithSmallSettings</code> trains on ten sentences with small
+      settings and one thread and tags the eleven words of the test file, one of them a
+      merged <emphasis>didn't</emphasis>, correctly.</para>
+  </section>
+
+  <section xml:id="tools.addons.eval.ontogum">
+    <title>OntoGUM coreference</title>
+    <para><code>OntoGumEvalTest</code> reads every <code>.conllu</code> file in
+      <code>coref/ontogum</code> with <code>ConlluCorefDocumentStream</code> of coref-formats.
+      Copy the files of one split from <code>coref/ontogum/conllu</code> of a GUM checkout,
+      https://github.com/amir-zeldes/gum; <code>splits.md</code> there lists the split of each
+      document. The sentences, tokens, POS tags and speakers come from the file; the entities
+      come from the three models <code>en-ner-person.bin</code>,
+      <code>en-ner-location.bin</code> and <code>en-ner-organization.bin</code> and the
+      chunks from <code>en-chunker.bin</code>, all from
+      https://downloads.sourceforge.net/project/opennlp/models-1.5/. The rule-based
+      <code>CorefAnnotator</code> resolves each document and <code>CorefScorer</code> of coref
+      scores the chains against the gold chains. Both sides drop singletons, and a span filed
+      under two chains stays with the chain of the lower identifier, as in the harness of
+      coref-formats.</para>
+    <para>The report has <code>conll</code>, the mean of the MUC, B-cubed and CEAF-e F1, floor
+      0.30; <code>muc.f1</code>, <code>bcubed.f1</code>, <code>ceafe.f1</code> and
+      <code>mentions.f1</code>, the mention detection F1, recorded; <code>documents</code>; and
+      <code>documents.per.second</code>, the speed of the coreference step alone. On the 32
+      documents of the test split the CoNLL average is 0.4677, with MUC 0.5445, B-cubed
+      0.4544, CEAF-e 0.4042 and mention F1 0.6810, the rule-based figure of the coreference
+      chapter. <code>testFixtureDocumentsWithStandInEntities</code> scores two short documents
+      with a dictionary in place of the name finders: with three of the four entities found
+      and none wrong, every metric is 6/7.</para>
+  </section>
+
+  <section xml:id="tools.addons.eval.gap">
+    <title>GAP pronoun resolution</title>
+    <para><code>GapEvalTest</code> resolves the pronouns of
+      <code>coref/gap/gap-development.tsv</code> from
+      https://github.com/google-research-datasets/gap-coreference with every layer predicted:
+      sentences and tokens from <code>opennlp-en-ud-ewt-sentence-1.3-2.5.4.bin</code> and
+      <code>opennlp-en-ud-ewt-tokens-1.3-2.5.4.bin</code>, from
+      https://dlcdn.apache.org/opennlp/models/ud-models-1.3/, tags from
+      <code>en-pos-maxent.bin</code>, and the entity and chunk models of the OntoGUM
+      evaluation.</para>
+    <para>Each snippet names a pronoun and two candidate names, A and B, each labeled
+      <code>TRUE</code> when it refers to the pronoun. A name counts as resolved to the
+      pronoun when a mention of the pronoun's chain that is not a pronoun overlaps it, so every
+      snippet gives two decisions. <code>f1</code> is the F1 of these decisions for the
+      <code>TRUE</code> label; <code>f1.masculine</code> and <code>f1.feminine</code> split it
+      by the pronoun, and <code>bias.feminine.over.masculine</code> is their ratio, the bias
+      measure of the GAP paper, where 1 means no gap. Only <code>f1</code> is gated, with a
+      floor of 0.20. On the 2000 development snippets the figures are 0.2431 overall, 0.2537
+      masculine, 0.2327 feminine and a ratio of 0.9172, the rule-based figure that
+      <code>coref/README.md</code> reports; the trained ranker scores higher.</para>
+    <para>The reader takes the GAP columns <code>ID</code>, <code>Text</code>,
+      <code>Pronoun</code>, <code>Pronoun-offset</code>, <code>A</code>,
+      <code>A-offset</code>, <code>A-coref</code>, <code>B</code>, <code>B-offset</code>,
+      <code>B-coref</code> and <code>URL</code>, of which the first ten are required, and
+      skips a header line starting with <code>ID</code>. The pronoun must be one of he, him,
+      his, she, her and hers, the labels <code>TRUE</code> or <code>FALSE</code>, both in any
+      case, and each offset, counted in code points as in the GAP release, must mark its name
+      in the text. Any other row fails with an <code>InvalidFormatException</code> that names
+      the file and line; <code>testRejectsMalformedRows</code> lists the cases. A fixture
+      row:</para>
+    <screen><![CDATA[fixture-1	Mary Brown met John Smith in Paris. She smiled at him.	She	36	Mary Brown	0	TRUE	John Smith	15	FALSE	https://example.org/fixture-1]]></screen>
+    <para><code>testFixtureSnippetsWithStandInModels</code> resolves the three fixture rows
+      with a newline sentence splitter, a whitespace tokenizer, a lexicon tagger and a
+      dictionary of names, and every figure is 1.
+      <code>testScoreCountsBothLabelsOfEverySnippet</code> checks the counting on chains
+      built by hand.</para>
+  </section>
+
+  <section xml:id="tools.addons.eval.fixtures">
+    <title>Fixture data and continuous integration</title>
+    <para>The fixture files live under <code>opennlp/addons/eval/data</code> in the test
+      resources, in the layout of the eval root. They start with the license header as
+      comment lines, which no evaluation reader accepts, so <code>EvalRuns.fixtures</code>
+      copies them into a temporary eval root without the header. That directory cannot serve
+      as <code>opennlp.addons.eval.dir</code> as it is.</para>
+    <para>The <code>maven.yml</code> workflow caches <code>~/.opennlp</code>, keyed on the
+      operating system and the hash of <code>.github/models-manifest.txt</code>, the list of
+      files the evaluations read, and sets the <code>OPENNLP_DOWNLOAD_HOME</code> environment
+      variable to the home directory. No workflow step downloads the models or the data, so
+      in continuous integration the data-gated tests are skipped and the fixture tests carry
+      the coverage.</para>
+  </section>
 </chapter>

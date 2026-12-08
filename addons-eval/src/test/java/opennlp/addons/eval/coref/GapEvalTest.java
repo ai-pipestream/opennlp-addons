@@ -70,15 +70,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@code opennlp-en-ud-ewt} sentence and token models of the 2.5.4 release,
  * {@code en-pos-maxent.bin} tagging in Penn format, the three {@code en-ner-*.bin} finders
  * and {@code en-chunker.bin}. A name counts as resolved when a non-pronoun mention of the
- * pronoun's chain overlaps its span. The reader checks every row: ten or eleven columns, a GAP
- * pronoun, offsets that count code points and point at their names, and labels that are
+ * pronoun's chain overlaps its span. The reader checks every row: the ten required columns, a
+ * GAP pronoun, offsets that count code points and point at their names, and labels that are
  * {@code TRUE} or {@code FALSE}; a row that breaks a rule fails the test with the file and
  * line.</p>
  *
  * <p>Reported: the F1 over both labels of every snippet, the F1 by the pronoun's gender and
- * their ratio, the paper's bias measure. The coref chapter reports 46.1 development F1 for the
- * CC BY ranker; the threshold is a regression floor for the rule-based resolver, and the TSV
- * report is the measurement.</p>
+ * their ratio, the paper's bias measure. The rule-based resolver scores 0.2431 development F1,
+ * as the coref README reports, and the CC BY ranker 0.461; the threshold is a regression floor
+ * below the rule-based figure, and the TSV report is the measurement.</p>
  */
 class GapEvalTest {
 

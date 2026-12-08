@@ -25,13 +25,15 @@ import opennlp.tools.util.StringUtil;
 /**
  * Locates the evaluation data and the downloaded models of the add-on eval suite.
  *
- * <p>The model directory follows core's {@code DownloadUtil}: the {@value #DOWNLOAD_DIRECTORY}
- * directory below the {@value #DOWNLOAD_HOME} system property, else the environment variable of
- * the same name, else the user's home. The eval root is the {@value #DIRECTORY_PROPERTY} system
- * property, else the {@value #DIRECTORY_VARIABLE} environment variable, else the
- * {@value #EVAL_DIRECTORY} directory below the model directory. A blank setting counts as
- * unset. Each evaluation keeps its files in one subdirectory of the root, named by
- * {@link #dataset(String)}; the module README lists them.</p>
+ * <p>The model directory is the {@value #DOWNLOAD_DIRECTORY} directory below the
+ * {@value #DOWNLOAD_HOME} system property, else the environment variable of the same name,
+ * else the user's home. Core's {@code DownloadUtil} stores models in the same directory but
+ * reads only the system property, so the two differ when only the environment variable is set.
+ * The eval root is the {@value #DIRECTORY_PROPERTY} system property, else the
+ * {@value #DIRECTORY_VARIABLE} environment variable, else the {@value #EVAL_DIRECTORY}
+ * directory below the model directory. A blank setting counts as unset. Each evaluation keeps
+ * its files in one subdirectory of the root, named by {@link #dataset(String)}; the module
+ * README lists them.</p>
  *
  * <p>The locator only computes paths. The eval tests check that a path exists and skip with
  * a message naming it when it does not.</p>
@@ -47,8 +49,9 @@ public final class EvalData {
   public static final String DIRECTORY_VARIABLE = "OPENNLP_ADDONS_EVAL_DIR";
 
   /**
-   * The system property, and environment variable, naming the parent of the download
-   * directory, as core's {@code DownloadUtil} reads it.
+   * The system property naming the parent of the download directory, as core's
+   * {@code DownloadUtil} reads it; this class also reads the environment variable of the same
+   * name.
    */
   public static final String DOWNLOAD_HOME = "OPENNLP_DOWNLOAD_HOME";
 
