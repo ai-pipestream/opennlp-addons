@@ -46,6 +46,11 @@ import opennlp.tools.wordnet.WordNetPOS;
  * (satellite, treated as adjective), case-insensitively. A tag that maps to no part of speech
  * yields the unknown-word result.</p>
  *
+ * <p>A token on an exception list yields the list's base forms, followed by the token itself
+ * when the lexicon contains it, so {@code lay} as a verb gives {@code lie} and {@code lay};
+ * the rules are not applied to it. The array form of {@link #lemmatize(String[], String[])}
+ * returns the first lemma of the list form.</p>
+ *
  * <p>Following {@code opennlp.tools.lemmatizer.DictionaryLemmatizer}, a token with no lemma
  * yields {@link #UNKNOWN_LEMMA} from {@link #lemmatize(String[], String[])} and a singleton list
  * of it from {@link #lemmatize(List, List)}. Both a lexicon and exception lists are required.
@@ -186,7 +191,9 @@ public final class MorphyLemmatizer implements Lemmatizer {
   }
 
   /**
-   * Finds all lemmas of one token, most preferred first.
+   * Finds all lemmas of one token, most preferred first: the exception-list base forms followed
+   * by the token itself when it is in the lexicon, or, for a token on no exception list, the
+   * token itself, the rule results and the collocation results.
    *
    * @param token The token to lemmatize. Validated at the public boundary.
    * @param tag   The part-of-speech tag. Validated at the public boundary.
@@ -201,7 +208,12 @@ public final class MorphyLemmatizer implements Lemmatizer {
     final String folded = LemmaFolding.fold(token);
     final List<String> irregular = exceptions.lookup(folded, pos);
     if (!irregular.isEmpty()) {
-      return irregular;
+      if (irregular.contains(folded) || !lexicon.contains(folded, pos)) {
+        return irregular;
+      }
+      final List<String> candidates = new ArrayList<>(irregular);
+      candidates.add(folded);
+      return candidates;
     }
     final List<String> candidates = new ArrayList<>(2);
     if (lexicon.contains(folded, pos)) {
