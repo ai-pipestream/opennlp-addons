@@ -22,6 +22,7 @@ import java.nio.file.Path;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 
+import opennlp.tools.util.StringUtil;
 import opennlp.tools.wordnet.LexicalKnowledgeBase;
 import opennlp.tools.wordnet.WordNetPOS;
 
@@ -33,7 +34,7 @@ class WndbIntegrationTest {
   @Test
   void testCompleteRelease() throws IOException {
     final String fixtureRoot = System.getProperty("opennlp.wordnet.wndbDir");
-    Assumptions.assumeTrue(fixtureRoot != null && !fixtureRoot.isBlank(),
+    Assumptions.assumeFalse(StringUtil.isUnicodeBlank(fixtureRoot),
         "Set opennlp.wordnet.wndbDir to a complete WNDB directory");
 
     final LexicalKnowledgeBase wordNet = WndbReader.read(Path.of(fixtureRoot));
