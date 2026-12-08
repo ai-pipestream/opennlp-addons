@@ -18,7 +18,6 @@
 package opennlp.embeddings.corpus;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -51,7 +50,8 @@ public final class BouvierDictionaryParser {
   }
 
   /**
-   * Parses every {@code *.htm} file of a raw Bouvier directory, in file name order.
+   * Parses every {@code *.htm} file of a raw Bouvier directory, in file name order. The files
+   * are decoded as Windows-1252, as HTML decodes the archived pages' ISO-8859-1 label.
    *
    * @param directory The directory holding {@code bouvier_a.htm} through
    *                  {@code bouvier_z.htm}. Must not be {@code null}.
@@ -76,8 +76,7 @@ public final class BouvierDictionaryParser {
     final List<DictionaryEntry> entries = new ArrayList<>();
     final Set<String> seen = new HashSet<>();
     for (Path file : files) {
-      // The archived HTML files use ISO-8859-1.
-      for (DictionaryEntry entry : parse(Files.readString(file, StandardCharsets.ISO_8859_1))) {
+      for (DictionaryEntry entry : parse(decodeWindows1252(Files.readAllBytes(file)))) {
         if (seen.add(StringUtil.toLowerCase(entry.headword()))) {
           entries.add(entry);
         }
@@ -394,8 +393,25 @@ public final class BouvierDictionaryParser {
   }
 
   /**
-   * Maps the C1 control range through Windows-1252, the HTML rule for numeric
-   * references such as the transcription's {@code &#150;} en dashes.
+   * Decodes a page as Windows-1252, the encoding HTML uses for pages labelled ISO-8859-1 as the
+   * archived pages are: bytes 0x80 to 0x9F become the characters of {@link #windows1252Remap(int)},
+   * every other byte the code point of the same value.
+   *
+   * @param bytes The page bytes.
+   * @return The decoded text.
+   */
+  private static String decodeWindows1252(byte[] bytes) {
+    final StringBuilder text = new StringBuilder(bytes.length);
+    for (final byte b : bytes) {
+      text.append((char) windows1252Remap(b & 0xFF));
+    }
+    return text.toString();
+  }
+
+  /**
+   * Maps the C1 control range through Windows-1252, the HTML rule for raw bytes of a page
+   * labelled ISO-8859-1 and for numeric references such as the transcription's {@code &#150;}
+   * en dashes. Every mapped character is in the Basic Multilingual Plane.
    *
    * @param code The numeric reference value.
    * @return The mapped Unicode code point.
