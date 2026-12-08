@@ -19,6 +19,7 @@ package opennlp.tools.coref;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -27,6 +28,8 @@ import opennlp.tools.chunker.ChunkerAnnotator;
 import opennlp.tools.document.Annotation;
 import opennlp.tools.document.Document;
 import opennlp.tools.document.Layers;
+import opennlp.tools.ml.maxent.GISModel;
+import opennlp.tools.ml.model.Context;
 import opennlp.tools.parser.ParserAnnotator;
 import opennlp.tools.parser.ParserAnnotator.Phrase;
 import opennlp.tools.util.Span;
@@ -122,7 +125,15 @@ public class CorefResolutionTest {
 
   /** Resolves and renders every chain of two or more mentions as its surface forms. */
   private List<List<String>> chains(Document document) {
-    final Document resolved = new CorefAnnotator().annotate(document);
+    return chains(document, new CorefAnnotator());
+  }
+
+  /**
+   * Resolves with the given annotator and renders every chain of two or more mentions as
+   * its surface forms.
+   */
+  private List<List<String>> chains(Document document, CorefAnnotator annotator) {
+    final Document resolved = annotator.annotate(document);
     final List<Annotation<CorefMention>> layer = resolved.get(CorefAnnotator.CHAINS);
     final List<List<String>> chains = new ArrayList<>();
     for (final Annotation<CorefMention> mention : layer) {
@@ -546,6 +557,63 @@ public class CorefResolutionTest {
         .chunk("The company", "NP").chunk("the teacher", "NP").chunk("It", "NP")
         .document(true);
     Assertions.assertEquals(List.of(List.of("The company", "It")), chains(document));
+  }
+
+  /**
+   * A short news story with narration and quoted speech. The first quotation is
+   * attributed to Berg by the verb of speech after it, so its first person pronouns join
+   * her chain; the second is attributed to Lind by the verb before it, and its first person
+   * plural stays apart from him; the third has only pronouns outside it, so it has an
+   * anonymous speaker and its you stays alone. Third person pronouns resolve by gender
+   * and number across the quotations.
+   */
+  @Test
+  void testNewsStoryWithQuotedSpeech() {
+    final Document document = new Fixture()
+        .sentence("Anna/NNP", "Berg/NNP", "joined/VBD", "Nordic/NNP", "Bank/NNP", "in/IN",
+            "2019/CD", "./.")
+        .sentence("She/PRP", "now/RB", "leads/VBZ", "its/PRP$", "lending/NN", "team/NN",
+            "./.")
+        .sentence("\"/``", "I/PRP", "love/VBP", "my/PRP$", "work/NN", ",/,", "\"/''",
+            "said/VBD", "Berg/NNP", "./.")
+        .sentence("Her/PRP$", "colleague/NN", "Tom/NNP", "Lind/NNP", "disagrees/VBZ", "./.")
+        .sentence("Lind/NNP", "said/VBD", ",/,", "\"/``", "We/PRP", "work/VBP", "too/RB",
+            "much/RB", "./.", "\"/''")
+        .sentence("\"/``", "You/PRP", "should/MD", "rest/VB", ",/,", "\"/''", "he/PRP",
+            "told/VBD", "her/PRP", "./.")
+        .entity("Anna Berg", "person").entity("Nordic Bank", "organization")
+        .entity("Berg", "person").entity("Tom Lind", "person").entity("Lind", "person")
+        .document(false);
+
+    Assertions.assertEquals(List.of(
+            List.of("Anna Berg", "She", "I", "my", "Berg", "Her", "her"),
+            List.of("Nordic Bank", "its"),
+            List.of("Tom Lind", "Lind", "he")),
+        chains(document));
+  }
+
+  /**
+   * A quotation attributed to a name puts its I before the name in the speaker's chain,
+   * and the ranker still resolves that chain through the name. The stand-in pair model
+   * gives every pair the same link probability, so the ranker links each mention it
+   * resolves to its first candidate.
+   */
+  @Test
+  void testRankerResolvesAQuotedSpeakerThroughTheName() {
+    final Document document = new Fixture()
+        .sentence("Marco/NNP", "arrived/VBD", "./.")
+        .sentence("\"/``", "I/PRP", "am/VBP", "late/JJ", ",/,", "\"/''", "said/VBD",
+            "Rossi/NNP", "./.")
+        .entity("Marco", "person").entity("Rossi", "person")
+        .document(false);
+    final GISModel uniform = new GISModel(new Context[0], new String[0],
+        new String[] {SieveResolver.LINK, SieveResolver.APART});
+    final CorefAnnotator ranker = new CorefAnnotator(Set.of("person"),
+        Set.of("organization", "location"), new CorefModel("eng", uniform, null),
+        CorefAnnotator.DEFAULT_THRESHOLD);
+
+    Assertions.assertEquals(List.of(List.of("Marco", "I", "Rossi")),
+        chains(document, ranker));
   }
 
   /**

@@ -226,6 +226,51 @@ public class CorefTrainerTest {
   }
 
   /**
+   * A quotation attributed to a name puts its I before the name in the speaker's chain.
+   * The trainer still reads a pair for that chain, with the name as the anaphor.
+   */
+  @Test
+  void testPairsResolveAQuotedSpeakerThroughTheName() {
+    final String text = "Marco arrived. \" I am late , \" said Rossi .";
+    final List<Annotation<String>> tokens = new ArrayList<>();
+    final List<Annotation<String>> tags = new ArrayList<>();
+    int cursor = 0;
+    for (final String[] token : new String[][] {{"Marco", "NNP"}, {"arrived", "VBD"},
+        {".", "."}, {"\"", "``"}, {"I", "PRP"}, {"am", "VBP"}, {"late", "JJ"}, {",", ","},
+        {"\"", "''"}, {"said", "VBD"}, {"Rossi", "NNP"}, {".", "."}}) {
+      final int start = text.indexOf(token[0], cursor);
+      final Span span = new Span(start, start + token[0].length());
+      tokens.add(new Annotation<>(span, token[0]));
+      tags.add(new Annotation<>(span, token[1]));
+      cursor = span.getEnd();
+    }
+    final int second = tokens.get(3).span().getStart();
+    final Span marco = tokens.get(0).span();
+    final Span rossi = tokens.get(10).span();
+    final Document document = Document.of(text)
+        .with(Layers.SENTENCES, List.of(
+            new Annotation<>(new Span(0, second - 1), "s"),
+            new Annotation<>(new Span(second, text.length()), "s")))
+        .with(Layers.TOKENS, tokens)
+        .with(Layers.POS_TAGS, tags)
+        .with(Layers.ENTITIES, List.of(new Annotation<>(marco, "person"),
+            new Annotation<>(rossi, "person")))
+        .with(CorefAnnotator.GOLD_CHAINS, List.of(
+            new Annotation<>(marco,
+                new CorefMention(0, CorefMention.KIND_GOLD, CorefMention.NO_ENTITY)),
+            new Annotation<>(tokens.get(4).span(),
+                new CorefMention(0, CorefMention.KIND_GOLD, CorefMention.NO_ENTITY)),
+            new Annotation<>(rossi,
+                new CorefMention(0, CorefMention.KIND_GOLD, CorefMention.NO_ENTITY))));
+
+    final List<Event> pairs = CorefTrainer.pairs(document, new CorefAnnotator());
+    Assertions.assertEquals(1, pairs.size());
+    Assertions.assertEquals(SieveResolver.LINK, pairs.get(0).getOutcome());
+    final List<String> context = List.of(pairs.get(0).getContext());
+    Assertions.assertTrue(context.contains("heads=rossi|marco"), context.toString());
+  }
+
+  /**
    * Copies a document with its gold chain identifiers replaced, in the order of the gold
    * layer, by the given labels.
    */
