@@ -38,6 +38,7 @@ import opennlp.tools.quantity.QuantityAnnotator;
 import opennlp.tools.temporal.DocumentDateAnnotator;
 import opennlp.tools.temporal.TemporalAnnotator;
 import opennlp.tools.temporal.TemporalExpression;
+import opennlp.tools.util.Span;
 
 /** Tests numeric pipeline composition, notation and reference dates. */
 public class NumericPacksTest {
@@ -139,6 +140,24 @@ public class NumericPacksTest {
     final MoneyAmount amount = document.get(MoneyAnnotator.MONEY).get(0).value();
     Assertions.assertEquals("AUD", amount.currency());
     Assertions.assertEquals(0, new BigDecimal("1234.56").compareTo(amount.amount()));
+  }
+
+  /**
+   * The Ukrainian pipeline reads the hryvnia sign as money, and its scale suffix is not
+   * also a measurement, although the quantity extractor's own money table does not know
+   * the sign.
+   */
+  @Test
+  void testRegionalCurrencySignIsNotAlsoAMeasurement() {
+    final String text = "Paid ₴3m for 3m of pipe.";
+    final Document document = NumericPacks.fullPipeline(Locale.of("uk", "UA")).analyze(text);
+
+    final List<Annotation<MoneyAmount>> amounts = document.get(MoneyAnnotator.MONEY);
+    Assertions.assertEquals(1, amounts.size());
+    Assertions.assertEquals(new Span(5, 8), amounts.getFirst().span());
+    Assertions.assertEquals("UAH", amounts.getFirst().value().currency());
+    Assertions.assertEquals(List.of(new Span(13, 15)), document.get(QuantityAnnotator.QUANTITIES)
+        .stream().map(Annotation::span).toList());
   }
 
   @Test

@@ -147,6 +147,18 @@ public class CursorQuantityExtractorTest {
     assertTrue(extractor.extract(text).isEmpty(), text);
   }
 
+  /**
+   * Verifies that a number attached to a currency sign is money even when no money table
+   * knows the sign, here the bitcoin sign, so its scale suffix is never read as meters.
+   * The sign may stand directly before the number or one whitespace character before it,
+   * or directly behind the suffix.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"₿3m", "₿ 3m", "-₿3m", "3m₿", "paid ₿3m"})
+  void testNumberAtACurrencySignIsNoQuantity(String text) {
+    assertTrue(extractor.extract(text).isEmpty(), text);
+  }
+
   @Test
   void testCustomUnits() {
     final CursorQuantityExtractor custom =
