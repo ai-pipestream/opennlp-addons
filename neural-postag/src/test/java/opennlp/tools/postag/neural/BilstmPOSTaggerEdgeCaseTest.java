@@ -37,12 +37,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Exercises the boundaries of the BiLSTM tagging tier: degenerate inputs such as the
- * empty sentence and the single-token sentence, fail-loud {@code null} rejection on
- * every public overload, tokens outside the trained character vocabulary including
- * surrogate-pair emoji, truncation of overlong tokens, a long-sentence smoke run, the
- * scored sequences of the CRF decoder, and the fail-loud validation of the trainer
- * settings. The training corpus lives entirely inside the test and the seed is fixed,
- * so every asserted tag sequence is the exact output of a reproducible run.
+ * empty sentence and the single-token sentence, a {@code null} model, tokens outside
+ * the trained character vocabulary including an emoji outside the Basic Multilingual
+ * Plane, truncation of overlong tokens, a long-sentence smoke run, the scored sequences
+ * of the CRF decoder, and the boundary values the trainer settings accept. The training
+ * corpus lives entirely inside the test and the seed is fixed, so every asserted tag
+ * sequence is the exact output of a reproducible run.
  */
 public class BilstmPOSTaggerEdgeCaseTest {
 
@@ -117,30 +117,27 @@ public class BilstmPOSTaggerEdgeCaseTest {
   }
 
   /**
-   * Every public overload must reject a {@code null} sentence with an
-   * {@link IllegalArgumentException} before any scoring starts, and the constructor
-   * must reject a {@code null} model the same way.
+   * The constructor rejects a {@code null} model with a message naming the argument;
+   * {@code BilstmInferenceValidationTest} covers a {@code null} sentence on every
+   * tagging method.
    */
   @Test
-  void testNullsRejectedAcrossPublicOverloads() {
-    assertThrows(IllegalArgumentException.class, () -> new BilstmPOSTagger(null));
-    assertThrows(IllegalArgumentException.class, () -> tagger.tag(null));
-    assertThrows(IllegalArgumentException.class, () -> tagger.tag(null, new Object[0]));
-    assertThrows(IllegalArgumentException.class, () -> tagger.topKSequences(null));
-    assertThrows(IllegalArgumentException.class,
-        () -> tagger.topKSequences(null, new Object[0]));
+  void testNullModelRejected() {
+    final IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+        () -> new BilstmPOSTagger(null));
+    assertEquals("model must not be null", error.getMessage());
   }
 
   /**
    * Tokens far outside the trained vocabulary must still tag: an accented word falls
-   * back to unknown character rows, and an emoji token exercises the char-level path
-   * with surrogate pairs, since the character vocabulary is built over {@code char}
-   * units and a surrogate half simply maps to the unknown row. The asserted tags pin
-   * the exact output of the deterministic model, not a linguistic ground truth.
+   * back to unknown character rows, and an emoji outside the Basic Multilingual Plane
+   * is one code point, so it reads as a single unknown character row, never as two
+   * surrogate halves. The tags must be stable across calls.
    */
   @Test
   void testUnicodeAndEmojiTokensStillTag() {
     final String[] sentence = {"İstanbul", "🐕"};
+    assertArrayEquals(new int[] {0}, model.charIds("🐕"));
     final String[] tags = tagger.tag(sentence);
     assertEquals(sentence.length, tags.length);
     for (final String tag : tags) {
@@ -151,7 +148,7 @@ public class BilstmPOSTaggerEdgeCaseTest {
   }
 
   /**
-   * The character BiLSTM reads at most {@code maxWordLength} leading characters, so
+   * The character BiLSTM reads at most {@code maxWordLength} leading code points, so
    * two out-of-vocabulary tokens that agree on that prefix are indistinguishable to
    * the model and must tag identically, however long the overflow is.
    */
