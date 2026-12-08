@@ -372,6 +372,43 @@ class GeoEntityLinkerTest {
     }
   }
 
+  /** Two Springfields and two villages named Pokrovka, each pair in two regions. */
+  private static final InMemoryGazetteer MISSPELLED_NAMES = InMemoryGazetteer.fromEntries(List.of(
+      place("4250542", "Springfield", 39.7817, -89.6501, "US", List.of("Illinois"), 114_394),
+      place("4409896", "Springfield", 37.2153, -93.2982, "US", List.of("Missouri"), 169_176),
+      place("kg-pokrovka", "Покровка", 42.3456, 78.0089, "KG", List.of("Issyk-Kul Region"),
+          13_000),
+      place("ru-pokrovka", "Покровка", 51.6700, 55.1600, "RU", List.of("Orenburg Oblast"),
+          7_000)));
+
+  /**
+   * Verifies that a misspelled repeat of a name, which finds the same several candidates,
+   * is no evidence for the name, nor the name for it: every context score of both mentions
+   * stays neutral.
+   *
+   * @param text        The text.
+   * @param name        The name.
+   * @param misspelling The misspelled repeat.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = ';', value = {
+      "Springfield, or Springfeld as the sign had it.;Springfield;Springfeld",
+      "Покровка, или Покравка на табличке.;Покровка;Покравка"
+  })
+  void testMisspelledRepeatIsNoEvidenceForTheName(String text, String name,
+      String misspelling) throws IOException {
+    final List<List<LinkedCandidate>> linked = new GeoEntityLinker(MISSPELLED_NAMES)
+        .link(text, mentionsOf(text, name, misspelling));
+    for (final List<LinkedCandidate> mention : linked) {
+      assertEquals(2, mention.size(), mention.toString());
+      for (final LinkedCandidate candidate : mention) {
+        assertEquals(0.5, candidate.geohashScore(), candidate.toString());
+        assertEquals(0.5, candidate.countryScore(), candidate.toString());
+        assertEquals(0.5, candidate.provinceScore(), candidate.toString());
+      }
+    }
+  }
+
   /**
    * Verifies that the candidate list is capped, that an unknown name has no candidates
    * and no resolution, and that results stay aligned with the mentions.
