@@ -149,6 +149,22 @@ class PhoneSpanTest {
   }
 
   /**
+   * Checks that the number-length and formatting checks also hold when a space and a word
+   * follow the number, so the separator after the last digit does not open a way around
+   * the check on a final single-digit group.
+   *
+   * @param text The rejected candidate.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"+123", "415-555-012", "4155550123", "+999 (1234)",
+      "123(456)", "+65 (123456)", "0-306-40615-2", "3 16 148410 0", "0221 123 45-6",
+      "1-56619-909-3"})
+  void testRejectedNumbersFollowedByAWord(String text) {
+    Assertions.assertTrue(extractor.extract("see " + text + " here").isEmpty(), text);
+    Assertions.assertTrue(extractor.extract(text + "\u00A0here").isEmpty(), text);
+  }
+
+  /**
    * Checks that a domestic number may end in a single digit, as a German extension
    * (Durchwahl) does, as long as it has at most 3 groups.
    *

@@ -449,7 +449,10 @@ public final class CursorPiiExtractor implements PiiExtractor {
           break;
         }
       }
-      groups.add(new int[] {candidateEnd, digits, separated ? 1 : 0, open, close});
+      // A separator after the last digit already added the final cut.
+      if (!previousSeparator) {
+        groups.add(new int[] {candidateEnd, digits, separated ? 1 : 0, open, close});
+      }
       for (int g = groups.size() - 1; g >= 0; g--) {
         final int end = groups.get(g)[0];
         final int count = groups.get(g)[1];
