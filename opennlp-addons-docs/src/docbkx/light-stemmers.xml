@@ -18,45 +18,330 @@
 	<section xml:id="tools.stemmer.light">
 		<title>Light and minimal stemmers</title>
 		<para>
-			The package <code>opennlp.tools.stemmer.light</code> provides light and minimal
-			stemmers based on algorithms in Apache Lucene's analysis-common module.
-			Light stemmers remove a modest set of endings; minimal stemmers remove fewer.
-			Instances are immutable, safe for concurrent use, and implement
-			<code>StemmerFactory</code>. A word may use any case and composed or decomposed
-			accents: each stemmer lower-cases it and composes it to NFC before the rules
-			apply.
+			The add-on <code>light-stemmers</code> holds stemmers for eleven European
+			languages in the package <code>opennlp.tools.stemmer.light</code>. Each one
+			removes a short list of inflectional endings without a dictionary, as
+			described in published work on information retrieval, mostly by Jacques
+			Savoy. A light stemmer removes the inflections of nouns and adjectives and
+			some derivational suffixes; a minimal stemmer removes fewer endings, mostly
+			plurals, and so merges fewer unrelated words than a light one or a Snowball
+			stemmer.
 		</para>
 		<para>
-			Languages with a light stemmer include German, Spanish, Finnish, French,
-			Hungarian, Italian, Norwegian, Portuguese, Russian, and Swedish. Minimal
-			stemmers are available for German, English, Spanish, French, Norwegian, and
-			Swedish. Norwegian variants are selected through
-			<code>NorwegianVariety</code>.
-			<code>LightStemmerUsageExampleTest</code> checks these results.
-			<programlisting language="java"><![CDATA[
-GermanLightStemmer light = new GermanLightStemmer();
-light.stem("häusern");                           // "haus"
-
-new SpanishMinimalStemmer().stem("jerseis");         // "jersey"
-
-NorwegianLightStemmer bokmaal =
-    new NorwegianLightStemmer(NorwegianVariety.BOKMAAL);
-bokmaal.stem("hemmeligheten");                       // "hemmelig"]]>
-			</programlisting>
+			Every stemmer implements <code>Stemmer</code> and <code>StemmerFactory</code>.
+			Instances are immutable and safe for concurrent use; <code>newStemmer()</code>
+			returns a new stemmer of the same configuration. The example is checked by
+			<code>LightStemmerUsageExampleTest</code>.
 		</para>
-		<para>
-			Preparing a word first gives the same stem. This example prepares a German word
-			with a combining diaeresis:
-		</para>
-		<programlisting language="java"><![CDATA[import java.text.Normalizer;
-import opennlp.tools.stemmer.light.GermanLightStemmer;
-import opennlp.tools.util.StringUtil;
-
-String input = "HA\u0308USERN";
-String prepared = StringUtil.toLowerCase(
-    Normalizer.normalize(input, Normalizer.Form.NFC));
-new GermanLightStemmer().stem(prepared);             // "haus"]]>
+		<programlisting language="java"><![CDATA[StemmerFactory factory = new GermanLightStemmer();
+Stemmer stemmer = factory.newStemmer();
+stemmer.stem("Häusern");                // "haus"]]>
 		</programlisting>
+		<para>
+			The table lists the stemmers with the algorithm names of the provider
+			described in <xref linkend="tools.stemmer.light.provider"/>.
+		</para>
+		<informaltable frame="all">
+			<tgroup cols="3">
+				<colspec colname="name" colwidth="2*"/>
+				<colspec colname="class" colwidth="3*"/>
+				<colspec colname="source" colwidth="4*"/>
+				<thead>
+					<row>
+						<entry>Algorithm</entry>
+						<entry>Class</entry>
+						<entry>Rules</entry>
+					</row>
+				</thead>
+				<tbody>
+					<row><entry>english-minimal</entry><entry>EnglishMinimalStemmer</entry>
+						<entry>S-stemmer, Harman, JASIS 1991</entry></row>
+					<row><entry>finnish-light</entry><entry>FinnishLightStemmer</entry>
+						<entry>Savoy, CLEF 2003</entry></row>
+					<row><entry>french-light</entry><entry>FrenchLightStemmer</entry>
+						<entry>Savoy, ACM SAC 2006</entry></row>
+					<row><entry>french-minimal</entry><entry>FrenchMinimalStemmer</entry>
+						<entry>Savoy, JASIS 1999</entry></row>
+					<row><entry>german-light</entry><entry>GermanLightStemmer</entry>
+						<entry>Savoy, ACM SAC 2006</entry></row>
+					<row><entry>german-minimal</entry><entry>GermanMinimalStemmer</entry>
+						<entry>Savoy, Morphologie et recherche d'information</entry></row>
+					<row><entry>hungarian-light</entry><entry>HungarianLightStemmer</entry>
+						<entry>Savoy, ACM SAC 2006</entry></row>
+					<row><entry>italian-light</entry><entry>ItalianLightStemmer</entry>
+						<entry>Savoy, CLEF 2001</entry></row>
+					<row><entry>norwegian-light</entry><entry>NorwegianLightStemmer</entry>
+						<entry>Swedish light rules adapted to Norwegian</entry></row>
+					<row><entry>norwegian-minimal</entry><entry>NorwegianMinimalStemmer</entry>
+						<entry>Norwegian noun plurals</entry></row>
+					<row><entry>portuguese-light</entry><entry>PortugueseLightStemmer</entry>
+						<entry>Savoy, ACM SAC 2006</entry></row>
+					<row><entry>russian-light</entry><entry>RussianLightStemmer</entry>
+						<entry>Dolamic and Savoy, JASIST 2009</entry></row>
+					<row><entry>spanish-light</entry><entry>SpanishLightStemmer</entry>
+						<entry>Savoy, CLEF 2001</entry></row>
+					<row><entry>spanish-minimal</entry><entry>SpanishMinimalStemmer</entry>
+						<entry>Spanish plural formation rules</entry></row>
+					<row><entry>swedish-light</entry><entry>SwedishLightStemmer</entry>
+						<entry>Savoy, CLEF 2003</entry></row>
+					<row><entry>swedish-minimal</entry><entry>SwedishMinimalStemmer</entry>
+						<entry>Swedish noun plurals</entry></row>
+				</tbody>
+			</tgroup>
+		</informaltable>
+	</section>
+	<section xml:id="tools.stemmer.light.input">
+		<title>Case, accents and code points</title>
+		<para>
+			A stemmer takes a word as a tokenizer gives it. It lower-cases the word with
+			<code>StringUtil.toLowerCase</code>, which maps each code point the same way in
+			every locale, and composes it to Unicode Normalization Form C. A capitalized
+			word, a word in capitals and a word with decomposed accents, such as
+			<code>a</code> followed by a combining diaeresis, all have the stem of the
+			lower case composed word, and every stem is lower case NFC.
+		</para>
+		<para>
+			The rules then work on code points: a supplementary character, such as a
+			mathematical letter, counts as one letter in the minimum word lengths, and a
+			surrogate pair is never split. Most stemmers also fold some accented letters
+			to plain ones, each its own set, as the sections below describe. The example is
+			checked by <code>LightStemmerUsageExampleTest</code>.
+		</para>
+		<programlisting language="java"><![CDATA[Stemmer german = new GermanLightStemmer();
+german.stem("HÄUSERN");                 // "haus"
+german.stem("ha\u0308usern");           // "haus"
+
+// Words of fewer than three letters keep their s.
+Stemmer english = new EnglishMinimalStemmer();
+english.stem("xs");                     // "xs"
+english.stem("\uD835\uDC31s");          // "\uD835\uDC31s", a mathematical x]]>
+		</programlisting>
+	</section>
+	<section xml:id="tools.stemmer.light.languages">
+		<title>The stemmers by language</title>
+		<para>
+			Each section names the rules of one language and shows them on a few words.
+			The examples are checked by <code>LightStemmerUsageExampleTest</code>, and
+			<code>LightStemmerRulesTest</code> checks each rule on more words.
+		</para>
+		<section xml:id="tools.stemmer.light.english">
+			<title>English</title>
+			<para>
+				<code>EnglishMinimalStemmer</code> is the S-stemmer from Donna Harman,
+				<citetitle>How Effective Is Suffixing?</citetitle> (JASIS 42(1), 1991). It
+				turns <code>-ies</code> into <code>-y</code> unless an <code>a</code> or
+				<code>e</code> precedes, removes the <code>s</code> of <code>-es</code>
+				unless an <code>a</code>, <code>e</code> or <code>o</code> precedes, and
+				removes a final <code>s</code> unless a <code>u</code> or <code>s</code>
+				precedes. Words of fewer than three letters stay as they are.
+			</para>
+			<programlisting language="java"><![CDATA[Stemmer stemmer = new EnglishMinimalStemmer();
+stemmer.stem("ponies");                 // "pony"
+stemmer.stem("boxes");                  // "boxe"
+stemmer.stem("toes");                   // "toes"
+stemmer.stem("glass");                  // "glass"]]>
+			</programlisting>
+		</section>
+		<section xml:id="tools.stemmer.light.finnish">
+			<title>Finnish</title>
+			<para>
+				<code>FinnishLightStemmer</code> follows Jacques Savoy,
+				<citetitle>Report on CLEF-2003 Monolingual Tracks</citetitle>. It folds
+				<code>ä</code> and <code>å</code> to <code>a</code> and <code>ö</code> to
+				<code>o</code>, removes the clitics <code>-kin</code> and <code>-ko</code>,
+				the case endings such as <code>-ssa</code>, <code>-sta</code>,
+				<code>-lla</code> and <code>-ksi</code>, and a final vowel, and simplifies
+				a doubled <code>k</code>, <code>p</code> or <code>t</code>. Words of fewer
+				than four letters stay as they are.
+			</para>
+			<programlisting language="java"><![CDATA[Stemmer stemmer = new FinnishLightStemmer();
+stemmer.stem("taloissa");               // "talo"
+stemmer.stem("talossakin");             // "talo"
+stemmer.stem("päivää");                 // "paiv"]]>
+			</programlisting>
+		</section>
+		<section xml:id="tools.stemmer.light.french">
+			<title>French</title>
+			<para>
+				<code>FrenchLightStemmer</code> is the light stemmer of Jacques Savoy,
+				<citetitle>Light Stemming Approaches for the French, Portuguese, German and
+				Hungarian Languages</citetitle> (ACM SAC 2006). It removes the plural
+				<code>-s</code> and <code>-x</code>, turning <code>-aux</code> into
+				<code>-al</code>, then one derivational suffix such as <code>-ement</code>,
+				<code>-ation</code> or <code>-isation</code>, and finally folds accents,
+				removes doubled letters and a final <code>-r</code> or <code>-e</code>.
+				<code>FrenchMinimalStemmer</code> follows Jacques Savoy,
+				<citetitle>A Stemming Procedure and Stopword List for General French
+				Corpora</citetitle> (JASIS 50(10), 1999): it only turns <code>-aux</code>
+				into <code>-al</code> and removes a final <code>-s</code>, <code>-r</code>,
+				<code>-e</code>, <code>-é</code> and a doubled letter, from words of six
+				letters or more.
+			</para>
+			<programlisting language="java"><![CDATA[Stemmer light = new FrenchLightStemmer();
+light.stem("chevaux");                  // "cheval"
+light.stem("rapidement");               // "rapid"
+light.stem("nationalisation");          // "national"
+
+Stemmer minimal = new FrenchMinimalStemmer();
+minimal.stem("chevaux");                // "cheval"
+minimal.stem("journées");               // "journ"
+minimal.stem("nationalisation");        // "nationalisation"]]>
+			</programlisting>
+		</section>
+		<section xml:id="tools.stemmer.light.german">
+			<title>German</title>
+			<para>
+				<code>GermanLightStemmer</code> is the light stemmer of the ACM SAC 2006
+				paper. It folds umlauts and the other accents on <code>a</code>,
+				<code>o</code>, <code>i</code> and <code>u</code>, then removes one of
+				<code>-ern</code>, <code>-em</code>, <code>-en</code>, <code>-er</code>,
+				<code>-es</code>, <code>-e</code> or an <code>-s</code> after certain
+				consonants, and after that one of <code>-est</code>, <code>-er</code>,
+				<code>-en</code> or <code>-st</code>. <code>GermanMinimalStemmer</code>
+				follows Jacques Savoy, <citetitle>Morphologie et recherche
+				d'information</citetitle>: it folds <code>ä</code>, <code>ö</code> and
+				<code>ü</code> and removes <code>-nen</code>, <code>-en</code>,
+				<code>-se</code>, <code>-es</code>, <code>-er</code> or one final
+				<code>n</code>, <code>e</code>, <code>s</code> or <code>r</code> from words
+				of five letters or more.
+			</para>
+			<programlisting language="java"><![CDATA[Stemmer light = new GermanLightStemmer();
+light.stem("Häusern");                  // "haus"
+light.stem("schönsten");                // "schon"
+
+Stemmer minimal = new GermanMinimalStemmer();
+minimal.stem("Häuser");                 // "haus"
+minimal.stem("schönsten");              // "schonst"]]>
+			</programlisting>
+		</section>
+		<section xml:id="tools.stemmer.light.hungarian">
+			<title>Hungarian</title>
+			<para>
+				<code>HungarianLightStemmer</code> is the light stemmer of the ACM SAC
+				2006 paper. It folds the accented vowels, including <code>ő</code> and
+				<code>ű</code>, then removes a case ending such as <code>-ban</code>,
+				<code>-nak</code> or <code>-t</code>, a possessive ending and the plural
+				<code>-k</code>, and a final vowel.
+			</para>
+			<programlisting language="java"><![CDATA[Stemmer stemmer = new HungarianLightStemmer();
+stemmer.stem("házakban");               // "haz"
+stemmer.stem("embereknek");             // "ember"
+stemmer.stem("könyvek");                // "konyv"]]>
+			</programlisting>
+		</section>
+		<section xml:id="tools.stemmer.light.italian">
+			<title>Italian</title>
+			<para>
+				<code>ItalianLightStemmer</code> follows Jacques Savoy,
+				<citetitle>Report on CLEF-2001 Experiments</citetitle> (LNCS 2406). From
+				words of six letters or more, it folds accents and removes the final vowel,
+				together with an <code>h</code> or <code>i</code> before it as in
+				<code>-che</code>, <code>-ghi</code>, <code>-ie</code> or <code>-io</code>.
+			</para>
+			<programlisting language="java"><![CDATA[Stemmer stemmer = new ItalianLightStemmer();
+stemmer.stem("ragazzi");                // "ragazz"
+stemmer.stem("amiche");                 // "amic"
+stemmer.stem("gatti");                  // "gatti", five letters]]>
+			</programlisting>
+		</section>
+		<section xml:id="tools.stemmer.light.norwegian">
+			<title>Norwegian</title>
+			<para>
+				The Norwegian rules adapt those of the Swedish light stemmer to the two
+				written standards, Bokmål and Nynorsk. A stemmer is built for one or both,
+				named by <code>NorwegianVariety</code>, because some endings belong to one
+				standard only: <code>-ane</code> and <code>-ande</code> are Nynorsk,
+				<code>-het</code> and <code>-st</code> are Bokmål.
+				<code>NorwegianLightStemmer</code> removes noun, adjective and
+				derivational endings; <code>NorwegianMinimalStemmer</code> removes noun
+				plurals and the genitive <code>-s</code> only.
+			</para>
+			<programlisting language="java"><![CDATA[Stemmer bokmaal = new NorwegianLightStemmer(NorwegianVariety.BOKMAAL);
+bokmaal.stem("hemmeligheten");          // "hemmelig"
+bokmaal.stem("gutane");                 // "gutan"
+
+Stemmer nynorsk = new NorwegianLightStemmer(NorwegianVariety.NYNORSK);
+nynorsk.stem("gutane");                 // "gut"
+nynorsk.stem("tryggleiken");            // "trygg"
+
+Stemmer minimal =
+    new NorwegianMinimalStemmer(NorwegianVariety.BOKMAAL, NorwegianVariety.NYNORSK);
+minimal.stem("husene");                 // "hus"
+minimal.stem("gutar");                  // "gut"]]>
+			</programlisting>
+		</section>
+		<section xml:id="tools.stemmer.light.portuguese">
+			<title>Portuguese</title>
+			<para>
+				<code>PortugueseLightStemmer</code> is the light stemmer of the ACM SAC 2006
+				paper. It turns plurals into singulars, as <code>-ões</code> into
+				<code>-ão</code>, <code>-ns</code> into <code>-m</code> and
+				<code>-ais</code> into <code>-al</code>, removes <code>-mente</code>, turns
+				feminine forms into masculine ones, removes a final <code>-a</code>,
+				<code>-e</code> or <code>-o</code>, and folds accents last.
+			</para>
+			<programlisting language="java"><![CDATA[Stemmer stemmer = new PortugueseLightStemmer();
+stemmer.stem("doutores");               // "doutor"
+stemmer.stem("lençóis");                // "lencol"
+stemmer.stem("gostosa");                // "gostos"]]>
+			</programlisting>
+		</section>
+		<section xml:id="tools.stemmer.light.russian">
+			<title>Russian</title>
+			<para>
+				<code>RussianLightStemmer</code> follows Ljiljana Dolamic and Jacques Savoy,
+				<citetitle>Indexing and Searching Strategies for the Russian
+				Language</citetitle> (JASIST 60(12), 2009). It removes one case ending,
+				then a final soft sign, <code>и</code> or a doubled <code>н</code>.
+			</para>
+			<programlisting language="java"><![CDATA[Stemmer stemmer = new RussianLightStemmer();
+stemmer.stem("книгами");                // "книг"
+stemmer.stem("столов");                 // "стол"]]>
+			</programlisting>
+		</section>
+		<section xml:id="tools.stemmer.light.spanish">
+			<title>Spanish</title>
+			<para>
+				<code>SpanishLightStemmer</code> follows the CLEF 2001 report. From words
+				of five letters or more, it folds accents and removes a final
+				<code>-o</code>, <code>-a</code> or <code>-e</code>, or the plural
+				<code>-os</code>, <code>-as</code> or <code>-es</code>, turning
+				<code>-ces</code> into <code>-z</code>.
+				<code>SpanishMinimalStemmer</code> applies the plural formation rules of
+				<citetitle>Plural (formación)</citetitle> in Wikilengua backwards: it keeps
+				invariant words such as <code>crisis</code> and <code>lunes</code>, knows a
+				few irregular plurals such as <code>clubes</code>, and otherwise turns the
+				plural into the singular, without accents.
+			</para>
+			<programlisting language="java"><![CDATA[Stemmer light = new SpanishLightStemmer();
+light.stem("chicas");                   // "chic"
+light.stem("veces");                    // "vez"
+
+Stemmer minimal = new SpanishMinimalStemmer();
+minimal.stem("chicas");                 // "chica"
+minimal.stem("jerséis");                // "jersey"
+minimal.stem("crisis");                 // "crisis"]]>
+			</programlisting>
+		</section>
+		<section xml:id="tools.stemmer.light.swedish">
+			<title>Swedish</title>
+			<para>
+				<code>SwedishLightStemmer</code> follows the CLEF 2003 report. It removes
+				the genitive <code>-s</code> and then one ending, such as
+				<code>-heten</code>, <code>-orna</code>, <code>-are</code> or
+				<code>-en</code>; <code>å</code>, <code>ä</code> and <code>ö</code> stay.
+				<code>SwedishMinimalStemmer</code> removes the genitive <code>-s</code> and
+				the noun plural endings only.
+			</para>
+			<programlisting language="java"><![CDATA[Stemmer light = new SwedishLightStemmer();
+light.stem("flickorna");                // "flick"
+light.stem("hemligheten");              // "hemlig"
+
+Stemmer minimal = new SwedishMinimalStemmer();
+minimal.stem("flickorna");              // "flick"
+minimal.stem("hemligheten");            // "hemlighet"]]>
+			</programlisting>
+		</section>
 	</section>
 	<section xml:id="tools.stemmer.light.provider">
 		<title>Choosing a stemmer by name</title>
@@ -64,27 +349,26 @@ new GermanLightStemmer().stem(prepared);             // "haus"]]>
 			The add-on registers <code>LightStemmerAnnotatorProvider</code> as a
 			<code>DocumentAnnotatorProvider</code> under the name
 			<code>light-stemmer</code>. A configuration names the stemmer in the
-			<code>algorithm</code> option: <code>english-minimal</code>,
-			<code>finnish-light</code>, <code>french-light</code>,
-			<code>french-minimal</code>, <code>german-light</code>,
-			<code>german-minimal</code>, <code>hungarian-light</code>,
-			<code>italian-light</code>, <code>norwegian-light</code>,
-			<code>norwegian-minimal</code>, <code>portuguese-light</code>,
-			<code>russian-light</code>, <code>spanish-light</code>,
-			<code>spanish-minimal</code>, <code>swedish-light</code> or
-			<code>swedish-minimal</code>. The Norwegian stemmers also take a
+			<code>algorithm</code> option, with a name from the table in
+			<xref linkend="tools.stemmer.light"/>. The Norwegian stemmers also take a
 			<code>variety</code> option: <code>bokmaal</code>, the default,
-			<code>nynorsk</code> or <code>both</code>. The provider creates a
-			<code>StemmerAnnotator</code>, which writes the <code>stems</code> layer.
-			These names do not overlap the Snowball names of the core
-			<code>stemmer</code> provider, so both can be installed together.
+			<code>nynorsk</code> or <code>both</code>. Names and values are compared
+			ignoring case; any other option, or a location, makes the spec unsupported.
+			The provider creates a <code>StemmerAnnotator</code>, which writes the
+			<code>stems</code> layer, one stem per token. These names do not overlap the
+			Snowball names of the core <code>stemmer</code> provider, so both can be
+			installed together. The example is checked by
+			<code>LightStemmerUsageExampleTest</code>.
 		</para>
-		<programlisting language="java"><![CDATA[
-ProviderSpec spec = ProviderSpec.of(Map.of(
+		<programlisting language="java"><![CDATA[ProviderSpec spec = ProviderSpec.of(Map.of(
     "algorithm", "norwegian-light", "variety", "nynorsk"));
 DocumentAnnotator stems = Providers.of(DocumentAnnotatorProvider.class)
     .select(spec)
-    .create(spec);]]>
+    .create(spec);
+Document document = new TokenizerAnnotator(SimpleTokenizer.INSTANCE)
+    .annotate(Document.of("Gutane song om tryggleiken."));
+stems.annotate(document).get(StemmerAnnotator.STEMS);
+    // stems "gut", "song", "om", "trygg" and "."]]>
 		</programlisting>
 	</section>
 </chapter>
