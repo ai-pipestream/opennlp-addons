@@ -17,7 +17,9 @@
 
 	<title>Gazetteers and Geocoding</title>
 	<para>These APIs and implementations are provided by
-		<code>org.apache.opennlp.addons:geo</code>. Their Java packages are unchanged.
+		<code>org.apache.opennlp.addons:geo</code>, in the packages
+		<code>opennlp.tools.geo</code> (the contracts and records) and
+		<code>opennlp.geo</code> (the implementations).
 	</para>
 
 	<section xml:id="tools.geo.overview">
@@ -46,8 +48,45 @@
 			between. All are immutable and thread-safe after loading, so one
 			instance can be shared across threads.
 		</para>
+	</section>
+
+	<section xml:id="tools.geo.records">
+		<title>Place records</title>
 		<para>
-			All five share one name-matching rule: indexed names and queries are
+			A <code>GazetteerEntry</code> checks its fields when it is built: the
+			source, record id and name must not be blank, the country code is null
+			or two ASCII capital letters, the population is not negative, and every
+			attribute is an <code>AttributeValue</code> carrying the value, the
+			dataset it came from, and free-text notes. A <code>GeoPoint</code>
+			holds WGS84 decimal degrees and rejects a latitude outside
+			<code>[-90, 90]</code> or a longitude outside <code>[-180, 180]</code>.
+			A <code>GeoBoundingBox</code> follows RFC 7946: a box whose west edge
+			is greater than its east edge crosses the antimeridian, and
+			<code>contains</code> and <code>center</code> honor that. The example
+			is checked by <code>GazetteerUsageExampleTest</code>.
+			<programlisting language="java"><![CDATA[
+GeoBoundingBox fiji = new GeoBoundingBox(177.0, -21.0, -178.0, -12.0);
+GazetteerEntry suva = new GazetteerEntry("atlas", "suva", "Suva", List.of(),
+    new GeoPoint(-18.13302, 178.44171), fiji, "FJ", List.of("Central"), 175399L,
+    GazetteerEntry.FEATURE_CLASS_CITY,
+    Map.of(GazetteerEntry.ATTRIBUTE_KEY_WIKIDATA, new AttributeValue("Q38807", "atlas", "")));
+
+fiji.contains(suva.location());               // true, west of the antimeridian
+fiji.contains(new GeoPoint(-17.8, -179.0));   // true, east of it
+fiji.contains(new GeoPoint(-17.8, 0.0));      // false
+fiji.center();                                // new GeoPoint(-16.5, 179.5)
+
+new GeoPoint(91.0, 0.0);
+// IllegalArgumentException: latitude must be in [-90, 90], got: 91.0]]>
+			</programlisting>
+		</para>
+	</section>
+
+	<section xml:id="tools.geo.matching">
+		<title>Name matching and ranking</title>
+		<para>
+			The five gazetteers of this module share one name-matching rule:
+			indexed names and queries are
 			split into UAX #29 word tokens, each token is normalized to NFKC, full
 			case folded without a locale, and accent folded, typographic
 			apostrophes become the ASCII apostrophe, invisible format characters
@@ -63,7 +102,25 @@
 			exactly by <code>byId</code>, and an <code>OverlayGazetteer</code>
 			over any two of these resolves a mention the same way on both sides.
 			<code>GazetteerFoldingRuleTest</code> pins the rule for every
-			implementation.
+			implementation, with names in Latin, Greek, Cyrillic, Arabic,
+			Devanagari, Thai and Han script and outside the Basic Multilingual
+			Plane. A name matches whole: a query for one word of a
+			two-word name finds nothing. The example is checked by
+			<code>GazetteerUsageExampleTest</code>.
+			<programlisting language="java"><![CDATA[
+GazetteerEntry ivoryCoast = new GazetteerEntry("atlas", "ci", "Côte d'Ivoire",
+    List.of(), new GeoPoint(7.54, -5.55), "CI", List.of(), 0L,
+    GazetteerEntry.FEATURE_CLASS_ADMIN, Map.of());
+GazetteerEntry giessen = new GazetteerEntry("atlas", "gi", "Gießen",
+    List.of(), new GeoPoint(50.58, 8.68), "DE", List.of(), 0L,
+    GazetteerEntry.FEATURE_CLASS_CITY, Map.of());
+Gazetteer gazetteer = InMemoryGazetteer.fromEntries(List.of(ivoryCoast, giessen));
+
+gazetteer.lookup("COTE D’IVOIRE");   // [ivoryCoast]: case, accent and apostrophe fold
+gazetteer.lookup("Côte\nd'Ivoire");  // [ivoryCoast]: a line break is one space
+gazetteer.lookup("GIESSEN");         // [giessen]: full case folding maps ß to ss
+gazetteer.lookup("Cote");            // []: a name matches whole]]>
+			</programlisting>
 		</para>
 		<para>
 			These implementations order name matches by population descending.
@@ -72,6 +129,56 @@
 			source and record id in lexical order. Their <code>byRegion</code>
 			method uses the same order among all entries in the requested country.
 			Record ids are strings: <code>10</code> sorts before <code>2</code>.
+		</para>
+	</section>
+
+	<section xml:id="tools.geo.bundled">
+		<title>The bundled gazetteer</title>
+		<para>
+			<code>BundledGazetteer.getInstance()</code> returns the shared gazetteer
+			over the bundled table: 7,342 populated places derived from the public
+			domain Natural Earth dataset, each with its country, first-level region,
+			population estimate, and its Wikidata, GeoNames and Who's On First
+			identifiers as attributes. The table is parsed once, on first use, so
+			location lookup works with no download or configuration. Its names are
+			ASCII: <code>Zürich</code> finds the row named <code>Zurich</code>
+			through the shared folding, but a name in a script without an ASCII
+			folding, such as Tokyo written in Japanese, finds nothing. How the table is
+			derived and regenerated is described in
+			<code>dev/README-gazetteer-data.md</code>. The example is checked by
+			<code>GazetteerUsageExampleTest</code>.
+			<programlisting language="java"><![CDATA[
+Gazetteer gazetteer = BundledGazetteer.getInstance();
+
+GazetteerEntry zurich = gazetteer.lookup("Zürich").get(0);
+// zurich.name() = "Zurich", zurich.countryCode() = "CH"
+// zurich.attributes().get(GazetteerEntry.ATTRIBUTE_KEY_WIKIDATA).value() = "Q72"
+
+String largest = gazetteer.byRegion("jp").orElseThrow().name();
+// largest = "Tokyo": the most populous place of the country]]>
+			</programlisting>
+		</para>
+	</section>
+
+	<section xml:id="tools.geo.memory">
+		<title>In-memory gazetteers</title>
+		<para>
+			<code>InMemoryGazetteer.fromEntries</code> indexes place records the
+			caller already holds, for example rows of a database table or records
+			fetched from a service, with the same matching and ranking as the
+			file-backed gazetteers and without a file in between. A record id may
+			appear once per source. The bundled table is not loaded. The example is
+			checked by <code>GazetteerUsageExampleTest</code>.
+			<programlisting language="java"><![CDATA[
+GazetteerEntry depot = new GazetteerEntry("fleet", "depot-7", "Nordhafen Depot",
+    List.of("Depot 7"), new GeoPoint(53.54, 9.98), "DE", List.of("Hamburg"), 0L,
+    GazetteerEntry.FEATURE_CLASS_POI, Map.of());
+Gazetteer gazetteer = InMemoryGazetteer.fromEntries(List.of(depot));
+
+gazetteer.lookup("DEPOT 7");          // [depot]: alternate names match too
+gazetteer.byId("fleet", "depot-7");   // Optional[depot]
+gazetteer.byRegion("de");             // Optional[depot]]]>
+			</programlisting>
 		</para>
 	</section>
 
@@ -98,7 +205,8 @@
 			stored as provided on the entry and is not parsed or matched. The
 			following file, whose columns are separated by single tab characters,
 			defines a plant with an address attribute and a campus located through
-			its bounding box alone.
+			its bounding box alone. The file is checked by
+			<code>OverlayGazetteerExampleTest</code>, which loads it as printed.
 			<programlisting><![CDATA[
 # id	name	alternates	lat	lon	cc	class	pop	bbox	containment	attributes
 plant-3	Acme Plant 3	Plant 3|The Plant	33.75	-84.39	US	POI	0		Georgia|Fulton County	address=123 Main St, Atlanta GA 30303
@@ -107,8 +215,8 @@ campus-east	Acme Campus East				US	POI	0	-84.5,33.6,-84.2,33.9]]>
 		</para>
 		<para>
 			With equal populations and feature classes, the record id determines
-			the country representative regardless of file order. This example is
-			covered by <code>GazetteerRegionRankingTest</code>.
+			the country representative regardless of file order. The example is
+			checked by <code>GazetteerRegionRankingTest</code>.
 			<programlisting language="java"><![CDATA[
 String input =
     "2\tRegion Candidate\t\t1\t2\tUS\tCITY\t500\n"
@@ -137,8 +245,7 @@ String representative = gazetteer.byRegion("us").orElseThrow().recordId();
 			alternate name by the shared folding rule described above, so
 			accent-free queries hit accented places even when the ASCII name
 			column is empty. Candidates return ranked by population descending.
-			<code>GeoNamesGazetteerTest</code> covers the loading and ranking
-			shown here.
+			The example is checked by <code>GeoNamesGazetteerTest</code>.
 			<programlisting language="java"><![CDATA[
 GeoNamesGazetteer gazetteer = GeoNamesGazetteer.load(Path.of("cities500.txt"));
 
@@ -168,12 +275,41 @@ List<GazetteerEntry> candidates = gazetteer.lookup("Paris");
 			See <code>dev/README-gazetteer-data.md</code> for the Maven command.
 			Its Jackson and DuckDB dependencies are limited to developer tooling;
 			they are not runtime dependencies of <code>geo</code>.
-			<code>OvertureGazetteerTest</code> covers the lookups shown here.
+			The example is checked by <code>OvertureGazetteerTest</code>.
 			<programlisting language="java"><![CDATA[
 OvertureGazetteer gazetteer = OvertureGazetteer.load(Path.of("divisions.tsv"));
 
 // gazetteer.lookup("Australia").get(0).countryCode() = "AU"
 // gazetteer.lookup("Bavaria").get(0).featureClass() = GazetteerEntry.FEATURE_CLASS_ADMIN]]>
+			</programlisting>
+		</para>
+	</section>
+
+	<section xml:id="tools.geo.tables">
+		<title>Reading tables</title>
+		<para>
+			Every table reader of this module, for user, GeoNames, Overture,
+			suppression and containment tables and the bundled table, reads strict
+			UTF-8 and skips a leading byte order mark, so a file saved with one by a
+			spreadsheet program or text editor loads like any other. Except in the
+			Who's On First CSV, which is not line based, blank lines, including
+			lines of Unicode spaces only, are skipped, and so are lines starting
+			with <code>#</code> in every format but the GeoNames table, which has
+			no comments. A malformed row throws an
+			<code>InvalidFormatException</code> that names its line, counted from
+			one with comment and blank lines included, and a gazetteer table
+			without data rows is rejected. Malformed UTF-8 throws a
+			<code>CharacterCodingException</code>. The example is checked by
+			<code>GazetteerUsageExampleTest</code>.
+			<programlisting language="java"><![CDATA[
+String table = "\uFEFF# id\tname\talternates\tlat\tlon\tcc\n"
+    + "hq\tHead Office\t\t52.52\t13.40\tDE\n"
+    + "\n"
+    + "lab\tResearch Lab\t\t52,51\t13.38\tDE\n";
+InputStream in = new ByteArrayInputStream(table.getBytes(StandardCharsets.UTF_8));
+
+UserGazetteer.load(in, "sites");
+// InvalidFormatException: line 4 is not a gazetteer row: For input string: "52,51"]]>
 			</programlisting>
 		</para>
 	</section>
@@ -188,7 +324,10 @@ OvertureGazetteer gazetteer = OvertureGazetteer.load(Path.of("divisions.tsv"));
 			downstream picks the changes up without knowing they exist. Additions
 			rank first in lookups. Suppressions hide entries of the base only,
 			never additions, so a rule plus an addition with the same name replaces
-			a base entry.
+			a base entry. An addition with the source and record id of a base entry
+			replaces that entry directly: the base copy is hidden from every query,
+			including a lookup by a name only the base copy has and
+			<code>byRegion</code> for its country.
 		</para>
 		<para>
 			Without suppression rules, records from distinct sources remain
@@ -214,7 +353,8 @@ Mobile	US	CITY]]>
 		<para>
 			The composed gazetteer then answers lookups from both sides: the
 			customer file wins for its own names, and the suppressed city is gone
-			from every query.
+			from every query. The example is checked by
+			<code>OverlayGazetteerExampleTest</code>.
 			<programlisting language="java"><![CDATA[
 Gazetteer base = BundledGazetteer.getInstance();
 Gazetteer customer = UserGazetteer.load(Path.of("customer_places.txt"), "customer");
@@ -251,9 +391,8 @@ gazetteer.lookup("Tokyo");     // unaffected base entries stay visible]]>
 		<para>
 			The following complete implementation serves an application-internal
 			store from two maps. It lives in the project's test sources as
-			<code>CrmGazetteer</code>, ready to copy, and
-			<code>CustomGazetteerExampleTest</code> covers the behavior shown
-			here.
+			<code>CrmGazetteer</code>, ready to copy. The examples are checked by
+			<code>CustomGazetteerExampleTest</code>.
 			<programlisting language="java"><![CDATA[
 final class CrmGazetteer implements Gazetteer {
 
@@ -343,8 +482,9 @@ gazetteer.lookup("Tokyo");   // the base still answers everything else]]>
 			tables load without conversion. No hierarchy data is bundled; the
 			user supplies the tables, and the license of a supplied table stays
 			with its files. Places can also be added directly through the
-			builder. <code>ContainmentSpineTest</code> covers the chain shown
-			here.
+			builder. Both table formats are read like the gazetteer tables, as
+			described in <xref linkend="tools.geo.tables"/>. The example is checked
+			by <code>ContainmentSpineTest</code>.
 			<programlisting language="java"><![CDATA[
 ContainmentSpine spine = ContainmentSpine.builder()
     .add("85865587", "421205765", "Park Slope", "neighbourhood")
@@ -366,9 +506,11 @@ List<PlaceAncestor> chain = spine.ancestors("85865587");
 		<para>
 			A <code>Geocoder</code> turns location mention spans into
 			<code>GeoResolution</code> records against a <code>Gazetteer</code>.
-			<code>PopulationPriorGeocoder</code> picks the most populous candidate for
-			each mention; unresolved mentions are omitted.
-			<code>GeocoderUsageExampleTest</code> covers the workflow shown here.
+			Each resolution pairs the mention span with the chosen entry and a
+			confidence. <code>PopulationPriorGeocoder</code> picks the most
+			populous candidate for each mention, ranked as described in
+			<xref linkend="tools.geo.matching"/>; unresolved mentions are omitted.
+			The example is checked by <code>GeocoderUsageExampleTest</code>.
 			<programlisting language="java"><![CDATA[
 Geocoder geocoder = new PopulationPriorGeocoder(gazetteer);
 String text = "She grew up in Springfield.";
@@ -388,8 +530,9 @@ List<GeoResolution> resolutions = geocoder.resolve(text, List.of(mention));
 			other mentions: among a mention's candidates it prefers the one
 			closest to where the other mentions point, because places named
 			together tend to lie together. A lone ambiguous mention keeps the
-			population prior. <code>SpatialCoherenceGeocoderTest</code> covers
-			both behaviors shown here.
+			population prior. A name repeated in the text is not its own context:
+			three mentions of Paris next to Dallas and Houston resolve like one.
+			The example is checked by <code>SpatialCoherenceGeocoderTest</code>.
 			<programlisting language="java"><![CDATA[
 Geocoder geocoder = new SpatialCoherenceGeocoder(gazetteer);
 String text = "the tour hits Dallas, Paris and Houston";
