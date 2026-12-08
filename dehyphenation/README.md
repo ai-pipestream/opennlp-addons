@@ -31,8 +31,14 @@ snapshots; Maven version ranges may select branch snapshots ahead of releases.
 ## Contents
 
 `DehyphenationCharSequenceNormalizer` joins a word that a hyphen and a line break split,
-such as `litiga-` and `tion`, and maps the joined word back to the original text. An
-optional lexicon decides whether a hyphen at a break is kept, as in `well-known`.
+such as `litiga-` and `tion`, and maps the joined word back to the original text. The
+default rules keep the hyphen before a capitalized continuation and next to Han, kana and
+Hangul letters. An optional lexicon, any `Predicate<CharSequence>` such as a word list or a
+Hunspell or Morfologik dictionary, decides whether a hyphen at a break is kept, as in
+`well-known`; it is asked only about words that contain a break.
 `RetokenizingTermVectorAnnotator` tokenizes the normalized text and writes the
-`opennlp:term-vectors` layer, so a joined word becomes one term. The manual chapter
-"De-hyphenation" lists the hyphens, line breaks and the cases that keep the hyphen.
+`opennlp:term-vectors` layer, so a joined word becomes one term.
+
+The manual chapter "De-hyphenation" lists the hyphens and line breaks, the compound and
+lexicon rules, the words the lexicon is asked about, offsets and the pipeline order. Its
+examples run as `DehyphenationManualExampleTest`.

@@ -21,7 +21,6 @@ import java.util.List;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -46,25 +45,6 @@ class RetokenizingTermVectorAlignmentTest {
   private static final String[] BREAKS = {
       "\n", "\u000B", "\f", "\r", "\r\n", "\u0085", "\u2028", "\u2029"
   };
-
-  /** Checks the manual example's term, count and source-text extraction. */
-  @Test
-  void testManualExample() {
-    final OffsetAwareNormalizer pipeline = TextNormalizer.builder()
-        .with(DehyphenationCharSequenceNormalizer.getInstance())
-        .fullCaseFold()
-        .buildAligned();
-
-    final Document annotated = new RetokenizingTermVectorAnnotator(
-        pipeline, WhitespaceTokenizer.INSTANCE).annotate(Document.of("word litiga-\ntion word"));
-    final TermVector term = annotated.get(TermVectorAnnotator.TERM_VECTORS).get(1).value();
-    final String original = term.spans().get(0).getCoveredText(annotated.text()).toString();
-
-    assertEquals("litigation", term.term());
-    assertEquals(1, term.frequency());
-    assertEquals("litiga-\ntion", original);
-    assertEquals(List.of(new Span(5, 17)), term.spans());
-  }
 
   /**
    * Supplies the supported hyphens and breaks in each vector mode.

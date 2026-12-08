@@ -49,11 +49,13 @@ import opennlp.tools.util.normalizer.UnicodeWhitespace;
  *
  * <p>Breaks follow {@link UnicodeWhitespace#lineBreaks()}; CRLF counts as one.
  * The set is wider than {@link StringUtil#isLineTerminator(int)}: a vertical tab, which
- * word processors export for a manual line break, and a form feed, which PDF text
- * extraction writes at a page end, break a line too. Additional line breaks prevent a
- * join. Indentation follows
- * {@link StringUtil#isUnicodeWhitespace(char)}, excluding line breaks.
- * Letter checks support supplementary code points. Offsets use UTF-16 code units.</p>
+ * word processors export for a manual line break, and a form feed, which marks a page end
+ * in PDF text extraction, break a line too. Additional line breaks prevent a join, so a
+ * page break written next to a line break, as in {@code "litiga-\n\ftion"}, and a blank
+ * line keep the hyphen and the breaks. Indentation follows
+ * {@link StringUtil#isUnicodeWhitespace(char)}, excluding line breaks. A hyphen and break
+ * at the end of the text are kept. Letter checks support supplementary code points, and
+ * an unpaired surrogate is not a letter. Offsets use UTF-16 code units.</p>
  *
  * <p>A capitalized word after the break, as in {@code "Anglo-\nAmerican"} or
  * {@code "NATO-\nGipfel"}, is the second part of a compound and keeps the hyphen. Text in
@@ -65,9 +67,8 @@ import opennlp.tools.util.normalizer.UnicodeWhitespace;
  *
  * <p>By default no dictionary is used: {@code "well-\nknown"} becomes
  * {@code "wellknown"}. A normalizer built with a lexicon decides per break instead, and
- * removes the line break and indentation in every case. The lexicon is asked about whole
- * words, and about their lowercase form when that differs. Consecutive breaks in one
- * word, as in {@code "mother-\nin-\nlaw"}, are decided together:</p>
+ * removes the line break and indentation in every case. Consecutive breaks in one word,
+ * as in {@code "mother-\nin-\nlaw"}, form a chain that is decided together:</p>
  * <ol>
  *   <li>When the word without the hyphens at the breaks is known, they are all deleted,
  *   as in {@code "litiga-\ntion"} or {@code "Mc-\nDonald"}.</li>
@@ -75,15 +76,30 @@ import opennlp.tools.util.normalizer.UnicodeWhitespace;
  *   known, as in {@code "well-\nknown"}.</li>
  *   <li>Otherwise the fewest hyphens are kept for which the hyphenated word is known, as
  *   in {@code "co-\nop"}.</li>
- *   <li>Otherwise, and for chains of more than eight breaks, each hyphen is kept when the
- *   hyphenated pair or both of its parts are known, or when the word after the break is
- *   capitalized.</li>
+ *   <li>Otherwise each hyphen is kept when the hyphenated pair or both of its parts are
+ *   known, or when the word after the break is capitalized.</li>
  * </ol>
- * <p>A soft hyphen is always deleted. A kept hyphen is kept as written.
- * Text without a matching break is returned without copying. Aligned normalization
- * maps joined-word spans back to the original text, including the deleted break.
- * Use {@link opennlp.tools.dehyphenation.RetokenizingTermVectorAnnotator} to build
- * term vectors from the joined words.</p>
+ * <p>Rules 2 and 3 try up to 2<sup>n</sup> choices for a chain of n breaks, so a chain of
+ * more than eight breaks goes from rule 1 to rule 4. A soft hyphen is always deleted, and
+ * a chain of soft hyphens is joined without a lookup. A kept hyphen is kept as written.</p>
+ *
+ * <p>Only words that contain a qualifying break are looked up. A word is a
+ * run of letters, decimal digits and combining marks; {@code U+002D}, {@code U+00AD},
+ * {@code U+2010} and {@code U+2011} between two letters or digits on one line belong to
+ * it, and any other character, such as an apostrophe, ends it, so {@code "l'appli-\ncation"}
+ * is looked up as {@code "application"}. The lexicon gets each hyphen as {@code U+002D}
+ * and no soft hyphen, and gets the lowercase form after the written one when they differ.
+ * Each word is looked up at most once per chain.</p>
+ *
+ * <p>Text without a matching break is returned without copying. Aligned normalization
+ * maps joined-word spans back to the original text, including the deleted break; the
+ * parts of a word whose hyphen is kept map to their own text. Use
+ * {@link RetokenizingTermVectorAnnotator} to build term vectors from the joined words.</p>
+ *
+ * <p>Instances keep no state between calls. The shared instance is thread-safe, and an
+ * instance with a lexicon is thread-safe when the lexicon is. Deserializing a normalizer
+ * without a lexicon returns {@link #getInstance()}; one with a lexicon is serializable
+ * when the lexicon is.</p>
  *
  * @since 3.0.0
  */
@@ -125,17 +141,22 @@ public class DehyphenationCharSequenceNormalizer implements OffsetAwareNormalize
   private record Break(int hyphen, int end) {
   }
 
-  /** Initializes a normalizer that applies the default rules, without a lexicon. */
+  /**
+   * Initializes a normalizer that applies the default rules, without a lexicon. It behaves
+   * like {@link #getInstance()}.
+   */
   public DehyphenationCharSequenceNormalizer() {
     lexicon = null;
   }
 
   /**
    * Initializes a normalizer whose lexicon decides whether a hyphen at a line break is
-   * kept. A lexicon such as a Hunspell or Morfologik dictionary, or a word list, fits.
+   * kept. Any word test fits, such as a word list or a Hunspell or Morfologik dictionary.
+   * The class documentation lists the rules and the words the lexicon is asked about.
    *
    * @param lexicon The test for known words. Must not be {@code null}. It must be safe
-   *                for concurrent use if the normalizer is shared between threads.
+   *                for concurrent use if the normalizer is shared between threads, and
+   *                serializable if the normalizer is serialized.
    * @throws IllegalArgumentException Thrown if {@code lexicon} is {@code null}.
    */
   public DehyphenationCharSequenceNormalizer(Predicate<CharSequence> lexicon) {

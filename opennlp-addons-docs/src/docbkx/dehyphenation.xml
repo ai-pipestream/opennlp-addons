@@ -14,94 +14,298 @@
 	language governing permissions and limitations under the License. -->
 
 <chapter xml:id="addons.dehyphenation" xmlns:xlink="http://www.w3.org/1999/xlink">
-<title>De-hyphenation</title>
+
+	<title>De-hyphenation</title>
+
 	<section xml:id="tools.normalizer.dehyphenation">
-		<title>De-hyphenation and re-tokenizing term vectors</title>
+		<title>Introduction</title>
 		<para>
-			<code>DehyphenationCharSequenceNormalizer</code> joins words split at a
-			line break, such as <code>"litiga-\ntion"</code> to <code>"litigation"</code>.
-			A letter, optionally followed by combining marks, must precede the hyphen,
-			and a letter must follow the break. Spaces between the hyphen and the break,
-			which PDF and OCR output often leaves, and the indentation of the next line
-			are deleted with the hyphen, so <code>"litiga- \n  tion"</code> becomes
-			<code>"litigation"</code> as well. The supported hyphens are
-			<code>U+002D</code>, the soft hyphen <code>U+00AD</code>, <code>U+2010</code>,
-			and the hyphens other scripts use at a line end: <code>U+058A</code> (Armenian),
-			<code>U+1400</code> (Canadian syllabics), <code>U+2E17</code> (Fraktur) and
-			<code>U+10EAD</code> (Yezidi). Dashes, the non-breaking hyphen <code>U+2011</code>,
-			and the hyphens that join compounds or names, such as the Hebrew maqaf
-			<code>U+05BE</code> and <code>U+30A0</code>, are excluded.
+			The <code>dehyphenation</code> add-on, package <code>opennlp.tools.dehyphenation</code>,
+			joins words that a hyphen and a line break split, as typeset text, PDF text extraction
+			and OCR output leave them. <code>DehyphenationCharSequenceNormalizer</code> is an
+			<code>OffsetAwareNormalizer</code>: it returns the joined text and an alignment that
+			maps each span of it back to the original text.
+			<code>RetokenizingTermVectorAnnotator</code> builds the term-vector layer of a
+			<code>Document</code> from the joined words. The module depends on OpenNLP core only:
+		</para>
+		<programlisting language="xml"><![CDATA[<dependency>
+  <groupId>org.apache.opennlp.addons</groupId>
+  <artifactId>dehyphenation</artifactId>
+  <version>${opennlp-addons.version}</version>
+</dependency>]]></programlisting>
+		<para>
+			The shared instance applies the default rules that the next sections describe:
+			<programlisting language="java"><![CDATA[
+DehyphenationCharSequenceNormalizer normalizer =
+    DehyphenationCharSequenceNormalizer.getInstance();
+String text = "the litiga-\ntion ended";
+
+AlignedText aligned = normalizer.normalizeAligned(text);
+Span joined = aligned.toOriginalSpan(4, 14);
+
+assertEquals("the litigation ended", aligned.normalizedString());
+assertEquals("litiga-\ntion", joined.getCoveredText(text).toString());]]>
+			</programlisting>
+			This example runs as <code>DehyphenationManualExampleTest.testIntroduction</code>.
+			The joined word maps back to the broken word, including the hyphen and the line break.
+			<code>normalize</code> returns text without a break as the same object, without a copy.
 		</para>
 		<para>
-			Breaks use <code>UnicodeWhitespace.lineBreaks()</code>: <code>U+000A</code>,
-			<code>U+000B</code>, <code>U+000C</code>, <code>U+000D</code>,
-			<code>U+0085</code>, <code>U+2028</code> and <code>U+2029</code>.
-			CRLF counts as one break. The set is wider than
-			<code>StringUtil.isLineTerminator</code>: word processors export a manual line
-			break as a vertical tab, and PDF text extraction writes a form feed at a page
-			end. Additional breaks prevent a join, so
-			<code>"litiga-\n\fPage 3\ntion"</code> is unchanged.
-			A capitalized word after the break is the second part of a compound and keeps
-			the hyphen: <code>"Anglo-\nAmerican"</code>, <code>"non-\nEnglish"</code> and
-			<code>"NATO-\nGipfel"</code> are unchanged. Text in capitals, such as
-			<code>"LITIGA-\nTION"</code>, joins. The soft hyphen marks a break inside one
-			word, so it joins before a capital as well. Han, Hiragana, Katakana and Hangul
-			text breaks lines between characters without hyphenation, so a hyphen next
-			to a letter of these scripts is kept.
-			By default no dictionary is used: a lower-case compound split at a hyphen, such
-			as <code>"well-\nknown"</code>, becomes <code>"wellknown"</code>.
+			A normalizer retains no state between calls. The shared instance is thread-safe, and a
+			normalizer with a lexicon is thread-safe when the lexicon is.
+		</para>
+	</section>
+
+	<section xml:id="tools.normalizer.dehyphenation.breaks">
+		<title>Hyphens and line breaks</title>
+		<para>
+			A join needs a letter, optionally followed by combining marks, then a hyphen, one line
+			break and a letter. Spaces between the hyphen and the break, which PDF and OCR output
+			often leave, and the indentation of the next line are deleted with the hyphen.
+			Indentation is any Unicode whitespace that does not break a line, such as a tab, U+00A0
+			or U+3000.
 		</para>
 		<para>
-			A lexicon tells broken words from compounds. Any
-			<code>Predicate&lt;CharSequence&gt;</code> fits, such as a word list or a Hunspell
-			or Morfologik dictionary:
-			<programlisting language="java">
-<![CDATA[Set<String> words = Set.of("well", "known", "litigation");
+			The hyphens are U+002D HYPHEN-MINUS, U+00AD SOFT HYPHEN, U+2010 HYPHEN, and the hyphens
+			other scripts use at a line end: U+058A (Armenian), U+1400 (Canadian syllabics), U+2E17
+			(Fraktur) and U+10EAD (Yezidi). Dashes, U+2011 NON-BREAKING HYPHEN, and the hyphens that
+			join compounds or names, such as the Hebrew maqaf U+05BE and U+30A0, do not mark a
+			hyphenation break.
+		</para>
+		<para>
+			The line breaks are those of <code>UnicodeWhitespace.lineBreaks()</code>: U+000A,
+			U+000B, U+000C, U+000D, U+0085, U+2028 and U+2029, and CRLF is one break. The set is
+			wider than <code>StringUtil.isLineTerminator</code>, which has no U+000B or U+000C: word
+			processors export a manual line break as a vertical tab, and PDF text extraction marks a
+			page end with a form feed. Another break prevents the join, so a blank line, a carriage
+			return after another, or a page break next to the line break, as in
+			<code>"litiga-\n\ftion"</code>, keep the hyphen. A word split across pages is not
+			joined, since a running header or footer often separates the parts. A hyphen and break
+			at the end of the text are kept as well.
+			<programlisting language="java"><![CDATA[
+DehyphenationCharSequenceNormalizer normalizer =
+    DehyphenationCharSequenceNormalizer.getInstance();
+
+assertEquals("litigation", normalizer.normalize("litiga- \r\n   tion").toString());
+assertEquals("Gesellschaft", normalizer.normalize("Gesell\u2E17\nschaft").toString());
+assertEquals("well\u2011\nknown", normalizer.normalize("well\u2011\nknown").toString());
+assertEquals("litiga-\n\ftion", normalizer.normalize("litiga-\n\ftion").toString());
+assertEquals("litiga-\n", normalizer.normalize("litiga-\n").toString());]]>
+			</programlisting>
+			This example runs as <code>DehyphenationManualExampleTest.testHyphensAndLineBreaks</code>.
+		</para>
+	</section>
+
+	<section xml:id="tools.normalizer.dehyphenation.compounds">
+		<title>Compounds and scripts without hyphenation</title>
+		<para>
+			A capitalized word after the break starts the next part of a compound, so the hyphen and
+			the line break remain: <code>"Anglo-\nAmerican"</code>, <code>"non-\nEnglish"</code> and
+			<code>"NATO-\nGipfel"</code> are unchanged. A word that continues in capitals, as in
+			<code>"LITIGA-\nTION"</code>, joins. The soft hyphen marks a break inside one word, so
+			it joins before a capital as well. Han, Hiragana, Katakana and Hangul text breaks lines
+			between characters without hyphenation, so a hyphen next to a letter of these scripts is
+			kept.
+		</para>
+		<para>
+			Without a lexicon, a lower-case compound split at the hyphen that joins it, such as
+			<code>"well-\nknown"</code>, becomes <code>"wellknown"</code>: the rules cannot tell it
+			from a word broken between syllables.
+			<programlisting language="java"><![CDATA[
+DehyphenationCharSequenceNormalizer normalizer =
+    DehyphenationCharSequenceNormalizer.getInstance();
+
+assertEquals("Anglo-\nAmerican", normalizer.normalize("Anglo-\nAmerican").toString());
+assertEquals("LITIGATION", normalizer.normalize("LITIGA-\nTION").toString());
+assertEquals("McDonald", normalizer.normalize("Mc\u00AD\nDonald").toString());
+assertEquals("\u6771\u4EAC-\n\u5927\u962A",
+    normalizer.normalize("\u6771\u4EAC-\n\u5927\u962A").toString());
+assertEquals("wellknown", normalizer.normalize("well-\nknown").toString());]]>
+			</programlisting>
+			This example runs as <code>DehyphenationManualExampleTest.testCompoundsAndScripts</code>.
+		</para>
+	</section>
+
+	<section xml:id="tools.normalizer.dehyphenation.lexicon">
+		<title>Using a lexicon</title>
+		<para>
+			A lexicon separates broken words from compounds. The constructor takes any
+			<code>Predicate&lt;CharSequence&gt;</code>, such as a word list or a Hunspell or
+			Morfologik dictionary. With a lexicon the line break and indentation are always removed,
+			and the lexicon chooses whether the hyphen remains. Consecutive breaks in one word, as
+			in <code>"mother-\nin-\nlaw"</code>, form a chain that is decided together, in this
+			order:
+		</para>
+		<orderedlist>
+			<listitem><para>When the word without the hyphens at the breaks is known, they are all
+			deleted, as for <code>litigation</code>.</para></listitem>
+			<listitem><para>Otherwise the fewest hyphens are kept for which each hyphen-separated
+			part is known, as for <code>well-known</code>.</para></listitem>
+			<listitem><para>Otherwise the fewest hyphens are kept for which the hyphenated word is
+			known, as for <code>co-op</code> and <code>mother-in-law</code>.</para></listitem>
+			<listitem><para>Otherwise each hyphen is kept when the hyphenated form of the parts
+			around it is known, or both parts are known, or when the word after the break is
+			capitalized, so <code>"Anglo-\nAmerican"</code> becomes
+			<code>Anglo-American</code>.</para></listitem>
+		</orderedlist>
+		<para>
+			<programlisting language="java"><![CDATA[
+Set<String> words = Set.of("well", "known", "litigation", "co-op", "mother-in-law");
 DehyphenationCharSequenceNormalizer normalizer =
     new DehyphenationCharSequenceNormalizer(words::contains);
 
-String joined = normalizer.normalize("a well-\nknown litiga-\ntion").toString();
-// joined: "a well-known litigation"]]>
+String text = "a well-\nknown litiga-\ntion at the co-\nop of my mother-\nin-\nlaw";
+String joined = normalizer.normalize(text).toString();
+
+assertEquals("a well-known litigation at the co-op of my mother-in-law", joined);]]>
 			</programlisting>
-			With a lexicon the line break and indentation are always removed, and the
-			lexicon decides about the hyphen. It is deleted when the joined word is known,
-			as <code>litigation</code> is. Otherwise the fewest hyphens are kept for which
-			each part is known, as for <code>well-known</code>, or for which the hyphenated
-			word is listed, as <code>co-op</code> might be. A word broken over several lines,
-			such as <code>"mother-\nin-\nlaw"</code>, is decided as a whole. When nothing
-			matches, a hyphen is kept if the pair or both of its parts are known or the next
-			word is capitalized, so <code>"Anglo-\nAmerican"</code> becomes
-			<code>Anglo-American</code>. The lexicon is asked about the word as written and
-			about its lowercase form. A soft hyphen is always deleted.
-			<code>DehyphenationLexiconTest</code> verifies this example.
+			This example runs as <code>DehyphenationManualExampleTest.testUsingALexicon</code>.
+			Rules 2 and 3 try up to 2<superscript>n</superscript> hyphen choices for a chain of n
+			breaks, so they are skipped for a chain of over 8 breaks. A soft hyphen is always
+			deleted, without a lookup. A kept hyphen is kept as written, so U+2010 remains U+2010.
 		</para>
+		<para>
+			A normalizer with a lexicon is serializable when the lexicon is, for example a lambda
+			cast to <code>Predicate&lt;CharSequence&gt; &amp; Serializable</code>; otherwise
+			serialization throws <code>NotSerializableException</code>. Deserializing a normalizer
+			without a lexicon returns the shared instance.
+		</para>
+	</section>
+
+	<section xml:id="tools.normalizer.dehyphenation.lookups">
+		<title>Lexicon lookups</title>
+		<para>
+			Only words that contain a qualifying break are looked up; the rest of the text is not. A
+			word is a run of letters, decimal digits and combining marks. U+002D, U+00AD, U+2010 and
+			U+2011 between letters or digits on one line belong to the word, and any other character
+			marks the end of the word. An elided article or a possessive after an apostrophe is
+			therefore not part of the lookup: <code>"l'appli-\ncation"</code> is looked up as
+			<code>application</code> and <code>"Mc-\nDonald's"</code> as <code>McDonald</code>. The
+			lexicon gets each hyphen as U+002D and no soft hyphen, so a compound written with U+2010
+			is looked up like one written with U+002D. When the written form is unknown, the lexicon
+			gets the lowercase form, made with <code>StringUtil.toLowerCase</code>. Each word is
+			looked up at most once per chain.
+			<programlisting language="java"><![CDATA[
+List<String> asked = new ArrayList<>();
+DehyphenationCharSequenceNormalizer normalizer =
+    new DehyphenationCharSequenceNormalizer(word -> {
+      asked.add(word.toString());
+      return word.toString().equals("application");
+    });
+
+String joined = normalizer.normalize("l'appli-\ncation, 3rd-\nParty, well-known").toString();
+
+assertEquals("l'application, 3rd-Party, well-known", joined);
+assertEquals(List.of("application", "3rdParty", "3rdparty", "3rd", "3rd-Party",
+    "3rd-party"), asked);]]>
+			</programlisting>
+			This example runs as <code>DehyphenationManualExampleTest.testLexiconLookups</code>.
+			<code>3rdParty</code> is unknown in both forms, and so are the part <code>3rd</code> and
+			the hyphenated form, so rule 4 retains the hyphen before the capital.
+			<code>well-known</code> has no break and is not looked up.
+		</para>
+		<para>
+			Rule 3 looks up at most 2<superscript>n</superscript>-1 hyphenated forms for a chain of
+			n breaks, and the parts of rule 2 repeat across choices, so an unknown word with 8
+			breaks takes about 280 lookups. Running text takes a few lookups per broken word.
+		</para>
+	</section>
+
+	<section xml:id="tools.normalizer.dehyphenation.offsets">
+		<title>Offsets</title>
+		<para>
+			<code>normalizeAligned</code> returns an <code>AlignedText</code> with an alignment that
+			maps spans of the joined text back to the original. A span that covers a join maps to
+			the original text including the deleted hyphen, line break and indentation. A span of
+			one part of a word with a kept hyphen maps to that part only, and the deleted line break
+			maps to an empty span at the join. Offsets are UTF-16 code units, so a letter outside
+			the Basic Multilingual Plane takes 2 code units.
+			<programlisting language="java"><![CDATA[
+Set<String> words = Set.of("well", "known");
+DehyphenationCharSequenceNormalizer normalizer =
+    new DehyphenationCharSequenceNormalizer(words::contains);
+String text = "a well-\n  known firm";
+
+AlignedText aligned = normalizer.normalizeAligned(text);
+
+assertEquals("a well-known firm", aligned.normalizedString());
+assertEquals(new Span(2, 15), aligned.toOriginalSpan(2, 12));
+assertEquals(new Span(10, 15), aligned.toOriginalSpan(7, 12));
+assertEquals(new Span(7, 7), aligned.toNormalizedSpan(7, 10));]]>
+			</programlisting>
+			This example runs as <code>DehyphenationManualExampleTest.testOffsets</code>.
+		</para>
+	</section>
+
+	<section xml:id="tools.normalizer.dehyphenation.pipelines">
+		<title>Normalization pipelines</title>
 		<para>
 			In a <code>TextNormalizer</code> pipeline, add the de-hyphenation step first.
-			<code>whitespace()</code> turns the line break into a space,
-			<code>stripInvisible()</code> deletes the soft hyphen, and
-			<code>dashes()</code> and <code>nfkc()</code> turn the non-breaking hyphen into a
-			hyphen that would then join.
+			<code>whitespace()</code> replaces the line break with a space, so a later
+			de-hyphenation step finds no break. <code>stripInvisible()</code> deletes the soft
+			hyphen, and <code>dashes()</code> and <code>nfkc()</code> map the non-breaking hyphen
+			U+2011 to a hyphen that would then join.
+			<programlisting language="java"><![CDATA[
+String text = "litiga-\ntion well\u2011\nknown";
+
+String first = TextNormalizer.builder()
+    .with(DehyphenationCharSequenceNormalizer.getInstance())
+    .whitespace()
+    .build().normalize(text).toString();
+String last = TextNormalizer.builder()
+    .whitespace()
+    .with(DehyphenationCharSequenceNormalizer.getInstance())
+    .build().normalize(text).toString();
+
+assertEquals("litigation well\u2011 known", first);
+assertEquals("litiga- tion well\u2011 known", last);]]>
+			</programlisting>
+			This example runs as <code>DehyphenationManualExampleTest.testNormalizationPipelines</code>.
+		</para>
+	</section>
+
+	<section xml:id="tools.normalizer.dehyphenation.term-vectors">
+		<title>Re-tokenizing term vectors</title>
+		<para>
+			<code>TermVectorAnnotator</code> builds term vectors from an existing token layer, with
+			tokens cut from the original text, so a broken word becomes a term per line.
+			<code>RetokenizingTermVectorAnnotator</code> instead normalizes the document text,
+			tokenizes the normalized text with the given tokenizer, and groups the tokens by
+			normalized text in tokenizer output order, so a joined word becomes one term. It
+			requires no input layer and adds the <code>TermVectorAnnotator.TERM_VECTORS</code>
+			layer; existing layers and the document text are preserved. Empty token spans are left
+			out.
 		</para>
 		<para>
-			<code>opennlp.tools.dehyphenation.RetokenizingTermVectorAnnotator</code>
-			tokenizes normalized text and groups terms in tokenizer output order.
-			Unlike <code>TermVectorAnnotator</code>, it does not use an existing token
-			layer, so a joined word can become a single term. Existing layers and
-			document text are preserved. Empty token spans are omitted in both modes.
-			Full mode includes original-text occurrence spans; scoring-only mode
-			includes counts without spans. Offsets use UTF-16 code units.
-		</para>
-		<programlisting language="java">
-<![CDATA[OffsetAwareNormalizer pipeline = TextNormalizer.builder()
+			In <code>FULL</code> mode, the default, each term vector contains the original-text span
+			of each occurrence, mapped through the alignment; a joined word's span covers the
+			deleted hyphen and line break. <code>SCORING_ONLY</code> mode records counts without
+			spans.
+			<programlisting language="java"><![CDATA[
+OffsetAwareNormalizer pipeline = TextNormalizer.builder()
     .with(DehyphenationCharSequenceNormalizer.getInstance())
     .fullCaseFold()
     .buildAligned();
+Document document = Document.of("Word litiga-\ntion word");
 
 Document annotated = new RetokenizingTermVectorAnnotator(
-    pipeline, WhitespaceTokenizer.INSTANCE).annotate(Document.of("word litiga-\ntion word"));
+    pipeline, WhitespaceTokenizer.INSTANCE).annotate(document);
 TermVector term = annotated.get(TermVectorAnnotator.TERM_VECTORS).get(1).value();
 String original = term.spans().get(0).getCoveredText(annotated.text()).toString();
-// term.term(): "litigation", term.frequency(): 1, original: "litiga-\ntion"]]>
-		</programlisting>
+Document counted = new RetokenizingTermVectorAnnotator(pipeline,
+    WhitespaceTokenizer.INSTANCE, TermVectorAnnotator.Mode.SCORING_ONLY).annotate(document);
+
+assertEquals("litigation", term.term());
+assertEquals(1, term.frequency());
+assertEquals("litiga-\ntion", original);
+assertEquals(TermVector.count("word", 2),
+    counted.get(TermVectorAnnotator.TERM_VECTORS).get(0).value());]]>
+			</programlisting>
+			This example runs as <code>DehyphenationManualExampleTest.testRetokenizingTermVectors</code>.
+			A tokenizer result that is <code>null</code>, contains <code>null</code>, or has a span
+			beyond the end of the normalized text is rejected with an
+			<code>IllegalArgumentException</code>. The annotator is thread-safe when the normalizer
+			and tokenizer are.
+		</para>
 	</section>
 </chapter>

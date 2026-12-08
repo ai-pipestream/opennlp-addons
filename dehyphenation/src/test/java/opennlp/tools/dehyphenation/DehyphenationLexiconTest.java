@@ -52,17 +52,6 @@ class DehyphenationLexiconTest {
   }
 
   @Test
-  void testManualExample() {
-    Set<String> words = Set.of("well", "known", "litigation");
-    DehyphenationCharSequenceNormalizer normalizer =
-        new DehyphenationCharSequenceNormalizer(words::contains);
-
-    String joined = normalizer.normalize("a well-\nknown litiga-\ntion").toString();
-
-    Assertions.assertEquals("a well-known litigation", joined);
-  }
-
-  @Test
   void testJoinedWordInTheLexiconDeletesTheHyphen() {
     final DehyphenationCharSequenceNormalizer normalizer =
         lexicon("football", "foot", "bad", "ball");
