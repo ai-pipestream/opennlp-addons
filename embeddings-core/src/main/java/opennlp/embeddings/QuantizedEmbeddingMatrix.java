@@ -54,8 +54,9 @@ import opennlp.tools.util.java.Experimental;
  * <p>The grid is symmetric around zero and has no zero point: a row's only free parameter is
  * its scale. A standardized coordinate is encoded to the nearest grid level, a value exactly
  * between two levels to the lower one, and a value beyond the outermost level to that level;
- * the least-squares scale then absorbs the clamping. The decoded row is therefore the
- * projection of the original row onto the decoded direction, never longer than the original.
+ * the least-squares scale then absorbs the clamping. In rotated space the decoded row is
+ * therefore the projection of the original row onto the decoded direction; dropping the padding
+ * can only shorten it, so a decoded row is never longer than the original.
  * For rows whose rotated coordinates are near standard normal, which the rotation makes typical
  * rows, the mean cosine between a row and its decoded row is about 0.94 at 2 bits, 0.98 at 3
  * bits and 0.995 at 4 bits. The rotation is fixed by the seed and does not adapt to the data:

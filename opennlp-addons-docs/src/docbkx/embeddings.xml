@@ -651,22 +651,193 @@ StaticEmbeddingModel model = StaticEmbeddingModel.load(directory);]]></programli
 		<para>
 			The <code>QuantizeModel</code> tool quantizes a model directory's
 			<code>model.safetensors</code> in place, writing <code>model.quantized</code> next to
-			it and reporting the sizes and the reconstruction quality it measured from the written
-			file:
+			it:
 		</para>
-		<programlisting language="text">
-			<![CDATA[
-opennlp-embeddings QuantizeModel -modelDir /path/to/model-directory -bits 4]]>
-		</programlisting>
+		<screen>
+<![CDATA[$ bin/opennlp-embeddings QuantizeModel -modelDir dir [-bits num] [-seed num]]]>
+		</screen>
+		<para>
+			<code>-bits</code> defaults to 4 and <code>-seed</code>, which fixes the rotation, to
+			0; the same matrix, bit width, and seed always write the same bytes. The tool prints
+			the row count, dimension, and bit width, then both file sizes, then the mean cosine
+			between original and decoded rows, measured by reading the written file back over at
+			most 1,024 evenly spaced rows. For a table of 2,000 rows of 256 standard normal
+			values, <code>-bits 4</code> prints:
+		</para>
+		<screen>
+<![CDATA[Quantized 2000 rows of dimension 256 to 4 bits
+Size: 2,048,084 bytes safetensors, 288,093 bytes quantized (7.1x smaller)
+Verified from disk: mean cosine 0.9954 between original and reconstructed rows (1024 sampled)]]>
+		</screen>
+		<para>
+			<code>QuantizeModelToolTest.testQuantizesATableAsTheManualShows</code> runs this
+			command on that table. A malformed source or an invalid argument ends the tool with
+			exit code 1, and a failed read or write with -1.
+		</para>
 		<para>
 			A directory presents exactly one matrix file. After quantizing, delete the
 			<code>model.safetensors</code> to deploy the quantized matrix; the loader then reads
-			<code>model.quantized</code> with no code change, and any per-token pooling weights
-			are stored inside the quantized file. A directory that still contains both files is
-			rejected at load time, so the deployment must choose which matrix is authoritative.
-			Embedding, <code>similarity</code>, and <code>mostSimilar</code> use the same API as the
-			float model. Fewer bits reduce the file size and increase quantization error.
+			<code>model.quantized</code> with no code change. A directory that still contains both
+			files is rejected at load time, so the deployment must choose which matrix is
+			authoritative. Embedding, <code>similarity</code>, and <code>mostSimilar</code> use the
+			same API as the float model. Java code quantizes a directory with
+			<code>ModelQuantizer</code>:
 		</para>
+		<programlisting language="java"><![CDATA[ModelQuantizer.Result result = ModelQuantizer.quantize(modelDirectory, 4, 0L);
+Files.delete(modelDirectory.resolve("model.safetensors"));
+
+StaticEmbeddingModel model = StaticEmbeddingModel.load(modelDirectory);
+float[] vector = model.embed("espresso tea");]]></programlisting>
+		<para>
+			The result gives the row count, dimension, bit width, both file sizes, whether pooling
+			weights were stored, the number of sampled rows and their mean cosine.
+			<code>QuantizedModelExampleTest.testQuantizesAModelDirectory</code> runs this listing
+			and checks that the quantized model embeds like the float model.
+		</para>
+		<para>
+			The quantizer checks the source as the loader does before it writes anything. A matrix
+			with no rows or no columns or with a non-finite value, a <code>mapping</code> that maps
+			no token or names a row outside the matrix, and <code>weights</code> that are not 1-D,
+			have the wrong length, or hold a non-finite value raise an
+			<code>InvalidFormatException</code> that names the file. A Model2Vec
+			<code>mapping</code> is expanded: the quantized file holds one row for every token,
+			the row its mapping names, so a table that shares rows among many tokens grows.
+			Per-token pooling weights are stored unquantized, one float per row.
+			<code>ModelQuantizerTest</code> pins the source checks, and
+			<code>StaticEmbeddingModelQuantizedTest.testQuantizerExpandsATokenMapping</code> and
+			<code>testPoolingWeightsRideThroughTheQuantizedFile</code> the mapping and the weights.
+		</para>
+		<section xml:id="tools.embeddings.quantized.accuracy">
+			<title>Accuracy</title>
+			<para>
+				Each row is padded with zeros to the next power of two and rotated, then divided by
+				its norm and multiplied by the square root of the padded dimension, so its
+				coordinates are close to standard normal. Each coordinate is encoded to the nearest
+				level of the grid. The grid is the Lloyd-Max quantizer of the standard normal: it
+				is symmetric around zero and has no zero level and no zero point. A value exactly
+				between two levels takes the lower one, and a value beyond the outermost level takes
+				that level. The row's only free parameter is its scale, fitted by least squares, so
+				in rotated space the decoded row is the projection of the original row onto the
+				decoded direction. Dropping the padding can only shorten it, so a decoded row is
+				never longer than the original. A zero row decodes to zero.
+			</para>
+			<para>
+				For such near-normal rows the mean cosine between a row and its decoded row is the
+				square root of one minus the grid's mean squared error, which Max's table gives as
+				0.1175, 0.03454 and 0.009497: about 0.94 at 2 bits, 0.98 at 3 bits and 0.995 at 4
+				bits. The rotation is fixed by the seed and does not adapt to the data, so a row that
+				it maps onto a few coordinates reconstructs worse. A row of 256 dimensions that it
+				maps onto a single coordinate keeps a cosine of only about 0.20, 0.48 and 0.80 at 2,
+				3 and 4 bits. Such rows are improbable in a real table, and the cosine the tool
+				reports is measured on the file it wrote.
+				<code>QuantizedEmbeddingMatrixTest</code> pins these figures in
+				<code>testMeanCosineFollowsTheGridDistortion</code>,
+				<code>testDecodedRowIsTheLeastSquaresProjectionOfTheOriginal</code> and
+				<code>testRowRotatedOntoOneCoordinateIsTheWorstCase</code>, and
+				<code>GaussianQuantizerTest</code> checks the computed grid against Max's table.
+			</para>
+		</section>
+		<section xml:id="tools.embeddings.quantized.matrix">
+			<title>The Quantized Matrix</title>
+			<para>
+				<code>QuantizedEmbeddingMatrix</code> quantizes a row-major float array directly.
+				Its rows stay in rotated space: the rotation is orthonormal, so pooling and scoring
+				need no per-row inverse.
+			</para>
+			<programlisting language="java"><![CDATA[float[] rows = {
+    1f, 0f, 0f,
+    0f, 1f, 0f,
+    0.6f, 0.8f, 0f
+};
+QuantizedEmbeddingMatrix matrix = QuantizedEmbeddingMatrix.quantize(rows, 3, 3, 4, 0L);
+matrix.write(file);
+QuantizedEmbeddingMatrix read = QuantizedEmbeddingMatrix.read(file);
+
+// Pool rows 0 and 1: add them in rotated space, then map the sum back once.
+double[] sum = new double[read.paddedDimension()];
+read.addRowRotated(0, 1f, sum);
+read.addRowRotated(1, 1f, sum);
+double[] pooled = read.toOriginal(sum);
+
+// Score row 2 against a query without leaving rotated space.
+double[] query = read.rotate(new float[] {1f, 0f, 0f});
+double cosine = read.dotRotated(2, query) / read.rowNorm(2);]]></programlisting>
+			<para>
+				The three columns are padded to four. A one-hot row spreads evenly over the rotated
+				coordinates, so rows 0 and 1 decode exactly and <code>pooled</code> is
+				<code>(1, 1, 0)</code>. The rotated-space score equals the score of the decoded row.
+				Row 2 decodes to about <code>(0.63, 0.77, 0)</code>, so its score is 0.63 where
+				the float row scores 0.6: four coordinates leave little to average the rounding
+				over, and the figures of the accuracy section hold for rows of a few hundred
+				dimensions. <code>QuantizedModelExampleTest.testPoolsAndScoresInRotatedSpace</code>
+				runs this listing.
+			</para>
+		</section>
+		<section xml:id="tools.embeddings.quantized.format">
+			<title>The File Format</title>
+			<para>
+				A quantized file is big-endian and holds, in order:
+			</para>
+			<itemizedlist>
+				<listitem>
+					<para>the four ASCII bytes <code>ONQ2</code>, which name the format and its
+					version;</para>
+				</listitem>
+				<listitem>
+					<para>the row count, dimension, and bit width as 32-bit integers, the rotation
+					seed as a 64-bit integer, and the number of grid levels, two to the bit width, as
+					a 32-bit integer;</para>
+				</listitem>
+				<listitem>
+					<para>the grid levels as 32-bit floats, ascending;</para>
+				</listitem>
+				<listitem>
+					<para>one 64-bit float scale per row, then one 64-bit float decoded norm per
+					row;</para>
+				</listitem>
+				<listitem>
+					<para>a byte that is 1 when one 32-bit float pooling weight per row follows, and 0
+					otherwise;</para>
+				</listitem>
+				<listitem>
+					<para>the codes, row by row. A row takes the padded dimension times the bit width
+					in bits, rounded up to whole bytes, and codes are packed from the low bit of each
+					byte, so a 3-bit code can span two bytes.</para>
+				</listitem>
+			</itemizedlist>
+			<para>
+				Decoding uses the stored grid and seed, so it never depends on how the writer
+				computed them. <code>read</code> raises an <code>InvalidFormatException</code> that
+				names the file for:
+			</para>
+			<itemizedlist>
+				<listitem>
+					<para>another magic, a row count or dimension below 1, a bit width outside 2 to 4,
+					or a level count that does not match the bit width;</para>
+				</listitem>
+				<listitem>
+					<para>a declared size larger than the file, which is checked before anything
+					row-sized is allocated, a truncated file, and trailing bytes;</para>
+				</listitem>
+				<listitem>
+					<para>levels that are not finite and strictly ascending;</para>
+				</listitem>
+				<listitem>
+					<para>a scale that is negative, not finite, or large enough to overflow
+					decoding, a decoded norm that is negative, not finite, or larger than a float row
+					can have, and a zero scale with a positive norm;</para>
+				</listitem>
+				<listitem>
+					<para>a weight flag other than 0 or 1, and a weight that is not finite.</para>
+				</listitem>
+			</itemizedlist>
+			<para>
+				<code>QuantizedMatrixFormatTest</code> pins each of these rules and its message.
+				<code>QuantizedMatrixCompatibilityTest</code> reads a fixture of every bit width
+				written byte by byte, independently of the writer, and checks that writing it again
+				gives the same bytes.
+			</para>
+		</section>
 	</section>
 
 	<section xml:id="tools.embeddings.benchmarks">
@@ -688,7 +859,6 @@ opennlp-embeddings QuantizeModel -modelDir /path/to/model-directory -bits 4]]>
 			objects and do not describe retained or peak memory.
 		</para>
 	</section>
-
 
 	<section xml:id="tools.embeddings.safetensors">
 		<title>The safetensors Reader</title>

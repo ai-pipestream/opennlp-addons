@@ -78,9 +78,10 @@ Quantization reduces the matrix size after distillation or assembly:
 opennlp-embeddings QuantizeModel -modelDir bge-m3-static -bits 4
 ```
 
-The command writes `model.quantized` and verifies the written file against sampled source rows.
-Remove `model.safetensors` to select the quantized matrix. Keep the tokenizer, configuration, and
-term files in the directory.
+The command writes `model.quantized` and verifies the written file against sampled source rows,
+printing their mean cosine with the decoded rows: about 0.995 at 4 bits for rows that the rotation
+spreads evenly over a few hundred dimensions. Remove `model.safetensors` to select the quantized
+matrix. Keep the tokenizer, configuration, and term files in the directory.
 
 ## The WordPiece path
 
