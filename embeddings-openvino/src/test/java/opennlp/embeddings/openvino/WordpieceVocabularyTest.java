@@ -25,6 +25,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import opennlp.tools.util.InvalidFormatException;
@@ -114,5 +115,26 @@ class WordpieceVocabularyTest {
     final IllegalStateException e =
         assertThrows(IllegalStateException.class, vocabulary::padTokenId);
     assertEquals("The vocabulary has no padding token", e.getMessage());
+  }
+
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', value = {
+      // Lower casing strips accents, also a combining one, and folds case without a locale.
+      "true|H\u00c9LLO W\u00f6rld|2 5 6 4",
+      "true|he\u0301llo|2 5 4",
+      "true|HELLO|2 5 4",
+      // Cased encoding keeps them, so the accented words are unknown.
+      "false|H\u00e9llo world|2 1 6 4",
+      // A supplementary character is one unknown word, not two halves of a surrogate pair.
+      "true|hello \ud83d\ude00 world|2 5 1 6 4",
+      "true|\ud835\udc07ello|2 1 4"})
+  void encodingIsUnicodeAware(final boolean lowerCase, final String text, final String ids)
+      throws IOException {
+    final WordpieceVocabulary vocabulary = WordpieceVocabulary.load(write(VOCABULARY), lowerCase);
+    final long[] expected = new long[ids.length() / 2 + 1];
+    for (int i = 0; i < expected.length; i++) {
+      expected[i] = ids.charAt(2 * i) - '0';
+    }
+    assertArrayEquals(expected, vocabulary.encode(text, 512));
   }
 }

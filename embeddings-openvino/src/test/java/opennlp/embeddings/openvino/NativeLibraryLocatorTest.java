@@ -78,6 +78,15 @@ class NativeLibraryLocatorTest {
   }
 
   @Test
+  void entriesThatAreNotPathsAreSkipped() {
+    final NativeLibraryLocator locator = locator(
+        Map.of(NativeLibraryLocator.LIBRARY_DIR_VARIABLE, "/env\u0000lib",
+            NativeLibraryLocator.INSTALL_DIR_VARIABLE, "/opt\u0000openvino"),
+        "/bad\u0000entry" + File.pathSeparator + "/good");
+    assertEquals(List.of(Path.of("/good", FILE)), locator.candidates(null));
+  }
+
+  @Test
   void locateReturnsTheFirstCandidateThatExists() throws IOException {
     final Path installed = library("install/runtime/lib/intel64");
     library("path");
