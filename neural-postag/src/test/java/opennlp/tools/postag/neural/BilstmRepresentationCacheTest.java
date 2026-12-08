@@ -39,6 +39,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -49,6 +50,7 @@ import opennlp.tools.util.CollectionObjectStream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -230,6 +232,38 @@ class BilstmRepresentationCacheTest {
       model.wordRepresentation("seed-retry-" + i);
     }
     assertEquals(limit, entries.entries.size());
+  }
+
+  /**
+   * A sentence with more distinct tokens than the cache holds tags through the public
+   * tagger like an uncached model. The cache keeps the first tokens up to its limit,
+   * never evicts them, and computes the rest without storing them.
+   *
+   * @throws Exception If training, tagging or cache inspection fails.
+   */
+  @Test
+  void testSentenceLongerThanTheCacheLimit() throws Exception {
+    final BilstmPOSModel model = model(true, 1, 0);
+    final BilstmPOSModel uncached = BilstmPOSModel.load(
+        new ByteArrayInputStream(serialize(model)));
+    final int limit = limit();
+    final String[] sentence = new String[limit + 10];
+    for (int i = 0; i < sentence.length; i++) {
+      sentence[i] = "w" + i;
+    }
+
+    final BilstmPOSTagger tagger = new BilstmPOSTagger(model);
+    final String[] tags = tagger.tag(sentence);
+
+    final Map<String, double[]> entries = cache(model);
+    assertEquals(limit, entries.size());
+    assertTrue(entries.containsKey(sentence[0]));
+    assertTrue(entries.containsKey(sentence[limit - 1]));
+    assertFalse(entries.containsKey(sentence[limit]));
+    assertFalse(entries.containsKey(sentence[sentence.length - 1]));
+    assertScores(uncached.score(sentence), model.score(sentence));
+    assertArrayEquals(tags, tagger.tag(sentence));
+    assertNull(cache(uncached), "loading a model does not enable its cache");
   }
 
   /**
