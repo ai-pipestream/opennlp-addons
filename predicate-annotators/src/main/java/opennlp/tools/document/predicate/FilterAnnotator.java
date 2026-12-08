@@ -53,13 +53,13 @@ public final class FilterAnnotator<T> implements DocumentAnnotator {
    * Creates a filter with a predicate that inspects each annotation.
    *
    * @param source The layer to read. Must not be {@code null}.
-   * @param target The layer to write matching annotations to. Must not be {@code null} and must
-   *               differ from {@code source}, because a document rejects a duplicate
-   *               layer.
-   * @param keep The predicate an annotation must pass. Must not be
-   *             {@code null}.
-   * @throws IllegalArgumentException Thrown if a parameter is {@code null} or the two
-   *         layers are equal.
+   * @param target The layer to write matching annotations to. Must not be {@code null},
+   *               must differ from {@code source}, because a document rejects a
+   *               duplicate layer, and must have the {@link LayerKey#scope() scope} of
+   *               {@code source}, because the annotations are copied with their spans.
+   * @param keep The predicate an annotation must pass. Must not be {@code null}.
+   * @throws IllegalArgumentException Thrown if a parameter is {@code null}, the two
+   *         layers are equal, or their scopes differ.
    */
   public FilterAnnotator(LayerKey<T> source, LayerKey<T> target,
       Predicate<Annotation<T>> keep) {
@@ -70,12 +70,12 @@ public final class FilterAnnotator<T> implements DocumentAnnotator {
    * Creates a filter with a predicate that can inspect the document and each annotation.
    *
    * @param source The layer to read. Must not be {@code null}.
-   * @param target The layer to write matching annotations to. Must not be {@code null} and must
-   *               differ from {@code source}.
-   * @param keep The predicate an annotation must pass. Must not be
-   *             {@code null}.
-   * @throws IllegalArgumentException Thrown if a parameter is {@code null} or the two
-   *         layers are equal.
+   * @param target The layer to write matching annotations to. Must not be {@code null},
+   *               must differ from {@code source}, and must have the
+   *               {@link LayerKey#scope() scope} of {@code source}.
+   * @param keep The predicate an annotation must pass. Must not be {@code null}.
+   * @throws IllegalArgumentException Thrown if a parameter is {@code null}, the two
+   *         layers are equal, or their scopes differ.
    */
   public FilterAnnotator(LayerKey<T> source, LayerKey<T> target,
       BiPredicate<Document, Annotation<T>> keep) {
@@ -83,6 +83,9 @@ public final class FilterAnnotator<T> implements DocumentAnnotator {
     ParamChecks.requireNonNullArg(target, "target");
     if (source.equals(target)) {
       throw new IllegalArgumentException("target must differ from source");
+    }
+    if (source.scope() != target.scope()) {
+      throw new IllegalArgumentException("target must have the same scope as source");
     }
     ParamChecks.requireNonNullArg(keep, "keep");
     this.source = source;
