@@ -784,6 +784,23 @@ public class WnLmfReaderTest {
   }
 
   /**
+   * Takes the member lemmas from the senses when the {@code members} attribute lists no id,
+   * whether it is empty or holds only whitespace, which the XML parser turns into spaces.
+   *
+   * @param members The {@code members} attribute value.
+   * @throws IOException If parsing fails.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"", " ", "\t\n "})
+  void testBlankMembersDefaultToTheSynsetSenses(String members) throws IOException {
+    final LexicalKnowledgeBase lexicon = parse(wrap(CAT_ENTRY
+        + "<Synset id=\"t-1\" partOfSpeech=\"n\" members=\"" + members + "\"/>"));
+    assertEquals(List.of("cat"), lexicon.synset("t-1").orElseThrow().lemmas());
+    assertEquals(List.of("t-1"),
+        lexicon.lookup("cat", WordNetPOS.NOUN).stream().map(Synset::id).toList());
+  }
+
+  /**
    * Keeps each member lemma and deduplicates repeated sense targets.
    *
    * @throws IOException If parsing fails.
