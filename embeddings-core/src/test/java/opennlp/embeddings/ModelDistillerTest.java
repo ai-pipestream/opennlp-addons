@@ -487,6 +487,40 @@ class ModelDistillerTest {
     assertFalse(Files.exists(output));
   }
 
+  /**
+   * The distilled table is one Java array of rows times the teacher's dimension. A teacher too
+   * wide for its vocabulary to fit, here 2048 rows of 2^20 values, is rejected once the first
+   * vector shows its dimension, instead of overflowing the array size.
+   */
+  @Test
+  void testRejectsATableLargerThanAJavaArray(@TempDir Path dir) throws IOException {
+    final int dimension = 1 << 20;
+    final List<String> content = new ArrayList<>();
+    for (int i = 0; i < 2046; i++) {
+      content.add("token" + i);
+    }
+    final Path teacher = DistillationFixtures.writeWordpieceTeacher(dir.resolve("teacher"), content);
+    final LookupTeacherEncoder encoder = new LookupTeacherEncoder(new float[1][1]) {
+      @Override
+      public float[][] encodeBatch(long[][] batch) {
+        batches().add(batch);
+        return new float[batch.length][dimension];
+      }
+    };
+    FakeTeacherEncoderProvider.install(teacher, encoder);
+    final Path output = dir.resolve("output");
+    final ModelDistiller distiller = distiller(256, dir.resolve("scratch"));
+
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> distiller.distill(teacher, output));
+
+    assertEquals("Teacher " + teacher + " gives a table of 2048 rows of dimension 1048576, "
+        + "more values than one Java array holds (2147483639)", e.getMessage());
+    assertEquals(List.of(1), encoder.batchSizes());
+    assertEquals(1, encoder.closeCount());
+    assertFalse(Files.exists(output));
+  }
+
   /** A lookup without a provider for the teacher's graph fails before anything is written. */
   @Test
   void testFailsWhenNoProviderSupportsTheTeacher(@TempDir Path dir) throws IOException {
