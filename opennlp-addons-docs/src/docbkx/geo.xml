@@ -640,9 +640,9 @@ List<GazetteerMatch> matches =
 			name, 0.20 for closeness, 0.20 for countries, 0.15 for regions and 0.15 for
 			population, and ties go to the population prior. A context score without
 			evidence is 0.5, so a lone mention keeps the population favorite. Mentions with
-			the same folded name are no evidence for each other, and neither are mentions
-			with the same several candidates, so a repeated or misspelled name cannot
-			confirm itself.
+			the same folded name are no evidence for each other, not even where the name is
+			also a country or region name, and neither are mentions with the same several
+			candidates, so a repeated or misspelled name cannot confirm itself.
 		</para>
 		<para>
 			A piece of country or region evidence weighs <code>w / (1 + gap / decay)</code>,

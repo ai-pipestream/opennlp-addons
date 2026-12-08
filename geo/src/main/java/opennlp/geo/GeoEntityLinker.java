@@ -53,8 +53,9 @@ import opennlp.tools.util.Span;
  *
  * <p>{@link LinkerWeights} combines the scores into one in {@code [0, 1]}; ties go to the
  * population prior. A context score without evidence is 0.5, so a lone mention keeps the
- * population favorite. Mentions with the same folded name do not count as evidence for each
- * other, so a repeated name cannot confirm itself.</p>
+ * population favorite. Mentions with the same folded name are no evidence for each other,
+ * neither through their candidates nor as a country or region name in the text, so a
+ * repeated name cannot confirm itself.</p>
  *
  * <p>Country and region names are matched over the words of the text as the gazetteers fold
  * them, so a name before the English possessive {@code 's} or a hyphen counts, and region
@@ -177,18 +178,24 @@ public final class GeoEntityLinker implements Geocoder {
       return List.of();
     }
     final int retrieval = Math.max(maxCandidates, MIN_RETRIEVAL);
+    final DocumentWords words = new DocumentWords(text, locationMentions);
     final Map<String, Integer> nameIdsByKey = new HashMap<>();
+    final List<List<Span>> mentionsByName = new ArrayList<>();
     final Map<String, List<GazetteerMatch>> hitsBySurface = new HashMap<>();
     final List<List<GazetteerMatch>> hits = new ArrayList<>(count);
     final List<List<List<String>>> regions = new ArrayList<>(count);
     final int[] nameIds = new int[count];
-    final List<Evidence<CountryProximity.Signal>> countryEvidence = new ArrayList<>();
-    final List<Evidence<ProvinceProximity.Signal>> provinceEvidence = new ArrayList<>();
+    final List<CountryProximity.Signal> countries = new ArrayList<>(country.textSignals(words));
+    final List<ProvinceProximity.Signal> candidateRegions = new ArrayList<>();
     for (int m = 0; m < count; m++) {
       final Span mention = locationMentions.get(m);
       final String surface = mention.getCoveredText(text).toString();
       nameIds[m] = nameIdsByKey.computeIfAbsent(GazetteerIndex.foldKey(surface),
           unused -> nameIdsByKey.size());
+      if (nameIds[m] == mentionsByName.size()) {
+        mentionsByName.add(new ArrayList<>());
+      }
+      mentionsByName.get(nameIds[m]).add(mention);
       List<GazetteerMatch> found = hitsBySurface.get(surface);
       if (found == null) {
         found = gazetteer.lookupFuzzy(surface, metric, minSimilarity, retrieval);
@@ -202,20 +209,16 @@ public final class GeoEntityLinker implements Geocoder {
         foundRegions.add(containment);
         final double weight = CANDIDATE_SIGNAL_WEIGHT * found.get(c).similarity() / (1.0 + c);
         if (entry.countryCode() != null) {
-          countryEvidence.add(new Evidence<>(nameIds[m],
-              new CountryProximity.Signal(mention, entry.countryCode(), weight)));
+          countries.add(new CountryProximity.Signal(mention, entry.countryCode(), weight));
         }
         for (final String region : containment) {
-          provinceEvidence.add(new Evidence<>(nameIds[m],
-              new ProvinceProximity.Signal(mention, region, weight)));
+          candidateRegions.add(new ProvinceProximity.Signal(mention, region, weight));
         }
       }
       regions.add(foundRegions);
     }
 
     final double[][] geohashScores = geohash.scores(hits, nameIds);
-    final DocumentWords words = new DocumentWords(text, locationMentions);
-    final List<CountryProximity.Signal> textCountries = country.textSignals(words);
     final List<List<LinkedCandidate>> linked = new ArrayList<>(count);
     for (int m = 0; m < count; m++) {
       final List<GazetteerMatch> found = hits.get(m);
@@ -224,9 +227,7 @@ public final class GeoEntityLinker implements Geocoder {
         continue;
       }
       final Span mention = locationMentions.get(m);
-      final List<CountryProximity.Signal> countries = new ArrayList<>(textCountries);
-      countries.addAll(othersOf(countryEvidence, nameIds[m]));
-      final List<ProvinceProximity.Signal> otherRegions = othersOf(provinceEvidence, nameIds[m]);
+      final List<Span> repeats = mentionsByName.get(nameIds[m]);
       double maxLogPopulation = 0.0;
       for (final GazetteerMatch match : found) {
         maxLogPopulation = Math.max(maxLogPopulation, Math.log1p(match.entry().population()));
@@ -235,9 +236,10 @@ public final class GeoEntityLinker implements Geocoder {
       for (int c = 0; c < found.size(); c++) {
         final GazetteerEntry entry = found.get(c).entry();
         final double fuzzyScore = found.get(c).similarity();
-        final double countryScore = country.score(mention, entry.countryCode(), countries, words);
+        final double countryScore =
+            country.score(mention, repeats, entry.countryCode(), countries, words);
         final double provinceScore =
-            province.score(mention, regions.get(m).get(c), otherRegions, words);
+            province.score(mention, repeats, regions.get(m).get(c), candidateRegions, words);
         final double populationScore = maxLogPopulation <= 0.0 ? EvidenceTally.NEUTRAL
             : Math.clamp(Math.log1p(entry.population()) / maxLogPopulation, 0.0, 1.0);
         final double score = weights.combine(fuzzyScore, geohashScores[m][c], countryScore,
@@ -267,34 +269,6 @@ public final class GeoEntityLinker implements Geocoder {
       }
     }
     return folded;
-  }
-
-  /**
-   * Selects the evidence of mentions with another folded name.
-   *
-   * @param evidence All candidate evidence.
-   * @param nameId   The folded name id of the scored mention.
-   * @param <S>      The signal type.
-   * @return The signals of the other names.
-   */
-  private <S> List<S> othersOf(List<Evidence<S>> evidence, int nameId) {
-    final List<S> signals = new ArrayList<>();
-    for (final Evidence<S> item : evidence) {
-      if (item.nameId() != nameId) {
-        signals.add(item.signal());
-      }
-    }
-    return signals;
-  }
-
-  /**
-   * A signal from a mention's candidate, with the folded name id of that mention.
-   *
-   * @param nameId The folded name id.
-   * @param signal The signal.
-   * @param <S>    The signal type.
-   */
-  private record Evidence<S>(int nameId, S signal) {
   }
 
   /**

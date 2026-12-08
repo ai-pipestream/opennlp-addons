@@ -151,14 +151,17 @@ final class CountryProximity {
    * Scores a candidate's country.
    *
    * @param mention The mention span.
+   * @param repeats The spans of the mentions that repeat the mention, the mention among
+   *                them; evidence there is left out.
    * @param country The candidate's ISO 3166-1 alpha-2 code, or {@code null}.
    * @param signals The country evidence.
    * @param words   The words of the document text, which measure the gaps.
    * @return The score in {@code [0, 1]}; {@link EvidenceTally#NEUTRAL} for a candidate
    *     without a country or without evidence.
    */
-  double score(Span mention, String country, Iterable<Signal> signals, DocumentWords words) {
-    final EvidenceTally tally = new EvidenceTally(mention, decay, words);
+  double score(Span mention, List<Span> repeats, String country, Iterable<Signal> signals,
+      DocumentWords words) {
+    final EvidenceTally tally = new EvidenceTally(mention, repeats, decay, words);
     if (country == null) {
       return tally.score();
     }

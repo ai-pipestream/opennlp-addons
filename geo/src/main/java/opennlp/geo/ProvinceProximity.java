@@ -41,7 +41,7 @@ final class ProvinceProximity {
   }
 
   /**
-   * A region named by another mention's candidate.
+   * A region named by a mention's candidate.
    *
    * @param span       The span of that mention.
    * @param foldedName The folded region name.
@@ -54,15 +54,17 @@ final class ProvinceProximity {
    * Scores a candidate's containment.
    *
    * @param mention     The mention span.
+   * @param repeats     The spans of the mentions that repeat the mention, the mention
+   *                    among them; evidence there is left out.
    * @param containment The candidate's folded region names.
-   * @param signals     The regions of other mentions' candidates.
+   * @param signals     The regions of mentions' candidates.
    * @param words       The document's folded words.
    * @return The score in {@code [0, 1]}; {@link EvidenceTally#NEUTRAL} for a candidate
    *     without regions or without evidence.
    */
-  double score(Span mention, List<String> containment, Iterable<Signal> signals,
-      DocumentWords words) {
-    final EvidenceTally tally = new EvidenceTally(mention, decay, words);
+  double score(Span mention, List<Span> repeats, List<String> containment,
+      Iterable<Signal> signals, DocumentWords words) {
+    final EvidenceTally tally = new EvidenceTally(mention, repeats, decay, words);
     if (containment.isEmpty()) {
       return tally.score();
     }

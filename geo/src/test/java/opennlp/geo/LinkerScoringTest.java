@@ -216,16 +216,19 @@ class LinkerScoringTest {
         new DocumentWords("We drove from Paris, Texas in the United States.", List.of());
     final Span paris = new Span(14, 19);
     final List<CountryProximity.Signal> signals = country.textSignals(words);
-    assertTrue(country.score(paris, "US", signals, words) > 0.9);
-    assertTrue(country.score(paris, "FR", signals, words) < 0.1);
-    assertEquals(0.5, country.score(paris, null, signals, words));
+    assertTrue(country.score(paris, List.of(paris), "US", signals, words) > 0.9);
+    assertTrue(country.score(paris, List.of(paris), "FR", signals, words) < 0.1);
+    assertEquals(0.5, country.score(paris, List.of(paris), null, signals, words));
 
     final DocumentWords panama = new DocumentWords("Panama City, Florida", List.of());
     final List<CountryProximity.Signal> overlapping = country.textSignals(panama);
     assertEquals(List.of("PA"),
         overlapping.stream().map(CountryProximity.Signal::country).toList());
-    assertEquals(0.5, country.score(new Span(0, 11), "US", overlapping, panama));
-    assertEquals(0.5, country.score(new Span(0, 11), "PA", overlapping, panama));
+    final Span panamaCity = new Span(0, 11);
+    assertEquals(0.5,
+        country.score(panamaCity, List.of(panamaCity), "US", overlapping, panama));
+    assertEquals(0.5,
+        country.score(panamaCity, List.of(panamaCity), "PA", overlapping, panama));
   }
 
   /**
@@ -237,15 +240,17 @@ class LinkerScoringTest {
     final ProvinceProximity province = new ProvinceProximity(250);
     final List<String> illinois = List.of("illinois");
     final Span springfield = new Span(0, 11);
-    final double near = province.score(springfield, illinois, List.of(),
+    final List<Span> alone = List.of(springfield);
+    final double near = province.score(springfield, alone, illinois, List.of(),
         new DocumentWords("Springfield, Illinois", List.of()));
-    final double far = province.score(springfield, illinois, List.of(),
+    final double far = province.score(springfield, alone, illinois, List.of(),
         new DocumentWords("Springfield " + "x ".repeat(5_000) + "Illinois", List.of()));
     assertTrue(near > 0.95, "near " + near);
     assertTrue(far > 0.5 && far < 0.6, "far " + far);
-    assertEquals(0.5, province.score(new Span(7, 15), List.of("new york"), List.of(),
+    final Span newYork = new Span(7, 15);
+    assertEquals(0.5, province.score(newYork, List.of(newYork), List.of("new york"), List.of(),
         new DocumentWords("I love New York.", List.of())));
-    assertEquals(0.5, province.score(springfield, List.of(), List.of(),
+    assertEquals(0.5, province.score(springfield, alone, List.of(), List.of(),
         new DocumentWords("Springfield, Illinois", List.of())));
   }
 
@@ -301,18 +306,24 @@ class LinkerScoringTest {
 
   /**
    * Verifies that the region evidence of other mentions' candidates counts by weight and
-   * distance, and that a non-matching signal pulls the score down.
+   * distance, that a non-matching signal pulls the score down, and that a signal at a
+   * mention that repeats the scored mention is ignored.
    */
   @Test
   void testRegionSignalsFromOtherMentions() {
     final ProvinceProximity province = new ProvinceProximity(250);
     final DocumentWords words = new DocumentWords("Springfield near Decatur", List.of());
     final Span springfield = new Span(0, 11);
-    final ProvinceProximity.Signal illinois =
-        new ProvinceProximity.Signal(new Span(17, 24), "illinois", 0.5);
-    final ProvinceProximity.Signal missouri =
-        new ProvinceProximity.Signal(new Span(17, 24), "missouri", 0.5);
-    assertTrue(province.score(springfield, List.of("illinois"), List.of(illinois), words) > 0.5);
-    assertTrue(province.score(springfield, List.of("illinois"), List.of(missouri), words) < 0.5);
+    final Span decatur = new Span(17, 24);
+    final List<String> containment = List.of("illinois");
+    final List<ProvinceProximity.Signal> illinois =
+        List.of(new ProvinceProximity.Signal(decatur, "illinois", 0.5));
+    final List<ProvinceProximity.Signal> missouri =
+        List.of(new ProvinceProximity.Signal(decatur, "missouri", 0.5));
+    final List<Span> alone = List.of(springfield);
+    assertTrue(province.score(springfield, alone, containment, illinois, words) > 0.5);
+    assertTrue(province.score(springfield, alone, containment, missouri, words) < 0.5);
+    assertEquals(0.5, province.score(springfield, List.of(springfield, decatur), containment,
+        illinois, words));
   }
 }
