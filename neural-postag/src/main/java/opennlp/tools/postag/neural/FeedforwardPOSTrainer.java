@@ -42,10 +42,13 @@ import opennlp.tools.util.StringUtil;
  * <p>Words and suffixes below their frequency cutoffs share learned unknown embeddings;
  * positions outside the sentence share a learned padding embedding. A word whose
  * modified UTF-8 encoding takes more than 65535 bytes, the longest symbol the model
- * format stores, is treated like a word below the cutoff and gets no stored vector. Training is
- * deterministic for a fixed {@link Settings#seed()} on a given platform and JVM.
- * {@link Math#exp(double)}, {@link Math#sqrt(double)} and {@link Math#log(double)}
- * can produce small numerical differences between platforms.</p>
+ * format stores, is treated like a word below the cutoff and gets no stored vector.</p>
+ *
+ * <p>Training is deterministic: the same samples in the same order, the same settings
+ * and the same word vectors produce a byte-identical model on every platform and JVM.
+ * The {@link Settings#seed()} drives initialization, shuffling and dropout through
+ * seeded {@link Random} generators, the arithmetic follows strict IEEE 754 semantics,
+ * and every elementary function goes through {@link StrictMath}.</p>
  *
  * <p>Pretrained word vectors are an opt-in through
  * {@link #train(ObjectStream, Settings, Function)}: the vectors of the words seen in
@@ -82,7 +85,8 @@ public final class FeedforwardPOSTrainer {
    *                   not be negative.
    * @param suffixCutoff The minimum frequency for a suffix to get its own embedding.
    *                     Must not be negative.
-   * @param seed The random seed making a run reproducible on a given platform and JVM.
+   * @param seed The random seed for initialization, shuffling and dropout; a fixed seed
+   *             makes a run reproducible on every platform and JVM.
    */
   public record Settings(int embeddingSize, int hiddenSize, int epochs, int batchSize,
       double learningRate, double l2, double dropout, int wordCutoff, int suffixCutoff,
@@ -383,9 +387,9 @@ public final class FeedforwardPOSTrainer {
         + FeedforwardPOSContext.PRETRAINED_SLOTS * pretrainedSize;
     final float[][] embeddings = uniform(random, row, settings.embeddingSize(), 0.01);
     final float[][] hiddenWeights = uniform(random, settings.hiddenSize(), inputSize,
-        Math.sqrt(6.0 / (inputSize + settings.hiddenSize())));
+        StrictMath.sqrt(6.0 / (inputSize + settings.hiddenSize())));
     final float[][] outputWeights = uniform(random, tags.length, settings.hiddenSize(),
-        Math.sqrt(6.0 / (settings.hiddenSize() + tags.length)));
+        StrictMath.sqrt(6.0 / (settings.hiddenSize() + tags.length)));
     return new FeedforwardPOSModel(wordIds, suffixIds, shapeIds, tagIds, tags,
         settings.embeddingSize(), embeddings, hiddenWeights,
         new float[settings.hiddenSize()], outputWeights, new float[tags.length],
@@ -423,8 +427,8 @@ public final class FeedforwardPOSTrainer {
    * Trains the model weights in place with minibatch AdaGrad over a softmax
    * cross-entropy loss, using the cube activation on the hidden layer and inverted
    * dropout during training. Each epoch shuffles the example order with the seeded
-   * random generator, so the whole optimization is reproducible for a fixed seed on a
-   * given platform and JVM.
+   * random generator, so the whole optimization is reproducible for a fixed seed on
+   * every platform and JVM.
    *
    * @param model The initialized model to train in place.
    * @param featureList The embedding row indices of every training example.
@@ -552,13 +556,13 @@ public final class FeedforwardPOSTrainer {
           }
           double normalizer = 0.0;
           for (int o = 0; o < outputSize; o++) {
-            probabilities[o] = Math.exp(probabilities[o] - max);
+            probabilities[o] = StrictMath.exp(probabilities[o] - max);
             normalizer += probabilities[o];
           }
           for (int o = 0; o < outputSize; o++) {
             probabilities[o] /= normalizer;
           }
-          loss -= Math.log(Math.max(probabilities[goldTag], 1e-12));
+          loss -= StrictMath.log(Math.max(probabilities[goldTag], 1e-12));
 
           Arrays.fill(hiddenDelta, 0.0);
           Arrays.fill(inputDelta, 0.0);
@@ -675,7 +679,7 @@ public final class FeedforwardPOSTrainer {
   private static float updateWeight(float weight, double gradient, double accumulator,
       double learningRate) {
     final float updated = (float) (weight - learningRate * gradient
-        / (Math.sqrt(accumulator) + ADAGRAD_EPSILON));
+        / (StrictMath.sqrt(accumulator) + ADAGRAD_EPSILON));
     if (!Double.isFinite(gradient) || !Double.isFinite(accumulator) || !Float.isFinite(updated)) {
       throw new IllegalStateException(
           "training produced non-finite values; check learningRate, l2 and word vectors");
