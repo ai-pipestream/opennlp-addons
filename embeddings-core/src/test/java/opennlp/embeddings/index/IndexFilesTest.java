@@ -48,67 +48,60 @@ class IndexFilesTest {
   void testWriteReadRoundTripPreservesUnicodeIdsAndLeavesNoTemporaryFiles(
       @TempDir Path directory)
       throws IOException {
-    IndexFiles.write(directory, VECTORS_FILE, IDS_FILE, List.of("Alice", "女王"),
-        file -> Files.write(file, new byte[] {1, 2, 3}));
+    files(directory).write(List.of("Alice", "女王"), file -> Files.write(file, new byte[] {1, 2, 3}));
 
     assertEquals(List.of("Alice", "女王"),
-        IndexFiles.readIds(directory, VECTORS_FILE, IDS_FILE));
+        files(directory).readIds());
     assertNoTemporaryFiles(directory);
   }
 
   @Test
   void testWriteReplacesAnExistingIndex(@TempDir Path directory) throws IOException {
-    IndexFiles.write(directory, VECTORS_FILE, IDS_FILE, List.of("Alice"),
-        file -> Files.write(file, new byte[] {1}));
-    IndexFiles.write(directory, VECTORS_FILE, IDS_FILE, List.of("Queen"),
-        file -> Files.write(file, new byte[] {2, 3}));
+    files(directory).write(List.of("Alice"), file -> Files.write(file, new byte[] {1}));
+    files(directory).write(List.of("Queen"), file -> Files.write(file, new byte[] {2, 3}));
 
-    assertEquals(List.of("Queen"), IndexFiles.readIds(directory, VECTORS_FILE, IDS_FILE));
+    assertEquals(List.of("Queen"), files(directory).readIds());
     assertArrayEquals(new byte[] {2, 3}, Files.readAllBytes(directory.resolve(VECTORS_FILE)));
   }
 
   @Test
   void testFailedWriteKeepsTheExistingIndexAndRemovesTemporaryFiles(@TempDir Path directory)
       throws IOException {
-    IndexFiles.write(directory, VECTORS_FILE, IDS_FILE, List.of("Alice"),
-        file -> Files.write(file, new byte[] {1}));
+    files(directory).write(List.of("Alice"), file -> Files.write(file, new byte[] {1}));
 
     assertThrows(IOException.class,
-        () -> IndexFiles.write(directory, VECTORS_FILE, IDS_FILE, List.of("Queen"), file -> {
+        () -> files(directory).write(List.of("Queen"), file -> {
           Files.write(file, new byte[] {2});
           throw new IOException("test write failure");
         }));
 
-    assertEquals(List.of("Alice"), IndexFiles.readIds(directory, VECTORS_FILE, IDS_FILE));
+    assertEquals(List.of("Alice"), files(directory).readIds());
     assertArrayEquals(new byte[] {1}, Files.readAllBytes(directory.resolve(VECTORS_FILE)));
     assertNoTemporaryFiles(directory);
   }
 
   @Test
   void testReadRejectsChangedVectorData(@TempDir Path directory) throws IOException {
-    IndexFiles.write(directory, VECTORS_FILE, IDS_FILE, List.of("Alice"),
-        file -> Files.write(file, new byte[] {1, 2, 3}));
+    files(directory).write(List.of("Alice"), file -> Files.write(file, new byte[] {1, 2, 3}));
     Files.write(directory.resolve(VECTORS_FILE), new byte[] {1, 2, 4});
 
     assertThrows(InvalidFormatException.class,
-        () -> IndexFiles.readIds(directory, VECTORS_FILE, IDS_FILE));
+        () -> files(directory).readIds());
   }
 
   @Test
   void testReadRejectsMalformedManifest(@TempDir Path directory) throws IOException {
-    IndexFiles.write(directory, VECTORS_FILE, IDS_FILE, List.of("Alice"),
-        file -> Files.write(file, new byte[] {1}));
+    files(directory).write(List.of("Alice"), file -> Files.write(file, new byte[] {1}));
     Files.writeString(directory.resolve(IndexFiles.MANIFEST_FILE), "not a manifest\n",
         StandardCharsets.US_ASCII);
 
     assertThrows(InvalidFormatException.class,
-        () -> IndexFiles.readIds(directory, VECTORS_FILE, IDS_FILE));
+        () -> files(directory).readIds());
   }
 
   @Test
   void testReadRejectsMalformedChecksumLines(@TempDir Path directory) throws IOException {
-    IndexFiles.write(directory, VECTORS_FILE, IDS_FILE, List.of("Alice"),
-        file -> Files.write(file, new byte[] {1}));
+    files(directory).write(List.of("Alice"), file -> Files.write(file, new byte[] {1}));
     final String zeros = "0".repeat(64);
     final List<List<String>> malformedManifests = List.of(
         List.of("OPENNLP-VECTOR-INDEX-1", "vectors=" + zeros),
@@ -120,51 +113,47 @@ class IndexFilesTest {
       Files.write(directory.resolve(IndexFiles.MANIFEST_FILE), manifest,
           StandardCharsets.US_ASCII);
       assertThrows(InvalidFormatException.class,
-          () -> IndexFiles.readIds(directory, VECTORS_FILE, IDS_FILE), manifest.toString());
+          () -> files(directory).readIds(), manifest.toString());
     }
   }
 
   @Test
   void testReadReportsNonAsciiManifestAsInvalidFormat(@TempDir Path directory)
       throws IOException {
-    IndexFiles.write(directory, VECTORS_FILE, IDS_FILE, List.of("Alice"),
-        file -> Files.write(file, new byte[] {1}));
+    files(directory).write(List.of("Alice"), file -> Files.write(file, new byte[] {1}));
     Files.write(directory.resolve(IndexFiles.MANIFEST_FILE), new byte[] {(byte) 0x80});
 
     assertThrows(InvalidFormatException.class,
-        () -> IndexFiles.readIds(directory, VECTORS_FILE, IDS_FILE));
+        () -> files(directory).readIds());
   }
 
   @Test
   void testReadReportsMalformedUtf8IdAsInvalidFormat(@TempDir Path directory)
       throws IOException {
-    IndexFiles.write(directory, VECTORS_FILE, IDS_FILE, List.of("Alice"),
-        file -> Files.write(file, new byte[] {1}));
+    files(directory).write(List.of("Alice"), file -> Files.write(file, new byte[] {1}));
     Files.write(directory.resolve(IDS_FILE), new byte[] {(byte) 0xc3, 0x28});
     writeManifest(directory);
 
     assertThrows(InvalidFormatException.class,
-        () -> IndexFiles.readIds(directory, VECTORS_FILE, IDS_FILE));
+        () -> files(directory).readIds());
   }
 
   @Test
   void testReadRejectsBlankId(@TempDir Path directory) throws IOException {
-    IndexFiles.write(directory, VECTORS_FILE, IDS_FILE, List.of(" "),
-        file -> Files.write(file, new byte[] {1}));
+    files(directory).write(List.of(" "), file -> Files.write(file, new byte[] {1}));
 
     assertThrows(InvalidFormatException.class,
-        () -> IndexFiles.readIds(directory, VECTORS_FILE, IDS_FILE));
+        () -> files(directory).readIds());
   }
 
   /** An id made of Unicode whitespace only is blank, as an ASCII space is. */
   @ParameterizedTest
   @ValueSource(strings = {"\u00A0", "\u3000", "\u2028"})
   void testReadRejectsUnicodeBlankId(String blank, @TempDir Path directory) throws IOException {
-    IndexFiles.write(directory, VECTORS_FILE, IDS_FILE, List.of(blank),
-        file -> Files.write(file, new byte[] {1}));
+    files(directory).write(List.of(blank), file -> Files.write(file, new byte[] {1}));
 
     assertThrows(InvalidFormatException.class,
-        () -> IndexFiles.readIds(directory, VECTORS_FILE, IDS_FILE));
+        () -> files(directory).readIds());
   }
 
   /** Writes a valid manifest for the current data files. */
@@ -191,5 +180,10 @@ class IndexFilesTest {
     try (Stream<Path> files = Files.list(directory)) {
       assertFalse(files.anyMatch(file -> file.getFileName().toString().endsWith(".tmp")));
     }
+  }
+
+  /** {@return the index files of a test directory} */
+  private IndexFiles files(Path directory) {
+    return new IndexFiles(directory, VECTORS_FILE, IDS_FILE);
   }
 }

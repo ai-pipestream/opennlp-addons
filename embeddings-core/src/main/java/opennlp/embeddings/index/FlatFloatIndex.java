@@ -152,7 +152,7 @@ public final class FlatFloatIndex implements VectorIndex {
     if (ids.isEmpty()) {
       throw new IllegalStateException("An empty index cannot be persisted");
     }
-    IndexFiles.write(directory, VECTORS_FILE, IDS_FILE, ids, this::writeVectors);
+    new IndexFiles(directory, VECTORS_FILE, IDS_FILE).write(ids, this::writeVectors);
   }
 
   /**
@@ -190,7 +190,7 @@ public final class FlatFloatIndex implements VectorIndex {
     ParamChecks.requireNonNullArg(directory, DIRECTORY);
     final Path vectorsFile = directory.resolve(VECTORS_FILE);
     final Path idsFile = directory.resolve(IDS_FILE);
-    final List<String> ids = IndexFiles.readIds(directory, VECTORS_FILE, IDS_FILE);
+    final List<String> ids = new IndexFiles(directory, VECTORS_FILE, IDS_FILE).readIds();
     try (InputStream in = Files.newInputStream(vectorsFile);
          DataInputStream data = new DataInputStream(new BufferedInputStream(in))) {
       try {

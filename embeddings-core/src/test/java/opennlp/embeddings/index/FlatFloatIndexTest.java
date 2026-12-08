@@ -165,8 +165,7 @@ class FlatFloatIndexTest {
     index.freeze();
     index.write(dir);
     final byte[] vectors = Files.readAllBytes(dir.resolve(FlatFloatIndex.VECTORS_FILE));
-    IndexFiles.write(dir, FlatFloatIndex.VECTORS_FILE, FlatFloatIndex.IDS_FILE,
-        List.of("a", "a"), file -> Files.write(file, vectors));
+    files(dir).write(List.of("a", "a"), file -> Files.write(file, vectors));
 
     assertThrows(InvalidFormatException.class, () -> FlatFloatIndex.read(dir));
   }
@@ -178,8 +177,7 @@ class FlatFloatIndexTest {
     index.freeze();
     index.write(dir);
     final byte[] vectors = Files.readAllBytes(dir.resolve(FlatFloatIndex.VECTORS_FILE));
-    IndexFiles.write(dir, FlatFloatIndex.VECTORS_FILE, FlatFloatIndex.IDS_FILE,
-        List.of("a", "one-extra-id"), file -> Files.write(file, vectors));
+    files(dir).write(List.of("a", "one-extra-id"), file -> Files.write(file, vectors));
 
     final InvalidFormatException e =
         assertThrows(InvalidFormatException.class, () -> FlatFloatIndex.read(dir));
@@ -207,16 +205,14 @@ class FlatFloatIndexTest {
     final Path vectors = dir.resolve(FlatFloatIndex.VECTORS_FILE);
     final byte[] bytes = Files.readAllBytes(vectors);
     final byte[] truncated = java.util.Arrays.copyOf(bytes, bytes.length - 1);
-    IndexFiles.write(dir, FlatFloatIndex.VECTORS_FILE, FlatFloatIndex.IDS_FILE, List.of("a"),
-        file -> Files.write(file, truncated));
+    files(dir).write(List.of("a"), file -> Files.write(file, truncated));
 
     assertThrows(InvalidFormatException.class, () -> FlatFloatIndex.read(dir));
   }
 
   @Test
   void testReadRejectsATruncatedHeader(@TempDir Path dir) throws IOException {
-    IndexFiles.write(dir, FlatFloatIndex.VECTORS_FILE, FlatFloatIndex.IDS_FILE, List.of("a"),
-        file -> Files.write(file, new byte[] {0x4f}));
+    files(dir).write(List.of("a"), file -> Files.write(file, new byte[] {0x4f}));
 
     assertThrows(InvalidFormatException.class, () -> FlatFloatIndex.read(dir));
   }
@@ -229,8 +225,7 @@ class FlatFloatIndexTest {
     file.putInt(1);
     file.putFloat(1f);
     file.putFloat(0f);
-    IndexFiles.write(dir, FlatFloatIndex.VECTORS_FILE, FlatFloatIndex.IDS_FILE, List.of("Alice"),
-        path -> Files.write(path, file.array()));
+    files(dir).write(List.of("Alice"), path -> Files.write(path, file.array()));
 
     assertThrows(InvalidFormatException.class, () -> FlatFloatIndex.read(dir));
   }
@@ -241,8 +236,7 @@ class FlatFloatIndexTest {
     header.put(new byte[] {'O', 'N', 'F', '1'});
     header.putInt(2);
     header.putInt(Integer.MAX_VALUE);
-    IndexFiles.write(dir, FlatFloatIndex.VECTORS_FILE, FlatFloatIndex.IDS_FILE, List.of("Alice"),
-        path -> Files.write(path, header.array()));
+    files(dir).write(List.of("Alice"), path -> Files.write(path, header.array()));
 
     assertThrows(InvalidFormatException.class, () -> FlatFloatIndex.read(dir));
   }
@@ -257,8 +251,7 @@ class FlatFloatIndexTest {
     header.put(new byte[] {'O', 'N', 'F', '1'});
     header.putInt(2);
     header.putInt(1_073_741_820);
-    IndexFiles.write(dir, FlatFloatIndex.VECTORS_FILE, FlatFloatIndex.IDS_FILE, List.of("Alice"),
-        path -> Files.write(path, header.array()));
+    files(dir).write(List.of("Alice"), path -> Files.write(path, header.array()));
 
     final InvalidFormatException e =
         assertThrows(InvalidFormatException.class, () -> FlatFloatIndex.read(dir));
@@ -275,8 +268,7 @@ class FlatFloatIndexTest {
     final Path vectorsFile = dir.resolve(FlatFloatIndex.VECTORS_FILE);
     final byte[] vectors = Files.readAllBytes(vectorsFile);
     final byte[] extended = java.util.Arrays.copyOf(vectors, vectors.length + 1);
-    IndexFiles.write(dir, FlatFloatIndex.VECTORS_FILE, FlatFloatIndex.IDS_FILE, List.of("Alice"),
-        path -> Files.write(path, extended));
+    files(dir).write(List.of("Alice"), path -> Files.write(path, extended));
 
     assertThrows(InvalidFormatException.class, () -> FlatFloatIndex.read(dir));
   }
@@ -291,8 +283,7 @@ class FlatFloatIndexTest {
     final Path vectorsFile = dir.resolve(FlatFloatIndex.VECTORS_FILE);
     final byte[] bytes = Files.readAllBytes(vectorsFile);
     ByteBuffer.wrap(bytes).putFloat(12, Float.NaN);
-    IndexFiles.write(dir, FlatFloatIndex.VECTORS_FILE, FlatFloatIndex.IDS_FILE, List.of("a"),
-        file -> Files.write(file, bytes));
+    files(dir).write(List.of("a"), file -> Files.write(file, bytes));
 
     assertThrows(InvalidFormatException.class, () -> FlatFloatIndex.read(dir));
   }
@@ -303,9 +294,13 @@ class FlatFloatIndexTest {
     header.put(new byte[] {'O', 'N', 'F', '1'});
     header.putInt(2);
     header.putInt(0);
-    IndexFiles.write(dir, FlatFloatIndex.VECTORS_FILE, FlatFloatIndex.IDS_FILE, List.of(),
-        file -> Files.write(file, header.array()));
+    files(dir).write(List.of(), file -> Files.write(file, header.array()));
 
     assertThrows(InvalidFormatException.class, () -> FlatFloatIndex.read(dir));
+  }
+
+  /** {@return the index files of a flat index directory} */
+  private IndexFiles files(Path directory) {
+    return new IndexFiles(directory, FlatFloatIndex.VECTORS_FILE, FlatFloatIndex.IDS_FILE);
   }
 }

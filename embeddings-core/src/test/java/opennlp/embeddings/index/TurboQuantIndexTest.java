@@ -228,8 +228,7 @@ class TurboQuantIndexTest {
     index.write(dir);
     final byte[] vectors = Files.readAllBytes(dir.resolve(TurboQuantIndex.VECTORS_FILE));
     final byte[] truncated = Arrays.copyOf(vectors, length);
-    IndexFiles.write(dir, TurboQuantIndex.VECTORS_FILE, TurboQuantIndex.IDS_FILE,
-        List.of("Alice"), file -> Files.write(file, truncated));
+    files(dir).write(List.of("Alice"), file -> Files.write(file, truncated));
 
     final InvalidFormatException error = assertThrows(InvalidFormatException.class,
         () -> TurboQuantIndex.read(dir));
@@ -245,8 +244,7 @@ class TurboQuantIndexTest {
     final List<String> ids = Files.readAllLines(dir.resolve(TurboQuantIndex.IDS_FILE));
     final byte[] vectors = Files.readAllBytes(dir.resolve(TurboQuantIndex.VECTORS_FILE));
     ids.set(1, ids.get(0));
-    IndexFiles.write(dir, TurboQuantIndex.VECTORS_FILE, TurboQuantIndex.IDS_FILE, ids,
-        file -> Files.write(file, vectors));
+    files(dir).write(ids, file -> Files.write(file, vectors));
 
     assertThrows(InvalidFormatException.class, () -> TurboQuantIndex.read(dir));
   }
@@ -258,8 +256,7 @@ class TurboQuantIndexTest {
     final byte[] vectors = Files.readAllBytes(dir.resolve(TurboQuantIndex.VECTORS_FILE));
     final List<String> ids = Files.readAllLines(dir.resolve(TurboQuantIndex.IDS_FILE));
     ids.add("one-extra-id");
-    IndexFiles.write(dir, TurboQuantIndex.VECTORS_FILE, TurboQuantIndex.IDS_FILE, ids,
-        file -> Files.write(file, vectors));
+    files(dir).write(ids, file -> Files.write(file, vectors));
 
     final InvalidFormatException e =
         assertThrows(InvalidFormatException.class, () -> TurboQuantIndex.read(dir));
@@ -283,5 +280,10 @@ class TurboQuantIndexTest {
     final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
         () -> new TurboQuantIndex(DIMENSION, bits, 42));
     assertEquals("bits must be between 2 and 4, got " + bits, e.getMessage());
+  }
+
+  /** {@return the index files of a quantized index directory} */
+  private IndexFiles files(Path directory) {
+    return new IndexFiles(directory, TurboQuantIndex.VECTORS_FILE, TurboQuantIndex.IDS_FILE);
   }
 }

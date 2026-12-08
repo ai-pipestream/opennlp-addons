@@ -230,7 +230,7 @@ public final class TurboQuantIndex implements VectorIndex {
     if (ids.isEmpty()) {
       throw new IllegalStateException("An empty index cannot be persisted");
     }
-    IndexFiles.write(directory, VECTORS_FILE, IDS_FILE, ids, matrix::write);
+    new IndexFiles(directory, VECTORS_FILE, IDS_FILE).write(ids, matrix::write);
   }
 
   /**
@@ -250,7 +250,7 @@ public final class TurboQuantIndex implements VectorIndex {
     ParamChecks.requireNonNullArg(directory, DIRECTORY);
     final Path vectorsFile = directory.resolve(VECTORS_FILE);
     final Path idsFile = directory.resolve(IDS_FILE);
-    final List<String> ids = IndexFiles.readIds(directory, VECTORS_FILE, IDS_FILE);
+    final List<String> ids = new IndexFiles(directory, VECTORS_FILE, IDS_FILE).readIds();
     final QuantizedEmbeddingMatrix matrix = QuantizedEmbeddingMatrix.read(vectorsFile);
     if (matrix.rowCount() != ids.size()) {
       throw new InvalidFormatException(idsFile + " contains " + ids.size() + " ids but "
