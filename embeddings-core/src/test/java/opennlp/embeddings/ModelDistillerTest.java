@@ -20,11 +20,13 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import opennlp.embeddings.spi.TeacherEncoderProvider;
@@ -340,6 +342,78 @@ class ModelDistillerTest {
 
     assertSame(failure, assertThrows(EmbeddingException.class,
         () -> distiller.distill(teacherDirectory, output)));
+    assertEquals(1, teacher.closeCount());
+    assertFalse(Files.exists(output));
+  }
+
+  /**
+   * {@return a lookup teacher over {@link #UNIT_TABLE} that breaks the encoder contract on one
+   * call: the vector of the last sequence of that batch, or the whole result, is wrong}
+   *
+   * @param call The zero-based call that misbehaves: 0 is the first vocabulary row alone, 1 the
+   *             other vocabulary rows, 2 the term batch.
+   * @param mode How the result is wrong.
+   */
+  private LookupTeacherEncoder misbehavingTeacher(int call, String mode) {
+    return new LookupTeacherEncoder(UNIT_TABLE) {
+      @Override
+      public float[][] encodeBatch(long[][] batch) {
+        final boolean misbehave = batches().size() == call;
+        final float[][] pooled = super.encodeBatch(batch);
+        if (!misbehave) {
+          return pooled;
+        }
+        final int last = pooled.length - 1;
+        switch (mode) {
+          case "no result" -> {
+            return null;
+          }
+          case "one vector less" -> {
+            return Arrays.copyOf(pooled, last);
+          }
+          case "a null vector" -> pooled[last] = null;
+          case "an empty vector" -> pooled[last] = new float[0];
+          case "a longer vector" -> pooled[last] = Arrays.copyOf(pooled[last], DIMENSION + 1);
+          case "a shorter vector" -> pooled[last] = Arrays.copyOf(pooled[last], DIMENSION - 1);
+          default -> throw new IllegalArgumentException(mode);
+        }
+        return pooled;
+      }
+    };
+  }
+
+  /**
+   * The distiller checks what a teacher encoder returns, whichever provider made it: one vector
+   * per sequence, each with the dimension of the first vector. A teacher that breaks this fails
+   * the distillation with an {@link EmbeddingException} before any output is written, on the
+   * vocabulary batches and on the term batches alike.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', value = {
+      "0|no result|The teacher encoder returned no vectors for a batch of 1 sequences",
+      "1|no result|The teacher encoder returned no vectors for a batch of 3 sequences",
+      "1|one vector less|The teacher encoder returned 2 vectors for a batch of 3 sequences",
+      "1|a null vector|The teacher encoder returned no vector for sequence 2 of a batch of 3",
+      "0|an empty vector|The teacher encoder returned an empty vector for sequence 0 of a batch "
+          + "of 1",
+      "1|a longer vector|The teacher encoder returned a vector of dimension 5 for sequence 2 of a "
+          + "batch of 3; the first vector had dimension 4",
+      "1|a shorter vector|The teacher encoder returned a vector of dimension 3 for sequence 2 of "
+          + "a batch of 3; the first vector had dimension 4",
+      "2|a longer vector|The teacher encoder returned a vector of dimension 5 for sequence 0 of a "
+          + "batch of 1; the first vector had dimension 4",
+      "2|one vector less|The teacher encoder returned 0 vectors for a batch of 1 sequences"})
+  void testRejectsAnEncoderThatBreaksItsContract(int call, String mode, String message,
+                                                @TempDir Path dir) throws IOException {
+    final LookupTeacherEncoder teacher = misbehavingTeacher(call, mode);
+    final Path teacherDirectory = unitTeacher(dir.resolve("teacher"), teacher);
+    final Path output = dir.resolve("output");
+    final ModelDistiller distiller = distiller(256, dir.resolve("scratch"));
+
+    final EmbeddingException e = assertThrows(EmbeddingException.class,
+        () -> distiller.distill(teacherDirectory, output, List.of("tea coffee")));
+
+    assertEquals(message, e.getMessage());
     assertEquals(1, teacher.closeCount());
     assertFalse(Files.exists(output));
   }
