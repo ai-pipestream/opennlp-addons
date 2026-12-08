@@ -26,6 +26,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -96,6 +97,23 @@ class EvalReportTest {
     assertEquals("model must not contain a tab or line break: " + field,
         assertThrows(IllegalArgumentException.class,
             () -> EvalReport.atLeast("metric", "ud", field, 1, 1)).getMessage());
+  }
+
+  @ParameterizedTest
+  @CsvSource({"\ud800, 0", "a\udc00, 1", "\udbff\udbffb, 0", "\ud83d\ude00\ud800, 2"})
+  void testRejectsUnpairedSurrogates(String field, int index) {
+    assertEquals("model must not contain an unpaired surrogate at index " + index,
+        assertThrows(IllegalArgumentException.class,
+            () -> EvalReport.atLeast("metric", "ud", field, 1, 1)).getMessage());
+  }
+
+  @Test
+  void testWritesSupplementaryCharacters(@TempDir Path dir) throws IOException {
+    final Path file = dir.resolve("r.tsv");
+    final EvalReport report = EvalReport.atLeast("m", "d", "tiny \ud83d\ude00 model", 1, 0.5);
+    EvalReport.write(file, List.of(report));
+    assertEquals(List.of(EvalReport.TSV_HEADER, "m\td\ttiny \ud83d\ude00 model\t1.0000\t0.5000\ttrue"),
+        Files.readAllLines(file, StandardCharsets.UTF_8));
   }
 
   @Test
