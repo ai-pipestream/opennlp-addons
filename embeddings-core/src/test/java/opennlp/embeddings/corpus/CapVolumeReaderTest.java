@@ -32,6 +32,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import opennlp.embeddings.JsonText;
 import opennlp.tools.util.InvalidFormatException;
+import opennlp.tools.util.StringUtil;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -45,7 +46,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 public class CapVolumeReaderTest {
 
-  private static Path zip(Path dir, String name, String... cases) throws IOException {
+  /**
+   * Writes a volume zip with one {@code json/NNNN-01.json} entry per case.
+   *
+   * @param dir   The directory to write into.
+   * @param name  The zip file name.
+   * @param cases The case JSON objects.
+   * @return The zip file.
+   * @throws IOException Thrown if writing fails.
+   */
+  static Path zip(Path dir, String name, String... cases) throws IOException {
     final Path file = dir.resolve(name);
     try (ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(file))) {
       for (int i = 0; i < cases.length; i++) {
@@ -57,7 +67,15 @@ public class CapVolumeReaderTest {
     return file;
   }
 
-  private static String caseJson(long id, String name, String citations, String... opinions) {
+  /**
+   * {@return a case JSON object in the CAP shape}
+   *
+   * @param id        The case id.
+   * @param name      The abbreviated case name.
+   * @param citations The citations JSON array.
+   * @param opinions  The opinion texts.
+   */
+  static String caseJson(long id, String name, String citations, String... opinions) {
     final StringBuilder ops = new StringBuilder();
     for (String opinion : opinions) {
       if (ops.length() > 0) {
@@ -97,7 +115,8 @@ public class CapVolumeReaderTest {
 
   @Test
   void testPacksParagraphsToTheSoftTarget() {
-    final String paragraph = "word ".repeat(100).strip();  // ~500 chars
+    // About 500 characters.
+    final String paragraph = StringUtil.trimUnicodeWhitespace("word ".repeat(100));
     final List<String> passages =
         CapVolumeReader.passagesOf(paragraph + "\n" + paragraph + "\n" + paragraph);
     // Two paragraphs fit under the 1200-char target; the third opens a new passage.
@@ -107,7 +126,8 @@ public class CapVolumeReaderTest {
 
   @Test
   void testCutsAnOverlongParagraphAtASpaceBeforeTheHardMaximum() {
-    final String paragraph = "word ".repeat(600).strip();  // ~3000 chars, no newlines
+    // About 3000 characters without a line break.
+    final String paragraph = StringUtil.trimUnicodeWhitespace("word ".repeat(600));
     final List<String> passages = CapVolumeReader.passagesOf(paragraph);
     assertEquals(2, passages.size());
     assertTrue(passages.get(0).length() < CapVolumeReader.HARD_MAX_CHARS);
@@ -136,7 +156,7 @@ public class CapVolumeReaderTest {
   @Test
   void testCutsAnOverlongParagraphAtUnicodeWhitespace() {
     // Em spaces only: the cut must still fall between words, not at the hard maximum.
-    final String paragraph = "word\u2003".repeat(600).strip();
+    final String paragraph = StringUtil.trimUnicodeWhitespace("word\u2003".repeat(600));
     final List<String> passages = CapVolumeReader.passagesOf(paragraph);
     assertEquals(2, passages.size());
     assertTrue(passages.get(0).length() < CapVolumeReader.HARD_MAX_CHARS);

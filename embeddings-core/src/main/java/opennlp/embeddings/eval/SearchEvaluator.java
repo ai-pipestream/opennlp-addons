@@ -49,8 +49,29 @@ import opennlp.tools.util.java.Experimental;
  *   passage itself is the relevant answer.</li>
  * </ol>
  *
- * <p>The caller supplies the quantization seed, and queries retain input order. Timing values
- * depend on the runtime environment.</p>
+ * <p>Each retrieval query has exactly one relevant id. When that id ranks {@code r} within the
+ * evaluated depth {@code k}, the query's reciprocal rank is {@code 1 / r}; when it is not in
+ * the top {@code k}, including when it is not in the index at all, the reciprocal rank is
+ * zero. MRR@k is the mean reciprocal rank over the counted queries, and recall@1 and recall@k
+ * are the shares of counted queries whose relevant id ranks first and within the top
+ * {@code k}. With one relevant document per query these are the {@code trec_eval} and BEIR
+ * definitions of the reciprocal rank cut at {@code k} and of recall at {@code k}. A depth
+ * beyond the index size ranks every indexed id.</p>
+ *
+ * <p>A query that embeds to the zero vector has no direction, so it is not counted: it adds
+ * nothing to the means and nothing to their denominator, and
+ * {@link RetrievalMetrics#queries()} reports how many queries were counted. Hits with equal
+ * scores keep the index order, so the id added first ranks first; {@code trec_eval} breaks
+ * such ties by descending document id instead.</p>
+ *
+ * <p>Index fidelity counts, over all passage queries, the quantized top-k ids that are also in
+ * the exact top k and divides by the number of exact results returned, so it remains a share
+ * when {@code k} exceeds the index size. Rank-1 agreement is the share of queries whose first
+ * ids match.</p>
+ *
+ * <p>Every passage and dictionary entry is used; nothing is sampled, and queries run in input
+ * order. With the same model, inputs, bit width, seed and depth, every metric repeats from run
+ * to run; only the timing values depend on the runtime environment.</p>
  *
  * <p>Warning: Experimental new feature; the API might change in a later release.</p>
  */
@@ -562,8 +583,7 @@ public final class SearchEvaluator {
   /**
    * Scores one retrieval evaluation: each query's target contributes its reciprocal rank when
    * it appears in the index's top {@code topK}, zero when it does not. Queries whose embedding
-   * is all zero are dropped from the denominator and counted
-   * out of {@code queries}.
+   * is all zero are not counted: they are left out of the means and of the query count.
    *
    * @param name    The index's display name.
    * @param index   The index to query.
@@ -573,8 +593,7 @@ public final class SearchEvaluator {
    * @return The metrics.
    */
   static RetrievalMetrics retrieval(String name, VectorIndex index,
-                                            List<float[]> queries, List<String> targets,
-                                            int topK) {
+                                    List<float[]> queries, List<String> targets, int topK) {
     int usable = 0;
     double reciprocalRankSum = 0;
     int atOne = 0;

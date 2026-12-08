@@ -362,6 +362,50 @@ List<Neighbor> related = model.mostSimilar("coffee espresso", 3);]]></programlis
 				family, row count, and dimension, along with a line for every file it wrote.
 			</para>
 		</section>
+		<section xml:id="tools.embeddings.cmdline.normalize-dictionary">
+			<title>Normalize Dictionary Tool</title>
+			<para>
+				The <code>NormalizeDictionary</code> tool turns the HTML transcription of Bouvier's
+				Law Dictionary (1856) into the dictionary TSV file described in
+				<link linkend="tools.embeddings.eval.corpus">preparing a retrieval corpus</link>.
+				<screen>
+<![CDATA[$ bin/opennlp-embeddings NormalizeDictionary -rawDir dir -out file]]>
+				</screen>
+				Every regular file in <code>-rawDir</code> whose name ends in <code>.htm</code>, in
+				any letter case, is parsed in file name order, and the first entry for a headword
+				wins. The tool ends with exit code 1 when the directory holds no such file and with
+				-1 when the directory or a page cannot be read.
+			</para>
+		</section>
+		<section xml:id="tools.embeddings.cmdline.normalize-reporter">
+			<title>Normalize Reporter Tool</title>
+			<para>
+				The <code>NormalizeReporter</code> tool turns Caselaw Access Project volume zips into
+				the passages JSON Lines file.
+				<screen>
+<![CDATA[$ bin/opennlp-embeddings NormalizeReporter -rawDir dir -out file]]>
+				</screen>
+				Every regular file in <code>-rawDir</code> whose name ends in <code>.zip</code>, in
+				any letter case, is read in file name order. The tool ends with exit code 1 when the
+				directory holds no volume zip or a case entry is malformed, and with -1 when a file
+				cannot be read.
+			</para>
+		</section>
+		<section xml:id="tools.embeddings.cmdline.learn-vocabulary">
+			<title>Learn Vocabulary Tool</title>
+			<para>
+				The <code>LearnVocabulary</code> tool counts the dictionary headwords and the frequent
+				corpus words of a dictionary TSV and a passages file and writes the vocabulary TSV,
+				which the <code>-terms</code> option of <code>DistillModel</code> reads as a term file.
+				<screen>
+<![CDATA[$ bin/opennlp-embeddings LearnVocabulary -dictionary file -passages file -out file [-minFrequency n] [-maxTerms n]]]>
+				</screen>
+				<code>-minFrequency</code> defaults to 2 and <code>-maxTerms</code> to 50000; every
+				dictionary term is kept whatever its count. Both limits must be at least 1 and are
+				checked before any file is read. An invalid limit or malformed input ends the tool
+				with exit code 1, and a file that cannot be read with -1.
+			</para>
+		</section>
 		<section xml:id="tools.embeddings.cmdline.eval-vector-search">
 			<title>Evaluate Vector Search Tool</title>
 			<para>
@@ -369,13 +413,16 @@ List<Neighbor> related = model.mostSimilar("coffee espresso", 3);]]></programlis
 				a normalized passage corpus and dictionary. It builds an exact float index and
 				a TurboQuant index, then reports index fidelity, definition-to-headword
 				retrieval, half-passage retrieval, single-thread throughput, and storage per
-				vector.
+				vector. The section on
+				<link linkend="tools.embeddings.eval.metrics">evaluating retrieval</link> defines
+				the measures.
 				<screen>
-<![CDATA[$ bin/embeddings EvalVectorSearch -model dir -passages file -dictionary file -out file [-bits num] [-seed num] [-topK num]]]>
+<![CDATA[$ bin/opennlp-embeddings EvalVectorSearch -model dir -passages file -dictionary file -out file [-bits num] [-seed num] [-topK num]]]>
 				</screen>
 				The bit width defaults to 4, the rotation seed defaults to 42, and the
-				evaluation depth defaults to 10. The tool writes a human-readable Markdown
-				report and a key-value TSV with the same metrics.
+				evaluation depth defaults to 10. The bit width must be between 2 and 4 and the
+				depth at least 1; both are checked before any file is read. The tool writes a
+				human-readable Markdown report and a key-value TSV with the same metrics.
 				For <code>-out report.md</code>, the TSV file is <code>report.tsv</code>.
 				The paths must refer to separate files. A <code>.tsv</code> output name (any case),
 				links to the same file, and dangling symbolic links are rejected before
@@ -383,6 +430,12 @@ List<Neighbor> related = model.mostSimilar("coffee espresso", 3);]]></programlis
 				Report paths must not refer to the passage or dictionary input file,
 				including through symbolic or hard links. File identity is checked before
 				evaluation and again before writing reports.
+			</para>
+			<para>
+				An invalid argument, a malformed input file, or inputs the evaluator rejects, such
+				as repeated passage ids, end the tool with exit code 1; a file that cannot be read
+				or written ends it with -1. <code>CorpusToolsTest</code> checks these exit codes
+				for the corpus and evaluation tools.
 			</para>
 			<para>
 				A text that embeds to a zero vector has no search direction, so the evaluator
@@ -393,6 +446,129 @@ List<Neighbor> related = model.mostSimilar("coffee espresso", 3);]]></programlis
 				Index build time includes construction, vector insertion and
 				<code>freeze()</code>. Text embedding and query execution are excluded.
 				The TSV field <code>index.buildScope</code> identifies this timing scope.
+			</para>
+		</section>
+	</section>
+
+	<section xml:id="tools.embeddings.eval">
+		<title>Evaluating Retrieval</title>
+		<para>
+			The <code>opennlp.embeddings.corpus</code> and <code>opennlp.embeddings.eval</code>
+			packages measure how well a static model retrieves passages without hand-labelled
+			relevance judgments: each query's relevant answer follows from the input itself. The
+			scripts under <code>dev/legal-corpus</code> download a checksum-pinned public-domain
+			law dictionary and court opinions for this; any corpus in the same files works.
+		</para>
+		<section xml:id="tools.embeddings.eval.corpus">
+			<title>Preparing a retrieval corpus</title>
+			<para>
+				Three UTF-8 interchange files connect the steps. The dictionary TSV holds one
+				<code>HEADWORD&lt;TAB&gt;definition</code> line per <code>DictionaryEntry</code>. The
+				passages file holds one JSON object per line and per <code>CasePassage</code>, with
+				the string fields <code>id</code>, <code>case</code>, <code>cite</code>,
+				<code>date</code>, <code>vol</code> and <code>text</code>. The vocabulary TSV holds
+				one <code>term&lt;TAB&gt;count&lt;TAB&gt;source</code> line per <code>TermCount</code>,
+				with a count in ASCII digits and the source <code>dictionary</code> or
+				<code>corpus</code>. The readers skip a byte order mark at the start of a file and
+				lines that hold only Unicode whitespace, and report a malformed line or invalid UTF-8
+				as an <code>InvalidFormatException</code> naming the file and line.
+			</para>
+			<programlisting language="java"><![CDATA[List<DictionaryEntry> dictionary = BouvierDictionaryParser.parseDirectory(Path.of("raw/bouvier"));
+DictionaryEntry.writeTsv(dictionary, Path.of("dictionary.tsv"));
+
+List<CasePassage> passages = CapVolumeReader.read(Path.of("raw/us/200.zip"));
+CasePassage.writeJsonl(passages, Path.of("passages.jsonl"));
+
+List<String> headwords = dictionary.stream().map(DictionaryEntry::headword).toList();
+List<String> texts = passages.stream().map(CasePassage::text).toList();
+List<TermCount> vocabulary = new VocabularyLearner(2, 50_000).learn(texts, headwords);
+TermCount.writeTsv(vocabulary, Path.of("vocabulary.tsv"));]]></programlisting>
+			<para>
+				<code>CorpusFilesExampleTest</code> runs this listing on a one-page dictionary and a
+				one-case volume.
+			</para>
+			<para>
+				<code>BouvierDictionaryParser</code> decodes the pages as Windows-1252, the way HTML
+				decodes their ISO-8859-1 label, and reads every regular file whose name ends in
+				<code>.htm</code> in any letter case. An entry is a paragraph whose first bold run is
+				a headword: at most 60 characters that upper-casing leaves unchanged, made of letters,
+				digits, spaces and the punctuation <code>' . , &amp; -</code>. Paragraphs without
+				such a run continue the previous definition, a definition shorter than 20 characters
+				drops its entry, and the first entry for a headword wins. Numeric character
+				references take ASCII digits; others stay literal text.
+			</para>
+			<para>
+				<code>CapVolumeReader</code> reads the <code>json/*.json</code> case entries of a
+				Caselaw Access Project volume zip in name order. Each opinion is split at line feeds
+				into paragraphs, which are packed into passages of about 1200 characters without
+				splitting a paragraph; a paragraph longer than 2400 characters is cut at the last
+				whitespace before that limit. A passage id is
+				<code>&lt;case id&gt;-&lt;opinion&gt;-&lt;sequence&gt;</code>, and the volume is the
+				zip's file name without its extension.
+			</para>
+			<para>
+				<code>VocabularyLearner</code> folds texts and headwords to lower case and splits
+				them into words exactly as a model's term table does. Multi-word headwords count by
+				greedy longest match, so "habeas corpus" counts once as a term and not as two words.
+				The result lists every dictionary term first, then the corpus words seen at least the
+				minimum number of times, each group by descending count, up to the maximum size;
+				dictionary terms are never cut.
+			</para>
+		</section>
+		<section xml:id="tools.embeddings.eval.metrics">
+			<title>Measuring exact and quantized search</title>
+			<para>
+				<code>SearchEvaluator</code>, an experimental API that may change in a later
+				release, embeds every passage, builds a <code>FlatFloatIndex</code> and a
+				<code>TurboQuantIndex</code> over the passages with a direction, and runs three
+				evaluations:
+			</para>
+			<itemizedlist>
+				<listitem>
+					<para>Index fidelity: every passage vector queries both indexes. Recall is the share
+					of the exact top k that the quantized top k also holds, divided by the number of
+					exact results returned; rank-1 agreement is the share of queries whose first ids
+					match. Together they measure quantization loss alone.</para>
+				</listitem>
+				<listitem>
+					<para>Definition to headword: each definition queries an index of headword
+					embeddings, and the definition's own headword is the relevant answer.</para>
+				</listitem>
+				<listitem>
+					<para>Half passage: the first half of each passage, cut at whitespace, queries the
+					passage index, and the passage itself is the relevant answer.</para>
+				</listitem>
+			</itemizedlist>
+			<programlisting language="java"><![CDATA[StaticEmbeddingModel model = StaticEmbeddingModel.load(Path.of("/path/to/model-directory"));
+List<CasePassage> passages = CasePassage.readJsonl(Path.of("passages.jsonl"));
+List<DictionaryEntry> dictionary = DictionaryEntry.readTsv(Path.of("dictionary.tsv"));
+
+SearchEvaluator.Report report = SearchEvaluator.run(model, passages, dictionary, 4, 42L, 10);
+SearchEvaluator.RetrievalMetrics exact = report.halfPassage().get(0);
+double mrr = exact.mrr();
+
+Files.writeString(Path.of("report.md"), report.toMarkdown());
+Files.writeString(Path.of("report.tsv"), report.toTsv());]]></programlisting>
+			<para>
+				<code>SearchEvaluatorExampleTest</code> runs this listing. Each retrieval evaluation
+				reports the exact index first and the quantized index second. A query has exactly
+				one relevant id: when it ranks r within the depth k, the query's reciprocal rank is
+				1/r, and otherwise 0. MRR@k is the mean reciprocal rank, and recall@1 and recall@k
+				are the shares of queries whose relevant id ranks first and within the top k. With
+				one relevant document per query these are the <code>trec_eval</code> and BEIR
+				definitions; <code>SearchEvaluatorMetricsTest</code> checks them against values
+				worked out by hand, including a depth beyond the corpus size.
+			</para>
+			<para>
+				A query that embeds to the zero vector has no direction and is not counted; the
+				report's query count shows how many were. Hits with equal scores keep the order in
+				which the ids were added, while <code>trec_eval</code> breaks such ties by
+				descending document id. Nothing is sampled, and with the same model, inputs, bit
+				width, seed and depth every metric repeats from run to run; only the build times and
+				throughput change. The evaluator rejects a missing model, an
+				empty passage list, a bit width outside 2 to 4, a depth below 1, null elements,
+				repeated passage ids or headwords, and passage ids holding a line break, with an
+				<code>IllegalArgumentException</code>, before it embeds anything.
 			</para>
 		</section>
 	</section>
