@@ -51,9 +51,11 @@
 		<para>
 			On top of the gazetteers, a <code>Geocoder</code> resolves the location
 			mentions of a text to place records, <code>GeocodeAnnotator</code> runs
-			it over the location entities of a document, and
+			it over the location entities of a document,
 			<code>DocumentRegionAnnotator</code> turns the resolved mentions of a
-			document into a ballot of the countries the document is about.
+			document into a ballot of the countries the document is about, and
+			<code>HierarchyAnnotator</code> expands each resolved mention into the
+			places that contain it.
 		</para>
 	</section>
 
@@ -490,7 +492,10 @@ gazetteer.lookup("Tokyo");   // the base still answers everything else]]>
 			user supplies the tables, and the license of a supplied table stays
 			with its files. Places can also be added directly through the
 			builder. Both table formats are read like the gazetteer tables, as
-			described in <xref linkend="tools.geo.tables"/>. The example is checked
+			described in <xref linkend="tools.geo.tables"/>.
+			<code>HierarchyAnnotator</code> applies a hierarchy to the geocoded
+			mentions of a document, as described in
+			<xref linkend="tools.geo.hierarchy"/>. The example is checked
 			by <code>ContainmentSpineTest</code>.
 			<programlisting language="java"><![CDATA[
 ContainmentSpine spine = ContainmentSpine.builder()
@@ -769,21 +774,54 @@ document = new RegionAwareMoneyAnnotator().annotate(document);]]>
 	</section>
 
 	<section xml:id="tools.geo.hierarchy">
-		<title>Containment hierarchy</title>
+		<title>Hierarchy annotator</title>
 		<para>
-			<code>HierarchyAnnotator</code> expands each geocoded mention into the
-			chain of places that contain it. It requires the locations layer from
-			<code>GeocodeAnnotator</code> and a <code>PlaceHierarchy</code> of parent
-			links. Ancestors are nearest first, excluding the mentioned place.
-			Each chain retains the mention's original character span.
+			<code>HierarchyAnnotator</code> expands each geocoded mention into the places
+			that contain it. It requires <code>GeocodeAnnotator.LOCATIONS</code> and adds
+			<code>HierarchyAnnotator.CONTAINMENT</code>: one <code>ContainmentChain</code> per
+			expanded mention, on the mention's span, listing the enclosing places as
+			<code>PlaceAncestor</code> records from the nearest outward, without the mentioned
+			place itself. The chain comes from a <code>PlaceHierarchy</code>, usually a
+			<code>ContainmentSpine</code> as described in
+			<xref linkend="tools.geo.containment"/>.
 		</para>
 		<para>
-			The join identifier is the value of a gazetteer attribute, by default
-			<code>GazetteerEntry.ATTRIBUTE_KEY_WHOSONFIRST</code>. A constructor overload
-			accepts another key. The value is passed unchanged to the hierarchy;
-			it is independent of the gazetteer entry's source and record identifier.
-			The example uses custom identifiers and in-memory records. It requires
-			no model or external data file.
+			The hierarchy is queried with the value of one attribute of the resolved gazetteer
+			entry, by default <code>GazetteerEntry.ATTRIBUTE_KEY_WHOSONFIRST</code>. The bundled
+			gazetteer carries the Who's On First identifier of its places, so the published Who's
+			On First meta CSVs join it without any mapping. The example loads excerpts of three of
+			them, one row each, and needs no model or download. It is checked by
+			<code>HierarchyPipelineExampleTest</code>.
+			<programlisting language="java"><![CDATA[
+// wof-locality-latest.csv, wof-region-latest.csv and wof-country-latest.csv
+// share the header id,parent_id,name,placetype and hold these rows:
+// 85977539,85688543,New York,locality
+// 85688543,85633793,New York,region
+// 85633793,-1,United States,country
+ContainmentSpine hierarchy = ContainmentSpine.builder()
+    .addWofMeta(Path.of("wof-locality-latest.csv"))
+    .addWofMeta(Path.of("wof-region-latest.csv"))
+    .addWofMeta(Path.of("wof-country-latest.csv"))
+    .build();
+
+Document document = Document.of("The New York office opens in March.")
+    .with(Layers.ENTITIES, List.of(new Annotation<>(new Span(4, 12), "location")));
+document = new GeocodeAnnotator(new PopulationPriorGeocoder(BundledGazetteer.getInstance()))
+    .annotate(document);
+document = new HierarchyAnnotator(hierarchy).annotate(document);
+
+ContainmentChain chain = document.get(HierarchyAnnotator.CONTAINMENT).get(0).value();
+// chain.ancestors(): New York (85688543, region), then United States (85633793, country)]]>
+			</programlisting>
+		</para>
+		<para>
+			A second constructor takes another attribute key, so records from a customer
+			database join a customer hierarchy. The attribute value goes to the hierarchy exactly
+			as stored, without trimming, case mapping or normalization, and does not depend on
+			the entry's source or record identifier. The example runs a whole raw-text pipeline
+			over in-memory records. The emoji at the start of the text takes two UTF-16 code
+			units, and the spans count them. It is checked by
+			<code>HierarchyPipelineExampleTest</code>.
 		</para>
 		<programlisting language="java"><![CDATA[String joinKey = "customer:district";
 GazetteerEntry place = new GazetteerEntry("catalog", "record-7", "Le Marais",
@@ -814,24 +852,28 @@ List<Annotation<ContainmentChain>> chains =
 // Both Le Marais mentions: Paris, France
 // Original UTF-16 spans: [3, 12) and [14, 23)]]></programlisting>
 		<para>
-			<code>HierarchyPipelineExampleTest</code> runs this listing. The name
-			finder reports Narnia, but the gazetteer has no matching record, so
-			it receives no location or containment annotation. Reusing the analyzer
-			with empty text produces the same layers with empty results.
+			The name finder reports Narnia, but the gazetteer has no record of it, so it gets
+			neither a location nor a chain. The analyzer can be reused: empty text produces the
+			same layers, each of them empty.
 		</para>
 		<para>
-			Location candidates are grouped by start and end offsets, regardless of span
-			type. The first candidate determines the chain. A missing join attribute or an empty
-			hierarchy result produces no chain; later candidates are not substituted.
-			Unknown identifiers and root places normally return empty results.
+			The locations layer has one row per candidate of a mention, best first. Rows are
+			grouped by start and end offsets, whatever their span types, and only the first row
+			of a mention is looked up: if it lacks the join attribute or the hierarchy returns no
+			ancestors, the mention gets no chain, and lower-ranked candidates are not tried. A
+			<code>ContainmentSpine</code> returns no ancestors for an unknown identifier, a root
+			place, or a place whose parent is not in the spine. A document without locations gets
+			an empty containment layer.
 		</para>
 		<para>
-			An existing containment layer or mismatched annotation and resolution
-			offsets cause <code>IllegalArgumentException</code> before any hierarchy
-			lookup. All locations are checked, including lower-ranked candidates.
-			A null hierarchy result, a null ancestor, or an ancestor matching the
-			queried identifier also causes <code>IllegalArgumentException</code>.
-			Provider failures propagate to the application; no partial document is returned.
+			Before the first lookup, the annotator rejects a document that lacks the locations
+			layer or already carries the containment layer, and a location row whose span differs
+			from its resolution's mention span; every row is checked, lower-ranked candidates
+			included. A hierarchy that returns <code>null</code>, a <code>null</code> ancestor or
+			the queried place among its ancestors breaks the <code>PlaceHierarchy</code>
+			contract. All of these throw <code>IllegalArgumentException</code>. An exception of the
+			hierarchy reaches the caller unchanged, and no partial document is returned. The
+			annotator keeps no state between calls and is as thread-safe as its hierarchy.
 		</para>
 	</section>
 </chapter>
