@@ -19,6 +19,7 @@ package opennlp.embeddings;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 
 import opennlp.tools.util.InvalidFormatException;
 import opennlp.tools.util.java.Experimental;
@@ -108,7 +109,14 @@ public final class ModelQuantizer {
     final String matrixName = tensors.singleMatrixTensorName();
     final TensorInfo matrixInfo = tensors.tensorInfo(matrixName);
     final int dimension = matrixInfo.shape()[1];
+    if (matrixInfo.shape()[0] < 1 || dimension < 1) {
+      throw new InvalidFormatException("Embedding matrix '" + matrixName + "' in "
+          + safetensorsFile + " has shape " + Arrays.toString(matrixInfo.shape())
+          + "; a quantized matrix needs at least one row and one column");
+    }
     final float[] storedMatrix = tensors.readFloats(matrixName);
+    StaticEmbeddingModel.requireFiniteMatrix(storedMatrix, dimension, matrixName,
+        safetensorsFile);
     // A Model2Vec token mapping shares stored rows between tokens; the quantized file holds one
     // row per token, as the loader expects.
     final int rowCount;
@@ -131,6 +139,7 @@ public final class ModelQuantizer {
             + StaticEmbeddingModel.WEIGHTS_TENSOR_NAME + "' in " + safetensorsFile + " has "
             + weights.length + " elements but the matrix has " + rowCount + " rows");
       }
+      StaticEmbeddingModel.requireFiniteWeights(weights, safetensorsFile);
     }
     final Path quantizedFile = modelDirectory.resolve(ModelFileNames.QUANTIZED);
     QuantizedEmbeddingMatrix.quantize(matrix, rowCount, dimension, bits, seed)

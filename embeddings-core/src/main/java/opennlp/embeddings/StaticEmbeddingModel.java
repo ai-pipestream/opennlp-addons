@@ -910,15 +910,7 @@ public final class StaticEmbeddingModel implements TextEmbedder {
           + safetensorsFile + " has dimension 0");
     }
     final float[] embeddings = tensors.readFloats(matrixName);
-    // Distillation replaces non-finite teacher values with zero before writing. A non-finite
-    // value therefore marks a corrupt or incompatible file and would contaminate similarities.
-    for (int i = 0; i < embeddings.length; i++) {
-      if (!Float.isFinite(embeddings[i])) {
-        throw new InvalidFormatException("Embedding matrix '" + matrixName + "' in "
-            + safetensorsFile + " holds the non-finite value " + embeddings[i] + " in row "
-            + (i / dimension) + "; the matrix is corrupt");
-      }
-    }
+    requireFiniteMatrix(embeddings, dimension, matrixName, safetensorsFile);
 
     final int[] tableRows;
     if (mapped) {
@@ -947,15 +939,49 @@ public final class StaticEmbeddingModel implements TextEmbedder {
             + safetensorsFile + " has " + weights.length + " elements but the model has "
             + expectedRows + " rows");
       }
-      for (int row = 0; row < weights.length; row++) {
-        if (!Float.isFinite(weights[row])) {
-          throw new InvalidFormatException("Tensor '" + WEIGHTS_TENSOR_NAME + "' in "
-              + safetensorsFile + " holds the non-finite value " + weights[row] + " in row "
-              + row + "; the tensor is corrupt");
-        }
-      }
+      requireFiniteWeights(weights, safetensorsFile);
     }
     return new Matrix(embeddings, tableRows, weights, dimension);
+  }
+
+  /**
+   * Requires every value of an embedding matrix to be finite. Distillation replaces non-finite
+   * teacher values with zero before writing, so a non-finite value marks a corrupt or
+   * incompatible file and would contaminate similarities.
+   *
+   * @param embeddings      The matrix, row-major.
+   * @param dimension       The matrix's column count, at least 1.
+   * @param matrixName      The matrix tensor's name, for error messages.
+   * @param safetensorsFile The file, for error messages.
+   * @throws InvalidFormatException Thrown if a value is NaN or infinite.
+   */
+  static void requireFiniteMatrix(float[] embeddings, int dimension, String matrixName,
+                                  Path safetensorsFile) throws InvalidFormatException {
+    for (int i = 0; i < embeddings.length; i++) {
+      if (!Float.isFinite(embeddings[i])) {
+        throw new InvalidFormatException("Embedding matrix '" + matrixName + "' in "
+            + safetensorsFile + " holds the non-finite value " + embeddings[i] + " in row "
+            + (i / dimension) + "; the matrix is corrupt");
+      }
+    }
+  }
+
+  /**
+   * Requires every per-token pooling weight to be finite.
+   *
+   * @param weights         The weights tensor's values.
+   * @param safetensorsFile The file, for error messages.
+   * @throws InvalidFormatException Thrown if a weight is NaN or infinite.
+   */
+  static void requireFiniteWeights(float[] weights, Path safetensorsFile)
+      throws InvalidFormatException {
+    for (int row = 0; row < weights.length; row++) {
+      if (!Float.isFinite(weights[row])) {
+        throw new InvalidFormatException("Tensor '" + WEIGHTS_TENSOR_NAME + "' in "
+            + safetensorsFile + " holds the non-finite value " + weights[row] + " in row "
+            + row + "; the tensor is corrupt");
+      }
+    }
   }
 
   /**
