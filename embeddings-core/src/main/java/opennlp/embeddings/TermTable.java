@@ -32,11 +32,14 @@ import opennlp.tools.util.StringUtil;
  * the table finds the greedily longest term at each word position, so "writ of habeas corpus"
  * is preferred to "habeas corpus", which is preferred to the subword pieces of each word.
  *
- * <p>A term is stored in normalized form: the lower-cased letter-or-digit word runs of its text,
- * joined by single spaces (see {@link #normalizeTerm(String)}). Matching splits the input text
- * into the same word runs and folds each one the same way, so "Habeas Corpus" and
- * "habeas-corpus" both match the term "habeas corpus". The fold is
- * {@link StringUtil#toLowerCase(CharSequence)}, which is locale-independent.</p>
+ * <p>A term is stored in normalized form: the lower-cased word runs of its text, joined by
+ * single spaces (see {@link #normalizeTerm(String)}). A word run starts at a letter or digit and
+ * goes on through letters, digits and combining marks, so a vowel sign or an accent written as
+ * a combining mark stays in its word. Matching splits the input text into the same word runs and
+ * folds each one the same way, so "Habeas Corpus" and "habeas-corpus" both match the term
+ * "habeas corpus". The fold is {@link StringUtil#toLowerCase(CharSequence)}, which is
+ * locale-independent. Text is not brought to a Unicode normalization form, so a precomposed
+ * letter and its decomposed form are different words.</p>
  *
  * <p>Immutable and safe for concurrent reads after construction.</p>
  */
@@ -91,8 +94,8 @@ final class TermTable {
   }
 
   /**
-   * {@return a term's normalized form: its lower-cased letter-or-digit word runs joined by
-   * single spaces, or the empty string when the text contains no such run}
+   * {@return a term's normalized form: its lower-cased word runs joined by single spaces, or
+   * the empty string when the text contains no word run}
    *
    * @param text The term text. Must not be {@code null}.
    * @throws IllegalArgumentException Thrown if {@code text} is {@code null}.
@@ -105,7 +108,7 @@ final class TermTable {
 
   /**
    * {@return the number of words of a normalized term} The term has already passed
-   * {@link #normalizeTerm(String)}, which joins letter-or-digit runs with exactly one U+0020,
+   * {@link #normalizeTerm(String)}, which joins word runs with exactly one U+0020,
    * so counting that one character is not a whitespace test on free text.
    */
   private static int countWords(String term) {
@@ -187,8 +190,8 @@ final class TermTable {
   }
 
   /**
-   * {@return the letter-or-digit word runs of a text, each with its character range and its
-   * case-folded form}
+   * {@return the word runs of a text, each with its character range and its case-folded form}
+   * A run starts at a letter or digit and goes on through letters, digits and combining marks.
    *
    * @param text The text to scan.
    */
@@ -200,7 +203,7 @@ final class TermTable {
       final int c = text.codePointAt(i);
       if (Character.isLetterOrDigit(c)) {
         final int start = i;
-        while (i < length && Character.isLetterOrDigit(text.codePointAt(i))) {
+        while (i < length && isWordPart(text.codePointAt(i))) {
           i += Character.charCount(text.codePointAt(i));
         }
         runs.add(new Run(start, i, StringUtil.toLowerCase(text.substring(start, i))));
@@ -209,6 +212,20 @@ final class TermTable {
       }
     }
     return runs;
+  }
+
+  /**
+   * {@return whether a code point continues a word run: a letter, a digit or a combining mark}
+   *
+   * @param codePoint The code point to test.
+   */
+  private static boolean isWordPart(int codePoint) {
+    if (Character.isLetterOrDigit(codePoint)) {
+      return true;
+    }
+    final int type = Character.getType(codePoint);
+    return type == Character.NON_SPACING_MARK || type == Character.COMBINING_SPACING_MARK
+        || type == Character.ENCLOSING_MARK;
   }
 
   /**

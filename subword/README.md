@@ -17,7 +17,23 @@ limitations under the License.
 
 # Apache OpenNLP Subword Add-on
 
-This module provides pure Java SentencePiece inference through OpenNLP's
-`SubwordTokenizer` API. See the
-[SentencePiece subword manual](../opennlp-addons-docs/src/docbkx/subword.xml) for setup,
-usage, offset behavior, and verification details.
+This module runs trained SentencePiece models in pure Java, with no native
+library, through OpenNLP's `SubwordTokenizer` API. It supports unigram and BPE
+models, user-defined symbols, byte fallback, and the normalizer stored in the
+model, and gives each piece its span in the original text.
+
+```java
+SentencePieceTokenizer tokenizer = SentencePieceTokenizer.load(Path.of("spiece.model"));
+
+for (SubwordPiece piece : tokenizer.encode("Subword pieces keep their original offsets.")) {
+  System.out.println(piece.piece() + " -> id " + piece.id()
+      + ", original text [" + piece.start() + ", " + piece.end() + ")");
+}
+
+int[] ids = tokenizer.encodeToIds("Ready for the embedding layer.");
+```
+
+`SentencePieceUsageExampleTest` runs this example. See the
+[SentencePiece subword manual](../opennlp-addons-docs/src/docbkx/subword.xml) for
+segmentation, normalization, offsets, model loading, the differences from the
+reference library, serialization, and verification.

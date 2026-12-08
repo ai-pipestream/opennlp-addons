@@ -20,6 +20,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 
+import opennlp.tools.util.ParamChecks;
+
 /**
  * The file names of a static embedding model directory, shared by the code that loads, writes
  * and completes one. A WordPiece directory holds
@@ -64,6 +66,23 @@ final class ModelFileNames {
 
   /** Not instantiable. */
   private ModelFileNames() {
+  }
+
+  /**
+   * Requires a file argument to name an existing regular file.
+   *
+   * @param file The file to check.
+   * @param name The argument's name, for the message of a {@code null} argument.
+   * @return The file.
+   * @throws IllegalArgumentException Thrown if {@code file} is {@code null}, missing, or not a
+   *     regular file.
+   */
+  static Path requireRegularFile(Path file, String name) {
+    ParamChecks.requireNonNullArg(file, name);
+    if (!Files.isRegularFile(file)) {
+      throw new IllegalArgumentException("File does not exist or is not a regular file: " + file);
+    }
+    return file;
   }
 
   /**

@@ -22,6 +22,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import opennlp.tools.util.InvalidFormatException;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
@@ -51,5 +53,15 @@ class JsonStringsTest {
   @MethodSource("escapes")
   void testQuotesAndEscapes(String value, String json) {
     assertEquals(json, JsonStrings.quote(value));
+  }
+
+  @ParameterizedTest
+  @MethodSource("escapes")
+  void testTheCursorReadsTheQuotedTextBack(String value, String json)
+      throws InvalidFormatException {
+    final JsonCursor cursor = new JsonCursor(JsonStrings.quote(value), "quoted text");
+
+    assertEquals(value, cursor.parseString());
+    cursor.requireEnd("Trailing content");
   }
 }
