@@ -161,8 +161,8 @@ class EmbeddingAnnotatorValidationTest {
     final Document annotated = INPUT.with(annotator.layer(), List.of());
     final IllegalArgumentException error = Assertions.assertThrows(IllegalArgumentException.class,
         () -> annotator.annotate(annotated));
-    Assertions.assertTrue(error.getMessage().contains("already present"));
-    Assertions.assertTrue(error.getMessage().contains(annotator.layer().id()));
+    Assertions.assertEquals("layer is already present: embeddings:opennlp:tokens<float[]>",
+        error.getMessage());
     Assertions.assertEquals(0, embedder.batchCalls);
     Assertions.assertEquals(0, embedder.dimensionCalls);
   }
@@ -172,8 +172,10 @@ class EmbeddingAnnotatorValidationTest {
   void testMissingLayerDoesNotInvokeEmbedder() {
     final BatchEmbedder embedder = new BatchEmbedder(2, null);
     final EmbeddingAnnotator annotator = new EmbeddingAnnotator(embedder, Layers.TOKENS);
-    Assertions.assertThrows(IllegalArgumentException.class,
+    final IllegalArgumentException error = Assertions.assertThrows(IllegalArgumentException.class,
         () -> annotator.annotate(Document.of("ab cdef")));
+    Assertions.assertEquals("document lacks the required layer opennlp:tokens<String>",
+        error.getMessage());
     Assertions.assertEquals(0, embedder.batchCalls);
     Assertions.assertEquals(0, embedder.dimensionCalls);
   }
@@ -196,15 +198,20 @@ class EmbeddingAnnotatorValidationTest {
     Assertions.assertEquals(0, embedder.dimensionCalls);
   }
 
-  /** Constructor errors identify the null argument. */
+  /** Null arguments are rejected with a message naming the parameter. */
   @Test
-  void testConstructorMessages() {
+  void testNullArgumentMessages() {
     Assertions.assertEquals("embedder must not be null",
         Assertions.assertThrows(IllegalArgumentException.class,
             () -> new EmbeddingAnnotator(null, Layers.TOKENS)).getMessage());
     Assertions.assertEquals("source must not be null",
         Assertions.assertThrows(IllegalArgumentException.class,
             () -> new EmbeddingAnnotator(new BatchEmbedder(2, null), null)).getMessage());
+    final EmbeddingAnnotator annotator =
+        new EmbeddingAnnotator(new BatchEmbedder(2, null), Layers.TOKENS);
+    Assertions.assertEquals("document must not be null",
+        Assertions.assertThrows(IllegalArgumentException.class,
+            () -> annotator.annotate(null)).getMessage());
   }
 
   /**
