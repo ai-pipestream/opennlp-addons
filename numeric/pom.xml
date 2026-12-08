@@ -29,7 +29,7 @@
 
 	<artifactId>numeric</artifactId>
 	<name>Apache OpenNLP numeric</name>
-	<description>numeric components for OpenNLP documents.</description>
+	<description>Model-free extraction of money amounts, quantities and dates for OpenNLP documents.</description>
 	<packaging>jar</packaging>
 
 	<properties>
