@@ -19,6 +19,7 @@ package opennlp.tools.noise;
 
 import java.text.Normalizer;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.BitSet;
 import java.util.Collection;
 import java.util.EnumSet;
@@ -217,6 +218,7 @@ public final class StructuralNoiseScorer implements NoiseScorer {
         throw new IllegalArgumentException("exclude spans must fit within text");
       }
     }
+    final Exclusions excluded = new Exclusions(exclude);
     final List<NoiseSpan> findings = new ArrayList<>();
     final int length = text.length();
     int i = 0;
@@ -229,14 +231,15 @@ public final class StructuralNoiseScorer implements NoiseScorer {
       while (i < length && !StringUtil.isUnicodeWhitespace(text.charAt(i))) {
         i++;
       }
-      if (!overlapsAny(start, i, exclude)) {
+      if (!excluded.overlaps(start, i)) {
         final NoiseSpan scored = scoreToken(text, start, i);
         if (scored != null) {
           findings.add(scored);
         }
       }
     }
-    return merge(findings, text, exclude);
+    excluded.rewind();
+    return merge(findings, text, excluded);
   }
 
   /**
@@ -576,18 +579,18 @@ public final class StructuralNoiseScorer implements NoiseScorer {
    *
    * @param findings The per-token findings in order.
    * @param text The text, to check that only whitespace separates neighbors.
-   * @param exclude The excluded regions.
+   * @param excluded The excluded regions, rewound.
    * @return The merged findings. Never {@code null}.
    */
   private List<NoiseSpan> merge(List<NoiseSpan> findings, CharSequence text,
-      Collection<Span> exclude) {
+      Exclusions excluded) {
     final List<NoiseSpan> merged = new ArrayList<>();
     for (final NoiseSpan finding : findings) {
       if (!merged.isEmpty()) {
         final NoiseSpan previous = merged.get(merged.size() - 1);
         if (onlyWhitespaceBetween(text, previous.span().getEnd(),
             finding.span().getStart())
-            && !overlapsAny(previous.span().getEnd(), finding.span().getStart(), exclude)) {
+            && !excluded.overlaps(previous.span().getEnd(), finding.span().getStart())) {
           final String severity = worse(previous.severity(), finding.severity());
           final double score;
           if (previous.severity().equals(finding.severity())) {
@@ -654,19 +657,60 @@ public final class StructuralNoiseScorer implements NoiseScorer {
   }
 
   /**
-   * Tests whether a region intersects a non-empty excluded span.
-   *
-   * @param start The token start.
-   * @param end The token end.
-   * @param exclude The excluded spans.
-   * @return {@code true} on any overlap.
+   * The non-empty excluded spans, sorted and joined where they overlap, read by a cursor
+   * that moves forward only. A pass over the text in order therefore tests each exclusion
+   * a bounded number of times, whatever the number of tokens.
    */
-  private boolean overlapsAny(int start, int end, Collection<Span> exclude) {
-    for (final Span span : exclude) {
-      if (span.getStart() < span.getEnd() && start < span.getEnd() && span.getStart() < end) {
-        return true;
+  private static final class Exclusions {
+
+    private final int[] starts;
+    private final int[] ends;
+    private int next;
+
+    /**
+     * Sorts and joins the exclusions.
+     *
+     * @param exclude The excluded spans, validated by the caller.
+     */
+    private Exclusions(Collection<Span> exclude) {
+      final Span[] sorted = exclude.stream()
+          .filter(span -> span.getStart() < span.getEnd())
+          .toArray(Span[]::new);
+      Arrays.sort(sorted);
+      final int[] joinedStarts = new int[sorted.length];
+      final int[] joinedEnds = new int[sorted.length];
+      int count = 0;
+      for (final Span span : sorted) {
+        if (count > 0 && span.getStart() < joinedEnds[count - 1]) {
+          joinedEnds[count - 1] = Math.max(joinedEnds[count - 1], span.getEnd());
+        } else {
+          joinedStarts[count] = span.getStart();
+          joinedEnds[count] = span.getEnd();
+          count++;
+        }
       }
+      this.starts = Arrays.copyOf(joinedStarts, count);
+      this.ends = Arrays.copyOf(joinedEnds, count);
     }
-    return false;
+
+    /**
+     * Tests whether a region intersects an excluded span. Regions must be queried in
+     * order of their start until {@link #rewind()} is called.
+     *
+     * @param start The region start.
+     * @param end The exclusive region end.
+     * @return {@code true} on any overlap.
+     */
+    private boolean overlaps(int start, int end) {
+      while (next < starts.length && ends[next] <= start) {
+        next++;
+      }
+      return next < starts.length && starts[next] < end;
+    }
+
+    /** Moves the cursor back to the first exclusion. */
+    private void rewind() {
+      next = 0;
+    }
   }
 }
