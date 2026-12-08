@@ -17,7 +17,7 @@
 
 package opennlp.tools.relation;
 
-import opennlp.tools.util.StringUtil;
+import opennlp.tools.util.ParamChecks;
 
 /**
  * A typed relation between two entity annotations. Subject and object values are
@@ -41,9 +41,7 @@ public record RelationMention(String type, int subject, int object) {
    *         an index is negative, or {@code subject} equals {@code object}.
    */
   public RelationMention {
-    if (StringUtil.isUnicodeBlank(type)) {
-      throw new IllegalArgumentException("type must not be null or blank");
-    }
+    ParamChecks.requireNonBlank(type, "type");
     if (subject < 0 || object < 0) {
       throw new IllegalArgumentException(
           "entity indexes must not be negative: " + subject + ", " + object);

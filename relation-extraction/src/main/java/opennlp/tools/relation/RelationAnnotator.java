@@ -31,6 +31,7 @@ import opennlp.tools.document.DocumentAnnotator;
 import opennlp.tools.document.DocumentAnnotators;
 import opennlp.tools.document.LayerKey;
 import opennlp.tools.document.Layers;
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.Span;
 import opennlp.tools.util.StringUtil;
 
@@ -76,9 +77,7 @@ public final class RelationAnnotator implements DocumentAnnotator {
    *         or contains {@code null}.
    */
   public RelationAnnotator(Collection<RelationPattern> patterns) {
-    if (patterns == null || patterns.isEmpty()) {
-      throw new IllegalArgumentException("patterns must not be null or empty");
-    }
+    ParamChecks.requireNonEmpty(patterns, "patterns");
     for (final RelationPattern pattern : patterns) {
       if (pattern == null) {
         throw new IllegalArgumentException("patterns must not contain null");
@@ -120,14 +119,12 @@ public final class RelationAnnotator implements DocumentAnnotator {
   public Document annotate(Document document) {
     DocumentAnnotators.requireLayers(document, Layers.TOKENS, Layers.ENTITIES,
         DependencyAnnotator.DEPENDENCIES);
+    DocumentAnnotators.requireAligned(document, Layers.TOKENS,
+        DependencyAnnotator.DEPENDENCIES);
     final List<Annotation<String>> tokens = document.get(Layers.TOKENS);
     final List<Annotation<String>> entities = document.get(Layers.ENTITIES);
     final List<Annotation<DependencyArc>> arcs =
         document.get(DependencyAnnotator.DEPENDENCIES);
-    if (arcs.size() != tokens.size()) {
-      throw new IllegalArgumentException("document needs aligned " + Layers.TOKENS
-          + " and " + DependencyAnnotator.DEPENDENCIES + " layers");
-    }
 
     final int[] heads = new int[tokens.size()];
     final String[] relations = new String[tokens.size()];
@@ -164,11 +161,13 @@ public final class RelationAnnotator implements DocumentAnnotator {
     return document.with(RELATIONS, mentions);
   }
 
+  /** {@inheritDoc} */
   @Override
   public Set<LayerKey<?>> requires() {
     return Set.of(Layers.TOKENS, Layers.ENTITIES, DependencyAnnotator.DEPENDENCIES);
   }
 
+  /** {@inheritDoc} */
   @Override
   public Set<LayerKey<?>> provides() {
     return Set.of(RELATIONS);

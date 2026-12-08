@@ -54,6 +54,13 @@ public class RelationPatternTest {
   }
 
   @Test
+  void testStepsAreUnmodifiable() {
+    final List<String> steps = new RelationPattern("t", "<nsubj >obj", null).steps();
+
+    Assertions.assertThrows(UnsupportedOperationException.class, () -> steps.add(">iobj"));
+  }
+
+  @Test
   void testStepsSplitOnUnicodeSpaceSeparators() {
     Assertions.assertEquals(List.of("<nsubj", ">obj"),
         new RelationPattern("t", "<nsubj" + NBSP + ">obj", null).steps());

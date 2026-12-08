@@ -17,17 +17,18 @@
 
 package opennlp.tools.relation;
 
-import java.util.ArrayList;
 import java.util.List;
 
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.StringUtil;
 
 /**
  * An extraction rule with a dependency path, output relation type, and optional trigger.
  *
- * <p>The path is a whitespace-separated sequence of steps. Each character that
- * {@link StringUtil#isUnicodeWhitespace(char)} accepts separates steps, so no-break spaces and
- * other Unicode space separators act like ASCII blanks. A step
+ * <p>The path is a whitespace-separated sequence of steps. It is split with
+ * {@link StringUtil#splitOnUnicodeWhitespace(CharSequence)}, so every run of Unicode
+ * {@code White_Space} separates steps and no-break spaces and other Unicode space
+ * separators act like ASCII blanks, whatever whitespace mode the process runs in. A step
  * {@code <label} walks up from the subject's head token over an arc with that relation
  * label; a step {@code >label} walks down toward the object's head token. All up steps
  * precede all down steps. For example, {@code <nsubj >obj} matches a subject and object
@@ -94,12 +95,8 @@ public record RelationPattern(String type, String path, String trigger,
    *         {@code objectType} is blank.
    */
   public RelationPattern {
-    if (StringUtil.isUnicodeBlank(type)) {
-      throw new IllegalArgumentException("type must not be null or blank");
-    }
-    if (StringUtil.isUnicodeBlank(path)) {
-      throw new IllegalArgumentException("path must not be null or blank");
-    }
+    ParamChecks.requireNonBlank(type, "type");
+    ParamChecks.requireNonBlank(path, "path");
     if (trigger != null) {
       if (trigger.isEmpty()) {
         throw new IllegalArgumentException("trigger must not be blank");
@@ -139,7 +136,8 @@ public record RelationPattern(String type, String path, String trigger,
   /**
    * Splits the path into its steps.
    *
-   * @return The steps in order. Never {@code null} and never empty.
+   * @return The steps in order, as an unmodifiable list. Never {@code null} and never
+   *         empty.
    */
   public List<String> steps() {
     return splitSteps(path);
@@ -159,25 +157,14 @@ public record RelationPattern(String type, String path, String trigger,
   }
 
   /**
-   * Splits a path on every character {@link StringUtil#isUnicodeWhitespace(char)} accepts. Runs
-   * of consecutive separators never produce empty steps.
+   * Splits a path on runs of characters that {@link StringUtil#isUnicodeWhitespace(int)}
+   * accepts. Runs of consecutive separators never produce empty steps.
    *
    * @param path The path to split. Must not be {@code null}.
-   * @return The whitespace-free steps in order. Never {@code null}.
+   * @return The whitespace-free steps in order, as an unmodifiable list. Never
+   *         {@code null}.
    */
   private static List<String> splitSteps(String path) {
-    final List<String> steps = new ArrayList<>();
-    int start = -1;
-    for (int i = 0; i <= path.length(); i++) {
-      if (i == path.length() || StringUtil.isUnicodeWhitespace(path.charAt(i))) {
-        if (start >= 0) {
-          steps.add(path.substring(start, i));
-          start = -1;
-        }
-      } else if (start < 0) {
-        start = i;
-      }
-    }
-    return steps;
+    return List.of(StringUtil.splitOnUnicodeWhitespace(path));
   }
 }
