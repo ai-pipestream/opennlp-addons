@@ -107,6 +107,18 @@ class ModelQuantizerTest {
   }
 
   @Test
+  void testRejectsAnEmptyTokenMappingAsAFormatError(@TempDir Path dir) throws IOException {
+    final Path file = dir.resolve(ModelFileNames.SAFETENSORS);
+    SafetensorsTestFiles.writeWithMapping(file, new float[][] {{1f, 2f}}, new long[0]);
+
+    final InvalidFormatException e = assertThrows(InvalidFormatException.class,
+        () -> ModelQuantizer.quantize(dir, 4, SEED));
+
+    assertEquals("Tensor 'mapping' in " + file + " maps no token; a quantized matrix needs at "
+        + "least one row", e.getMessage());
+  }
+
+  @Test
   void testRejectsANonFiniteValueInAStoredRowOfAMappedTable(@TempDir Path dir)
       throws IOException {
     final Path file = dir.resolve(ModelFileNames.SAFETENSORS);
