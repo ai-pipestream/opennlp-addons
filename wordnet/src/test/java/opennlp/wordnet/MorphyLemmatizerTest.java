@@ -128,6 +128,27 @@ public class MorphyLemmatizerTest {
         morphy.lemmatize(List.of("boss", "as", "bosses"), List.of("NN", "NNS", "NNS")));
   }
 
+  /**
+   * An irregular form that is also a lemma keeps both readings in the list form: {@code lay}
+   * is the past of {@code lie} and a verb of its own. The exception comes first, so the array
+   * form still returns {@code lie}.
+   *
+   * @param tempDir The directory receiving the exception lists.
+   * @throws IOException Thrown if the fixture cannot be built.
+   */
+  @Test
+  void testListFormKeepsAnIrregularFormThatIsAlsoALemma(@TempDir Path tempDir)
+      throws IOException {
+    final MorphyLemmatizer morphy = new MorphyLemmatizer(
+        MorphyFixtures.lexicon(new String[] {"lie", "v"}, new String[] {"lay", "v"},
+            new String[] {"go", "v"}),
+        MorphyFixtures.exceptions(tempDir, "", "lay lie\nwent go\n", "", ""));
+    assertEquals(List.of(List.of("lie", "lay"), List.of("go")),
+        morphy.lemmatize(List.of("lay", "went"), List.of("VBD", "VBD")));
+    assertArrayEquals(new String[] {"lie"},
+        morphy.lemmatize(new String[] {"lay"}, new String[] {"VBD"}));
+  }
+
   @Test
   void testArrayFormKeepsPositions() {
     final String[] lemmas = morphy().lemmatize(
