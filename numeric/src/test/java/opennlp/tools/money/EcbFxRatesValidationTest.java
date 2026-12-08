@@ -166,6 +166,18 @@ class EcbFxRatesValidationTest {
   }
 
   /**
+   * A UTF-8 byte order mark before the header, as spreadsheet programs write it, is no
+   * part of the header.
+   *
+   * @throws IOException Thrown if loading fails.
+   */
+  @Test
+  void testByteOrderMarkBeforeTheHeader() throws IOException {
+    final EcbFxRates rates = load("\uFEFFDate,USD\n2026-07-14,1.2\n");
+    assertRate("1.2", rates.rate("EUR", "USD", DATE));
+  }
+
+  /**
    * Positive scientific notation remains accepted as a decimal quote.
    *
    * @param value The supported BigDecimal value.
