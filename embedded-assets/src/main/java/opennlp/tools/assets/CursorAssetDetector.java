@@ -44,7 +44,8 @@ import opennlp.tools.util.StringUtil;
  * type and a subtype of token characters; otherwise the media type of the recognized
  * signature is reported, and a URI with neither is not reported. Format detection uses
  * the decoded header when recognized; otherwise, the declared subtype in lower case is
- * the format. File signatures identify possible formats, not complete or safe files.</p>
+ * the format. A data URI payload is standard base64 on one line. File signatures
+ * identify possible formats, not complete or safe files.</p>
  *
  * <p>Bare standard-base64 payloads may use the 76-column MIME or 64-column PEM line
  * width with CRLF or LF separators. The
@@ -60,8 +61,9 @@ import opennlp.tools.util.StringUtil;
  * character, dot or {@code =} may follow it, so a token in a URL path after {@code /}
  * is found.</p>
  *
- * <p>Malformed padding and mixed base64 alphabets are rejected. An unpadded bare run
- * of length 1 modulo 4 is shortened by one character to recover a decodable prefix.</p>
+ * <p>Malformed padding and mixed base64 alphabets are rejected. An unpadded bare run or
+ * data URI payload of length 1 modulo 4 is shortened by one character, with any line
+ * break before it, to recover a decodable prefix.</p>
  *
  * <p>Three detections are off by default, so the default output is unchanged:
  * {@link #withHexDumps()} reads hexadecimal byte dumps, {@link #withUnknownBase64()}
