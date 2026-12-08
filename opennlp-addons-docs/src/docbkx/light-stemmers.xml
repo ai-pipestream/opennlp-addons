@@ -22,8 +22,9 @@
 			stemmers based on algorithms in Apache Lucene's analysis-common module.
 			Light stemmers remove a modest set of endings; minimal stemmers remove fewer.
 			Instances are immutable, safe for concurrent use, and implement
-			<code>StemmerFactory</code>. Input must use lowercase NFC. The stemmers do not
-			apply case folding or Unicode normalization.
+			<code>StemmerFactory</code>. A word may use any case and composed or decomposed
+			accents: each stemmer lower-cases it and composes it to NFC before the rules
+			apply.
 		</para>
 		<para>
 			Languages with a light stemmer include German, Spanish, Finnish, French,
@@ -44,8 +45,8 @@ bokmaal.stem("hemmeligheten");                       // "hemmelig"]]>
 			</programlisting>
 		</para>
 		<para>
-			For uppercase or decomposed input, normalize to NFC and lowercase before
-			stemming. This example prepares a German word with a combining diaeresis:
+			Preparing a word first gives the same stem. This example prepares a German word
+			with a combining diaeresis:
 		</para>
 		<programlisting language="java"><![CDATA[import java.text.Normalizer;
 import opennlp.tools.stemmer.light.GermanLightStemmer;

@@ -46,7 +46,8 @@ import opennlp.tools.util.ext.ProviderSpec;
  *
  * <p>The names do not overlap the Snowball algorithm names of the core {@code stemmer}
  * provider, so both providers can be installed together. Each created annotator stems
- * with its own stemmer, which expects lower-case NFC tokens.</p>
+ * with its own stemmer, which lower-cases each token and composes it to NFC first, so tokens
+ * need no preparation.</p>
  *
  * @since 3.0.0
  */

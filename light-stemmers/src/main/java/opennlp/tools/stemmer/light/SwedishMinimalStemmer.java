@@ -62,14 +62,14 @@ import opennlp.tools.stemmer.StemmerFactory;
  * plus the genitive -s and a trailing -a, -e or -n. The -an and -ans endings are not stripped,
  * since that would require a large dictionary of exceptions.
  *
- * <p>Instances are stateless, thread-safe, and implement
- * {@link StemmerFactory}. Input must use lowercase NFC; the stemmer does not apply case folding or
- * Unicode normalization.</p>
+ * <p>Instances are stateless, thread-safe, and implement {@link StemmerFactory}. The word may
+ * use any case and composed or decomposed accents: it is lower-cased and composed to NFC before
+ * the rules apply, so the stem is lower case NFC.</p>
  *
  * @since 3.0.0
  */
 @ThreadSafe
-public final class SwedishMinimalStemmer extends AbstractCharArrayStemmer
+public final class SwedishMinimalStemmer extends AbstractCodePointStemmer
     implements StemmerFactory {
   /** {@inheritDoc} */
   @Override
@@ -79,7 +79,7 @@ public final class SwedishMinimalStemmer extends AbstractCharArrayStemmer
 
   /** {@inheritDoc} */
   @Override
-  int stem(char[] s, int len) {
+  int stem(int[] s, int len) {
     if (len > 4 && s[len - 1] == 's') len--;
 
     if (len > 6

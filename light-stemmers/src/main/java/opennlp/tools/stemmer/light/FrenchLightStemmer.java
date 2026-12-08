@@ -63,14 +63,14 @@ import opennlp.tools.stemmer.StemmerFactory;
  * Portuguese, German and Hungarian Languages</i></a> by Jacques Savoy (ACM SAC 2006). The suffix
  * literals implement the tables in the paper.
  *
- * <p>Instances are stateless, thread-safe, and implement
- * {@link StemmerFactory}. Input must use lowercase NFC; the stemmer does not apply case folding or
- * Unicode normalization.</p>
+ * <p>Instances are stateless, thread-safe, and implement {@link StemmerFactory}. The word may
+ * use any case and composed or decomposed accents: it is lower-cased and composed to NFC before
+ * the rules apply, so the stem is lower case NFC.</p>
  *
  * @since 3.0.0
  */
 @ThreadSafe
-public final class FrenchLightStemmer extends AbstractCharArrayStemmer
+public final class FrenchLightStemmer extends AbstractCodePointStemmer
     implements StemmerFactory {
 
   private static final String IVE_SUFFIX = "ive";
@@ -83,7 +83,7 @@ public final class FrenchLightStemmer extends AbstractCharArrayStemmer
 
   /** {@inheritDoc} */
   @Override
-  int stem(char[] s, int len) {
+  int stem(int[] s, int len) {
     if (len > 5 && s[len - 1] == 'x') {
       if (s[len - 3] == 'a' && s[len - 2] == 'u' && s[len - 4] != 'e') s[len - 2] = 'l';
       len--;
@@ -232,7 +232,7 @@ public final class FrenchLightStemmer extends AbstractCharArrayStemmer
   }
 
   /** Normalizes terminal letters after suffix removal and returns the remaining length. */
-  private int norm(char[] s, int len) {
+  private int norm(int[] s, int len) {
     if (len > 4) {
       for (int i = 0; i < len; i++)
         switch (s[i]) {
@@ -261,9 +261,9 @@ public final class FrenchLightStemmer extends AbstractCharArrayStemmer
             break;
         }
 
-      char ch = s[0];
+      int ch = s[0];
       for (int i = 1; i < len; i++) {
-        // Character.isLetter is intentional: it is the letter test of the ported algorithm.
+        // Only a doubled letter loses a copy, not a doubled digit or mark.
         if (s[i] == ch && Character.isLetter(ch)) len = delete(s, i--, len);
         else ch = s[i];
       }
@@ -275,7 +275,7 @@ public final class FrenchLightStemmer extends AbstractCharArrayStemmer
       if (s[len - 1] == 'r') len--;
       if (s[len - 1] == 'e') len--;
       if (s[len - 1] == 'e') len--;
-      // Character.isLetter is intentional: it is the letter test of the ported algorithm.
+      // Only a doubled letter loses a copy, not a doubled digit or mark.
       if (s[len - 1] == s[len - 2] && Character.isLetter(s[len - 1])) len--;
     }
     return len;

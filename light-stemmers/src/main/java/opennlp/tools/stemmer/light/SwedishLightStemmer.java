@@ -63,14 +63,14 @@ import opennlp.tools.stemmer.StemmerFactory;
  * Monolingual Tracks</i></a> by Jacques Savoy (CLEF 2003 working notes). The suffix literals
  * implement the tables in the paper.
  *
- * <p>Instances are stateless, thread-safe, and implement
- * {@link StemmerFactory}. Input must use lowercase NFC; the stemmer does not apply case folding or
- * Unicode normalization.</p>
+ * <p>Instances are stateless, thread-safe, and implement {@link StemmerFactory}. The word may
+ * use any case and composed or decomposed accents: it is lower-cased and composed to NFC before
+ * the rules apply, so the stem is lower case NFC.</p>
  *
  * @since 3.0.0
  */
 @ThreadSafe
-public final class SwedishLightStemmer extends AbstractCharArrayStemmer
+public final class SwedishLightStemmer extends AbstractCodePointStemmer
     implements StemmerFactory {
   /** {@inheritDoc} */
   @Override
@@ -80,7 +80,7 @@ public final class SwedishLightStemmer extends AbstractCharArrayStemmer
 
   /** {@inheritDoc} */
   @Override
-  int stem(char[] s, int len) {
+  int stem(int[] s, int len) {
     if (len > 4 && s[len - 1] == 's') len--;
 
     if (len > 7 && (endsWith(s, len, "elser") || endsWith(s, len, "heten"))) return len - 5;

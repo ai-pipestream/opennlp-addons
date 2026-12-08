@@ -63,14 +63,14 @@ import opennlp.tools.stemmer.StemmerFactory;
  * Monolingual Tracks</i></a> by Jacques Savoy (CLEF 2003 working notes). The suffix literals
  * implement the tables in the paper.
  *
- * <p>Instances are stateless, thread-safe, and implement
- * {@link StemmerFactory}. Input must use lowercase NFC; the stemmer does not apply case folding or
- * Unicode normalization.</p>
+ * <p>Instances are stateless, thread-safe, and implement {@link StemmerFactory}. The word may
+ * use any case and composed or decomposed accents: it is lower-cased and composed to NFC before
+ * the rules apply, so the stem is lower case NFC.</p>
  *
  * @since 3.0.0
  */
 @ThreadSafe
-public final class FinnishLightStemmer extends AbstractCharArrayStemmer
+public final class FinnishLightStemmer extends AbstractCodePointStemmer
     implements StemmerFactory {
 
   private static final String LLA_SUFFIX = "lla";
@@ -83,7 +83,7 @@ public final class FinnishLightStemmer extends AbstractCharArrayStemmer
 
   /** {@inheritDoc} */
   @Override
-  int stem(char[] s, int len) {
+  int stem(int[] s, int len) {
     if (len < 4) return len;
 
     for (int i = 0; i < len; i++)
@@ -106,7 +106,7 @@ public final class FinnishLightStemmer extends AbstractCharArrayStemmer
   }
 
   /** Applies the first suffix-removal pass and returns the remaining length. */
-  private int step1(char[] s, int len) {
+  private int step1(int[] s, int len) {
     if (len > 8) {
       if (endsWith(s, len, "kin")) return step1(s, len - 3);
       if (endsWith(s, len, "ko")) return step1(s, len - 2);
@@ -120,7 +120,7 @@ public final class FinnishLightStemmer extends AbstractCharArrayStemmer
   }
 
   /** Applies the second suffix-removal pass and returns the remaining length. */
-  private int step2(char[] s, int len) {
+  private int step2(int[] s, int len) {
     if (len > 5) {
       if (endsWith(s, len, LLA_SUFFIX) || endsWith(s, len, "tse") || endsWith(s, len, "sti"))
         return len - 3;
@@ -134,7 +134,7 @@ public final class FinnishLightStemmer extends AbstractCharArrayStemmer
   }
 
   /** Applies the final suffix-removal pass and returns the remaining length. */
-  private int step3(char[] s, int len) {
+  private int step3(int[] s, int len) {
     if (len > 8) {
       if (endsWith(s, len, "nnen")) {
         s[len - 4] = 's';
@@ -199,7 +199,7 @@ public final class FinnishLightStemmer extends AbstractCharArrayStemmer
   }
 
   /** Applies the first terminal-character normalization and returns the remaining length. */
-  private int norm1(char[] s, int len) {
+  private int norm1(int[] s, int len) {
     if (len > 5 && endsWith(s, len, "hde")) {
       s[len - 3] = 'k';
       s[len - 2] = 's';
@@ -225,7 +225,7 @@ public final class FinnishLightStemmer extends AbstractCharArrayStemmer
   }
 
   /** Applies the final terminal-character normalization and returns the remaining length. */
-  private int norm2(char[] s, int len) {
+  private int norm2(int[] s, int len) {
     if (len > 8) {
       if (s[len - 1] == 'e' || s[len - 1] == 'o' || s[len - 1] == 'u') len--;
     }
@@ -234,7 +234,7 @@ public final class FinnishLightStemmer extends AbstractCharArrayStemmer
       if (s[len - 1] == 'i') len--;
 
       if (len > 4) {
-        char ch = s[0];
+        int ch = s[0];
         for (int i = 1; i < len; i++) {
           if (s[i] == ch && (ch == 'k' || ch == 'p' || ch == 't')) len = delete(s, i--, len);
           else ch = s[i];

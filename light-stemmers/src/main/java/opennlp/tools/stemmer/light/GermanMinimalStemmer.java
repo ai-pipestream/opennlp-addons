@@ -62,14 +62,14 @@ import opennlp.tools.stemmer.StemmerFactory;
  * <a href="http://members.unine.ch/jacques.savoy/clef/morpho.pdf"><i>Morphologie et recherche
  * d'information</i></a> by Jacques Savoy (technical report).
  *
- * <p>Instances are stateless, thread-safe, and implement
- * {@link StemmerFactory}. Input must use lowercase NFC; the stemmer does not apply case folding or
- * Unicode normalization.</p>
+ * <p>Instances are stateless, thread-safe, and implement {@link StemmerFactory}. The word may
+ * use any case and composed or decomposed accents: it is lower-cased and composed to NFC before
+ * the rules apply, so the stem is lower case NFC.</p>
  *
  * @since 3.0.0
  */
 @ThreadSafe
-public final class GermanMinimalStemmer extends AbstractCharArrayStemmer
+public final class GermanMinimalStemmer extends AbstractCodePointStemmer
     implements StemmerFactory {
   /** {@inheritDoc} */
   @Override
@@ -79,7 +79,7 @@ public final class GermanMinimalStemmer extends AbstractCharArrayStemmer
 
   /** {@inheritDoc} */
   @Override
-  int stem(char[] s, int len) {
+  int stem(int[] s, int len) {
     if (len < 5) return len;
 
     for (int i = 0; i < len; i++)

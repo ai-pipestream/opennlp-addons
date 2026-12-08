@@ -32,13 +32,14 @@ import opennlp.tools.stemmer.StemmerFactory;
  * same in the singular and the plural, such as {@code crisis} and {@code lunes}, and a few
  * irregular plurals, such as {@code clubes}, are listed.
  *
- * <p>Instances are stateless, thread-safe, and implement {@link StemmerFactory}. Input must use
- * lowercase NFC; the stemmer does not apply case folding or Unicode normalization.</p>
+ * <p>Instances are stateless, thread-safe, and implement {@link StemmerFactory}. The word may
+ * use any case and composed or decomposed accents: it is lower-cased and composed to NFC before
+ * the rules apply, so the stem is lower case NFC.</p>
  *
  * @since 3.0.0
  */
 @ThreadSafe
-public final class SpanishMinimalStemmer extends AbstractCharArrayStemmer
+public final class SpanishMinimalStemmer extends AbstractCodePointStemmer
     implements StemmerFactory {
 
   private static final Set<String> INVARIANTS = Set.of(
@@ -175,7 +176,7 @@ public final class SpanishMinimalStemmer extends AbstractCharArrayStemmer
 
   /** {@inheritDoc} */
   @Override
-  int stem(char[] s, int len) {
+  int stem(int[] s, int len) {
     if (len < 4) {
       return len;
     }
@@ -237,12 +238,12 @@ public final class SpanishMinimalStemmer extends AbstractCharArrayStemmer
   }
 
   /** Returns whether {@code c} is an unaccented Spanish vowel. */
-  private boolean isSpanishVowel(char c) {
+  private boolean isSpanishVowel(int c) {
     return c == 'a' || c == 'e' || c == 'i' || c == 'o' || c == 'u';
   }
 
   /** Replaces accented vowels in the stem with their unaccented forms. */
-  private void removeAccents(char[] s, int len) {
+  private void removeAccents(int[] s, int len) {
     for (int i = 0; i < len; i++) {
       switch (s[i]) {
         case '\u00E0', '\u00E1', '\u00E2', '\u00E4' -> s[i] = 'a';

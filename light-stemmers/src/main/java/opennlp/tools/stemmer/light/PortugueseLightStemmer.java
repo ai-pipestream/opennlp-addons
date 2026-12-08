@@ -63,14 +63,14 @@ import opennlp.tools.stemmer.StemmerFactory;
  * Portuguese, German and Hungarian Languages</i></a> by Jacques Savoy (ACM SAC 2006). The suffix
  * literals implement the tables in the paper.
  *
- * <p>Instances are stateless, thread-safe, and implement
- * {@link StemmerFactory}. Input must use lowercase NFC; the stemmer does not apply case folding or
- * Unicode normalization.</p>
+ * <p>Instances are stateless, thread-safe, and implement {@link StemmerFactory}. The word may
+ * use any case and composed or decomposed accents: it is lower-cased and composed to NFC before
+ * the rules apply, so the stem is lower case NFC.</p>
  *
  * @since 3.0.0
  */
 @ThreadSafe
-public final class PortugueseLightStemmer extends AbstractCharArrayStemmer
+public final class PortugueseLightStemmer extends AbstractCodePointStemmer
     implements StemmerFactory {
   /** {@inheritDoc} */
   @Override
@@ -80,7 +80,7 @@ public final class PortugueseLightStemmer extends AbstractCharArrayStemmer
 
   /** {@inheritDoc} */
   @Override
-  int stem(char[] s, int len) {
+  int stem(int[] s, int len) {
     if (len < 4) return len;
 
     len = removeSuffix(s, len);
@@ -139,7 +139,7 @@ public final class PortugueseLightStemmer extends AbstractCharArrayStemmer
   }
 
   /** Removes a plural suffix and returns the remaining length. */
-  private int removeSuffix(char[] s, int len) {
+  private int removeSuffix(int[] s, int len) {
     if (len > 4 && endsWith(s, len, "es"))
       switch (s[len - 3]) {
         case 'r':
@@ -190,7 +190,7 @@ public final class PortugueseLightStemmer extends AbstractCharArrayStemmer
   }
 
   /** Normalizes feminine endings and returns the remaining length. */
-  private int normFeminine(char[] s, int len) {
+  private int normFeminine(int[] s, int len) {
     if (len > 7
         && (endsWith(s, len, "inha") || endsWith(s, len, "iaca") || endsWith(s, len, "eira"))) {
       s[len - 1] = 'o';

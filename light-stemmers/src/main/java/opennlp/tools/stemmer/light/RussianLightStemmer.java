@@ -63,14 +63,14 @@ import opennlp.tools.stemmer.StemmerFactory;
  * Russian Language</i></a> by Ljiljana Dolamic and Jacques Savoy (JASIST 60(12), 2009). The suffix
  * literals implement the tables in the paper.
  *
- * <p>Instances are stateless, thread-safe, and implement
- * {@link StemmerFactory}. Input must use lowercase NFC; the stemmer does not apply case folding or
- * Unicode normalization.</p>
+ * <p>Instances are stateless, thread-safe, and implement {@link StemmerFactory}. The word may
+ * use any case and composed or decomposed accents: it is lower-cased and composed to NFC before
+ * the rules apply, so the stem is lower case NFC.</p>
  *
  * @since 3.0.0
  */
 @ThreadSafe
-public final class RussianLightStemmer extends AbstractCharArrayStemmer
+public final class RussianLightStemmer extends AbstractCodePointStemmer
     implements StemmerFactory {
   /** {@inheritDoc} */
   @Override
@@ -80,13 +80,13 @@ public final class RussianLightStemmer extends AbstractCharArrayStemmer
 
   /** {@inheritDoc} */
   @Override
-  int stem(char[] s, int len) {
+  int stem(int[] s, int len) {
     len = removeCase(s, len);
     return normalize(s, len);
   }
 
   /** Normalizes terminal characters and returns the remaining length. */
-  private int normalize(char[] s, int len) {
+  private int normalize(int[] s, int len) {
     if (len > 3)
       switch (s[len - 1]) {
         case '\u044C':
@@ -99,7 +99,7 @@ public final class RussianLightStemmer extends AbstractCharArrayStemmer
   }
 
   /** Removes case endings and returns the remaining length. */
-  private int removeCase(char[] s, int len) {
+  private int removeCase(int[] s, int len) {
     if (len > 6
         && (endsWith(s, len, "\u0438\u044F\u043C\u0438")
             || endsWith(s, len, "\u043E\u044F\u043C\u0438"))) return len - 4;

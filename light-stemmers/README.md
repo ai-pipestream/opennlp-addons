@@ -33,7 +33,8 @@ The package `opennlp.tools.stemmer.light` holds light and minimal stemmers for
 English, Finnish, French, German, Hungarian, Italian, Norwegian, Portuguese,
 Russian, Spanish and Swedish, based on the algorithms in Apache Lucene's
 analysis-common module. Each stemmer is immutable, thread-safe and a
-`StemmerFactory`, and expects lower-case NFC input.
+`StemmerFactory`. A word may use any case and composed or decomposed accents;
+each stemmer lower-cases it and composes it to NFC first.
 
 `LightStemmerAnnotatorProvider` registers them with the core provider SPI under
 the name `light-stemmer`, so a pipeline configuration can pick one by its

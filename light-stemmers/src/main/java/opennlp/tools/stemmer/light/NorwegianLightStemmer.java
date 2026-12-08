@@ -62,9 +62,9 @@ import opennlp.tools.stemmer.StemmerFactory;
  * Nynorsk by hand. Unlike the light stemmers of the other languages, they have no published
  * evaluation.
  *
- * <p>Instances are immutable, thread-safe, and implement
- * {@link StemmerFactory}. Input must use lowercase NFC; the stemmer does not apply case folding or
- * Unicode normalization.</p>
+ * <p>Instances are immutable, thread-safe, and implement {@link StemmerFactory}. The word may
+ * use any case and composed or decomposed accents: it is lower-cased and composed to NFC before
+ * the rules apply, so the stem is lower case NFC.</p>
  *
  * @since 3.0.0
  */
@@ -101,7 +101,7 @@ public final class NorwegianLightStemmer extends AbstractNorwegianStemmer
 
   /** {@inheritDoc} */
   @Override
-  int stem(char[] s, int len) {
+  int stem(int[] s, int len) {
     // Remove possessive -s (bilens -> bilen) and continue checking
     if (len > 4 && s[len - 1] == 's') len--;
 
@@ -125,10 +125,9 @@ public final class NorwegianLightStemmer extends AbstractNorwegianStemmer
             endsWith(s, len, "leikar"))) // general ending (trygg-leikar -> trygg)
       return len - 6;
 
+    // general endings (kristen-dom -> kristen, hemmelig-het -> hemmelig)
     if (len > 5
-        && (endsWith(s, len, "dom")
-            || // general ending (kristen-dom -> kristen)
-            (endsWith(s, len, "het") && usesBokmaal()))) // general ending (hemmelig-het -> hemmelig)
+        && (endsWith(s, len, "dom") || (endsWith(s, len, "het") && usesBokmaal())))
       return len - 3;
 
     if (len > 6

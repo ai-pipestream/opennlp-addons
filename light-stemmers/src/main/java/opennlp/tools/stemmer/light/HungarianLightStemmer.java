@@ -63,14 +63,14 @@ import opennlp.tools.stemmer.StemmerFactory;
  * Portuguese, German and Hungarian Languages</i></a> by Jacques Savoy (ACM SAC 2006). The suffix
  * literals implement the tables in the paper.
  *
- * <p>Instances are stateless, thread-safe, and implement
- * {@link StemmerFactory}. Input must use lowercase NFC; the stemmer does not apply case folding or
- * Unicode normalization.</p>
+ * <p>Instances are stateless, thread-safe, and implement {@link StemmerFactory}. The word may
+ * use any case and composed or decomposed accents: it is lower-cased and composed to NFC before
+ * the rules apply, so the stem is lower case NFC.</p>
  *
  * @since 3.0.0
  */
 @ThreadSafe
-public final class HungarianLightStemmer extends AbstractCharArrayStemmer
+public final class HungarianLightStemmer extends AbstractCodePointStemmer
     implements StemmerFactory {
   /** {@inheritDoc} */
   @Override
@@ -80,7 +80,7 @@ public final class HungarianLightStemmer extends AbstractCharArrayStemmer
 
   /** {@inheritDoc} */
   @Override
-  int stem(char[] s, int len) {
+  int stem(int[] s, int len) {
     for (int i = 0; i < len; i++)
       switch (s[i]) {
         case '\u00E1':
@@ -115,7 +115,7 @@ public final class HungarianLightStemmer extends AbstractCharArrayStemmer
   }
 
   /** Removes case endings and returns the remaining length. */
-  private int removeCase(char[] s, int len) {
+  private int removeCase(int[] s, int len) {
     if (len > 6 && endsWith(s, len, "kent")) return len - 4;
 
     if (len > 5) {
@@ -169,7 +169,7 @@ public final class HungarianLightStemmer extends AbstractCharArrayStemmer
   }
 
   /** Removes possessive endings and returns the remaining length. */
-  private int removePossessive(char[] s, int len) {
+  private int removePossessive(int[] s, int len) {
     if (len > 6) {
       if (!isVowel(s[len - 5])
           && (endsWith(s, len, "atok") || endsWith(s, len, "otok") || endsWith(s, len, "etek")))
@@ -225,7 +225,7 @@ public final class HungarianLightStemmer extends AbstractCharArrayStemmer
 
   /** Removes plural endings and returns the remaining length. */
   @SuppressWarnings("fallthrough")
-  private int removePlural(char[] s, int len) {
+  private int removePlural(int[] s, int len) {
     if (len > 3 && s[len - 1] == 'k')
       switch (s[len - 2]) {
         case 'a':
@@ -239,7 +239,7 @@ public final class HungarianLightStemmer extends AbstractCharArrayStemmer
   }
 
   /** Normalizes terminal vowels and returns the remaining length. */
-  private int normalize(char[] s, int len) {
+  private int normalize(int[] s, int len) {
     if (len > 3)
       switch (s[len - 1]) {
         case 'a':

@@ -62,14 +62,14 @@ import opennlp.tools.stemmer.StemmerFactory;
  * <a href="https://doi.org/10.1145/1141277.1141523"><i>Light Stemming Approaches for the French,
  * Portuguese, German and Hungarian Languages</i></a> by Jacques Savoy (ACM SAC 2006).
  *
- * <p>Instances are stateless, thread-safe, and implement
- * {@link StemmerFactory}. Input must use lowercase NFC; the stemmer does not apply case folding or
- * Unicode normalization.</p>
+ * <p>Instances are stateless, thread-safe, and implement {@link StemmerFactory}. The word may
+ * use any case and composed or decomposed accents: it is lower-cased and composed to NFC before
+ * the rules apply, so the stem is lower case NFC.</p>
  *
  * @since 3.0.0
  */
 @ThreadSafe
-public final class GermanLightStemmer extends AbstractCharArrayStemmer
+public final class GermanLightStemmer extends AbstractCodePointStemmer
     implements StemmerFactory {
   /** {@inheritDoc} */
   @Override
@@ -79,7 +79,7 @@ public final class GermanLightStemmer extends AbstractCharArrayStemmer
 
   /** {@inheritDoc} */
   @Override
-  int stem(char[] s, int len) {
+  int stem(int[] s, int len) {
     for (int i = 0; i < len; i++)
       switch (s[i]) {
         case '\u00E4':
@@ -113,7 +113,7 @@ public final class GermanLightStemmer extends AbstractCharArrayStemmer
   }
 
   /** Returns whether {@code ch} can precede the suffix {@code st}. */
-  private boolean stEnding(char ch) {
+  private boolean stEnding(int ch) {
     switch (ch) {
       case 'b':
       case 'd':
@@ -132,7 +132,7 @@ public final class GermanLightStemmer extends AbstractCharArrayStemmer
   }
 
   /** Applies the first suffix-removal pass and returns the remaining length. */
-  private int step1(char[] s, int len) {
+  private int step1(int[] s, int len) {
     if (len > 5 && s[len - 3] == 'e' && s[len - 2] == 'r' && s[len - 1] == 'n') return len - 3;
 
     if (len > 4 && s[len - 2] == 'e')
@@ -152,7 +152,7 @@ public final class GermanLightStemmer extends AbstractCharArrayStemmer
   }
 
   /** Applies the second suffix-removal pass and returns the remaining length. */
-  private int step2(char[] s, int len) {
+  private int step2(int[] s, int len) {
     if (len > 5 && s[len - 3] == 'e' && s[len - 2] == 's' && s[len - 1] == 't') return len - 3;
 
     if (len > 4 && s[len - 2] == 'e' && (s[len - 1] == 'r' || s[len - 1] == 'n')) return len - 2;

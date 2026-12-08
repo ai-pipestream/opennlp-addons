@@ -28,14 +28,14 @@ import opennlp.tools.stemmer.StemmerFactory;
  * <a href="https://doi.org/10.1002/(SICI)1097-4571(199101)42:1%3C7::AID-ASI2%3E3.0.CO;2-P">
  * <i>How Effective Is Suffixing?</i></a> by Donna Harman (JASIS 42(1), 1991).
  *
- * <p>Instances are stateless, thread-safe, and implement
- * {@link StemmerFactory}. Input must use lowercase NFC; the stemmer does not apply case folding or
- * Unicode normalization.</p>
+ * <p>Instances are stateless, thread-safe, and implement {@link StemmerFactory}. The word may
+ * use any case and composed or decomposed accents: it is lower-cased and composed to NFC before
+ * the rules apply, so the stem is lower case NFC.</p>
  *
  * @since 3.0.0
  */
 @ThreadSafe
-public final class EnglishMinimalStemmer extends AbstractCharArrayStemmer
+public final class EnglishMinimalStemmer extends AbstractCodePointStemmer
     implements StemmerFactory {
   /** {@inheritDoc} */
   @Override
@@ -46,7 +46,7 @@ public final class EnglishMinimalStemmer extends AbstractCharArrayStemmer
   /** {@inheritDoc} */
   @Override
   @SuppressWarnings("fallthrough")
-  int stem(char[] s, int len) {
+  int stem(int[] s, int len) {
     if (len < 3 || s[len - 1] != 's') return len;
 
     switch (s[len - 2]) {

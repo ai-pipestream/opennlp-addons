@@ -25,7 +25,7 @@ import opennlp.tools.util.ParamChecks;
  * Base class of the Norwegian stemmers: it holds the written standards, the
  * {@link NorwegianVariety} values, whose endings a stemmer removes.
  */
-abstract class AbstractNorwegianStemmer extends AbstractCharArrayStemmer {
+abstract class AbstractNorwegianStemmer extends AbstractCodePointStemmer {
 
   private final boolean bokmaal;
   private final boolean nynorsk;

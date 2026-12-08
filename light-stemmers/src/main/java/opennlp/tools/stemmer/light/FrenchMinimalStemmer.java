@@ -63,14 +63,14 @@ import opennlp.tools.stemmer.StemmerFactory;
  * <i>A Stemming Procedure and Stopword List for General French Corpora</i></a> by Jacques Savoy
  * (JASIS 50(10), 1999).
  *
- * <p>Instances are stateless, thread-safe, and implement
- * {@link StemmerFactory}. Input must use lowercase NFC; the stemmer does not apply case folding or
- * Unicode normalization.</p>
+ * <p>Instances are stateless, thread-safe, and implement {@link StemmerFactory}. The word may
+ * use any case and composed or decomposed accents: it is lower-cased and composed to NFC before
+ * the rules apply, so the stem is lower case NFC.</p>
  *
  * @since 3.0.0
  */
 @ThreadSafe
-public final class FrenchMinimalStemmer extends AbstractCharArrayStemmer
+public final class FrenchMinimalStemmer extends AbstractCodePointStemmer
     implements StemmerFactory {
   /** {@inheritDoc} */
   @Override
@@ -80,7 +80,7 @@ public final class FrenchMinimalStemmer extends AbstractCharArrayStemmer
 
   /** {@inheritDoc} */
   @Override
-  int stem(char[] s, int len) {
+  int stem(int[] s, int len) {
     if (len < 6) return len;
 
     if (s[len - 1] == 'x') {
@@ -92,7 +92,7 @@ public final class FrenchMinimalStemmer extends AbstractCharArrayStemmer
     if (s[len - 1] == 'r') len--;
     if (s[len - 1] == 'e') len--;
     if (s[len - 1] == '\u00E9') len--;
-    // Character.isLetter is intentional: it is the letter test of the ported algorithm.
+    // Only a doubled letter loses a copy, not a doubled digit or mark.
     if (s[len - 1] == s[len - 2] && Character.isLetter(s[len - 1])) len--;
     return len;
   }

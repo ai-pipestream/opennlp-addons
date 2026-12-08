@@ -60,9 +60,9 @@ import opennlp.tools.stemmer.StemmerFactory;
  *
  * <p>Stems known plural forms for Norwegian nouns only, together with the genitive {@code -s}.
  *
- * <p>Instances are immutable, thread-safe, and implement
- * {@link StemmerFactory}. Input must use lowercase NFC; the stemmer does not apply case folding or
- * Unicode normalization.</p>
+ * <p>Instances are immutable, thread-safe, and implement {@link StemmerFactory}. The word may
+ * use any case and composed or decomposed accents: it is lower-cased and composed to NFC before
+ * the rules apply, so the stem is lower case NFC.</p>
  *
  * @since 3.0.0
  */
@@ -99,7 +99,7 @@ public final class NorwegianMinimalStemmer extends AbstractNorwegianStemmer
 
   /** {@inheritDoc} */
   @Override
-  int stem(char[] s, int len) {
+  int stem(int[] s, int len) {
     // Remove genitive s
     if (len > 4 && s[len - 1] == 's') len--;
 
