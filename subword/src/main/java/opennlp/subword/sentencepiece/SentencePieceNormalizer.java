@@ -96,9 +96,10 @@ final class SentencePieceNormalizer implements Serializable {
         throw new InvalidFormatException(
             "The precompiled character map replacement block is not null-terminated.");
       }
-      trie = new DoubleArrayTrie(precompiledCharsMap, 4, (int) trieSize);
-      blob = precompiledCharsMap;
       replacementsFrom = 4 + (int) trieSize;
+      trie = new DoubleArrayTrie(precompiledCharsMap, 4, (int) trieSize,
+          precompiledCharsMap.length - replacementsFrom);
+      blob = precompiledCharsMap;
     }
     this.addDummyPrefix = addDummyPrefix;
     this.removeExtraWhitespaces = removeExtraWhitespaces;

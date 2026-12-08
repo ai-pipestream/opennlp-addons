@@ -33,7 +33,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
  * Checks that a {@link DoubleArrayTrie} rejects units outside the trie, both when it is built and
- * when it is deserialized.
+ * when it is deserialized. The character map tests check the other rules on whole models.
  */
 class DoubleArrayTrieTest {
 
@@ -42,10 +42,15 @@ class DoubleArrayTrieTest {
       "The precompiled character map trie references a unit outside its 256 units.";
   // A root unit whose children start at unit 1000.
   private static final int OUTSIDE_ROOT = 1000 << 10;
+  // A root unit whose children start at unit 1; no unit there has a label, so no key exists.
+  private static final int KEYLESS_ROOT = 1 << 10;
+  // The replacement bytes after the trie; no leaf names one.
+  private static final int REPLACEMENTS = 1;
 
   @Test
-  void testEmptyTrieMatchesNothing() throws InvalidFormatException {
-    final DoubleArrayTrie trie = new DoubleArrayTrie(units(0), 0, UNITS * Integer.BYTES);
+  void testTrieWithoutKeysMatchesNothing() throws InvalidFormatException {
+    final DoubleArrayTrie trie =
+        new DoubleArrayTrie(units(KEYLESS_ROOT), 0, UNITS * Integer.BYTES, REPLACEMENTS);
 
     assertEquals(-1, trie.longestPrefixMatch(new byte[] {'a', 'b'}, 0, 2));
   }
@@ -53,7 +58,7 @@ class DoubleArrayTrieTest {
   @Test
   void testRootOutsideTheTrieIsRejected() {
     final InvalidFormatException e = assertThrows(InvalidFormatException.class,
-        () -> new DoubleArrayTrie(units(OUTSIDE_ROOT), 0, UNITS * Integer.BYTES));
+        () -> new DoubleArrayTrie(units(OUTSIDE_ROOT), 0, UNITS * Integer.BYTES, REPLACEMENTS));
 
     assertEquals(OUTSIDE, e.getMessage());
   }
@@ -62,7 +67,8 @@ class DoubleArrayTrieTest {
   void testDeserializedRootOutsideTheTrieIsRejected() throws IOException {
     final ByteArrayOutputStream buffer = new ByteArrayOutputStream();
     try (ObjectOutputStream out = new ObjectOutputStream(buffer)) {
-      out.writeObject(new DoubleArrayTrie(units(0), 0, UNITS * Integer.BYTES));
+      out.writeObject(
+          new DoubleArrayTrie(units(KEYLESS_ROOT), 0, UNITS * Integer.BYTES, REPLACEMENTS));
     }
     final byte[] stream = buffer.toByteArray();
     // Java serialization writes the int[] as its length followed by big-endian values.
@@ -97,7 +103,8 @@ class DoubleArrayTrieTest {
   }
 
   /**
-   * Finds the length field of the serialized unit array: the int 256 followed by 256 zero units.
+   * Finds the length field of the serialized unit array: the int 256 followed by the keyless root
+   * unit and 255 zero units.
    *
    * @param stream The serialized trie.
    * @return The offset of the length field.
@@ -105,6 +112,7 @@ class DoubleArrayTrieTest {
   private int indexOfUnits(byte[] stream) {
     final byte[] pattern = new byte[Integer.BYTES * (UNITS + 1)];
     pattern[2] = 1;
+    pattern[Integer.BYTES + 2] = (byte) (KEYLESS_ROOT >>> 8);
     for (int i = 0; i + pattern.length <= stream.length; i++) {
       if (Arrays.equals(stream, i, i + pattern.length, pattern, 0, pattern.length)) {
         return i;
