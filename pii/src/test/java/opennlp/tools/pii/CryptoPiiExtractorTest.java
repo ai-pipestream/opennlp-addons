@@ -144,6 +144,56 @@ public class CryptoPiiExtractorTest {
   }
 
   /**
+   * Checks the mainnet addresses among the valid test vectors of
+   * <a href="https://github.com/bitcoin/bips/blob/master/bip-0350.mediawiki">BIP-350</a>:
+   * witness versions 1, 2 and 16 with bech32m, the 2-byte and 40-byte program limits, and
+   * an uppercase address.
+   *
+   * @param address The address.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {
+      "BC1QW508D6QEJXTDG4Y5R3ZARVARY0C5XW7KV8F3T4",
+      "bc1pw508d6qejxtdg4y5r3zarvary0c5xw7kw508d6qejxtdg4y5r3zarvary0c5xw7kt5nd6y",
+      "BC1SW50QGDZ25J",
+      "bc1zw508d6qejxtdg4y5r3zarvaryvaxxpcs",
+      "bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0"})
+  void testAcceptsBip350ValidVectors(String address) {
+    final List<PiiMention> mentions = extractor.extract(address);
+
+    Assertions.assertEquals(1, mentions.size(), address);
+    Assertions.assertEquals(StringUtil.toLowerCase(address), mentions.getFirst().normalized());
+  }
+
+  /**
+   * Checks the mainnet addresses among the invalid test vectors of BIP-350 and BIP-173: a
+   * bech32 checksum on version 1 or later, a bech32m checksum on version 0, an invalid
+   * character, a witness version above 16, programs of 1 or 41 bytes, a version 0 program
+   * of 16 bytes, padding of 5 or more bits and an empty data section.
+   *
+   * @param address The rejected address.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {
+      "bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqh2y7hd",
+      "BC1S0XLXVLHEMJA6C4DQV22UAPCTQUPFHLXM9H8Z3K2E72Q4K9HCZ7VQ54WELL",
+      "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kemeawh",
+      "bc1p38j9r5y49hruaue7wxjce0updqjuyyx0kh56v8s25huc6995vvpql3jow4",
+      "BC130XLXVLHEMJA6C4DQV22UAPCTQUPFHLXM9H8Z3K2E72Q4K9HCZ7VQ7ZWS8R",
+      "bc1pw5dgrnzv",
+      "bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7v8n0nx0muaewav253zgeav",
+      "BC1QR508D6QEJXTDG4Y5R3ZARVARYV98GJ9P",
+      "bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7v07qwwzcrf",
+      "bc1gmk9yu",
+      "bc1zw508d6qejxtdg4y5r3zarvaryvqyzf3du",
+      "bc1rw5uspcuh",
+      "bc10w508d6qejxtdg4y5r3zarvary0c5xw7kw508d6qejxtdg4y5r3zarvary0c5xw7kw5rljs90",
+      "bc1qr508d6qejxtdg4y5r3zarvaryv98gj9p"})
+  void testRejectsBip350InvalidVectors(String address) {
+    Assertions.assertTrue(extractor.extract(address).isEmpty(), address);
+  }
+
+  /**
    * Checks the example addresses from <a href="https://eips.ethereum.org/EIPS/eip-55">
    * EIP-55</a>, including single-case forms.
    *
