@@ -458,7 +458,14 @@ List<MoneyAmount> rejected = new CursorMoneyExtractor().extract("$1\u202F23");
 		</para>
 		<para>
 			Each symbol maps to the currency it most commonly denotes, <code>$</code> to USD by
-			default. The dollar-prefixed region symbols name their own currency whatever plain
+			default. The default table holds the dollar, euro, pound, yen, rupee, won, ruble,
+			lira, sheqel, baht, and dong signs, and the Unicode currency signs that name one
+			currency only: hryvnia (UAH), naira (NGN), peso (PHP), tenge (KZT), manat (AZN),
+			lari (GEL), kip (LAK), tugrik (MNT), colon (CRC), guarani (PYG), cedi (GHS), dram
+			(AMD), taka (BDT), riel (KHR), and afghani (AFN). Signs that several currencies
+			share, such as the rupee sign U+20A8 or the rial sign U+FDFC, and signs without
+			an ISO 4217 code, such as the bitcoin sign, name no amount; supply a custom table
+			to read them. The dollar-prefixed region symbols name their own currency whatever plain
 			<code>$</code> denotes: <code>HK$</code>, <code>US$</code>, <code>A$</code> and
 			<code>AU$</code>, <code>C$</code> and <code>CA$</code>, <code>NZ$</code>,
 			<code>S$</code> and <code>SG$</code>, <code>NT$</code> and <code>TW$</code>,
@@ -520,8 +527,8 @@ List<MoneyAmount> mentions = new CursorMoneyExtractor()
 			<code>QuantityAnnotator</code> adds a quantity layer over the raw text, so it
 			requires no other layer. A mention is a number with a percent marker or a unit
 			token; a bare number is never a quantity. Percentages are reported with the unit
-			<code>%</code>, whether
-			written as a sign or as the word <code>percent</code>. No unit conversion is
+			<code>%</code>, whether written as the percent sign, the Arabic percent sign
+			U+066A, or the word <code>percent</code>. No unit conversion is
 			performed: <code>2.5km</code> keeps the value <code>2.5</code> and the unit
 			<code>km</code>.
 		</para>

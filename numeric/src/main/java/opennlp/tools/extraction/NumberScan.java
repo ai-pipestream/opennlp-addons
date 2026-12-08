@@ -101,6 +101,9 @@ public final class NumberScan {
   /** The Unicode minus sign, U+2212, which some locales write before negative numbers. */
   private static final char MINUS_SIGN = '\u2212';
 
+  /** The Arabic percent sign, U+066A, which Arabic text writes after its digits. */
+  private static final char ARABIC_PERCENT_SIGN = '\u066A';
+
   /** The most digits an exponent may have, which bounds the size of the value. */
   private static final int MAX_EXPONENT_DIGITS = 3;
 
@@ -588,11 +591,22 @@ public final class NumberScan {
   }
 
   /**
+   * Identifies a percent sign: the ASCII {@code %} or the Arabic percent sign U+066A.
+   *
+   * @param cp The code point to classify.
+   * @return {@code true} if {@code cp} is a percent sign.
+   */
+  public boolean percentSign(int cp) {
+    return cp == '%' || cp == ARABIC_PERCENT_SIGN;
+  }
+
+  /**
    * Checks whether a minus sign at the position may open a negative amount: the
    * position is at the text start or the preceding base character could not have ended a
    * numeric mention. A letter, a digit, a currency symbol, or a percent sign before
    * the minus makes it a range or prose hyphen, so {@code 50\u20AC-60\u20AC} (euro
-   * signs) and {@code 5%-10%} read as two positive mentions rather than one positive
+   * signs) and {@code 5%-10%}, with either percent sign, read as two positive mentions
+   * rather than one positive
    * and one negated one. Combining marks use the preceding base character's category.
    *
    * @param text The text. Must not be {@code null}.
@@ -603,7 +617,7 @@ public final class NumberScan {
     final int cp = baseCodePointBefore(text, index);
     return !wordContinuation(cp)
         && Character.getType(cp) != Character.CURRENCY_SYMBOL
-        && cp != '%';
+        && !percentSign(cp);
   }
 
   /**

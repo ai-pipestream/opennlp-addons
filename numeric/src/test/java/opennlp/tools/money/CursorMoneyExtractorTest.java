@@ -297,6 +297,41 @@ public class CursorMoneyExtractorTest {
   }
 
   /**
+   * Verifies the currency signs of the default table that name one currency only,
+   * before and after the amount.
+   *
+   * @param sign The currency sign.
+   * @param currency The ISO 4217 code it denotes.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = ';', value = {
+      "\u20B4; UAH", "\u20A6; NGN", "\u20B1; PHP", "\u20B8; KZT", "\u20BC; AZN",
+      "\u20BE; GEL", "\u20AD; LAK", "\u20AE; MNT", "\u20A1; CRC", "\u20B2; PYG",
+      "\u20B5; GHS", "\u058F; AMD", "\u09F3; BDT", "\u17DB; KHR", "\u060B; AFN"
+  })
+  void testSingleCurrencySigns(String sign, String currency) {
+    for (final String text : List.of(sign + "1,500", "1,500" + sign)) {
+      final MoneyAmount mention = single(text);
+      assertEquals(new Span(0, text.length()), mention.span(), text);
+      assertEquals(0, new BigDecimal("1500").compareTo(mention.amount()), text);
+      assertEquals(currency, mention.currency(), text);
+    }
+  }
+
+  /**
+   * Verifies that signs shared by several currencies and signs without an ISO 4217 code
+   * name no amount: the rupee sign U+20A8, the rial sign U+FDFC, and the bitcoin sign.
+   *
+   * @param sign The currency sign the default table does not know.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"\u20A8", "\uFDFC", "\u20BF"})
+  void testAmbiguousOrCodelessSignsYieldNoMention(String sign) {
+    assertTrue(extractor.extract(sign + "100").isEmpty(), sign);
+    assertTrue(extractor.extract("100" + sign).isEmpty(), sign);
+  }
+
+  /**
    * Verifies that an amount grouped with word spaces, as French and other text typed on
    * a keyboard often writes it, yields no mention instead of a partial value: neither the
    * leading group nor the trailing {@code 000} is an amount of its own.

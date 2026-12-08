@@ -38,8 +38,8 @@ import opennlp.tools.util.StringUtil;
  * A model-free {@link QuantityExtractor} recognizing numbers with a percent marker or
  * a unit token, without regular expressions.
  *
- * <p>Recognized forms: percentages as {@code 50%}, {@code 3.5 %}, or {@code 50 percent}
- * (all reported with the unit {@code %}); unit quantities with the unit immediately
+ * <p>Recognized forms: percentages as {@code 50%}, {@code 3.5 %}, or {@code 50 percent},
+ * or with the Arabic percent sign U+066A (all reported with the unit {@code %}); unit quantities with the unit immediately
  * attached ({@code 2.5km}) or separated by one whitespace character ({@code 80 kg});
  * and an optional leading minus, a hyphen-minus or the minus sign U+2212. Digit grouping
  * follows the shared strict rule. A number grouped in a way the scanner cannot parse, for
@@ -372,7 +372,7 @@ public final class CursorQuantityExtractor implements QuantityExtractor {
    *         known unit token.
    */
   private Unit unitAt(CharSequence text, int start) {
-    if (scan.charAt(text, start) == '%') {
+    if (scan.percentSign(scan.codePointAt(text, start))) {
       return scan.boundaryAfter(text, start + 1) ? new Unit(PERCENT, start + 1) : null;
     }
     final int end = unitEnd(text, start);

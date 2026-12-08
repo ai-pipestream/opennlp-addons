@@ -64,7 +64,12 @@ import opennlp.tools.util.StringUtil;
  * the selected one; invalid grouping is rejected.</p>
  *
  * <p>Currency symbols are inherently ambiguous; the default table maps each symbol to
- * the ISO code it most commonly denotes, for example {@code $} to {@code USD}. Callers
+ * the ISO code it most commonly denotes, for example {@code $} to {@code USD}. It holds
+ * the dollar, euro, pound, yen, rupee, won, ruble, lira, sheqel, baht, and dong signs and
+ * the signs that name one currency only: hryvnia, naira, peso (PHP), tenge, manat (AZN),
+ * lari, kip, tugrik, colon (CRC), guarani, cedi, dram, taka, riel, and afghani. Signs
+ * shared by several currencies, such as the rupee sign U+20A8 or the rial sign U+FDFC,
+ * and signs without an ISO 4217 code, such as the bitcoin sign, are not in the table. Callers
  * working in another convention supply their own mapping through
  * {@link #CursorMoneyExtractor(Map)}. ISO codes are taken from
  * {@link Currency#getAvailableCurrencies()}, except the testing code {@code XTS} and the
@@ -126,7 +131,22 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
       Map.entry(0x20BA, "TRY"),   // lira sign
       Map.entry(0x20AA, ILS),   // sheqel sign
       Map.entry(0x0E3F, THB),   // baht sign
-      Map.entry(0x20AB, "VND"));  // dong sign
+      Map.entry(0x20AB, "VND"),   // dong sign
+      Map.entry(0x20B4, "UAH"),   // hryvnia sign
+      Map.entry(0x20A6, "NGN"),   // naira sign
+      Map.entry(0x20B1, "PHP"),   // peso sign
+      Map.entry(0x20B8, "KZT"),   // tenge sign
+      Map.entry(0x20BC, "AZN"),   // manat sign
+      Map.entry(0x20BE, "GEL"),   // lari sign
+      Map.entry(0x20AD, "LAK"),   // kip sign
+      Map.entry(0x20AE, "MNT"),   // tugrik sign
+      Map.entry(0x20A1, "CRC"),   // colon sign
+      Map.entry(0x20B2, "PYG"),   // guarani sign
+      Map.entry(0x20B5, "GHS"),   // cedi sign
+      Map.entry(0x058F, "AMD"),   // Armenian dram sign
+      Map.entry(0x09F3, "BDT"),   // Bengali rupee sign, the taka
+      Map.entry(0x17DB, "KHR"),   // Khmer riel sign
+      Map.entry(0x060B, "AFN"));  // Afghani sign
 
   /**
    * English currency words mapped to their conventional default ISO 4217 code. See the

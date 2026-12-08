@@ -67,6 +67,8 @@ public class CursorQuantityExtractorTest {
       "26.2 mi; 26.2; mi",
       "500 ms; 500; ms",
       "\u0665\u0660%; 50; %",               // Arabic-Indic digits
+      "\u0665\u0660\u066A; 50; %",           // Arabic-Indic digits, Arabic percent sign
+      "12.5 \u066A; 12.5; %",
       "\u0967\u0968.\u096B km; 12.5; km"   // Devanagari digits
   })
   void testRecognizedShapesCoverTheFullMention(String text, String value, String unit) {
@@ -111,11 +113,14 @@ public class CursorQuantityExtractorTest {
   /**
    * Verifies that the hyphen in a percentage range is not read as a minus sign: both
    * amounts of {@code 5%-10%} are positive, although the code point before the hyphen
-   * is a percent sign rather than a digit.
+   * is a percent sign rather than a digit. The Arabic percent sign ends a mention alike.
+   *
+   * @param percent The percent sign.
    */
-  @Test
-  void testHyphenatedPercentRangeYieldsTwoPositiveMentions() {
-    final List<Quantity> mentions = extractor.extract("5%-10%");
+  @ParameterizedTest
+  @ValueSource(strings = {"%", "\u066A"})
+  void testHyphenatedPercentRangeYieldsTwoPositiveMentions(String percent) {
+    final List<Quantity> mentions = extractor.extract("5" + percent + "-10" + percent);
     assertEquals(2, mentions.size());
     assertEquals(new Span(0, 2), mentions.get(0).span());
     assertEquals(0, new BigDecimal("5").compareTo(mentions.get(0).value()));
