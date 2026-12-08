@@ -149,17 +149,17 @@ class FuzzyMetricTest {
   }
 
   /**
-   * Verifies the argument checks.
+   * Verifies the argument checks and their messages.
    */
   @Test
   void testArgumentValidation() {
-    assertThrows(IllegalArgumentException.class,
-        () -> FuzzyMetric.COMBINED.similarity(null, "a"));
-    assertThrows(IllegalArgumentException.class,
-        () -> FuzzyMetric.COMBINED.similarity("a", null));
-    assertThrows(IllegalArgumentException.class,
-        () -> FuzzyMetric.COMBINED.maxSimilarity(-1, 2));
-    assertThrows(IllegalArgumentException.class,
-        () -> FuzzyMetric.COMBINED.maxSimilarity(2, -1));
+    assertEquals("a must not be null", assertThrows(IllegalArgumentException.class,
+        () -> FuzzyMetric.COMBINED.similarity(null, "a")).getMessage());
+    assertEquals("b must not be null", assertThrows(IllegalArgumentException.class,
+        () -> FuzzyMetric.COMBINED.similarity("a", null)).getMessage());
+    assertEquals("lengthA must not be negative", assertThrows(IllegalArgumentException.class,
+        () -> FuzzyMetric.COMBINED.maxSimilarity(-1, 2)).getMessage());
+    assertEquals("lengthB must not be negative", assertThrows(IllegalArgumentException.class,
+        () -> FuzzyMetric.COMBINED.maxSimilarity(2, -1)).getMessage());
   }
 }

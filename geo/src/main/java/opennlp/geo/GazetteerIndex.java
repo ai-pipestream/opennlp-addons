@@ -166,7 +166,7 @@ final class GazetteerIndex {
     }
     this.byName = ranked;
     this.keysByLength = ranked.keySet().toArray(new String[0]);
-    Arrays.sort(keysByLength, Comparator.comparingInt(GazetteerIndex::codePointLength)
+    Arrays.sort(keysByLength, Comparator.comparingInt(this::codePointLength)
         .thenComparing(Comparator.naturalOrder()));
     this.keyLengths = new int[keysByLength.length];
     for (int i = 0; i < keysByLength.length; i++) {
@@ -403,10 +403,23 @@ final class GazetteerIndex {
       double minSimilarity, int limit) {
     ParamChecks.requireNonNullArg(name, "name");
     ParamChecks.requireNonNullArg(metric, "metric");
+    requireThreshold(minSimilarity);
+    ParamChecks.requirePositive(limit, "limit");
+  }
+
+  /**
+   * Checks the lowest similarity a fuzzy match may have.
+   *
+   * @param minSimilarity The threshold.
+   * @return The threshold.
+   * @throws IllegalArgumentException Thrown if {@code minSimilarity} is not in {@code [0, 1]},
+   *     including {@code NaN}.
+   */
+  static double requireThreshold(double minSimilarity) {
     if (!(minSimilarity >= 0.0 && minSimilarity <= 1.0)) {
       throw new IllegalArgumentException("minSimilarity must be in [0, 1], got: " + minSimilarity);
     }
-    ParamChecks.requirePositive(limit, "limit");
+    return minSimilarity;
   }
 
   /**
@@ -414,7 +427,7 @@ final class GazetteerIndex {
    *
    * @param key The key.
    */
-  private static int codePointLength(String key) {
+  private int codePointLength(String key) {
     return key.codePointCount(0, key.length());
   }
 

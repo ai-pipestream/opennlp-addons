@@ -84,7 +84,7 @@ public interface Gazetteer {
     for (int i = 0; i < exact.size() && i < limit; i++) {
       matches.add(new GazetteerMatch(exact.get(i), 1.0));
     }
-    return matches;
+    return List.copyOf(matches);
   }
 
   /**

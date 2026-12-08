@@ -18,6 +18,7 @@
 package opennlp.geo;
 
 import opennlp.tools.commons.ThreadSafe;
+import opennlp.tools.util.ParamChecks;
 
 /**
  * The relative weights of the five scores {@link GeoEntityLinker} combines. The combined
@@ -45,13 +46,11 @@ public record LinkerWeights(double fuzzy, double geohash, double country, double
    */
   public LinkerWeights {
     final double[] all = {fuzzy, geohash, country, province, population};
+    final String[] names = {"fuzzy", "geohash", "country", "province", "population"};
     boolean positive = false;
-    for (final double weight : all) {
-      if (!(weight >= 0.0 && weight < Double.POSITIVE_INFINITY)) {
-        throw new IllegalArgumentException(
-            "weights must be finite and not negative, got: " + weight);
-      }
-      positive |= weight > 0.0;
+    for (int i = 0; i < all.length; i++) {
+      ParamChecks.requireNonNegative(ParamChecks.requireFinite(all[i], names[i]), names[i]);
+      positive |= all[i] > 0.0;
     }
     if (!positive) {
       throw new IllegalArgumentException("at least one weight must be positive");
@@ -79,18 +78,11 @@ public record LinkerWeights(double fuzzy, double geohash, double country, double
     final double wc = country / max;
     final double wp = province / max;
     final double wn = population / max;
-    final double sum = wf * clamp(fuzzyScore) + wg * clamp(geohashScore)
-        + wc * clamp(countryScore) + wp * clamp(provinceScore) + wn * clamp(populationScore);
+    final double sum = wf * Math.clamp(fuzzyScore, 0.0, 1.0)
+        + wg * Math.clamp(geohashScore, 0.0, 1.0)
+        + wc * Math.clamp(countryScore, 0.0, 1.0)
+        + wp * Math.clamp(provinceScore, 0.0, 1.0)
+        + wn * Math.clamp(populationScore, 0.0, 1.0);
     return Math.clamp(sum / (wf + wg + wc + wp + wn), 0.0, 1.0);
-  }
-
-  /**
-   * Clamps a score to {@code [0, 1]}.
-   *
-   * @param score The score.
-   * @return The clamped score.
-   */
-  private static double clamp(double score) {
-    return Math.clamp(score, 0.0, 1.0);
   }
 }

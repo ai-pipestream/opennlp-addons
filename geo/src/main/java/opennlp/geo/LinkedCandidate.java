@@ -48,10 +48,13 @@ public record LinkedCandidate(GazetteerEntry entry, double score, double fuzzySc
    */
   public LinkedCandidate {
     ParamChecks.requireNonNullArg(entry, "entry");
-    for (final double value : new double[] {score, fuzzyScore, geohashScore, countryScore,
-        provinceScore, populationScore}) {
-      if (!(value >= 0.0 && value <= 1.0)) {
-        throw new IllegalArgumentException("scores must be in [0, 1], got: " + value);
+    final double[] values = {score, fuzzyScore, geohashScore, countryScore, provinceScore,
+        populationScore};
+    final String[] names = {"score", "fuzzyScore", "geohashScore", "countryScore",
+        "provinceScore", "populationScore"};
+    for (int i = 0; i < values.length; i++) {
+      if (!(values[i] >= 0.0 && values[i] <= 1.0)) {
+        throw new IllegalArgumentException(names[i] + " must be in [0, 1], got: " + values[i]);
       }
     }
   }

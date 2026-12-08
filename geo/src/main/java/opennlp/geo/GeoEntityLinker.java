@@ -171,38 +171,43 @@ public final class GeoEntityLinker implements Geocoder {
       return List.of();
     }
     final int retrieval = Math.max(maxCandidates, MIN_RETRIEVAL);
+    final Map<String, Integer> nameIdsByKey = new HashMap<>();
     final Map<String, List<GazetteerMatch>> hitsBySurface = new HashMap<>();
     final List<List<GazetteerMatch>> hits = new ArrayList<>(count);
-    final int[] keyIds = new int[count];
-    final Map<String, Integer> keyIdsByKey = new HashMap<>();
+    final List<List<List<String>>> regions = new ArrayList<>(count);
+    final int[] nameIds = new int[count];
     final List<Evidence<CountryProximity.Signal>> countryEvidence = new ArrayList<>();
     final List<Evidence<ProvinceProximity.Signal>> provinceEvidence = new ArrayList<>();
     for (int m = 0; m < count; m++) {
       final Span mention = locationMentions.get(m);
-      final String surface = text.subSequence(mention.getStart(), mention.getEnd()).toString();
+      final String surface = mention.getCoveredText(text).toString();
+      nameIds[m] = nameIdsByKey.computeIfAbsent(GazetteerIndex.foldKey(surface),
+          unused -> nameIdsByKey.size());
       List<GazetteerMatch> found = hitsBySurface.get(surface);
       if (found == null) {
         found = gazetteer.lookupFuzzy(surface, metric, minSimilarity, retrieval);
         hitsBySurface.put(surface, found);
       }
       hits.add(found);
-      keyIds[m] = keyIdsByKey.computeIfAbsent(GazetteerIndex.foldKey(surface),
-          unused -> keyIdsByKey.size());
+      final List<List<String>> foundRegions = new ArrayList<>(found.size());
       for (int c = 0; c < found.size(); c++) {
         final GazetteerEntry entry = found.get(c).entry();
+        final List<String> containment = foldAll(entry.containment());
+        foundRegions.add(containment);
         final double weight = CANDIDATE_SIGNAL_WEIGHT * found.get(c).similarity() / (1.0 + c);
         if (entry.countryCode() != null) {
-          countryEvidence.add(new Evidence<>(keyIds[m],
+          countryEvidence.add(new Evidence<>(nameIds[m],
               new CountryProximity.Signal(mention, entry.countryCode(), weight)));
         }
-        for (final String region : foldAll(entry.containment())) {
-          provinceEvidence.add(new Evidence<>(keyIds[m],
+        for (final String region : containment) {
+          provinceEvidence.add(new Evidence<>(nameIds[m],
               new ProvinceProximity.Signal(mention, region, weight)));
         }
       }
+      regions.add(foundRegions);
     }
 
-    final double[][] geohashScores = geohash.scores(hits, keyIds);
+    final double[][] geohashScores = geohash.scores(hits, nameIds);
     final DocumentWords words = new DocumentWords(text, locationMentions);
     final List<CountryProximity.Signal> textCountries = country.textSignals(words);
     final List<List<LinkedCandidate>> linked = new ArrayList<>(count);
@@ -214,8 +219,8 @@ public final class GeoEntityLinker implements Geocoder {
       }
       final Span mention = locationMentions.get(m);
       final List<CountryProximity.Signal> countries = new ArrayList<>(textCountries);
-      countries.addAll(othersOf(countryEvidence, keyIds[m]));
-      final List<ProvinceProximity.Signal> regions = othersOf(provinceEvidence, keyIds[m]);
+      countries.addAll(othersOf(countryEvidence, nameIds[m]));
+      final List<ProvinceProximity.Signal> otherRegions = othersOf(provinceEvidence, nameIds[m]);
       double maxLogPopulation = 0.0;
       for (final GazetteerMatch match : found) {
         maxLogPopulation = Math.max(maxLogPopulation, Math.log1p(match.entry().population()));
@@ -226,7 +231,7 @@ public final class GeoEntityLinker implements Geocoder {
         final double fuzzyScore = found.get(c).similarity();
         final double countryScore = country.score(mention, entry.countryCode(), countries, words);
         final double provinceScore =
-            province.score(mention, foldAll(entry.containment()), regions, words);
+            province.score(mention, regions.get(m).get(c), otherRegions, words);
         final double populationScore = maxLogPopulation <= 0.0 ? EvidenceTally.NEUTRAL
             : Math.clamp(Math.log1p(entry.population()) / maxLogPopulation, 0.0, 1.0);
         final double score = weights.combine(fuzzyScore, geohashScores[m][c], countryScore,
@@ -247,7 +252,7 @@ public final class GeoEntityLinker implements Geocoder {
    * @param names The names.
    * @return The folded names.
    */
-  private static List<String> foldAll(List<String> names) {
+  private List<String> foldAll(List<String> names) {
     final List<String> folded = new ArrayList<>(names.size());
     for (final String name : names) {
       final String key = GazetteerIndex.foldKey(name);
@@ -262,14 +267,14 @@ public final class GeoEntityLinker implements Geocoder {
    * Selects the evidence of mentions with another folded name.
    *
    * @param evidence All candidate evidence.
-   * @param keyId    The folded name id of the scored mention.
+   * @param nameId   The folded name id of the scored mention.
    * @param <S>      The signal type.
    * @return The signals of the other names.
    */
-  private static <S> List<S> othersOf(List<Evidence<S>> evidence, int keyId) {
+  private <S> List<S> othersOf(List<Evidence<S>> evidence, int nameId) {
     final List<S> signals = new ArrayList<>();
     for (final Evidence<S> item : evidence) {
-      if (item.keyId() != keyId) {
+      if (item.nameId() != nameId) {
         signals.add(item.signal());
       }
     }
@@ -279,11 +284,11 @@ public final class GeoEntityLinker implements Geocoder {
   /**
    * A signal from a mention's candidate, with the folded name id of that mention.
    *
-   * @param keyId  The folded name id.
+   * @param nameId The folded name id.
    * @param signal The signal.
    * @param <S>    The signal type.
    */
-  private record Evidence<S>(int keyId, S signal) {
+  private record Evidence<S>(int nameId, S signal) {
   }
 
   /**
@@ -333,11 +338,7 @@ public final class GeoEntityLinker implements Geocoder {
      *     {@code [0, 1]}.
      */
     public Builder minSimilarity(double minSimilarity) {
-      if (!(minSimilarity >= 0.0 && minSimilarity <= 1.0)) {
-        throw new IllegalArgumentException(
-            "minSimilarity must be in [0, 1], got: " + minSimilarity);
-      }
-      this.minSimilarity = minSimilarity;
+      this.minSimilarity = GazetteerIndex.requireThreshold(minSimilarity);
       return this;
     }
 
@@ -363,8 +364,8 @@ public final class GeoEntityLinker implements Geocoder {
      */
     public Builder geohashPrecision(int precision) {
       if (precision < 1 || precision > Geohash.MAX_PRECISION) {
-        throw new IllegalArgumentException(
-            "precision must be in [1, " + Geohash.MAX_PRECISION + "], got: " + precision);
+        throw new IllegalArgumentException("geohashPrecision must be in [1, "
+            + Geohash.MAX_PRECISION + "], got: " + precision);
       }
       this.geohashPrecision = precision;
       return this;
@@ -379,7 +380,7 @@ public final class GeoEntityLinker implements Geocoder {
      * @throws IllegalArgumentException Thrown if {@code decay} is below 1 or not finite.
      */
     public Builder countryDecay(double decay) {
-      this.countryDecay = requireDecay(decay);
+      this.countryDecay = requireDecay(decay, "countryDecay");
       return this;
     }
 
@@ -392,7 +393,7 @@ public final class GeoEntityLinker implements Geocoder {
      * @throws IllegalArgumentException Thrown if {@code decay} is below 1 or not finite.
      */
     public Builder provinceDecay(double decay) {
-      this.provinceDecay = requireDecay(decay);
+      this.provinceDecay = requireDecay(decay, "provinceDecay");
       return this;
     }
 
@@ -422,12 +423,14 @@ public final class GeoEntityLinker implements Geocoder {
      * Checks a decay gap.
      *
      * @param decay The gap.
+     * @param name  The setting name, for the failure message.
      * @return The gap.
      * @throws IllegalArgumentException Thrown if {@code decay} is below 1 or not finite.
      */
-    private static double requireDecay(double decay) {
-      if (!(decay >= 1.0 && decay < Double.POSITIVE_INFINITY)) {
-        throw new IllegalArgumentException("decay must be finite and at least 1, got: " + decay);
+    private double requireDecay(double decay, String name) {
+      ParamChecks.requireFinite(decay, name);
+      if (decay < 1.0) {
+        throw new IllegalArgumentException(name + " must be at least 1, got: " + decay);
       }
       return decay;
     }

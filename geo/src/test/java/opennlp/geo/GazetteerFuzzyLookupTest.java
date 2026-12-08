@@ -24,6 +24,7 @@ import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
@@ -211,22 +212,39 @@ class GazetteerFuzzyLookupTest {
   }
 
   /**
+   * {@return every gazetteer with each rejected fuzzy lookup argument and its message}
+   */
+  static Stream<Arguments> rejectedArguments() {
+    return everyGazetteer().flatMap(gazetteer -> Stream.of(
+        Arguments.of(gazetteer, null, FuzzyMetric.COMBINED, 0.8, 1, "name must not be null"),
+        Arguments.of(gazetteer, "a", null, 0.8, 1, "metric must not be null"),
+        Arguments.of(gazetteer, "a", FuzzyMetric.COMBINED, Double.NaN, 1,
+            "minSimilarity must be in [0, 1], got: NaN"),
+        Arguments.of(gazetteer, "a", FuzzyMetric.COMBINED, -0.1, 1,
+            "minSimilarity must be in [0, 1], got: -0.1"),
+        Arguments.of(gazetteer, "a", FuzzyMetric.COMBINED, 1.1, 1,
+            "minSimilarity must be in [0, 1], got: 1.1"),
+        Arguments.of(gazetteer, "a", FuzzyMetric.COMBINED, Double.POSITIVE_INFINITY, 1,
+            "minSimilarity must be in [0, 1], got: Infinity"),
+        Arguments.of(gazetteer, "a", FuzzyMetric.COMBINED, 0.8, 0, "limit must be positive")));
+  }
+
+  /**
    * Verifies the argument checks of every implementation.
    *
-   * @param gazetteer The gazetteer under test.
+   * @param gazetteer     The gazetteer under test.
+   * @param name          The query.
+   * @param metric        The metric.
+   * @param minSimilarity The threshold.
+   * @param limit         The limit.
+   * @param message       The exception message.
    */
   @ParameterizedTest
-  @MethodSource("everyGazetteer")
-  void testArgumentValidation(Gazetteer gazetteer) {
-    assertThrows(IllegalArgumentException.class,
-        () -> gazetteer.lookupFuzzy(null, FuzzyMetric.COMBINED, 0.8, 1));
-    assertThrows(IllegalArgumentException.class,
-        () -> gazetteer.lookupFuzzy("a", null, 0.8, 1));
-    for (final double bad : new double[] {Double.NaN, -0.1, 1.1, Double.POSITIVE_INFINITY}) {
-      assertThrows(IllegalArgumentException.class,
-          () -> gazetteer.lookupFuzzy("a", FuzzyMetric.COMBINED, bad, 1), "" + bad);
-    }
-    assertThrows(IllegalArgumentException.class,
-        () -> gazetteer.lookupFuzzy("a", FuzzyMetric.COMBINED, 0.8, 0));
+  @MethodSource("rejectedArguments")
+  void testArgumentValidation(Gazetteer gazetteer, String name, FuzzyMetric metric,
+      double minSimilarity, int limit, String message) {
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> gazetteer.lookupFuzzy(name, metric, minSimilarity, limit));
+    assertEquals(message, e.getMessage());
   }
 }

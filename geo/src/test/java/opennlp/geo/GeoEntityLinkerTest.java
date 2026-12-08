@@ -21,10 +21,15 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 
+import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import opennlp.tools.document.Annotation;
@@ -388,46 +393,99 @@ class GeoEntityLinkerTest {
   }
 
   /**
-   * Verifies the argument checks of the builder and the linker.
+   * {@return the rejected arguments of the builder, the linker, the weights and a linked
+   * candidate, each with its exception message}
    */
-  @Test
-  void testArgumentValidation() {
-    assertThrows(IllegalArgumentException.class, () -> new GeoEntityLinker(null));
-    assertThrows(IllegalArgumentException.class, () -> GeoEntityLinker.builder(null));
+  static Stream<Arguments> rejectedArguments() {
     final GeoEntityLinker.Builder builder = GeoEntityLinker.builder(GAZETTEER);
-    assertThrows(IllegalArgumentException.class, () -> builder.fuzzyMetric(null));
-    assertThrows(IllegalArgumentException.class, () -> builder.weights(null));
-    for (final double bad : new double[] {Double.NaN, -0.1, 1.1}) {
-      assertThrows(IllegalArgumentException.class, () -> builder.minSimilarity(bad));
-    }
-    assertThrows(IllegalArgumentException.class, () -> builder.geohashPrecision(0));
-    assertThrows(IllegalArgumentException.class, () -> builder.geohashPrecision(13));
-    for (final double bad : new double[] {Double.NaN, Double.POSITIVE_INFINITY, 0.5}) {
-      assertThrows(IllegalArgumentException.class, () -> builder.countryDecay(bad));
-      assertThrows(IllegalArgumentException.class, () -> builder.provinceDecay(bad));
-    }
-    assertThrows(IllegalArgumentException.class, () -> builder.maxCandidates(0));
-
     final GeoEntityLinker linker = new GeoEntityLinker(GAZETTEER);
-    assertThrows(IllegalArgumentException.class, () -> linker.link(null, List.of()));
-    assertThrows(IllegalArgumentException.class, () -> linker.link("Paris", null));
-    assertThrows(IllegalArgumentException.class,
-        () -> linker.link("Paris", List.of(new Span(0, 9))));
-    assertThrows(IllegalArgumentException.class,
-        () -> linker.resolve("Paris", List.of(new Span(0, 9))));
+    final GazetteerEntry entry = place("x", "X", 0, 0, "US", List.of(), 1);
+    return Stream.of(
+        rejected("no gazetteer", () -> new GeoEntityLinker(null), "gazetteer must not be null"),
+        rejected("no builder gazetteer", () -> GeoEntityLinker.builder(null),
+            "gazetteer must not be null"),
+        rejected("no metric", () -> builder.fuzzyMetric(null), "metric must not be null"),
+        rejected("no weights", () -> builder.weights(null), "weights must not be null"),
+        rejected("NaN threshold", () -> builder.minSimilarity(Double.NaN),
+            "minSimilarity must be in [0, 1], got: NaN"),
+        rejected("negative threshold", () -> builder.minSimilarity(-0.1),
+            "minSimilarity must be in [0, 1], got: -0.1"),
+        rejected("threshold above 1", () -> builder.minSimilarity(1.1),
+            "minSimilarity must be in [0, 1], got: 1.1"),
+        rejected("precision 0", () -> builder.geohashPrecision(0),
+            "geohashPrecision must be in [1, 12], got: 0"),
+        rejected("precision 13", () -> builder.geohashPrecision(13),
+            "geohashPrecision must be in [1, 12], got: 13"),
+        rejected("NaN country decay", () -> builder.countryDecay(Double.NaN),
+            "countryDecay must be finite"),
+        rejected("infinite country decay", () -> builder.countryDecay(Double.POSITIVE_INFINITY),
+            "countryDecay must be finite"),
+        rejected("short country decay", () -> builder.countryDecay(0.5),
+            "countryDecay must be at least 1, got: 0.5"),
+        rejected("NaN region decay", () -> builder.provinceDecay(Double.NaN),
+            "provinceDecay must be finite"),
+        rejected("short region decay", () -> builder.provinceDecay(0.5),
+            "provinceDecay must be at least 1, got: 0.5"),
+        rejected("no candidates", () -> builder.maxCandidates(0),
+            "maxCandidates must be positive"),
+        rejected("no text", () -> linker.link(null, List.of()), "text must not be null"),
+        rejected("no mentions", () -> linker.link("Paris", null),
+            "locationMentions must not be null"),
+        rejected("mention beyond the text", () -> linker.link("Paris", List.of(new Span(0, 9))),
+            "Mention [0..9) is outside the text, whose length is 5"),
+        rejected("resolved mention beyond the text",
+            () -> linker.resolve("Paris", List.of(new Span(0, 9))),
+            "Mention [0..9) is outside the text, whose length is 5"),
+        rejected("negative weight", () -> new LinkerWeights(-1, 1, 1, 1, 1),
+            "fuzzy must not be negative"),
+        rejected("infinite weight", () -> new LinkerWeights(1, Double.POSITIVE_INFINITY, 1, 1, 1),
+            "geohash must be finite"),
+        rejected("NaN weight", () -> new LinkerWeights(1, 1, 1, 1, Double.NaN),
+            "population must be finite"),
+        rejected("no positive weight", () -> new LinkerWeights(0, 0, 0, 0, 0),
+            "at least one weight must be positive"),
+        rejected("candidate without entry",
+            () -> new LinkedCandidate(null, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5),
+            "entry must not be null"),
+        rejected("negative score", () -> new LinkedCandidate(entry, -0.1, 0.5, 0.5, 0.5, 0.5, 0.5),
+            "score must be in [0, 1], got: -0.1"),
+        rejected("country score above 1",
+            () -> new LinkedCandidate(entry, 0.5, 0.5, 0.5, 1.1, 0.5, 0.5),
+            "countryScore must be in [0, 1], got: 1.1"),
+        rejected("NaN population score",
+            () -> new LinkedCandidate(entry, 0.5, 0.5, 0.5, 0.5, 0.5, Double.NaN),
+            "populationScore must be in [0, 1], got: NaN"));
   }
 
   /**
-   * Verifies the weight checks and that extreme weights combine without overflow.
+   * {@return one rejected call with its message}
+   *
+   * @param description The name of the case.
+   * @param call        The call.
+   * @param message     The exception message.
+   */
+  private static Arguments rejected(String description, Executable call, String message) {
+    return Arguments.of(Named.of(description, call), message);
+  }
+
+  /**
+   * Verifies that a bad argument is rejected with its message.
+   *
+   * @param call    The call.
+   * @param message The exception message.
+   */
+  @ParameterizedTest
+  @MethodSource("rejectedArguments")
+  void testArgumentValidation(Executable call, String message) {
+    assertEquals(message, assertThrows(IllegalArgumentException.class, call).getMessage());
+  }
+
+  /**
+   * Verifies that only the ratios of the weights matter and that extreme weights combine
+   * without overflow.
    */
   @Test
   void testWeights() {
-    for (final double bad : new double[] {-1.0, Double.NaN, Double.POSITIVE_INFINITY}) {
-      assertThrows(IllegalArgumentException.class, () -> new LinkerWeights(bad, 1, 1, 1, 1));
-      assertThrows(IllegalArgumentException.class, () -> new LinkerWeights(1, 1, 1, 1, bad));
-    }
-    assertThrows(IllegalArgumentException.class, () -> new LinkerWeights(0, 0, 0, 0, 0));
-
     final LinkerWeights extreme =
         new LinkerWeights(Double.MAX_VALUE, Double.MAX_VALUE, 0, 0, 0);
     assertEquals(1.0, extreme.combine(1, 1, 0, 0, 0), 1e-12);
@@ -435,21 +493,9 @@ class GeoEntityLinkerTest {
     assertEquals(new LinkerWeights(0.30, 0.20, 0.20, 0.15, 0.15), LinkerWeights.DEFAULT);
     assertEquals(1.0, LinkerWeights.DEFAULT.combine(1, 1, 1, 1, 1), 1e-12);
     assertEquals(0.0, LinkerWeights.DEFAULT.combine(0, 0, 0, 0, 0));
-  }
-
-  /**
-   * Verifies the checks of a linked candidate.
-   */
-  @Test
-  void testLinkedCandidateValidation() {
-    final GazetteerEntry entry = place("x", "X", 0, 0, "US", List.of(), 1);
-    assertThrows(IllegalArgumentException.class,
-        () -> new LinkedCandidate(null, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5));
-    for (final double bad : new double[] {-0.1, 1.1, Double.NaN}) {
-      assertThrows(IllegalArgumentException.class,
-          () -> new LinkedCandidate(entry, bad, 0.5, 0.5, 0.5, 0.5, 0.5));
-      assertThrows(IllegalArgumentException.class,
-          () -> new LinkedCandidate(entry, 0.5, 0.5, 0.5, 0.5, 0.5, bad));
-    }
+    assertEquals(LinkerWeights.DEFAULT.combine(0.9, 0.4, 0.7, 0.5, 0.2),
+        new LinkerWeights(6, 4, 4, 3, 3).combine(0.9, 0.4, 0.7, 0.5, 0.2), 1e-12);
+    assertEquals(0.595, LinkerWeights.DEFAULT.combine(0.9, 0.4, 0.7, 0.5, 0.2), 1e-12);
+    assertEquals(1.0, new LinkerWeights(1, 0, 0, 0, 0).combine(1.5, 0, 0, 0, 0));
   }
 }
