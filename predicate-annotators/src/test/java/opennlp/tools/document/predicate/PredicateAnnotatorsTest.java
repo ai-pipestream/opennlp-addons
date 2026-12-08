@@ -61,6 +61,10 @@ public class PredicateAnnotatorsTest {
   private static final String SHORT_TEXT_PREFIX = "Short a ";
   private static final String EXCLUDED_CATEGORY = "ads";
 
+  /** The exception a predicate under test throws. */
+  private static final IllegalStateException PREDICATE_FAILURE =
+      new IllegalStateException("predicate failed");
+
   /** Word annotations used as filter input. */
   private static final LayerKey<String> WORDS =
       LayerKey.of("test.words", String.class);
@@ -71,22 +75,15 @@ public class PredicateAnnotatorsTest {
   private static final LayerKey<String> OTHER_WORDS =
       LayerKey.of("test.words.other", String.class);
 
-  /** A minimal producing annotator: every whitespace-free character run is a word. */
+  /** A minimal producing annotator: every whitespace token is a word. */
   private static final DocumentAnnotator PRODUCER = new DocumentAnnotator() {
     /** {@inheritDoc} */
     @Override
     public Document annotate(Document document) {
-      final String text = document.text().toString();
+      final CharSequence text = document.text();
       final List<Annotation<String>> words = new ArrayList<>();
-      int start = -1;
-      for (int i = 0; i <= text.length(); i++) {
-        final boolean boundary = i == text.length() || text.charAt(i) == ' ';
-        if (!boundary && start < 0) {
-          start = i;
-        } else if (boundary && start >= 0) {
-          words.add(new Annotation<>(new Span(start, i), text.substring(start, i)));
-          start = -1;
-        }
+      for (final Span span : WhitespaceTokenizer.INSTANCE.tokenizePos(text.toString())) {
+        words.add(new Annotation<>(span, span.getCoveredText(text).toString()));
       }
       return document.with(WORDS, words);
     }
@@ -119,7 +116,8 @@ public class PredicateAnnotatorsTest {
 
   @Test
   void testSkippedDelegateProvidesEveryOneOfItsLayersEmpty() {
-    final DocumentAnnotator twoLayers = new DocumentAnnotator() {
+    final LayerKey<String> language = LayerKey.document("test.language", String.class);
+    final DocumentAnnotator threeLayers = new DocumentAnnotator() {
       /** {@inheritDoc} */
       @Override
       public Document annotate(Document document) {
@@ -129,14 +127,15 @@ public class PredicateAnnotatorsTest {
       /** {@inheritDoc} */
       @Override
       public Set<LayerKey<?>> provides() {
-        return Set.of(WORDS, LONG_WORDS);
+        return Set.of(WORDS, LONG_WORDS, language);
       }
     };
-    final Document document = new ConditionalAnnotator(d -> false, twoLayers)
+    final Document document = new ConditionalAnnotator(d -> false, threeLayers)
         .annotate(Document.of("two words"));
-    assertTrue(document.layers().containsAll(Set.of(WORDS, LONG_WORDS)));
+    assertEquals(Set.of(WORDS, LONG_WORDS, language), document.layers());
     assertEquals(List.of(), document.get(WORDS));
     assertEquals(List.of(), document.get(LONG_WORDS));
+    assertEquals(List.of(), document.get(language), "a document-scoped layer is added empty too");
   }
 
   @Test
@@ -165,8 +164,9 @@ public class PredicateAnnotatorsTest {
   void testFilterFailsLoudWhenTheSourceLayerIsAbsent() {
     final FilterAnnotator<String> filter =
         new FilterAnnotator<>(WORDS, LONG_WORDS, a -> true);
-    assertThrows(IllegalArgumentException.class,
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
         () -> filter.annotate(Document.of("no words layer")));
+    assertEquals("document lacks the required layer test.words<String>", e.getMessage());
   }
 
   @Test
@@ -252,9 +252,129 @@ public class PredicateAnnotatorsTest {
   void testSkippedConditionalStillRequiresTheDelegateLayers() {
     final DocumentAnnotator guarded = new ConditionalAnnotator(d -> false,
         new FilterAnnotator<>(WORDS, LONG_WORDS, a -> true));
-    assertThrows(IllegalArgumentException.class,
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
         () -> guarded.annotate(Document.of("no words layer")),
         "a skipped delegate's required layers must still be present");
+    assertEquals("document lacks the required layer test.words<String>", e.getMessage());
+  }
+
+  /**
+   * The selected branch of a two-branch conditional adds its layer like any annotator, so
+   * a layer that is already present is rejected whichever branch runs.
+   *
+   * @param condition The value of the condition.
+   */
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void testSelectedBranchCollidesWithAPreExistingProvidedLayer(boolean condition) {
+    final Document document = PRODUCER.annotate(Document.of("two words"))
+        .with(LONG_WORDS, List.of());
+    final ConditionalAnnotator conditional = new ConditionalAnnotator(d -> condition,
+        new FilterAnnotator<>(WORDS, LONG_WORDS, a -> true),
+        new FilterAnnotator<>(WORDS, LONG_WORDS, a -> false));
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> conditional.annotate(document));
+    assertEquals("layer is already present: test.words.long<String>", e.getMessage());
+  }
+
+  /**
+   * @return Annotators whose predicate throws {@link #PREDICATE_FAILURE}.
+   */
+  private static Stream<Arguments> failingPredicates() {
+    final DocumentAnnotator allWords = new FilterAnnotator<>(WORDS, LONG_WORDS, a -> true);
+    final DocumentAnnotator noWords = new FilterAnnotator<>(WORDS, LONG_WORDS, a -> false);
+    return Stream.of(
+        Arguments.of("annotation filter", new FilterAnnotator<>(WORDS, LONG_WORDS, a -> {
+          throw PREDICATE_FAILURE;
+        })),
+        Arguments.of("document-aware filter", new FilterAnnotator<>(WORDS, LONG_WORDS,
+            (d, a) -> {
+              throw PREDICATE_FAILURE;
+            })),
+        Arguments.of("conditional", new ConditionalAnnotator(d -> {
+          throw PREDICATE_FAILURE;
+        }, allWords)),
+        Arguments.of("conditional with two branches", new ConditionalAnnotator(d -> {
+          throw PREDICATE_FAILURE;
+        }, allWords, noWords)));
+  }
+
+  /**
+   * An exception thrown by a predicate reaches the caller unchanged, not wrapped.
+   *
+   * @param kind The case name.
+   * @param annotator The annotator whose predicate throws.
+   */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("failingPredicates")
+  void testPredicateExceptionsPropagateUnchanged(String kind, DocumentAnnotator annotator) {
+    final Document document = PRODUCER.annotate(Document.of("two words"));
+    assertSame(PREDICATE_FAILURE, assertThrows(IllegalStateException.class,
+        () -> annotator.annotate(document)));
+  }
+
+  /**
+   * @return Every kind of predicate annotator, with and without extra required layers.
+   */
+  private static Stream<Arguments> predicateAnnotators() {
+    final FilterAnnotator<String> filter = new FilterAnnotator<>(WORDS, LONG_WORDS, a -> true);
+    final ConditionalAnnotator conditional = new ConditionalAnnotator(d -> true, PRODUCER);
+    return Stream.of(
+        Arguments.of(filter),
+        Arguments.of(filter.requiring(OTHER_WORDS)),
+        Arguments.of(conditional),
+        Arguments.of(conditional.requiring(OTHER_WORDS)),
+        Arguments.of(new ConditionalAnnotator(d -> true, filter,
+            new FilterAnnotator<>(WORDS, LONG_WORDS, a -> false))));
+  }
+
+  /**
+   * The layer sets a pipeline validates cannot be changed through the annotator.
+   *
+   * @param annotator The annotator.
+   */
+  @ParameterizedTest
+  @MethodSource("predicateAnnotators")
+  void testLayerSetsAreUnmodifiable(DocumentAnnotator annotator) {
+    final LayerKey<String> extra = LayerKey.of("test.extra", String.class);
+    assertThrows(UnsupportedOperationException.class, () -> annotator.requires().add(extra));
+    assertThrows(UnsupportedOperationException.class, () -> annotator.provides().add(extra));
+  }
+
+  @Test
+  void testRequiringReturnsACopyAndKeepsEachLayerOnce() {
+    final FilterAnnotator<String> filter = new FilterAnnotator<>(WORDS, LONG_WORDS, a -> true);
+    final FilterAnnotator<String> reading = filter.requiring(OTHER_WORDS, WORDS, OTHER_WORDS);
+    assertEquals(List.of(WORDS, OTHER_WORDS), List.copyOf(reading.requires()));
+    assertEquals(Set.of(WORDS), filter.requires(), "the original filter must not change");
+    assertEquals(filter.requires(), filter.requiring().requires());
+    assertEquals(filter.provides(), reading.provides());
+
+    final ConditionalAnnotator conditional =
+        new ConditionalAnnotator(d -> true, new FilterAnnotator<>(WORDS, LONG_WORDS, a -> true));
+    final ConditionalAnnotator guarded = conditional.requiring(OTHER_WORDS).requiring(WORDS);
+    assertEquals(List.of(WORDS, OTHER_WORDS), List.copyOf(guarded.requires()));
+    assertEquals(Set.of(WORDS), conditional.requires(),
+        "the original conditional must not change");
+    assertEquals(conditional.provides(), guarded.provides());
+  }
+
+  @Test
+  void testFilterTestsEachAnnotationOnceInLayerOrder() {
+    final Document document = PRODUCER.annotate(Document.of("a lengthy pair of words"));
+    final List<Annotation<String>> seen = new ArrayList<>();
+    final List<Document> documents = new ArrayList<>();
+    new FilterAnnotator<>(WORDS, LONG_WORDS, (d, a) -> {
+      documents.add(d);
+      seen.add(a);
+      return true;
+    }).annotate(document);
+
+    assertEquals(document.get(WORDS), seen);
+    for (int i = 0; i < seen.size(); i++) {
+      assertSame(document.get(WORDS).get(i), seen.get(i));
+      assertSame(document, documents.get(i));
+    }
   }
 
   @Test
