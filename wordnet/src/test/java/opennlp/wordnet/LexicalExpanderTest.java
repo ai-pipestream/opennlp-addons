@@ -60,6 +60,7 @@ public class LexicalExpanderTest {
   // alpha <-> beta form a malformed hypernym cycle.
   // poly: four singleton-synonym senses, one more than the default maxSenses of 3.
   // hub: one synset with 24 synonyms, more than the default maxExpansions of 20.
+  // swimming: the noun sense {swimming, swim}; swim is also a verb {swim}.
   // Lookups fold through LemmaFolding, exactly as the readers fold their keys at load time.
   private static LexicalKnowledgeBase lexicon() {
     final Map<String, Synset> synsets = new HashMap<>();
@@ -99,9 +100,13 @@ public class LexicalExpanderTest {
       hubMembers.add(String.format(Locale.ROOT, "spoke%02d", i));
     }
     final Synset b1 = new Synset("b1", WordNetPOS.NOUN, hubMembers, "wide synset", Map.of());
+    final Synset s1 = new Synset("s1", WordNetPOS.NOUN, List.of("swimming", "swim"),
+        "the act of swimming", Map.of());
+    final Synset s2 = new Synset("s2", WordNetPOS.VERB, List.of("swim"),
+        "travel through water", Map.of());
 
     for (final Synset synset : List.of(n1, n2, n3, n4, n5, n6, v1, m1, c1, c2,
-        p1, p2, p3, p4, b1)) {
+        p1, p2, p3, p4, b1, s1, s2)) {
       synsets.put(synset.id(), synset);
     }
     senses.put("dog|NOUN", List.of(n1, n5));
@@ -111,6 +116,9 @@ public class LexicalExpanderTest {
     senses.put("alpha|NOUN", List.of(c1));
     senses.put("poly|NOUN", List.of(p1, p2, p3, p4));
     senses.put("hub|NOUN", List.of(b1));
+    senses.put("swimming|NOUN", List.of(s1));
+    senses.put("swim|NOUN", List.of(s1));
+    senses.put("swim|VERB", List.of(s2));
 
     return new LexicalKnowledgeBase() {
       @Override
@@ -124,6 +132,32 @@ public class LexicalExpanderTest {
       @Override
       public Optional<Synset> synset(String synsetId) {
         return Optional.ofNullable(synsets.get(synsetId));
+      }
+    };
+  }
+
+  /**
+   * Builds a lemmatizer that maps folded tokens to lemmas and every other token to
+   * {@link MorphyLemmatizer#UNKNOWN_LEMMA}, whatever the tag.
+   *
+   * @param lemmas The lemma of each folded token.
+   * @return The lemmatizer.
+   */
+  private static Lemmatizer lemmatizer(Map<String, String> lemmas) {
+    return new Lemmatizer() {
+      @Override
+      public String[] lemmatize(String[] tokens, String[] tags) {
+        final String[] result = new String[tokens.length];
+        for (int i = 0; i < tokens.length; i++) {
+          result[i] = lemmas.getOrDefault(LemmaFolding.fold(tokens[i]),
+              MorphyLemmatizer.UNKNOWN_LEMMA);
+        }
+        return result;
+      }
+
+      @Override
+      public List<List<String>> lemmatize(List<String> tokens, List<String> tags) {
+        throw new UnsupportedOperationException();
       }
     };
   }
@@ -318,6 +352,21 @@ public class LexicalExpanderTest {
     final List<Expansion> expansions = expander.expand("DOGS", WordNetPOS.NOUN);
     assertNull(find(expansions, "dog"));
     assertNotNull(find(expansions, "domestic dog"));
+  }
+
+  /**
+   * Excludes a lemma that one part of speech resolves from the expansions of every part of
+   * speech. The verb lemma of {@code swimming} is {@code swim}, which the noun sense
+   * {swimming, swim} also lists; it must not come back as a noun synonym just because nouns
+   * are expanded before verbs.
+   */
+  @Test
+  void testAllPosExpansionExcludesTheLemmaOfEveryPartOfSpeech() {
+    final LexicalExpander expander = LexicalExpander.builder(lexicon())
+        .lemmatizer(lemmatizer(Map.of("swimming", "swim"))).build();
+
+    assertEquals(List.of(), expander.expand("swimming", WordNetPOS.VERB));
+    assertEquals(List.of(), expander.expand("swimming"));
   }
 
   @Test
