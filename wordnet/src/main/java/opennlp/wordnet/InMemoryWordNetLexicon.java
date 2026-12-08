@@ -169,8 +169,7 @@ final class InMemoryWordNetLexicon implements LexicalKnowledgeBase {
     }
 
     /**
-     * Folds a written form into a key using locale-independent lowercase and spaces for
-     * underscores.
+     * Folds a written form into a key with {@link LemmaFolding#fold(String)}.
      *
      * @param writtenForm The lemma as written in the source or query. Must not be {@code null}.
      * @param pos         The part of speech. Must not be {@code null}.

@@ -28,16 +28,20 @@ import opennlp.tools.wordnet.WordNetPOS;
 /**
  * A {@link Lemmatizer} implementing the Morphy algorithm: exception-list lookup first, then the
  * per-part-of-speech detachment rules, with every rule-derived candidate validated
- * against a {@link LexicalKnowledgeBase} before it is returned. A token is folded with
- * locale-independent lowercase and spaces for underscores before lookup. Returned lemmas use
- * that folded form.
+ * against a {@link LexicalKnowledgeBase} before it is returned. A token is folded before lookup
+ * the way the readers fold lemmas: Unicode Normalization Form C, lowercase by code point, and
+ * one space for each run of underscores and Unicode whitespace. Returned lemmas use that folded
+ * form. The detachment rules are WordNet's English suffix rules, so with another language's
+ * lexicon they find only lemmas whose inflection happens to match; the exception lists and the
+ * lexicon lookup work for any language.
  *
  * <p>A noun ending in {@code -ful} keeps the ending while the rules apply to what precedes
  * it, so {@code spoonsful} gives {@code spoonful}. No rule applies to any other noun that ends
- * in {@code ss} or has at most two letters, so {@code boss} does not also give {@code bos}. A collocation, a token whose words are
- * separated by spaces, underscores or hyphens, is also lemmatized word by word: each word is
- * replaced by its first exception or validated rule result, or kept, and the joined result must
- * be in the lexicon, so {@code attorneys general} gives {@code attorney general}. A verb
+ * in {@code ss} or has at most two letters, so {@code boss} does not also give {@code bos}.
+ * A collocation, a token whose words are separated by spaces, underscores or hyphens, is also
+ * lemmatized word by word: each word is replaced by its first exception or validated rule
+ * result, or kept, and the joined result must be in the lexicon, so {@code attorneys general}
+ * gives {@code attorney general}. A verb
  * collocation first tries inflecting only its first word, so {@code gives ground} gives
  * {@code give ground} even where {@code ground} is listed as a form of {@code grind}.</p>
  *

@@ -56,21 +56,25 @@ import opennlp.tools.wordnet.WordNetRelation;
  * <p>It reads lexical entries, synsets with their definitions, every typed synset relation in
  * WN-LMF 1.4, and sense relations, which are represented at the synset level as documented on
  * {@link WordNetRelation}: a sense relation to another sense links the two senses' synsets, and
- * a sense relation to a synset links the source sense's synset to it. Elements outside that subset are skipped. Relations of type
- * {@code other} are also skipped because the format supplies no relation type to retain. Unknown
- * typed relations cause an
+ * a sense relation to a synset links the source sense's synset to it. Elements outside that
+ * subset are skipped. Relations of type {@code other} are also skipped because the format
+ * supplies no relation type to retain. Unknown typed relations cause an
  * {@link InvalidFormatException}. Multiple definitions are joined with {@code "; "} in document
  * order.</p>
  *
- * <p>Lexicons must be direct children of the {@code LexicalResource} root.
- * Parsed elements must have their WN-LMF parent, and lexical entries must have
- * a lemma whose written form is not blank (made only of underscores and whitespace). Skipped elements include all descendants, which cannot add lexical
- * content or dependencies. The reader does not perform full DTD validation.</p>
+ * <p>Lexicons must be direct children of the {@code LexicalResource} root. Parsed elements must
+ * have their WN-LMF parent, and lexical entries must have a lemma whose written form is not
+ * blank (made only of underscores and whitespace). Skipped elements include all descendants,
+ * which cannot add lexical content or dependencies. The reader does not perform full DTD
+ * validation.</p>
  *
- * <p>A sense must point to a synset with the same part of speech and a member
- * lemma matching after case and underscore normalization. Missing targets or members
- * and mismatched parts of speech raise {@link InvalidFormatException} with the source
- * name and line.</p>
+ * <p>Lemmas are matched and indexed after folding: Unicode Normalization Form C, lowercase by
+ * code point in every script, and one space for each run of underscores and Unicode whitespace.
+ * Lookup folds the query the same way, and synsets keep each lemma as written. A sense must
+ * point to a synset with the same part of speech and a member lemma that matches after
+ * folding; a synset whose {@code members} attribute is missing or blank takes its members from
+ * its senses. Missing targets or members and mismatched parts of speech raise
+ * {@link InvalidFormatException} with the source name and line.</p>
  *
  * <p>The parser is hardened against XXE: DTD processing and external entities are disabled, so a
  * DOCTYPE is skipped but nothing it names is fetched or resolved.</p>
