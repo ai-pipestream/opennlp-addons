@@ -22,6 +22,7 @@ import java.nio.file.Path;
 import java.util.Arrays;
 
 import opennlp.tools.util.InvalidFormatException;
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.java.Experimental;
 
 /**
@@ -84,9 +85,7 @@ public final class ModelQuantizer {
    * @throws IOException Thrown if reading or writing fails.
    */
   public static Result quantize(Path modelDirectory, int bits, long seed) throws IOException {
-    if (modelDirectory == null) {
-      throw new IllegalArgumentException("ModelDirectory must not be null");
-    }
+    ParamChecks.requireNonNullArg(modelDirectory, "modelDirectory");
     if (!Files.isDirectory(modelDirectory)) {
       throw new IllegalArgumentException(
           "Model directory does not exist or is not a directory: " + modelDirectory);

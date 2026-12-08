@@ -30,6 +30,7 @@ import java.util.Arrays;
 
 import opennlp.tools.commons.ThreadSafe;
 import opennlp.tools.util.InvalidFormatException;
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.java.Experimental;
 
 /**
@@ -68,8 +69,6 @@ import opennlp.tools.util.java.Experimental;
 @Experimental
 @ThreadSafe
 public final class QuantizedEmbeddingMatrix {
-
-  private static final String FILE_NULL = "File must not be null";
 
   /** The smallest supported bit width. */
   public static final int MIN_BITS = GaussianQuantizer.MIN_BITS;
@@ -140,17 +139,11 @@ public final class QuantizedEmbeddingMatrix {
    */
   public static QuantizedEmbeddingMatrix quantize(float[] rowMajor, int rowCount, int dimension,
                                                   int bits, long seed) {
-    if (rowMajor == null) {
-      throw new IllegalArgumentException("RowMajor must not be null");
-    }
-    if (rowCount < 1) {
-      throw new IllegalArgumentException("RowCount must be at least 1, got " + rowCount);
-    }
-    if (dimension < 1) {
-      throw new IllegalArgumentException("Dimension must be at least 1, got " + dimension);
-    }
+    ParamChecks.requireNonNullArg(rowMajor, "rowMajor");
+    ParamChecks.requirePositive(rowCount, "rowCount");
+    ParamChecks.requirePositive(dimension, "dimension");
     if (rowMajor.length != (long) rowCount * dimension) {
-      throw new IllegalArgumentException("RowMajor has " + rowMajor.length + " floats but "
+      throw new IllegalArgumentException("rowMajor has " + rowMajor.length + " floats but "
           + rowCount + " rows of dimension " + dimension + " need "
           + ((long) rowCount * dimension));
     }
@@ -253,7 +246,7 @@ public final class QuantizedEmbeddingMatrix {
           codes, decodedNorms, null);
     }
     if (weights.length != rowCount) {
-      throw new IllegalArgumentException("Weights has " + weights.length + " values but this "
+      throw new IllegalArgumentException("weights has " + weights.length + " values but this "
           + "matrix has " + rowCount + " rows");
     }
     for (int row = 0; row < rowCount; row++) {
@@ -345,11 +338,9 @@ public final class QuantizedEmbeddingMatrix {
    *     length.
    */
   public double[] rotate(float[] vector) {
-    if (vector == null) {
-      throw new IllegalArgumentException("Vector must not be null");
-    }
+    ParamChecks.requireNonNullArg(vector, "vector");
     if (vector.length != dimension) {
-      throw new IllegalArgumentException("Vector has length " + vector.length
+      throw new IllegalArgumentException("vector has length " + vector.length
           + " but this matrix has dimension " + dimension);
     }
     final double[] padded = new double[paddedDimension];
@@ -385,11 +376,9 @@ public final class QuantizedEmbeddingMatrix {
    *     length.
    */
   public double[] toOriginal(double[] rotated) {
-    if (rotated == null) {
-      throw new IllegalArgumentException("Rotated must not be null");
-    }
+    ParamChecks.requireNonNullArg(rotated, "rotated");
     if (rotated.length != paddedDimension) {
-      throw new IllegalArgumentException("Rotated has length " + rotated.length
+      throw new IllegalArgumentException("rotated has length " + rotated.length
           + " but this matrix's padded dimension is " + paddedDimension);
     }
     final double[] copy = rotated.clone();
@@ -410,11 +399,9 @@ public final class QuantizedEmbeddingMatrix {
    */
   public void addRowRotated(int row, float weight, double[] sum) {
     requireRow(row);
-    if (sum == null) {
-      throw new IllegalArgumentException("Sum must not be null");
-    }
+    ParamChecks.requireNonNullArg(sum, "sum");
     if (sum.length != paddedDimension) {
-      throw new IllegalArgumentException("Sum has length " + sum.length
+      throw new IllegalArgumentException("sum has length " + sum.length
           + " but this matrix's padded dimension is " + paddedDimension);
     }
     final double scaledWeight = scales[row] * weight;
@@ -439,11 +426,9 @@ public final class QuantizedEmbeddingMatrix {
    */
   public double dotRotated(int row, double[] rotatedQuery) {
     requireRow(row);
-    if (rotatedQuery == null) {
-      throw new IllegalArgumentException("RotatedQuery must not be null");
-    }
+    ParamChecks.requireNonNullArg(rotatedQuery, "rotatedQuery");
     if (rotatedQuery.length != paddedDimension) {
-      throw new IllegalArgumentException("RotatedQuery has length " + rotatedQuery.length
+      throw new IllegalArgumentException("rotatedQuery has length " + rotatedQuery.length
           + " but this matrix's padded dimension is " + paddedDimension);
     }
     final int base = row * rowBytes;
@@ -491,7 +476,7 @@ public final class QuantizedEmbeddingMatrix {
    */
   private void requireRow(int row) {
     if (row < 0 || row >= rowCount) {
-      throw new IllegalArgumentException("Row must be between 0 and " + (rowCount - 1)
+      throw new IllegalArgumentException("row must be between 0 and " + (rowCount - 1)
           + ", got " + row);
     }
   }
@@ -505,9 +490,7 @@ public final class QuantizedEmbeddingMatrix {
    * @throws IOException Thrown if writing fails.
    */
   public void write(Path file) throws IOException {
-    if (file == null) {
-      throw new IllegalArgumentException(FILE_NULL);
-    }
+    ParamChecks.requireNonNullArg(file, "file");
     try (OutputStream out = Files.newOutputStream(file);
          DataOutputStream data = new DataOutputStream(new BufferedOutputStream(out))) {
       data.writeInt(MAGIC);
@@ -548,9 +531,7 @@ public final class QuantizedEmbeddingMatrix {
    * @throws IOException Thrown if reading fails.
    */
   public static QuantizedEmbeddingMatrix read(Path file) throws IOException {
-    if (file == null) {
-      throw new IllegalArgumentException(FILE_NULL);
-    }
+    ParamChecks.requireNonNullArg(file, "file");
     try (InputStream in = Files.newInputStream(file);
          DataInputStream data = new DataInputStream(new BufferedInputStream(in))) {
       final int magic = data.readInt();

@@ -18,6 +18,8 @@ package opennlp.embeddings;
 
 import java.util.Arrays;
 
+import opennlp.tools.util.ParamChecks;
+
 /**
  * A scalar quantizer for standard-normal values: {@code 2^bits} representation levels minimizing
  * mean squared error over {@code N(0,1)}, with encoding by nearest level. A
@@ -98,12 +100,10 @@ final class GaussianQuantizer {
    *     length, not strictly ascending, or not finite.
    */
   static GaussianQuantizer fromLevels(float[] levels) {
-    if (levels == null) {
-      throw new IllegalArgumentException("Levels must not be null");
-    }
+    ParamChecks.requireNonNullArg(levels, "levels");
     if (levels.length != Integer.highestOneBit(levels.length)
         || levels.length < 1 << MIN_BITS || levels.length > 1 << MAX_BITS) {
-      throw new IllegalArgumentException("Levels must have a power-of-two length between "
+      throw new IllegalArgumentException("levels must have a power-of-two length between "
           + (1 << MIN_BITS) + " and " + (1 << MAX_BITS) + ", got " + levels.length);
     }
     for (int i = 0; i < levels.length; i++) {
@@ -111,7 +111,7 @@ final class GaussianQuantizer {
         throw new IllegalArgumentException("Level " + i + " is not finite: " + levels[i]);
       }
       if (i > 0 && levels[i] <= levels[i - 1]) {
-        throw new IllegalArgumentException("Levels must be strictly ascending, but level "
+        throw new IllegalArgumentException("levels must be strictly ascending, but level "
             + i + " (" + levels[i] + ") is not above level " + (i - 1)
             + " (" + levels[i - 1] + ")");
       }
@@ -127,7 +127,7 @@ final class GaussianQuantizer {
    */
   static void requireSupportedBits(int bits) {
     if (bits < MIN_BITS || bits > MAX_BITS) {
-      throw new IllegalArgumentException("Bits must be between " + MIN_BITS + " and "
+      throw new IllegalArgumentException("bits must be between " + MIN_BITS + " and "
           + MAX_BITS + ", got " + bits);
     }
   }
