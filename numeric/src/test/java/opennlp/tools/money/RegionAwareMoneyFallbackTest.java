@@ -21,6 +21,8 @@ import java.math.BigDecimal;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import opennlp.tools.document.Annotation;
 import opennlp.tools.document.Document;
@@ -118,13 +120,11 @@ public class RegionAwareMoneyFallbackTest {
    * Verifies that an invalid minimum margin is rejected at construction rather than
    * surfacing on the first document.
    */
-  @Test
-  void testMarginOutsideTheUnitIntervalIsRejected() {
-    assertThrows(IllegalArgumentException.class,
-        () -> new RegionAwareMoneyAnnotator(-0.1));
-    assertThrows(IllegalArgumentException.class,
-        () -> new RegionAwareMoneyAnnotator(1.1));
-    assertThrows(IllegalArgumentException.class,
-        () -> new RegionAwareMoneyAnnotator(Double.NaN));
+  @ParameterizedTest
+  @ValueSource(doubles = {-0.1, 1.1, Double.NaN})
+  void testMarginOutsideTheUnitIntervalIsRejected(double minMargin) {
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> new RegionAwareMoneyAnnotator(minMargin));
+    assertEquals("minMargin must be in [0, 1]", e.getMessage());
   }
 }

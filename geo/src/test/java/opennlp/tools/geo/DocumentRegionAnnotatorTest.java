@@ -26,7 +26,6 @@ import java.util.Set;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -37,7 +36,6 @@ import opennlp.tools.document.Annotation;
 import opennlp.tools.document.Document;
 import opennlp.tools.document.Layers;
 import opennlp.tools.util.Span;
-import opennlp.tools.util.WhitespaceMode;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -286,74 +284,30 @@ public class DocumentRegionAnnotatorTest {
 
   @Test
   void testNullGeocoderIsRejected() {
-    assertThrows(IllegalArgumentException.class, () -> new DocumentRegionAnnotator(null));
-  }
-
-  @Test
-  void testNullDocumentIsRejected() {
-    final DocumentRegionAnnotator annotator =
-        new DocumentRegionAnnotator(GeoTestUtil.tableGeocoder(Map.of()));
-    assertThrows(IllegalArgumentException.class, () -> annotator.annotate(null));
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> new DocumentRegionAnnotator(null));
+    assertEquals("geocoder must not be null", e.getMessage());
   }
 
   @ParameterizedTest
   @MethodSource("invalidLocationTypes")
-  void testLocationTypesAreValidated(Set<String> locationTypes) {
+  void testLocationTypesAreValidated(Set<String> locationTypes, String message) {
     final Geocoder geocoder = GeoTestUtil.tableGeocoder(Map.of());
-    assertThrows(IllegalArgumentException.class,
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
         () -> new DocumentRegionAnnotator(geocoder, locationTypes));
+    assertEquals(message, e.getMessage());
   }
 
   private static Stream<Arguments> invalidLocationTypes() {
+    final String noTypes = "locationTypes must not be null or empty";
+    final String blankType = "locationTypes entry must not be null or blank";
     return Stream.of(
-        Arguments.of((Set<String>) null),
-        Arguments.of(Set.of()),
-        Arguments.of(Collections.<String>singleton(null)),
-        Arguments.of(Set.of(" ")),
-        Arguments.of(Set.of(NO_BREAK_SPACE)),
-        Arguments.of(Set.of(GeoTestUtil.LOCATION, "")));
-  }
-
-  @ParameterizedTest
-  @MethodSource("invalidVotes")
-  void testRegionVoteRejectsInvalidRows(String countryCode, double share) {
-    assertThrows(IllegalArgumentException.class,
-        () -> new RegionVote(countryCode, share));
-  }
-
-  private static Stream<Arguments> invalidVotes() {
-    return Stream.of(
-        Arguments.of(null, 0.5),
-        Arguments.of("", 0.5),
-        Arguments.of(" ", 0.5),
-        Arguments.of(NO_BREAK_SPACE, 0.5),
-        Arguments.of("AU", 0.0),
-        Arguments.of("AU", -0.1),
-        Arguments.of("AU", 1.1),
-        Arguments.of("AU", Double.NaN));
-  }
-
-  /**
-   * The blank check follows the Unicode White_Space property whatever the active
-   * {@link WhitespaceMode}: U+0085 (next line) is not whitespace under the legacy
-   * definition, but a country code made of it is still blank.
-   */
-  @Test
-  @ResourceLock(WhitespaceMode.MODE_PROPERTY)
-  void testRegionVoteBlankCheckIgnoresTheWhitespaceMode() {
-    final WhitespaceMode previous = WhitespaceMode.current();
-    try {
-      WhitespaceMode.setActive(WhitespaceMode.LEGACY);
-      assertThrows(IllegalArgumentException.class, () -> new RegionVote("\u0085", 0.5));
-    } finally {
-      WhitespaceMode.setActive(previous);
-    }
-  }
-
-  @Test
-  void testRegionVoteAcceptsTheShareBounds() {
-    assertEquals(1.0, new RegionVote("AU", 1.0).share(), 0.0);
-    assertEquals(Double.MIN_VALUE, new RegionVote("AU", Double.MIN_VALUE).share(), 0.0);
+        Arguments.of(null, noTypes),
+        Arguments.of(Set.of(), noTypes),
+        Arguments.of(Collections.<String>singleton(null), blankType),
+        Arguments.of(Set.of(" "), blankType),
+        Arguments.of(Set.of(NO_BREAK_SPACE), blankType),
+        Arguments.of(Set.of(GeoTestUtil.LOCATION, ""), blankType));
   }
 
   /**

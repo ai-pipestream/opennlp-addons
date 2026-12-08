@@ -236,7 +236,7 @@ public final class DocumentRegionAnnotator implements DocumentAnnotator {
       double minMargin) {
     ParamChecks.requireNonNullArg(ballot, "ballot");
     if (!(minMargin >= 0.0 && minMargin <= 1.0)) {
-      throw new IllegalArgumentException("minMargin must be in [0, 1], got: " + minMargin);
+      throw new IllegalArgumentException("minMargin must be in [0, 1]");
     }
     if (ballot.isEmpty()) {
       return Optional.empty();

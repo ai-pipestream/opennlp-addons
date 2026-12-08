@@ -298,6 +298,8 @@ public class DocumentRegionBallotEdgeCaseTest {
   void testNullDocumentIsRejected() {
     final DocumentRegionAnnotator annotator =
         new DocumentRegionAnnotator(GeoTestUtil.unreachableGeocoder());
-    assertThrows(IllegalArgumentException.class, () -> annotator.annotate(null));
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> annotator.annotate(null));
+    assertEquals("document must not be null", e.getMessage());
   }
 }

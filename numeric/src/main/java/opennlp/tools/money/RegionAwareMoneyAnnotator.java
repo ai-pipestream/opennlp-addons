@@ -67,12 +67,6 @@ import opennlp.tools.geo.RegionVote;
 @ThreadSafe
 public final class RegionAwareMoneyAnnotator implements DocumentAnnotator {
 
-  /**
-   * The minimum margin of the no-argument constructor: every non-empty ballot is
-   * decisive, so the top row always picks the symbol table, exact ties included.
-   */
-  private static final double DEFAULT_MINIMUM_MARGIN = 0.0;
-
   /** The ISO 3166-1 alpha-2 codes of the JDK; another winning code keeps the default. */
   private static final Set<String> ISO_COUNTRIES = Set.of(Locale.getISOCountries());
 
@@ -83,34 +77,33 @@ public final class RegionAwareMoneyAnnotator implements DocumentAnnotator {
 
   private final CursorMoneyExtractor defaultExtractor = new CursorMoneyExtractor();
   private final Map<String, CursorMoneyExtractor> byCountry = new ConcurrentHashMap<>();
-  private final double minimumMargin;
+  private final double minMargin;
 
   /**
    * Initializes the annotator without a decisiveness requirement: the top row of every
    * non-empty ballot picks the symbol table, exact ties included.
    */
   public RegionAwareMoneyAnnotator() {
-    this(DEFAULT_MINIMUM_MARGIN);
+    this(0.0);
   }
 
   /**
    * Initializes the annotator with a decisiveness requirement: the ballot winner picks
    * the symbol table only when its share exceeds the runner-up's share by at least
-   * {@code minimumMargin}, as decided by
+   * {@code minMargin}, as decided by
    * {@link DocumentRegionAnnotator#winner(List, double)}; an indecisive ballot falls
-   * back to the default table exactly like an empty one.
+   * back to the default extractor exactly like an empty one.
    *
-   * @param minimumMargin The minimum lead of the top share over the runner-up share.
-   *                      Must be in {@code [0, 1]}.
-   * @throws IllegalArgumentException Thrown if {@code minimumMargin} is not in
+   * @param minMargin The minimum lead of the top share over the runner-up share. Must
+   *                  be in {@code [0, 1]}.
+   * @throws IllegalArgumentException Thrown if {@code minMargin} is not in
    *         {@code [0, 1]}, including {@code NaN}.
    */
-  public RegionAwareMoneyAnnotator(double minimumMargin) {
-    if (!(minimumMargin >= 0.0 && minimumMargin <= 1.0)) {
-      throw new IllegalArgumentException(
-          "minimumMargin must be in [0, 1], got: " + minimumMargin);
+  public RegionAwareMoneyAnnotator(double minMargin) {
+    if (!(minMargin >= 0.0 && minMargin <= 1.0)) {
+      throw new IllegalArgumentException("minMargin must be in [0, 1]");
     }
-    this.minimumMargin = minimumMargin;
+    this.minMargin = minMargin;
   }
 
   /**
@@ -120,8 +113,8 @@ public final class RegionAwareMoneyAnnotator implements DocumentAnnotator {
    *                 the {@link DocumentRegionAnnotator#REGIONS} layer.
    * @return The document with the {@link MoneyAnnotator#MONEY} layer added. Never
    *         {@code null}.
-   * @throws IllegalArgumentException Thrown if {@code document} is {@code null} or the
-   *         region layer is absent.
+   * @throws IllegalArgumentException Thrown if {@code document} is {@code null}, the
+   *         region layer is absent, or the money layer is already present.
    */
   @Override
   public Document annotate(Document document) {
@@ -129,7 +122,7 @@ public final class RegionAwareMoneyAnnotator implements DocumentAnnotator {
     final List<Annotation<RegionVote>> ballot =
         document.get(DocumentRegionAnnotator.REGIONS);
     final CursorMoneyExtractor extractor =
-        DocumentRegionAnnotator.winner(ballot, minimumMargin)
+        DocumentRegionAnnotator.winner(ballot, minMargin)
             .map(vote -> extractorFor(vote.countryCode()))
             .orElse(defaultExtractor);
     final List<Annotation<MoneyAmount>> mentions = new ArrayList<>();

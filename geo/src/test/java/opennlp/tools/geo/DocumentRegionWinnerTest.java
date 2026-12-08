@@ -147,7 +147,8 @@ public class DocumentRegionWinnerTest {
   @ParameterizedTest
   @ValueSource(doubles = {-0.1, 1.1, Double.NaN})
   void testMarginOutsideTheUnitIntervalIsRejected(double minMargin) {
-    assertThrows(IllegalArgumentException.class,
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
         () -> DocumentRegionAnnotator.winner(List.of(row("AU", 1.0)), minMargin));
+    assertEquals("minMargin must be in [0, 1]", e.getMessage());
   }
 }

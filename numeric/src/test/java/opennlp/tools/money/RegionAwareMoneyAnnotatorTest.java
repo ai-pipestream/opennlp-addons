@@ -20,6 +20,7 @@ package opennlp.tools.money;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Currency;
@@ -81,7 +82,7 @@ public class RegionAwareMoneyAnnotatorTest {
       return resolutions;
     };
     final EcbFxRates rates = EcbFxRates.load(new ByteArrayInputStream(String.join("\n",
-        "Date,USD,AUD,", "2026-07-10,1.2000,1.8000,", "").getBytes()));
+        "Date,USD,AUD,", "2026-07-10,1.2000,1.8000,", "").getBytes(StandardCharsets.UTF_8)));
 
     final String text = "a Sydney startup raised $3 million this week";
     final DocumentAnnotator entities = new DocumentAnnotator() {
@@ -249,8 +250,9 @@ public class RegionAwareMoneyAnnotatorTest {
 
   @Test
   void testNullDocumentThrows() {
-    assertThrows(IllegalArgumentException.class,
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
         () -> new RegionAwareMoneyAnnotator().annotate(null));
+    assertEquals("document must not be null", e.getMessage());
   }
 
   /**
