@@ -73,8 +73,10 @@ public class SuppressionTest {
   @ParameterizedTest
   @ValueSource(strings = {"U", "USA", "U1"})
   void testRejectsAMalformedCountryFilter(String countryCode) {
-    assertThrows(IllegalArgumentException.class,
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
         () -> new Suppression("Mobile", countryCode, null));
+    assertEquals("isoCountryCode must be an ISO 3166-1 alpha-2 code (two ASCII letters), got: "
+        + countryCode, e.getMessage());
   }
 
   /** A rule is matched by the gazetteer folding rule, so it hits across accents and spacing. */

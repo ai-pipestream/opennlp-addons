@@ -67,7 +67,12 @@ public class GazetteerFoldingRuleTest {
       entry("cdi", "Côte d'Ivoire", List.of()),
       entry("fj", "Fiji", List.of()),
       entry("gr", "Ελλάς", List.of()),
-      entry("tyo", "東京", List.of("トウキョウ")));
+      entry("tyo", "東京", List.of("トウキョウ")),
+      entry("cai", "القاهرة", List.of()),
+      entry("del", "दिल्ली", List.of()),
+      entry("bkk", "กรุงเทพมหานคร", List.of()),
+      entry("mow", "Москва", List.of()),
+      entry("yos", "\uD842\uDFB7野家", List.of()));
 
   private static GazetteerEntry entry(String id, String name, List<String> alternates) {
     return new GazetteerEntry("fixture", id, name, alternates, new GeoPoint(1.0, 2.0), "US",
@@ -190,6 +195,57 @@ public class GazetteerFoldingRuleTest {
     for (final GazetteerEntry entry : found) {
       assertEquals(expectedId, entry.recordId(), kind);
     }
+  }
+
+  /**
+   * Names in other scripts match by their own letters: Greek and Cyrillic fold case and
+   * accents, a stress mark included, and a supplementary-plane ideograph is one letter.
+   */
+  static Stream<Arguments> otherScripts() {
+    return Stream.of(
+        Arguments.of("ΕΛΛΑΣ", "gr"),
+        Arguments.of("Ελλας", "gr"),
+        Arguments.of("МОСКВА", "mow"),
+        Arguments.of("Москва\u0301", "mow"),
+        Arguments.of("東京", "tyo"),
+        Arguments.of("トウキョウ", "tyo"),
+        Arguments.of("القاهرة", "cai"),
+        Arguments.of("दिल्ली", "del"),
+        Arguments.of("กรุงเทพมหานคร", "bkk"),
+        Arguments.of("\uD842\uDFB7野家", "yos"));
+  }
+
+  static Stream<Arguments> gazetteersAndOtherScripts() throws IOException {
+    return withEveryGazetteer(otherScripts());
+  }
+
+  @ParameterizedTest(name = "{0}: {2}")
+  @MethodSource("gazetteersAndOtherScripts")
+  void testNamesInOtherScriptsMatch(String kind, Gazetteer gazetteer, String query,
+                                    String expectedId) throws IOException {
+    final List<GazetteerEntry> found = gazetteer.lookup(query);
+    assertFalse(found.isEmpty(), () -> kind + " misses " + query);
+    for (final GazetteerEntry entry : found) {
+      assertEquals(expectedId, entry.recordId(), kind);
+    }
+  }
+
+  /**
+   * Marks that are part of a script's spelling are not accents: Devanagari without its vowel
+   * signs and virama, or Arabic with a different letter, is another name. A Han ideograph
+   * missing from a name, or the plain-plane look-alike of a supplementary one, does not match.
+   */
+  static Stream<Arguments> gazetteersAndOtherNames() throws IOException {
+    final List<String> otherNames = List.of("दलल", "القاهر", "東", "吉野家");
+    return gazetteers().flatMap(g -> otherNames.stream()
+        .map(query -> Arguments.of(g.get()[0], g.get()[1], query)));
+  }
+
+  @ParameterizedTest(name = "{0}: {2}")
+  @MethodSource("gazetteersAndOtherNames")
+  void testScriptMarksAndLettersStaySignificant(String kind, Gazetteer gazetteer, String query)
+      throws IOException {
+    assertTrue(gazetteer.lookup(query).isEmpty(), () -> kind + " matches " + query);
   }
 
   @ParameterizedTest(name = "{0}")

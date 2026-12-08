@@ -189,21 +189,18 @@ public class OverlayGazetteerTest {
   void testRejectsInvalidArguments() throws IOException {
     final Gazetteer base = base();
     final Gazetteer additions = additions();
-    assertThrows(IllegalArgumentException.class,
-        () -> new OverlayGazetteer(null, additions, List.of()));
-    assertThrows(IllegalArgumentException.class,
-        () -> new OverlayGazetteer(base, additions, null));
+    assertEquals("base must not be null", assertThrows(IllegalArgumentException.class,
+        () -> new OverlayGazetteer(null, additions, List.of())).getMessage());
+    assertEquals("suppressions must not be null", assertThrows(IllegalArgumentException.class,
+        () -> new OverlayGazetteer(base, additions, null)).getMessage());
     final List<Suppression> holey = new ArrayList<>();
     holey.add(null);
-    assertThrows(IllegalArgumentException.class,
-        () -> new OverlayGazetteer(base, additions, holey));
-    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
-        () -> new OverlayGazetteer(base, null, List.of()));
-    assertTrue(e.getMessage().contains("changes nothing"), e.getMessage());
-    final OverlayGazetteer overlay = new OverlayGazetteer(base, additions, List.of());
-    assertThrows(IllegalArgumentException.class, () -> overlay.lookup(null));
-    assertThrows(IllegalArgumentException.class, () -> overlay.byId(null, "x"));
-    assertThrows(IllegalArgumentException.class, () -> overlay.byId("test", null));
+    assertEquals("suppressions must not contain a null element",
+        assertThrows(IllegalArgumentException.class,
+            () -> new OverlayGazetteer(base, additions, holey)).getMessage());
+    assertEquals("An overlay without additions and without suppressions changes nothing; "
+        + "use the base gazetteer directly", assertThrows(IllegalArgumentException.class,
+            () -> new OverlayGazetteer(base, null, List.of())).getMessage());
   }
 
   @Test

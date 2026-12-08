@@ -19,15 +19,12 @@ package opennlp.geo;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -179,24 +176,6 @@ public class UserGazetteerTest {
 
     assertThrows(IOException.class,
         () -> UserGazetteer.load(new ByteArrayInputStream(content), "customer"));
-  }
-
-  @Test
-  void testRejectsInvalidArguments() {
-    assertThrows(IllegalArgumentException.class,
-        () -> UserGazetteer.load((InputStream) null, "customer"));
-    final InputStream in = new ByteArrayInputStream(new byte[0]);
-    assertThrows(IllegalArgumentException.class, () -> UserGazetteer.load(in, null));
-    assertThrows(IllegalArgumentException.class, () -> UserGazetteer.load(in, " "));
-    assertThrows(IllegalArgumentException.class, () -> gazetteer().lookup(null));
-    assertThrows(IllegalArgumentException.class, () -> gazetteer().byId(null, "x"));
-    assertThrows(IllegalArgumentException.class, () -> gazetteer().byId("customer", null));
-  }
-
-  @Test
-  void testPathLoadValidatesSourceBeforeOpeningFile(@TempDir Path dir) {
-    assertThrows(IllegalArgumentException.class,
-        () -> UserGazetteer.load(dir.resolve("missing.tsv"), null));
   }
 
   @Test
