@@ -276,6 +276,7 @@ public final class ModelDistiller {
             + " terms already present as vocabulary tokens");
       }
     }
+    final long[][] termSequences = segmentTerms(termList, tokenizer, teacherDirectory);
     final int totalRows = rows + termList.size();
 
     report("Encoding " + rows + " vocabulary tokens of " + teacherDirectory
@@ -303,8 +304,7 @@ public final class ModelDistiller {
         row += batchSize;
         report("Encoded " + row + " / " + rows + " vocabulary tokens");
       }
-      encodeTerms(termList, tokenizer, teacherDirectory, encoder, embeddings, rows,
-          teacherDimension);
+      encodeTerms(termSequences, encoder, embeddings, rows, teacherDimension);
     }
     nonFiniteToZero(embeddings);
 
@@ -372,34 +372,48 @@ public final class ModelDistiller {
   }
 
   /**
-   * Encodes the term rows: each term is segmented by the teacher's own tokenizer, wrapped as a
-   * full input sequence, and mean-pooled through the teacher, filling the matrix rows after the
-   * vocabulary rows. Sequences vary in length and a batch must not be ragged, so equal-length
-   * sequences are batched together.
+   * Segments each term with the teacher's own tokenizer and wraps it the way the teacher's
+   * post-processor wraps a sequence. This runs before the teacher encodes anything, so that a
+   * teacher that cannot segment terms fails before the forward pass.
    *
    * @param termList         The normalized terms, in row order.
    * @param tokenizer        The teacher's parsed tokenizer.
    * @param teacherDirectory The teacher's directory, for the segmenter.
-   * @param encoder          The open teacher encoder.
-   * @param embeddings       The matrix being filled, {@code totalRows * teacherDimension}.
-   * @param vocabularyRows   The number of vocabulary rows preceding the term rows.
-   * @param teacherDimension The teacher's hidden dimension.
+   * @return The teacher input sequence of each term, in row order; empty without terms.
+   * @throws IllegalArgumentException Thrown if the teacher's tokenizer cannot segment terms.
    * @throws IOException Thrown if reading the teacher's SentencePiece file fails.
    */
-  private void encodeTerms(List<String> termList, TeacherTokenizer tokenizer,
-                           Path teacherDirectory, TeacherEncoder encoder,
-                           float[] embeddings, int vocabularyRows, int teacherDimension)
-      throws IOException {
+  private long[][] segmentTerms(List<String> termList, TeacherTokenizer tokenizer,
+                                Path teacherDirectory) throws IOException {
     if (termList.isEmpty()) {
-      return;
+      return new long[0][];
     }
-    report("Encoding " + termList.size()
-        + " terms through the teacher's own segmentation");
     final TermSegmenter segmenter = TermSegmenter.forTeacher(tokenizer, teacherDirectory);
     final long[][] sequences = new long[termList.size()][];
     for (int t = 0; t < sequences.length; t++) {
       sequences[t] = tokenizer.inputSequence(segmenter.pieces(termList.get(t)));
     }
+    return sequences;
+  }
+
+  /**
+   * Encodes the term rows: each term's input sequence is mean-pooled through the teacher,
+   * filling the matrix rows after the vocabulary rows. Sequences vary in length and a batch must
+   * not be ragged, so equal-length sequences are batched together.
+   *
+   * @param sequences        The input sequence of each term, in row order.
+   * @param encoder          The open teacher encoder.
+   * @param embeddings       The matrix being filled, {@code totalRows * teacherDimension}.
+   * @param vocabularyRows   The number of vocabulary rows preceding the term rows.
+   * @param teacherDimension The teacher's hidden dimension.
+   */
+  private void encodeTerms(long[][] sequences, TeacherEncoder encoder, float[] embeddings,
+                           int vocabularyRows, int teacherDimension) {
+    if (sequences.length == 0) {
+      return;
+    }
+    report("Encoding " + sequences.length
+        + " terms through the teacher's own segmentation");
     final Integer[] byLength = new Integer[sequences.length];
     for (int t = 0; t < byLength.length; t++) {
       byLength[t] = t;
@@ -422,7 +436,7 @@ public final class ModelDistiller {
             (vocabularyRows + byLength[encoded + b]) * teacherDimension, teacherDimension);
       }
       encoded = end;
-      report("Encoded " + encoded + " / " + termList.size() + " terms");
+      report("Encoded " + encoded + " / " + sequences.length + " terms");
     }
   }
 
