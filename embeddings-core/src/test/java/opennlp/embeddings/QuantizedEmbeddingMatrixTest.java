@@ -210,6 +210,36 @@ class QuantizedEmbeddingMatrixTest {
         "rotation is linear, so pooling commutes with it");
   }
 
+  /**
+   * Requires a negated matrix to decode to the exact negation of the matrix's decode. The
+   * rotation is linear and the optimal grid of a symmetric density is symmetric, so the sign of
+   * a row must not change how it is quantized.
+   *
+   * @param bits The quantization width.
+   */
+  @ParameterizedTest
+  @ValueSource(ints = {2, 3, 4})
+  void testNegatedRowDecodesToTheNegatedDecode(int bits) {
+    final float[] matrix = testMatrix();
+    final float[] negated = new float[matrix.length];
+    for (int i = 0; i < matrix.length; i++) {
+      negated[i] = -matrix[i];
+    }
+    final QuantizedEmbeddingMatrix quantized =
+        QuantizedEmbeddingMatrix.quantize(matrix, ROWS, DIMENSION, bits, SEED);
+    final QuantizedEmbeddingMatrix mirrored =
+        QuantizedEmbeddingMatrix.quantize(negated, ROWS, DIMENSION, bits, SEED);
+    for (int row = 0; row < ROWS; row++) {
+      final float[] decoded = quantized.decodeRow(row);
+      final float[] expected = new float[DIMENSION];
+      for (int d = 0; d < DIMENSION; d++) {
+        expected[d] = -decoded[d];
+      }
+      assertArrayEquals(expected, mirrored.decodeRow(row), 0f, "row " + row);
+      assertEquals(quantized.rowNorm(row), mirrored.rowNorm(row), 0.0, "row " + row);
+    }
+  }
+
   @Test
   void testZeroRowDecodesToZero() {
     final float[] matrix = new float[3 * 8];

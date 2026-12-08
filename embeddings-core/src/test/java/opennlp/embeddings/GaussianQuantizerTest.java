@@ -83,8 +83,8 @@ class GaussianQuantizerTest {
   void testGridsMatchThePublishedLloydMaxTables() {
     // Reference values from Max, "Quantizing for minimum distortion", IRE Transactions on
     // Information Theory 6(1), 1960, table for the standard normal: the positive levels of the
-    // symmetric optimal quantizer. The derivation here discretizes the density, so agreement is
-    // to the published tables' precision, not bit-exact.
+    // symmetric optimal quantizer, printed to four decimals. Agreement is required to that
+    // precision.
     assertPositiveLevels(GaussianQuantizer.forBits(2), 0.4528, 1.5104);
     assertPositiveLevels(GaussianQuantizer.forBits(3), 0.2451, 0.7560, 1.3439, 2.1520);
     assertPositiveLevels(GaussianQuantizer.forBits(4),
@@ -101,11 +101,78 @@ class GaussianQuantizerTest {
     final int half = quantizer.levelCount() / 2;
     assertEquals(expected.length, half);
     for (int i = 0; i < half; i++) {
-      assertEquals(expected[i], quantizer.level(half + i), 2e-3,
+      assertEquals(expected[i], quantizer.level(half + i), 1e-4,
           "positive level " + i + " must match the published Lloyd-Max table");
-      assertEquals(-expected[i], quantizer.level(half - 1 - i), 2e-3,
-          "the grid must be symmetric");
+      assertEquals(-expected[i], quantizer.level(half - 1 - i), 1e-4,
+          "negative level " + i + " must match the published Lloyd-Max table");
     }
+  }
+
+  /**
+   * Requires each computed grid to be exactly symmetric about zero, as the optimal grid of a
+   * symmetric density is, so that negating a value negates its reconstruction.
+   *
+   * @param bits The quantization width.
+   */
+  @ParameterizedTest
+  @ValueSource(ints = {2, 3, 4})
+  void testComputedGridIsExactlySymmetric(int bits) {
+    final GaussianQuantizer quantizer = GaussianQuantizer.forBits(bits);
+    final int last = quantizer.levelCount() - 1;
+    for (int code = 0; code <= last; code++) {
+      assertEquals(-quantizer.level(last - code), quantizer.level(code), 0f, "level " + code);
+    }
+  }
+
+  /**
+   * Requires each computed level to be the mean of the standard normal over the cell that
+   * encodes to it, the condition that makes a Lloyd-Max grid optimal. The test integrates the
+   * density independently: over {@code [a, b]} the first moment of {@code exp(-x^2/2)} is
+   * {@code exp(-a^2/2) - exp(-b^2/2)}, and the mass is a fine composite Simpson sum.
+   *
+   * @param bits The quantization width.
+   */
+  @ParameterizedTest
+  @ValueSource(ints = {2, 3, 4})
+  void testComputedLevelsAreTheMeansOfTheirCells(int bits) {
+    final GaussianQuantizer quantizer = GaussianQuantizer.forBits(bits);
+    final int last = quantizer.levelCount() - 1;
+    for (int code = 0; code <= last; code++) {
+      // Beyond twelve standard deviations the density is below 1e-31 and cannot move a mean.
+      final double lower = code == 0
+          ? -12 : ((double) quantizer.level(code - 1) + quantizer.level(code)) / 2;
+      final double upper = code == last
+          ? 12 : ((double) quantizer.level(code) + quantizer.level(code + 1)) / 2;
+      final double mean = (gaussian(lower) - gaussian(upper)) / gaussianMass(lower, upper);
+      assertEquals(mean, quantizer.level(code), 1e-6,
+          "level " + code + " must be the mean of its cell [" + lower + ", " + upper + "]");
+    }
+  }
+
+  /**
+   * {@return the unnormalized standard normal density {@code exp(-x^2/2)}}
+   *
+   * @param x The point.
+   */
+  private static double gaussian(double x) {
+    return Math.exp(-x * x / 2);
+  }
+
+  /**
+   * {@return the integral of {@link #gaussian(double)} over an interval, by composite Simpson
+   * over 8192 panels}
+   *
+   * @param lower The lower bound.
+   * @param upper The upper bound.
+   */
+  private static double gaussianMass(double lower, double upper) {
+    final int panels = 8192;
+    final double width = (upper - lower) / panels;
+    double sum = gaussian(lower) + gaussian(upper);
+    for (int i = 1; i < panels; i++) {
+      sum += gaussian(lower + i * width) * (i % 2 == 1 ? 4 : 2);
+    }
+    return sum * width / 3;
   }
 
   @Test
