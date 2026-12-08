@@ -50,6 +50,12 @@ public final class PiiLabelWindow {
   private final int words;
   private final List<String[]> labels;
 
+  /**
+   * Creates a window from its parts.
+   *
+   * @param words The number of words on each side.
+   * @param labels The label phrases, each split into lower-cased words.
+   */
   private PiiLabelWindow(int words, List<String[]> labels) {
     this.words = words;
     this.labels = labels;
@@ -118,6 +124,13 @@ public final class PiiLabelWindow {
     return false;
   }
 
+  /**
+   * Collects the lower-cased words before an offset, nearest last.
+   *
+   * @param text The text.
+   * @param start The value start.
+   * @return Up to the window size of words, in text order.
+   */
   private List<String> wordsBefore(CharSequence text, int start) {
     final List<String> found = new ArrayList<>(words);
     int p = start;
@@ -137,6 +150,14 @@ public final class PiiLabelWindow {
     return found;
   }
 
+  /**
+   * Collects the lower-cased words after an offset.
+   *
+   * @param text The text.
+   * @param end The value end.
+   * @param limit The maximum number of words.
+   * @return Up to {@code limit} words, in text order.
+   */
   private List<String> wordsAfter(CharSequence text, int end, int limit) {
     final List<String> found = new ArrayList<>();
     int p = end;
@@ -156,10 +177,23 @@ public final class PiiLabelWindow {
     return found;
   }
 
+  /**
+   * Splits a label phrase into lower-cased words, by the rules used for the text.
+   *
+   * @param label The label phrase.
+   * @return The words of the phrase; empty if it has no letters, digits or marks.
+   */
   private String[] wordsOf(String label) {
     return wordsAfter(label, 0, Integer.MAX_VALUE).toArray(new String[0]);
   }
 
+  /**
+   * Tests whether a phrase occurs as consecutive words of a window.
+   *
+   * @param window The words of the window.
+   * @param phrase The words of a label phrase.
+   * @return {@code true} if the phrase occurs in order and without gaps.
+   */
   private boolean contains(List<String> window, String[] phrase) {
     for (int i = 0; i + phrase.length <= window.size(); i++) {
       if (Arrays.equals(window.subList(i, i + phrase.length).toArray(), phrase)) {

@@ -37,6 +37,7 @@ import opennlp.tools.util.StringUtil;
  */
 public final class PiiTermList {
 
+  /** Prevents instantiation; the class only has static methods. */
   private PiiTermList() {
   }
 

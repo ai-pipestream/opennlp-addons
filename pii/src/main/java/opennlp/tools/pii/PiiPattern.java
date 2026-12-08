@@ -73,6 +73,14 @@ final class PiiPattern {
     return ignoreCase ? this : new PiiPattern(spec, shape, true);
   }
 
+  /**
+   * Compiles a pattern into one token per code point, with escapes resolved.
+   *
+   * @param source The pattern text.
+   * @return The tokens: a code point for a literal, or a negative wildcard constant.
+   * @throws IllegalArgumentException Thrown if {@code source} ends with an unpaired
+   *         {@code \}.
+   */
   private int[] compile(String source) {
     final int[] compiled = new int[source.codePointCount(0, source.length())];
     int count = 0;
@@ -93,6 +101,12 @@ final class PiiPattern {
     return Arrays.copyOf(compiled, count);
   }
 
+  /**
+   * Maps an unescaped pattern code point to its token.
+   *
+   * @param cp The code point.
+   * @return The wildcard constant, or the literal.
+   */
   private int token(int cp) {
     if (cp == '*') {
       return ANY_RUN;
@@ -112,6 +126,12 @@ final class PiiPattern {
     return literal(cp);
   }
 
+  /**
+   * Maps a code point to a literal token, lower-cased when case is ignored.
+   *
+   * @param cp The code point.
+   * @return The literal token.
+   */
   private int literal(int cp) {
     return ignoreCase ? StringUtil.toLowerCase(Character.toString(cp)).codePointAt(0) : cp;
   }
@@ -149,6 +169,13 @@ final class PiiPattern {
     return t == tokens.length;
   }
 
+  /**
+   * Tests whether a token accepts one code point of the value.
+   *
+   * @param token A token other than {@code ANY_RUN}.
+   * @param cp The code point.
+   * @return {@code true} if the code point matches.
+   */
   private boolean accepts(int token, int cp) {
     return switch (token) {
       case ANY -> true;

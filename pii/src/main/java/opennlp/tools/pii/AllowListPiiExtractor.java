@@ -80,6 +80,13 @@ public final class AllowListPiiExtractor implements PiiExtractor {
     return kept;
   }
 
+  /**
+   * Tests whether any of the lists allows a mention.
+   *
+   * @param mention The mention.
+   * @param text The text the mention was found in.
+   * @return {@code true} if the mention is dropped.
+   */
   private boolean allowed(PiiMention mention, CharSequence text) {
     for (final PiiAllowList list : lists) {
       if (list.allows(mention, text)) {

@@ -99,6 +99,12 @@ public final class DenyListPiiExtractor implements PiiExtractor {
     }
   }
 
+  /**
+   * Adds a term to the trie under its folded key. Of terms with the same key, the first
+   * added stays the reported value.
+   *
+   * @param term The term as configured.
+   */
   private void add(String term) {
     final String key = fold(term);
     Node node = root;
@@ -134,6 +140,14 @@ public final class DenyListPiiExtractor implements PiiExtractor {
     return mentions;
   }
 
+  /**
+   * Finds the longest term that starts at an offset and ends on a word boundary.
+   *
+   * @param scanned The folded text.
+   * @param text The original text, for word boundaries.
+   * @param start The start offset, on a word boundary.
+   * @return The exclusive end of the longest match, or {@code -1} if no term matches.
+   */
   private int longestMatchEnd(String scanned, CharSequence text, int start) {
     Node node = root;
     int best = -1;
@@ -149,6 +163,15 @@ public final class DenyListPiiExtractor implements PiiExtractor {
     return best;
   }
 
+  /**
+   * Returns the configured term for a match found by
+   * {@link #longestMatchEnd(String, CharSequence, int)}.
+   *
+   * @param scanned The folded text.
+   * @param start The match start.
+   * @param end The exclusive match end.
+   * @return The term as configured.
+   */
   private String termEndingAt(String scanned, int start, int end) {
     Node node = root;
     for (int p = start; p < end; p++) {
@@ -157,6 +180,13 @@ public final class DenyListPiiExtractor implements PiiExtractor {
     return node.term;
   }
 
+  /**
+   * Folds a value for matching. Lower-casing is per code point and keeps the UTF-16
+   * length, so offsets in the folded text are offsets in the original.
+   *
+   * @param value The value.
+   * @return The lower-cased value when case is ignored, otherwise the value itself.
+   */
   private String fold(CharSequence value) {
     return ignoreCase ? StringUtil.toLowerCase(value) : value.toString();
   }

@@ -56,6 +56,14 @@ public final class PiiAllowList {
   private final Set<String> types;
   private final boolean ignoreCase;
 
+  /**
+   * Creates a list from its parts, all of them already copied and folded.
+   *
+   * @param terms The folded terms.
+   * @param patterns The patterns.
+   * @param types The types the list applies to; empty for all types.
+   * @param ignoreCase {@code true} if terms and patterns compare ignoring case.
+   */
   private PiiAllowList(Set<String> terms, List<PiiPattern> patterns, Set<String> types,
       boolean ignoreCase) {
     this.terms = terms;
@@ -121,6 +129,12 @@ public final class PiiAllowList {
     return withPattern(new PiiPattern(shape, true, ignoreCase));
   }
 
+  /**
+   * Returns a copy of this list with one more pattern.
+   *
+   * @param pattern The pattern to add.
+   * @return The new list.
+   */
   private PiiAllowList withPattern(PiiPattern pattern) {
     final List<PiiPattern> combined = new ArrayList<>(patterns);
     combined.add(pattern);
@@ -188,6 +202,12 @@ public final class PiiAllowList {
     return matches(covered) || matches(mention.normalized());
   }
 
+  /**
+   * Tests a value against the terms and then the patterns.
+   *
+   * @param value The covered text or the normalized value of a mention.
+   * @return {@code true} if a term or a pattern matches all of {@code value}.
+   */
   private boolean matches(CharSequence value) {
     if (terms.contains(fold(value))) {
       return true;
@@ -200,6 +220,12 @@ public final class PiiAllowList {
     return false;
   }
 
+  /**
+   * Folds a value for term lookup.
+   *
+   * @param value The value.
+   * @return The lower-cased value when case is ignored, otherwise the value itself.
+   */
   private String fold(CharSequence value) {
     return ignoreCase ? StringUtil.toLowerCase(value) : value.toString();
   }
