@@ -29,6 +29,8 @@ import java.util.Set;
 
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import opennlp.tools.document.Annotation;
 import opennlp.tools.document.Document;
@@ -132,6 +134,33 @@ public class RegionAwareMoneyAnnotatorTest {
         .annotate(RegionBallots.withBallot("the grant is $5", "CA"));
     assertEquals("CAD",
         document.get(MoneyAnnotator.MONEY).get(0).value().currency());
+  }
+
+  /**
+   * Verifies that a euro country reads amounts in its own notation, with a comma before
+   * the cents, like Germany does. The JDK installs no English locale for these
+   * countries, so the English locale it would make up for them writes numbers the
+   * English way and must not decide the notation.
+   *
+   * @param countryCode The winning country.
+   * @param text The document text in the country's language.
+   * @param amount The amount the text states.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', value = {
+      "FR | Le caf\u00E9 co\u00FBte 3,50 \u20AC au comptoir. | 3.50",
+      "IT | Il biglietto costa 12,50 \u20AC. | 12.50",
+      "ES | La reforma cost\u00F3 1.250,50 \u20AC. | 1250.50",
+      "PT | O bilhete custa 3,50 \u20AC. | 3.50",
+      "GR | \u03A4\u03BF \u03B5\u03B9\u03C3\u03B9\u03C4\u03AE\u03C1\u03B9\u03BF "
+          + "\u03BA\u03BF\u03C3\u03C4\u03AF\u03B6\u03B5\u03B9 12,50 \u20AC. | 12.50"
+  })
+  void testEuroCountryReadsItsOwnNotation(String countryCode, String text, String amount) {
+    final List<Annotation<MoneyAmount>> money = new RegionAwareMoneyAnnotator()
+        .annotate(RegionBallots.withBallot(text, countryCode)).get(MoneyAnnotator.MONEY);
+    assertEquals(1, money.size());
+    assertEquals("EUR", money.get(0).value().currency());
+    assertEquals(new BigDecimal(amount), money.get(0).value().amount());
   }
 
   /**
