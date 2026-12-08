@@ -16,6 +16,7 @@
  */
 package opennlp.embeddings;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
@@ -31,27 +32,48 @@ import opennlp.tools.util.ext.Providers;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-/** Checks the dependencies supplied by the default embedding bundle. */
+/**
+ * The providers the {@code embeddings} artifact brings with its two dependencies,
+ * {@code embeddings-core} and {@code embeddings-onnx}, and the command line tools it leaves out.
+ */
 class DefaultEmbeddingProvidersTest {
 
   @Test
-  void includesBothProvidersButNoCli(@TempDir Path dir) throws Exception {
-    var registry = Providers.of(TextEmbedderProvider.class);
-    assertEquals("onnx", registry.byName("onnx").orElseThrow().name());
-    assertEquals("static", registry.byName("static").orElseThrow().name());
-    var teachers = Providers.of(TeacherEncoderProvider.class);
+  void testInstallsTheStaticAndOnnxTextEmbedders() {
+    final Providers<TextEmbedderProvider> embedders = Providers.of(TextEmbedderProvider.class);
+
+    assertEquals("static", embedders.byName("static").orElseThrow().name());
+    assertEquals("onnx", embedders.byName("onnx").orElseThrow().name());
+    assertEquals(2, embedders.installed().size());
+  }
+
+  @Test
+  void testInstallsTheOnnxTeacherEncoder(@TempDir Path dir) {
+    final Providers<TeacherEncoderProvider> teachers = Providers.of(TeacherEncoderProvider.class);
+
     assertEquals("onnx", teachers.byName("onnx").orElseThrow().name());
-    assertEquals(2, registry.installed().size());
     assertEquals(1, teachers.installed().size());
-    // Routing uses the spec alone, before model files exist.
-    assertEquals("onnx", registry.select(ProviderSpec.of(dir.resolve("model.onnx"),
+    assertEquals("onnx", teachers.select(ProviderSpec.of(dir.resolve("model.onnx"))).name());
+  }
+
+  /** Routing reads the spec alone, so it picks a provider before the model files exist. */
+  @Test
+  void testRoutesASpecByItsPathAndOptions(@TempDir Path dir) throws IOException {
+    final Providers<TextEmbedderProvider> embedders = Providers.of(TextEmbedderProvider.class);
+
+    assertEquals("onnx", embedders.select(ProviderSpec.of(dir.resolve("model.onnx"),
         Map.of("vocabulary", "vocab.txt"))).name());
-    assertEquals("static", registry.select(ProviderSpec.of(dir, Map.of())).name());
+    assertEquals("static", embedders.select(ProviderSpec.of(dir, Map.of())).name());
     Files.createFile(dir.resolve("model.safetensors"));
     Files.createFile(dir.resolve("config.json"));
-    assertEquals("static", registry.select(ProviderSpec.of(dir, Map.of())).name());
-    assertEquals("onnx", teachers.select(ProviderSpec.of(dir.resolve("model.onnx"))).name());
-    assertThrows(ClassNotFoundException.class,
-        () -> Class.forName("opennlp.tools.cmdline.CmdLineTool", false, getClass().getClassLoader()));
+    assertEquals("static", embedders.select(ProviderSpec.of(dir, Map.of())).name());
+  }
+
+  @Test
+  void testLeavesTheCommandLineToolsOut() {
+    assertThrows(ClassNotFoundException.class, () -> Class.forName(
+        "opennlp.tools.cmdline.CmdLineTool", false, getClass().getClassLoader()));
+    assertThrows(ClassNotFoundException.class, () -> Class.forName(
+        "opennlp.embeddings.cmdline.CLI", false, getClass().getClassLoader()));
   }
 }
