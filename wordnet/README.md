@@ -47,12 +47,17 @@ typing on top of them for Apache OpenNLP, published as
 
 Lookup works for any language and script. Lemmas and queries are matched in
 Unicode Normalization Form C, lowercased by code point in every locale, with
-each run of underscores and Unicode whitespace read as one space. Both readers
-return an immutable knowledge base that is safe for concurrent use.
+each run of underscores and Unicode whitespace read as one space. Expansion,
+typing and the annotator compare terms the same way, so a query in capitals or
+with decomposed accents excludes its own lemma and reaches the same anchors.
+Both readers return an immutable knowledge base that is safe for concurrent
+use.
 
 ```java
 LexicalKnowledgeBase lexicon = WnLmfReader.read(Path.of("en-wordnet.xml"));
 List<Synset> senses = lexicon.lookup("Domestic_Dog", WordNetPOS.NOUN);
+List<LexicalExpander.Expansion> expansions =
+    LexicalExpander.builder(lexicon).build().expand("dog", WordNetPOS.NOUN);
 ```
 
 ## Building
