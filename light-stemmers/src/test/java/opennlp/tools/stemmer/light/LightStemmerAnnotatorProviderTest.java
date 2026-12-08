@@ -74,6 +74,10 @@ class LightStemmerAnnotatorProviderTest {
   @Test
   void testRejectsOtherSpecs() {
     assertFalse(provider.supports(ProviderSpec.empty()), "an absent algorithm");
+    assertFalse(provider.supports(algorithm("")), "an empty algorithm");
+    assertFalse(provider.supports(algorithm(" german-light")), "an algorithm with a space");
+    assertFalse(provider.supports(ProviderSpec.of(Map.of(
+        LightStemmerAnnotatorProvider.VARIETY_OPTION, "nynorsk"))), "a variety alone");
     assertFalse(provider.supports(algorithm("german")), "a Snowball algorithm");
     assertFalse(provider.supports(algorithm("porter")), "the Porter stemmer");
     assertFalse(provider.supports(algorithm("klingon-light")), "an unknown algorithm");
@@ -101,16 +105,39 @@ class LightStemmerAnnotatorProviderTest {
     assertEquals("Unsupported spec: " + algorithm("german"),
         assertThrows(IllegalArgumentException.class, () -> provider.create(algorithm("german")))
             .getMessage());
+    final ProviderSpec riksmaal = ProviderSpec.of(Map.of(
+        LightStemmerAnnotatorProvider.ALGORITHM_OPTION, "norwegian-minimal",
+        LightStemmerAnnotatorProvider.VARIETY_OPTION, "riksmaal"));
+    assertEquals("Unsupported spec: " + riksmaal,
+        assertThrows(IllegalArgumentException.class, () -> provider.create(riksmaal))
+            .getMessage());
   }
 
-  @ParameterizedTest
+  /**
+   * Every algorithm stems a token as a tokenizer gives it, capital letters included.
+   *
+   * @param algorithm The algorithm name.
+   * @param word      The token.
+   * @param stem      The expected stem.
+   */
+  @ParameterizedTest(name = "{0}: {1} -> {2}")
   @CsvSource({
-      "german-light, häuser, haus",
-      "german-minimal, häuser, haus",
-      "english-minimal, dogs, dog",
-      "spanish-light, chicas, chic",
-      "swedish-light, jaktkarlarne, jaktkarl",
-      "norwegian-light, hemmeligheten, hemmelig"})
+      "english-minimal, Ponies, pony",
+      "finnish-light, Taloissa, talo",
+      "french-light, Chevaux, cheval",
+      "french-minimal, Maisons, maison",
+      "german-light, Häusern, haus",
+      "german-minimal, Häuser, haus",
+      "hungarian-light, Házakban, haz",
+      "italian-light, Ragazzi, ragazz",
+      "norwegian-light, Hemmeligheten, hemmelig",
+      "norwegian-minimal, Husene, hus",
+      "portuguese-light, Doutores, doutor",
+      "russian-light, Книгами, книг",
+      "spanish-light, Chicas, chic",
+      "spanish-minimal, Camiones, camion",
+      "swedish-light, Flickorna, flick",
+      "swedish-minimal, Pojkarna, pojk"})
   void testCreatesStemmingAnnotator(String algorithm, String word, String stem) {
     final ProviderSpec spec = algorithm(algorithm);
     final DocumentAnnotator annotator = provider.create(spec);
