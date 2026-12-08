@@ -56,10 +56,6 @@ public class AssembleModelTool extends BasicCmdLineTool {
   public void run(String[] args) {
     final Params params = validateAndParseParams(args, Params.class);
     final File modelDir = params.getModelDir();
-    if (!modelDir.isDirectory()) {
-      throw new TerminateToolException(1,
-          "Model directory does not exist or is not a directory: " + modelDir);
-    }
     final ModelAssembler.Result result;
     try {
       result = ModelAssembler.assemble(modelDir.toPath());
