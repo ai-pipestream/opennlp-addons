@@ -32,6 +32,7 @@ import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import opennlp.tools.document.Annotation;
 import opennlp.tools.document.Document;
@@ -240,12 +241,22 @@ public class RegionAwareMoneyAnnotatorTest {
     assertEquals("CAD", second.get(MoneyAnnotator.MONEY).get(0).value().currency());
   }
 
-  @Test
-  void testUnknownCountryFallsBackToTheDefaultTable() {
-    final Document document = new RegionAwareMoneyAnnotator()
-        .annotate(RegionBallots.withBallot("costs $5", "ZZ"));
-    assertEquals("USD",
-        document.get(MoneyAnnotator.MONEY).get(0).value().currency());
+  /**
+   * Verifies that a yen sign in a Chinese document is renminbi: the default table reads
+   * {@code ¥} as {@code JPY}, but a ballot electing China takes the sign from a Chinese
+   * locale, and the fullwidth yen sign that Chinese and Japanese text often uses folds
+   * to the same sign.
+   *
+   * @param text The document text.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"\u552E\u4EF7\u00A5500\u3002", "\u552E\u4EF7\uFFE5500\u3002"})
+  void testYenSignInAChineseDocumentIsRenminbi(String text) {
+    final List<Annotation<MoneyAmount>> money = new RegionAwareMoneyAnnotator()
+        .annotate(RegionBallots.withBallot(text, "CN")).get(MoneyAnnotator.MONEY);
+    assertEquals(1, money.size());
+    assertEquals("CNY", money.get(0).value().currency());
+    assertEquals(new BigDecimal("500"), money.get(0).value().amount());
   }
 
   @Test

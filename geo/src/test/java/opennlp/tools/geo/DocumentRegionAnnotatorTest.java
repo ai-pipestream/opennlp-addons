@@ -212,8 +212,8 @@ public class DocumentRegionAnnotatorTest {
    * Verifies that country names fold by the rule the gazetteers of this module use for
    * place names: a soft hyphen or word joiner left inside a word, a modifier letter
    * apostrophe (U+02BC), a non-breaking hyphen (U+2011), punctuation that differs from
-   * the CLDR display name, and mathematical bold letters outside the Basic Multilingual
-   * Plane all match.
+   * the CLDR display name, an accent written as a combining mark, Turkish capitals, and
+   * mathematical bold letters outside the Basic Multilingual Plane all match.
    *
    * @param mention The country mention as it appears in the text.
    * @param expectedCountry The ISO 3166-1 alpha-2 code the mention must elect.
@@ -225,6 +225,8 @@ public class DocumentRegionAnnotatorTest {
       "C\u00F4te d\u02BCIvoire, CI",
       "Guinea\u2011Bissau, GW",
       "St Kitts & Nevis, KN",
+      "Co\u0302te d\u2019Ivoire, CI",
+      "T\u00DCRK\u0130YE, TR",
       "\uD835\uDC00\uD835\uDC2E\uD835\uDC2C\uD835\uDC2D\uD835\uDC2B\uD835\uDC1A"
           + "\uD835\uDC25\uD835\uDC22\uD835\uDC1A, AU"
   })
@@ -236,6 +238,48 @@ public class DocumentRegionAnnotatorTest {
         document.get(DocumentRegionAnnotator.REGIONS);
     assertEquals(1, ballot.size());
     assertEquals(expectedCountry, ballot.get(0).value().countryCode());
+  }
+
+  /**
+   * Verifies that aliases are not country names: {@code USA}, {@code UK} and the
+   * country's name in another language cast no vote when the geocoder resolves nothing.
+   *
+   * @param mention The alias as it appears in the text.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"USA", "UK", "Deutschland", "\u0420\u043E\u0441\u0441\u0438\u044F"})
+  void testAliasesAreNoCountryNames(String mention) {
+    final Document document = new DocumentRegionAnnotator(GeoTestUtil.tableGeocoder(Map.of()))
+        .annotate(GeoTestUtil.withLocations("news from " + mention + " today", mention));
+    assertTrue(document.get(DocumentRegionAnnotator.REGIONS).isEmpty());
+  }
+
+  /**
+   * Verifies that geocoded mentions in other scripts vote like Latin ones: the ballot
+   * only reads the country of each resolution, whatever the script of the mention, a
+   * name spelled with combining marks, or one outside the Basic Multilingual Plane.
+   *
+   * @param mention The place name as it appears in the text.
+   * @param countryCode The country the geocoder resolves the mention to.
+   */
+  @ParameterizedTest
+  @CsvSource({
+      "\u6771\u4EAC, JP",
+      "\u0627\u0644\u0642\u0627\u0647\u0631\u0629, EG",
+      "\u0391\u03B8\u03AE\u03BD\u03B1, GR",
+      "Ha\u0300 No\u0302\u0323i, VN",
+      "\uD842\uDFB7\u91CE, JP"
+  })
+  void testMentionsInOtherScriptsVote(String mention, String countryCode) {
+    final Geocoder geocoder =
+        GeoTestUtil.tableGeocoder(Map.of(mention, countryCode), TABLE_CONFIDENCE);
+    final Document document = new DocumentRegionAnnotator(geocoder)
+        .annotate(GeoTestUtil.withLocations("\u300C" + mention + "\u300D", mention));
+
+    final List<Annotation<RegionVote>> ballot =
+        document.get(DocumentRegionAnnotator.REGIONS);
+    assertEquals(1, ballot.size());
+    assertEquals(countryCode, ballot.get(0).value().countryCode());
   }
 
   @Test

@@ -62,15 +62,19 @@ public class RegionAwareMoneyFallbackTest {
   }
 
   /**
-   * Verifies the letter-symbol fallback: Switzerland wins the ballot, but the Swiss
-   * franc is conventionally written {@code CHF}, not a single currency-sign code point,
-   * so the symbol table stays at the default and {@code $5} is identified as
-   * {@code USD}, not remapped.
+   * Verifies the fallbacks of a winning code: Switzerland writes its franc {@code CHF},
+   * not a single currency sign; Antarctica has no currency; {@code ZZ} and the
+   * user-assigned {@code XK} are no ISO 3166-1 codes of the JDK; and a lower-case
+   * {@code au} is not the ISO spelling. Each keeps the default extractor, so
+   * {@code $5} is identified as {@code USD}, not remapped.
+   *
+   * @param countryCode The winning code.
    */
-  @Test
-  void testLetterSymbolCountryKeepsTheDefaultTable() {
+  @ParameterizedTest
+  @ValueSource(strings = {"CH", "AQ", "ZZ", "XK", "au"})
+  void testWinnerWithoutAQualifyingLocaleKeepsTheDefault(String countryCode) {
     final Document document = new RegionAwareMoneyAnnotator()
-        .annotate(RegionBallots.withBallot("the invoice totals $5", "CH"));
+        .annotate(RegionBallots.withBallot("the invoice totals $5", countryCode));
 
     final List<Annotation<MoneyAmount>> money = document.get(MoneyAnnotator.MONEY);
     assertEquals(1, money.size());
