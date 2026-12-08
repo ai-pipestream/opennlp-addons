@@ -35,12 +35,12 @@ import opennlp.tools.util.StringUtil;
  * tab-separated {@code surfaceForm\tlemma\ttag} row per entry.
  *
  * <p>This is the layout published by PoliMorf, the successor grammatical dictionary of Polish
- * (BSD 2-Clause), and emitted by exporting a morfologik dictionary to text; it is otherwise
- * language-agnostic. This reader groups distinct lemmas by form and tag in first-seen order.
- * A byte order mark at the start of the table is skipped.
- * A {@code #} in a lemma is retained, not treated as an alternative separator.
- * Columns after the tag are ignored.
- * Dictionary data is supplied by the caller; none is bundled with OpenNLP.</p>
+ * (BSD 2-Clause); it is otherwise language-agnostic. A compiled Morfologik {@code .dict} file
+ * is read by {@link MorfologikDictionaryReader} or {@link MorfologikDictionary} instead. This
+ * reader groups distinct lemmas by form and tag in first-seen order. A byte order mark at the
+ * start of the table is skipped. A {@code #} in a lemma is retained, not treated as an
+ * alternative separator. Columns after the tag are ignored. Dictionary data is supplied by the
+ * caller; none is bundled with OpenNLP.</p>
  *
  * <p>Surface forms are composed to Unicode normalization form NFC and lower-cased with
  * {@link StringUtil#toLowerCase(CharSequence)} for both stored entries and query tokens, so
@@ -48,6 +48,8 @@ import opennlp.tools.util.StringUtil;
  * tags supplied for lookup. Invalid character data is rejected on load.</p>
  *
  * <p>This class is stateless, so its methods may be called concurrently.</p>
+ *
+ * @since 3.0.0
  */
 public final class PoliMorfDictionaryReader {
 

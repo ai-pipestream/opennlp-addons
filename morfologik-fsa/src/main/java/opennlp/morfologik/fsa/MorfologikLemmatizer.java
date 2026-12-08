@@ -33,13 +33,12 @@ import opennlp.tools.util.StringUtil;
  * A {@link Lemmatizer} that looks tokens up in a {@link MorfologikDictionary}.
  *
  * <p>A token is looked up as written, then lower-cased, then lower-cased with its first code
- * point in title case, so {@code MICE} finds the form {@code mice} and {@code warszawy}
- * finds the form {@code Warszawy}. Then the same three forms of the token composed to
- * Unicode normalization form NFC are tried, so {@code Häuser} spelled with U+0308 COMBINING
- * DIAERESIS finds the form spelled with U+00E4. The first
- * of these forms with an entry for the tag gives the lemmas. Case mapping works on code points
- * and is locale independent. A token without a lemma gets {@value #UNKNOWN}, as
- * {@code DictionaryLemmatizer} gives it.</p>
+ * point in title case, so {@code MICE} finds the form {@code mice} and {@code warszawy} finds
+ * the form {@code Warszawy}. Then the same three forms of the token composed to Unicode
+ * normalization form NFC are tried, so {@code Häuser} spelled with U+0308 COMBINING DIAERESIS
+ * finds the form spelled with U+00E4. The first of these forms with an entry for the tag gives
+ * the lemmas. Case mapping works on code points and is locale independent. A token without a
+ * lemma gets {@value #UNKNOWN}, as {@code DictionaryLemmatizer} gives it.</p>
  *
  * <p>{@link #lemmas(String)} lists the lemmas of a word under every tag, for pipelines without
  * part-of-speech tags.</p>
