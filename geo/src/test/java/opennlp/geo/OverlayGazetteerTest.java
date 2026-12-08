@@ -117,6 +117,35 @@ public class OverlayGazetteerTest {
     assertEquals(2200000L, overlay.byId("test", "paris-fr").orElseThrow().population());
   }
 
+  /**
+   * A replacement that renames the record hides the base copy from the old name too, so no
+   * query answers with the stale record that {@code byId} no longer returns.
+   */
+  @Test
+  void testARenamedReplacementHidesTheBaseRecordUnderItsOldName() throws IOException {
+    final String renamed = "mobile-city\tMobile City\t\t30.69\t-88.04\tUS\tCITY\t187000\n";
+    final Gazetteer additions = UserGazetteer.load(
+        new ByteArrayInputStream(renamed.getBytes(StandardCharsets.UTF_8)), "test");
+    final OverlayGazetteer overlay = new OverlayGazetteer(base(), additions, List.of());
+
+    assertTrue(overlay.lookup("Mobile").isEmpty());
+    assertEquals("Mobile City", overlay.lookup("Mobile City").get(0).name());
+    assertEquals("Mobile City", overlay.byId("test", "mobile-city").orElseThrow().name());
+  }
+
+  /** A replacement moved to another country no longer represents its old country. */
+  @Test
+  void testAReplacementMovedToAnotherCountryLeavesTheOldRegion() throws IOException {
+    final String moved = "mobile-city\tMobile\t\t30.69\t-88.04\tCA\tCITY\t187000\n";
+    final Gazetteer additions = UserGazetteer.load(
+        new ByteArrayInputStream(moved.getBytes(StandardCharsets.UTF_8)), "test");
+    final OverlayGazetteer overlay = new OverlayGazetteer(base(), additions, List.of());
+
+    assertEquals(Optional.empty(), overlay.byRegion("US"),
+        "the base representative is replaced, so the base offers no US candidate");
+    assertEquals("CA", overlay.byRegion("CA").orElseThrow().countryCode());
+  }
+
   @Test
   void testByIdConsultsAdditionsFirstAndKeepsSourcesApart() throws IOException {
     final OverlayGazetteer overlay = new OverlayGazetteer(base(), additions(), List.of());
