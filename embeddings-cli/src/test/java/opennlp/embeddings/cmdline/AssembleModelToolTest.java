@@ -51,6 +51,7 @@ class AssembleModelToolTest {
     return assertThrows(TerminateToolException.class, () -> new AssembleModelTool().run(args));
   }
 
+  /** Runs the AssembleModel example of the manual on a WordPiece distillation. */
   @Test
   void testDerivesTheWordpieceFilesAndPrintsWhatItWrote(@TempDir Path dir) throws IOException {
     CommandLineFixtures.writeWordpieceDistillation(dir);

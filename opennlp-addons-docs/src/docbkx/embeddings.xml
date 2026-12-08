@@ -582,55 +582,136 @@ StaticEmbeddingModel model = StaticEmbeddingModel.load(directory);]]></programli
 	<section xml:id="tools.embeddings.cmdline">
 		<title>Command Line Tools</title>
 		<para>
-			The <code>embeddings-cli</code> module builds zip and tar.gz archives with runtime
-			dependencies, logging configuration and the <code>bin/opennlp-embeddings</code> launcher.
-			The shorter <code>bin/embeddings</code> name and Windows launchers are also included.
-			Invoked without arguments it lists
-			the available tools, and every tool prints its help when invoked with the
-			<code>help</code> parameter.
+			The <code>embeddings-cli</code> module builds zip and tar.gz archives that hold the
+			tools, their runtime libraries, the logging configuration <code>conf/log4j2.xml</code>
+			and the launcher <code>bin/opennlp-embeddings</code>, also named
+			<code>bin/embeddings</code>, with a <code>.bat</code> launcher of each name for
+			Windows. The launchers need Java 21 or later and use the one <code>JAVA_HOME</code>
+			names. <code>JAVA_HEAP</code> sets the maximum heap, for example
+			<code>JAVA_HEAP=8g</code>, as it does for the core <code>opennlp</code> launcher;
+			without it the JVM default applies. A distillation holds the teacher's whole table in
+			the heap before it computes the principal components: the 250,002 rows of 1024 floats
+			of bge-m3 take about 1 GB. The launchers find their libraries next to themselves and do
+			not read <code>OPENNLP_HOME</code>, which names the core distribution.
+		</para>
+		<para>
+			Invoked without arguments, the launcher lists the tools. A tool invoked without
+			arguments, or with <code>help</code> as its first argument, prints its help: the usage
+			line, with optional arguments in brackets, then a description of each argument. The
+			help of <code>AssembleModel</code> starts with this line, which
+			<code>CLITest</code> checks:
+		</para>
+		<screen>
+<![CDATA[$ bin/opennlp-embeddings AssembleModel help
+Usage: opennlp-embeddings AssembleModel -modelDir dir]]>
+		</screen>
+		<para>
+			A tool ends with one of these exit codes, and prints the error message before it
+			exits:
+		</para>
+		<itemizedlist>
+			<listitem>
+				<para><code>0</code>: the tool ran, or printed its help or the list of tools.</para>
+			</listitem>
+			<listitem>
+				<para><code>1</code>: an unknown tool; an argument error, such as a missing,
+				misspelled or non-numeric option, followed by the help; a teacher, model directory,
+				output directory or component count that cannot be used; a malformed or non-UTF-8
+				file; or a teacher that no installed provider supports.</para>
+			</listitem>
+			<listitem>
+				<para><code>-1</code>, which a POSIX shell reports as <code>255</code>: a term file
+				that does not exist or is a directory, a file that cannot be read, written or
+				downloaded, or a teacher that fails while it encodes.</para>
+			</listitem>
+		</itemizedlist>
+		<para>
+			<code>DistillModelToolTest</code> and <code>AssembleModelToolTest</code> pin the code
+			and message of each error, and <code>DistributionIT</code> runs the launchers of the
+			built archive from a directory whose path has spaces and checks their exit codes.
 		</para>
 		<section xml:id="tools.embeddings.cmdline.distill">
 			<title>Distill Model Tool</title>
 			<para>
 				The <code>DistillModel</code> tool compresses a sentence-transformer teacher into a
-				static embedding table. The teacher is either a Hugging Face model id
-				(<code>org/model</code>, or <code>org/model@revision</code> to pin a branch, tag, or
-				commit; the required files download once into a local cache) or a local directory
-				holding the teacher's <code>tokenizer.json</code> and <code>onnx/model.onnx</code>.
-				The following command distills a teacher into the directory given by
-				<code>-out</code>:
-				<screen>
+				static embedding table, as described in the section on
+				<link linkend="tools.embeddings.distill">distilling a static model</link>:
+			</para>
+			<screen>
 <![CDATA[$ bin/opennlp-embeddings DistillModel -teacher hf-id-or-path -out dir [-pcaDims num] [-terms file]]]>
-				</screen>
-				<code>-pcaDims</code> is the number of principal components to keep and defaults
-				to 256. The run ends by assembling the output directory and verifying it with
-				<code>StaticEmbeddingModel.load</code>, then prints a summary naming the tokenizer
-				family, row count, dimension reduction, and variance retained by PCA. The summary is
-				printed only after the directory loads successfully.
+			</screen>
+			<para>
+				<code>-teacher</code> is a local directory holding the teacher's
+				<code>tokenizer.json</code> and <code>onnx/model.onnx</code>, or a Hugging Face model
+				id, <code>org/model</code>, or <code>org/model@revision</code> to pin a branch, tag or
+				commit, whose files download once into a local cache. A relative path of the form
+				<code>org/model</code> that is not a directory is read as a model id.
+				<code>-pcaDims</code> is the number of principal components to keep and defaults to
+				256; it must be positive, and a count above the teacher's dimension is lowered to it.
 			</para>
 			<para>
-				<code>-terms</code> names an optional term file with one term per line; text after a
-				tab is ignored, so a learned vocabulary TSV works unchanged. The section on
-				<link linkend="tools.embeddings.distill">distilling a static model</link> describes
-				how terms become rows of the table.
+				<code>-out</code> is the model directory to write, created when missing. A run
+				replaces the files an earlier distillation wrote there and keeps unrelated files; a
+				path that is a file, or the teacher's own directory, is an error. The run ends by
+				assembling the directory and loading it with
+				<code>StaticEmbeddingModel.load</code>, and only then prints its summary: the
+				tokenizer family, the vocabulary and term rows, the teacher's and the table's
+				dimension, and the share of the variance the principal components keep. Progress
+				lines for each phase and batch come before it.
+			</para>
+			<para>
+				<code>-terms</code> names a UTF-8 term file with one term per line. Text after the
+				first tab is ignored, so a learned vocabulary TSV of term, count and source works
+				unchanged. Unicode whitespace around a term is trimmed, blank lines are skipped and
+				a byte order mark at the start of the file is ignored. The file is checked before
+				the teacher is resolved, so a missing file fails before any download.
+			</para>
+			<para>
+				For a local teacher in the directory <code>teacher</code>, whose vocabulary keeps
+				six tokens after cleaning and whose hidden dimension is 4, and a file
+				<code>terms.tsv</code> whose two lines hold <code>coffee espresso</code> and
+				<code>tea history</code>, each followed by a tab, a count, a tab and a source, the
+				command below ends with this summary.
+				<code>DistillModelToolTest.testDistillsTermsAndPrintsTheSummaryLast</code> runs this
+				example with a teacher whose ONNX graph looks up a fixed vector for each token.
+			</para>
+			<screen>
+<![CDATA[$ bin/opennlp-embeddings DistillModel -teacher teacher -out static-model -pcaDims 2 -terms terms.tsv
+...
+Distilled and verified a WordPiece model: 6 rows plus 2 terms, 4d -> 2d, PCA kept 100.0% of the variance]]>
+			</screen>
+			<para>
+				The distillation of a multilingual teacher downloaded from the hub, such as
+				<code>JAVA_HEAP=8g bin/opennlp-embeddings DistillModel -teacher BAAI/bge-m3 -out
+				bge-m3-static</code>, is described in <code>embeddings/TRAINING.md</code>.
 			</para>
 		</section>
 		<section xml:id="tools.embeddings.cmdline.assemble">
 			<title>Assemble Model Tool</title>
 			<para>
 				The <code>AssembleModel</code> tool completes a downloaded distillation in place so
-				<code>StaticEmbeddingModel.load</code> can open it. A Model2Vec distillation writes
-				<code>model.safetensors</code>, <code>tokenizer.json</code>, and
+				<code>StaticEmbeddingModel.load</code> can open it, with
+				<code>ModelAssembler</code>. A Model2Vec distillation writes
+				<code>model.safetensors</code>, <code>tokenizer.json</code> and
 				<code>config.json</code>; for a WordPiece model the tool derives the missing
 				<code>vocab.txt</code> and <code>tokenizer_config.json</code> from
 				<code>tokenizer.json</code>, and for a SentencePiece model it checks that the
 				trained <code>.model</code> file copied from the teacher is present. A missing file is
-				reported with its expected name. The tool never overwrites an existing file.
-				<screen>
-<![CDATA[$ bin/opennlp-embeddings AssembleModel -modelDir dir]]>
-				</screen>
-				The tool then verifies the directory by loading it and prints the loaded model's
-				family, row count, and dimension, along with a line for every file it wrote.
+				reported with its expected name, and a tokenizer other than WordPiece or Unigram is
+				rejected. The tool never overwrites an existing file. It then verifies the directory
+				by loading it and prints a line for every file it wrote, then the loaded model's
+				family, rows and dimension:
+			</para>
+			<screen>
+<![CDATA[$ bin/opennlp-embeddings AssembleModel -modelDir model2vec-model
+Wrote vocab.txt derived from tokenizer.json
+Wrote tokenizer_config.json derived from tokenizer.json
+Assembled and verified a WordPiece model: 5 rows, dimension 3]]>
+			</screen>
+			<para>
+				<code>AssembleModelToolTest.testDerivesTheWordpieceFilesAndPrintsWhatItWrote</code>
+				runs this example on a WordPiece distillation of five rows. Run again on the same
+				directory, the tool prints the last line only.
 			</para>
 		</section>
 	</section>

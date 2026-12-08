@@ -250,20 +250,22 @@ class DistillModelToolTest {
     assertTrue(e.getMessage().endsWith("Installed: [onnx]"), e.getMessage());
   }
 
+  /**
+   * Runs the DistillModel example of the manual: a learned vocabulary TSV of two terms, and a
+   * teacher of six vocabulary tokens after cleaning with a hidden dimension of 4.
+   */
   @Test
   void testDistillsTermsAndPrintsTheSummaryLast(@TempDir Path dir) throws IOException {
     final Path teacher = CommandLineFixtures.writeLookupTeacher(dir.resolve("teacher"));
     final Path terms = Files.writeString(dir.resolve("terms.tsv"),
         "coffee espresso\t12\tcorpus\ntea history\t5\tcorpus\n");
-    final Path output = dir.resolve("model");
+    final Path output = dir.resolve("static-model");
 
     final List<String> printed = console.run(new DistillModelTool(), "-teacher",
         teacher.toString(), "-out", output.toString(), "-pcaDims", "2", "-terms", terms.toString());
 
     assertEquals("Distilled and verified a WordPiece model: 6 rows plus 2 terms, 4d -> 2d, "
         + "PCA kept 100.0% of the variance", printed.get(printed.size() - 1));
-    assertEquals("Writing and verifying the model directory " + output,
-        printed.get(printed.size() - 2));
     final StaticEmbeddingModel model = StaticEmbeddingModel.load(output);
     assertEquals(2, model.dimension());
     assertEquals(6, model.vocabularySize());
