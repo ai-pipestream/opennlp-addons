@@ -1,0 +1,53 @@
+@ECHO off
+
+REM #   Licensed to the Apache Software Foundation (ASF) under one
+REM #   or more contributor license agreements.  See the NOTICE file
+REM #   distributed with this work for additional information
+REM #   regarding copyright ownership.  The ASF licenses this file
+REM #   to you under the Apache License, Version 2.0 (the
+REM #   "License"); you may not use this file except in compliance
+REM #   with the License.  You may obtain a copy of the License at
+REM #
+REM #    http://www.apache.org/licenses/LICENSE-2.0
+REM #
+REM #   Unless required by applicable law or agreed to in writing,
+REM #   software distributed under the License is distributed on an
+REM #   #  "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+REM #   KIND, either express or implied.  See the License for the
+REM #   specific language governing permissions and limitations
+REM #   under the License.
+
+REM # Note:  Do not output anything in this script file, any output
+REM #        may be inadvertantly placed in any output files if
+REM #        output redirection is used.
+SETLOCAL
+
+IF "%JAVA_CMD%" == "" (
+	IF "%JAVA_HOME%" == "" (
+		SET JAVA_CMD=java
+	) ELSE (
+		REM # Keep JAVA_HOME to short-name without spaces
+		FOR %%A IN ("%JAVA_HOME%") DO SET JAVA_CMD=%%~sfA\bin\java
+	)
+)
+
+REM # JAVA_HEAP sets the maximum heap, for example JAVA_HEAP=8g; without it the JVM default applies.
+SET HEAP=
+IF NOT "%JAVA_HEAP%" == "" (
+	SET HEAP="-Xmx%JAVA_HEAP%"
+)
+
+REM # The installation is the parent of this script's directory, as a short name with its drive.
+REM # OPENNLP_HOME is not read: it names the core OpenNLP distribution, whose libraries differ.
+SET EMBEDDINGS_HOME=%~dsp0..
+setLocal EnableDelayedExpansion
+set CLASSPATH="
+
+FOR %%A IN ("%EMBEDDINGS_HOME%\lib\*.jar") DO (
+	set CLASSPATH=!CLASSPATH!;%%A
+)
+set CLASSPATH=!CLASSPATH!"
+
+%JAVA_CMD% %HEAP% "-Dlog4j.configurationFile=%EMBEDDINGS_HOME%\conf\log4j2.xml" -cp %CLASSPATH% opennlp.embeddings.cmdline.CLI %*
+
+ENDLOCAL

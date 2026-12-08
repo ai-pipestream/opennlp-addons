@@ -1,0 +1,290 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE chapter PUBLIC "-//OASIS//DTD DocBook XML 5.0//EN"
+"http://docbook.org/xml/5.0/dtd/docbook.dtd">
+<!--
+   Licensed to the Apache Software Foundation (ASF) under one
+   or more contributor license agreements. See the NOTICE file
+   distributed with this work for additional information regarding
+   copyright ownership. The ASF licenses this file to You under the
+   Apache License, Version 2.0 (the "License"); you may not use this
+   file except in compliance with the License. You may obtain a copy of
+   the License at
+
+     http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing,
+   software distributed under the License is distributed on an
+   "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+   KIND, either express or implied. See the License for the
+   specific language governing permissions and limitations
+   under the License.
+-->
+<chapter xml:id="addons.subword" xmlns="http://docbook.org/ns/docbook" xmlns:xlink="http://www.w3.org/1999/xlink">
+  <title>SentencePiece Subword Tokenizer</title>
+  <para>The <code>subword</code> module runs trained SentencePiece models in pure Java, with no native
+        library. <code>SentencePieceTokenizer</code> in the package <code>opennlp.subword.sentencepiece</code>
+        implements the <code>SubwordTokenizer</code> interface from <code>opennlp-api</code>. It supports
+        unigram and byte-pair encoding (BPE) models, user-defined symbols, byte fallback, and the normalizer
+        stored in the model. Its pieces, ids and normalized text match those of the reference
+        <link xlink:href="https://github.com/google/sentencepiece">sentencepiece</link> library for the same
+        model; <xref linkend="addons.subword.differences"/> lists the exceptions. No model is bundled.</para>
+  <section xml:id="addons.subword.dependency">
+    <title>Dependency</title>
+    <programlisting language="xml"><![CDATA[<dependency>
+  <groupId>org.apache.opennlp.addons</groupId>
+  <artifactId>subword</artifactId>
+  <version>${opennlp-addons.version}</version>
+</dependency>]]></programlisting>
+    <para>The module needs OpenNLP 3.0.0 or later, which provides the
+          <code>SubwordTokenizer</code> interface.</para>
+  </section>
+  <section xml:id="addons.subword.usage">
+    <title>Usage</title>
+    <para>Load a SentencePiece <code>.model</code> file. The file holds the vocabulary with piece scores and
+          types, the segmentation algorithm, and the normalizer the model was trained with. The loaded
+          tokenizer is immutable and thread-safe.</para>
+    <programlisting language="java"><![CDATA[SentencePieceTokenizer tokenizer = SentencePieceTokenizer.load(Path.of("spiece.model"));
+
+for (SubwordPiece piece : tokenizer.encode("Subword pieces keep their original offsets.")) {
+  System.out.println(piece.piece() + " -> id " + piece.id()
+      + ", original text [" + piece.start() + ", " + piece.end() + ")");
+}
+
+int[] ids = tokenizer.encodeToIds("Ready for the embedding layer.");]]></programlisting>
+    <para>With the small unigram model of the module's tests, the loop prints these first lines:</para>
+    <screen><![CDATA[▁ -> id 5, original text [0, 0)
+S -> id 297, original text [0, 1)
+u -> id 19, original text [1, 2)
+b -> id 35, original text [2, 3)
+word -> id 117, original text [3, 7)
+▁piece -> id 68, original text [7, 13)]]></screen>
+    <para>Each piece is in the model's normalized form, where <code>▁</code> (U+2581) stands for a space,
+          and its span indexes the input text. <code>load(InputStream)</code> reads a model from a stream
+          and leaves the stream open. <code>encodeToPieces</code> returns only the piece strings.</para>
+    <para>These methods inspect the vocabulary:</para>
+    <programlisting language="java"><![CDATA[int id = tokenizer.pieceToId("\u2581the");
+String piece = tokenizer.idToPiece(id);
+float score = tokenizer.score(id);
+boolean unknown = tokenizer.isUnknown(tokenizer.pieceToId("no such piece"));]]></programlisting>
+    <para><code>pieceToId</code> returns the id of the unknown piece for text that is not in the vocabulary,
+          so <code>unknown</code> is <code>true</code>. <code>score</code> is a log probability in a unigram
+          model and a merge priority in a BPE model. <code>vocabularySize</code>, <code>unknownId</code>,
+          <code>isControl</code>, <code>isByte</code> and <code>algorithm</code> complete the vocabulary
+          view; the methods that take an id throw <code>IllegalArgumentException</code> for an id outside
+          <code>[0, vocabularySize())</code>.</para>
+    <para><code>SentencePieceUsageExampleTest</code> runs every example of this chapter on the module's test
+          models and checks the results the chapter gives.</para>
+  </section>
+  <section xml:id="addons.subword.segmentation">
+    <title>Segmentation</title>
+    <para>A model segments its normalized text with one of two algorithms:</para>
+    <itemizedlist>
+      <listitem>
+        <para>A unigram model chooses the segmentation with the highest total score. A piece scores its log
+              probability. A user-defined symbol of <replaceable>n</replaceable> bytes scores
+              0.1 times (<replaceable>n</replaceable> - 1) instead; since trained scores are negative, a
+              symbol beats any split of its text into other pieces. A character no piece covers scores 10
+              below the lowest piece score. Unused pieces are never chosen.</para>
+      </listitem>
+      <listitem>
+        <para>A BPE model starts from single characters, keeps user-defined symbols whole, and merges the
+              adjacent pair whose concatenation is the piece of highest score, the leftmost of equal scores,
+              until no pair forms a piece. A merge may produce an unused piece; if no later merge absorbs
+              it, it is split back into the two pieces it was made from.</para>
+      </listitem>
+    </itemizedlist>
+    <para>Adjacent characters that no piece covers form one piece with the unknown id, holding their
+          normalized text. With byte fallback, each such character becomes instead the pieces of its UTF-8
+          bytes, <code>&lt;0x00&gt;</code> to <code>&lt;0xFF&gt;</code>:</para>
+    <programlisting language="java"><![CDATA[SentencePieceTokenizer tokenizer = SentencePieceTokenizer.load(Path.of("byte-fallback.model"));
+
+List<SubwordPiece> pieces = tokenizer.encode("naïve");]]></programlisting>
+    <para>With the byte fallback test model, the pieces are <code>▁na</code> [0, 2), <code>&lt;0xC3&gt;</code>
+          [2, 2), <code>&lt;0xAF&gt;</code> [2, 3) and <code>ve</code> [3, 5): the last byte piece of a
+          character spans it, and the others have an empty span at its start.</para>
+    <para>Control pieces, such as <code>&lt;s&gt;</code> and <code>&lt;/s&gt;</code>, are not matched in the
+          text: <code>&lt;s&gt;</code> written in the input is ordinary text. The exception, as in the
+          reference, is a control piece of one character in a BPE model, which is emitted where that
+          character stands. An application adds control pieces around the ids when its model expects them;
+          this tokenizer does not add them. <code>SentencePieceSegmentationTest</code> and
+          <code>SentencePieceUserDefinedTest</code> check these rules on small hand-written models against
+          the output of the reference library.</para>
+  </section>
+  <section xml:id="addons.subword.normalization">
+    <title>Normalization</title>
+    <para>Before segmentation, the model's normalizer rewrites the text. At each position, a user-defined
+          symbol passes through unchanged; otherwise the longest rule of the model's precompiled character
+          map replaces the text it matches, for example the NFKC folding of models trained with the default
+          <code>nmt_nfkc</code> rules; otherwise the character passes through. Four switches of the model
+          then handle spaces:</para>
+    <informaltable>
+      <tgroup cols="2">
+        <thead>
+          <row>
+            <entry>Switch</entry>
+            <entry>Effect when set</entry>
+          </row>
+        </thead>
+        <tbody>
+          <row>
+            <entry><code>add_dummy_prefix</code></entry>
+            <entry>A space is put in front of the text, so that its first word starts like every other.</entry>
+          </row>
+          <row>
+            <entry><code>remove_extra_whitespaces</code></entry>
+            <entry>Leading and trailing spaces are removed, and runs of spaces collapse to one.</entry>
+          </row>
+          <row>
+            <entry><code>escape_whitespaces</code></entry>
+            <entry>Each space is written as <code>▁</code> (U+2581).</entry>
+          </row>
+          <row>
+            <entry><code>treat_whitespace_as_suffix</code></entry>
+            <entry>The space of <code>add_dummy_prefix</code> goes after the text instead.</entry>
+          </row>
+        </tbody>
+      </tgroup>
+    </informaltable>
+    <para>Only U+0020 counts as a space for these switches. Other whitespace, such as U+00A0, U+3000 or a
+          tab, becomes a space only if the character map rewrites it to one, as <code>nmt_nfkc</code> does
+          for many of them; a model without a character map keeps it as ordinary text.
+          <code>SentencePieceWhitespaceTest</code> checks the switches in all sixteen combinations, and
+          <code>SentencePieceParityTest</code> checks whitespace other than U+0020 on every test model.</para>
+    <para>The normalizer is available on its own: <code>SentencePieceTokenizer</code> implements
+          <code>OffsetAwareNormalizer</code>, whose <code>normalizeAligned</code> also returns the alignment
+          between the normalized text and the input.</para>
+    <programlisting language="java"><![CDATA[AlignedText aligned = tokenizer.normalizeAligned("\uFB01nancial café");
+String normalized = aligned.normalizedString();
+Span ligature = aligned.toOriginalSpan(1, 3);]]></programlisting>
+    <para><code>normalized</code> is <code>▁financial▁café</code>, and <code>ligature</code> is [0, 1): the
+          letters <code>fi</code> at normalized offsets 1 to 3 came from the one ligature character at the
+          start of the input. <code>normalize</code> returns the same text without the alignment.</para>
+    <para>An unpaired surrogate in the input, which UTF-8 cannot encode, is read as U+FFFD. A character map
+          may write bytes that are not UTF-8; in the normalized text and in unknown pieces, each malformed
+          sequence becomes U+FFFD.</para>
+  </section>
+  <section xml:id="addons.subword.offsets">
+    <title>Offsets</title>
+    <para>Every span indexes the input string before normalization, in UTF-16 units, so a model can
+          replace, remove or combine characters without losing the mapping to the source. A piece's span
+          runs from the input position its first normalized character came from to the position that
+          follows the input its last character came from:</para>
+    <itemizedlist>
+      <listitem>
+        <para>A space the normalizer writes takes the position of the input space it stands for, so a piece
+              such as <code>▁the</code> spans the space before the word. The space that
+              <code>add_dummy_prefix</code> adds has no input text, so <code>▁</code> alone at the start has
+              an empty span.</para>
+      </listitem>
+      <listitem>
+        <para>When a character map rule writes several characters for one input character, such as
+              <code>fi</code> for a ligature, or a user-defined symbol passes through as one block, all its
+              normalized characters come from the block's start. A piece that ends inside the block has an
+              empty span there, and the piece that ends with the block spans all of it.</para>
+      </listitem>
+      <listitem>
+        <para>Control pieces, and byte pieces other than the last of their character, have empty spans.</para>
+      </listitem>
+    </itemizedlist>
+    <para><code>SentencePieceAlignmentTest</code> checks these rules, including supplementary characters,
+          collapsed whitespace and ligature replacement.</para>
+  </section>
+  <section xml:id="addons.subword.models">
+    <title>Model loading</title>
+    <para>Loading checks a model as the reference library does and throws
+          <code>InvalidFormatException</code>, with a message that names the problem, for one it refuses:</para>
+    <itemizedlist>
+      <listitem>
+        <para>Malformed protocol-buffer data: a field that crosses the end of its message, a truncated value,
+              a varint longer than 64 bits, an invalid field number or wire type, or a string that is not
+              UTF-8.</para>
+      </listitem>
+      <listitem>
+        <para>Invalid pieces: an empty piece, a piece holding U+0000 or 8000 or more bytes in UTF-8, a score
+              that is not finite, a piece defined twice, no unknown piece or more than one. A unigram model
+              keeps its reserved pieces (unknown, control and byte) apart from the others, so a reserved
+              piece may share its text with a normal one; <code>pieceToId</code> then returns the reserved
+              piece.</para>
+      </listitem>
+      <listitem>
+        <para>Byte pieces in a model without byte fallback, a byte piece not spelled <code>&lt;0x</code>, two
+              digits or upper-case letters <code>A</code> to <code>F</code>, and <code>&gt;</code>, or a byte
+              fallback model without all 256 byte pieces.</para>
+      </listitem>
+      <listitem>
+        <para>A unigram model without a piece of the normal, user-defined or unused type.</para>
+      </listitem>
+      <listitem>
+        <para>A precompiled character map whose layout is broken, whose trie has an invalid root or a node
+              whose children lie outside it, or whose leaves name a replacement outside the replacement
+              strings. Every unit of the trie is checked, also those no key reaches.</para>
+      </listitem>
+    </itemizedlist>
+    <para><code>SentencePieceModelValidationTest</code> and <code>SentencePieceCharsMapTest</code> check each
+          rule and its message.</para>
+  </section>
+  <section xml:id="addons.subword.differences">
+    <title>Differences from the reference library</title>
+    <para>The tokenizer differs from the reference sentencepiece library in these points, each checked by the
+          tests named above:</para>
+    <itemizedlist>
+      <listitem>
+        <para>Spans are in UTF-16 units of the Java string, where the reference gives UTF-8 byte
+              offsets.</para>
+      </listitem>
+      <listitem>
+        <para>Word and character models, and model types the format does not define, are refused; the
+              reference runs word and character models and reads an undefined type as unigram.</para>
+      </listitem>
+      <listitem>
+        <para>A piece type the format does not define, a piece that is not UTF-8, and a known field with an
+              unexpected wire type are refused; the reference reads such a piece as a normal piece, takes
+              any bytes as a piece, and skips such a field.</para>
+      </listitem>
+      <listitem>
+        <para>The self-test samples a model may hold are not run on load, where the reference refuses a model
+              that fails them.</para>
+      </listitem>
+      <listitem>
+        <para>In a BPE model, a control piece of one character is emitted, with an empty span, where that
+              character stands in the text; the reference gives the same ids but fails to report offsets
+              for such a text.</para>
+      </listitem>
+      <listitem>
+        <para>Bytes a character map writes that are not UTF-8 become U+FFFD, since a Java string cannot
+              hold them; the reference returns them as they are.</para>
+      </listitem>
+      <listitem>
+        <para>There is no decoding of ids back to text.</para>
+      </listitem>
+    </itemizedlist>
+  </section>
+  <section xml:id="addons.subword.serialization">
+    <title>Serialization</title>
+    <para><code>serialize(OutputStream)</code> writes the tokenizer as a Java object stream, and
+          <code>deserialize(InputStream)</code> reads it back with a fixed class allow-list and resource
+          limits. Both methods close the stream.</para>
+    <programlisting language="java"><![CDATA[ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+tokenizer.serialize(bytes);
+SentencePieceTokenizer copy = SentencePieceTokenizer.deserialize(
+    new ByteArrayInputStream(bytes.toByteArray()),
+    new SentencePieceTokenizer.DeserializationLimits(64, 10_000_000, 20_000_000));]]></programlisting>
+    <para>The default limits, <code>DeserializationLimits.DEFAULT</code>, are depth 64, 5,000,000 references
+          and 10,000,000 elements per array; the overload that takes <code>DeserializationLimits</code>
+          accepts other positive limits with the same class allow-list. The limits do not cap the total
+          stream size, and deserialization checks only part of what loading checks. Only deserialize trusted
+          data: a plain <code>ObjectInputStream</code> does not install this filter. To move a model between
+          versions of this module, load it again from its <code>.model</code> file.
+          <code>SentencePieceFilteredSerializationTest</code> checks the filter and the limits.</para>
+  </section>
+  <section xml:id="addons.subword.verification">
+    <title>Verification</title>
+    <para>The test fixtures compare pieces, ids, spans and normalized text with the output of the reference
+          sentencepiece package. <code>SentencePieceParityTest</code> checks them for five small trained
+          models: unigram, unigram with byte fallback, BPE, a unigram model without a character map, and one
+          that treats whitespace as a suffix. The tests of hand-written models named in this chapter take
+          their expected output from the reference as well. The fixture README under
+          <code>subword/src/test/resources/opennlp/subword/sentencepiece</code> describes how the test models
+          were made and how to check published models with <code>-Dopennlp.subword.eval.dir</code>.</para>
+  </section>
+</chapter>
