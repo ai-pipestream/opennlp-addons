@@ -239,6 +239,40 @@ public class GeocodeAnnotatorTest {
     assertEquals(new Span(2, 8, "location"), locations.get(0).span());
   }
 
+  /**
+   * Verifies that a mention reaches the geocoder once however many entity annotations
+   * cover its span: an ensemble of name finders may label {@code Sydney} both
+   * {@code location} and {@code gpe}, and with both labels treated as locations the
+   * geocoder still sees one mention, so the layer holds one row for it and a coherence
+   * geocoder does not count it as its own context.
+   */
+  @Test
+  void testMentionLabeledTwiceIsGeocodedOnce() {
+    final List<String> seen = new ArrayList<>();
+    final Geocoder recording = (text, mentions) -> {
+      final List<GeoResolution> resolutions = new ArrayList<>();
+      for (final Span mention : mentions) {
+        seen.add(mention.getCoveredText(text).toString());
+        resolutions.add(new GeoResolution(mention, GeoTestUtil.entry("Sydney", "AU"), 0.8));
+      }
+      return resolutions;
+    };
+    final String text = "Sydney and Auckland";
+    final Span sydney = new Span(0, "Sydney".length());
+    final Document input = Document.of(text).with(Layers.ENTITIES, List.of(
+        new Annotation<>(sydney, GeoTestUtil.LOCATION),
+        new Annotation<>(new Span(0, "Sydney".length(), "gpe"), "gpe"),
+        new Annotation<>(new Span(text.indexOf("Auckland"), text.length()),
+            GeoTestUtil.LOCATION)));
+
+    final List<Annotation<GeoResolution>> locations =
+        new GeocodeAnnotator(recording, Set.of(GeoTestUtil.LOCATION, "gpe"))
+            .annotate(input).get(GeocodeAnnotator.LOCATIONS);
+    assertEquals(List.of("Sydney", "Auckland"), seen);
+    assertEquals(2, locations.size());
+    assertEquals(sydney, locations.get(0).span());
+  }
+
   @Test
   void testMultipleResolutionsForOneMentionAreAllKept() {
     // A geocoder ranking two candidates for one mention yields two annotations on the
