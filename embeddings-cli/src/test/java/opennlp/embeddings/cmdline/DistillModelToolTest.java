@@ -273,6 +273,19 @@ class DistillModelToolTest {
   }
 
   @Test
+  void testCountsASingleTermInTheSingular(@TempDir Path dir) throws IOException {
+    final Path teacher = CommandLineFixtures.writeLookupTeacher(dir.resolve("teacher"));
+    final Path terms = Files.writeString(dir.resolve("terms.tsv"), "coffee espresso\n");
+
+    final List<String> printed = console.run(new DistillModelTool(), "-teacher",
+        teacher.toString(), "-out", dir.resolve("model").toString(), "-pcaDims", "2",
+        "-terms", terms.toString());
+
+    assertEquals("Distilled and verified a WordPiece model: 6 rows plus 1 term, 4d -> 2d, "
+        + "PCA kept 100.0% of the variance", printed.get(printed.size() - 1));
+  }
+
+  @Test
   void testReplacesAnEarlierDistillationAndKeepsUnrelatedFiles(@TempDir Path dir)
       throws IOException {
     final Path teacher = CommandLineFixtures.writeLookupTeacher(dir.resolve("teacher"));

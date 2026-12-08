@@ -85,6 +85,15 @@ class AssembleModelToolTest {
   }
 
   @Test
+  void testCountsASingleTermInTheSingular(@TempDir Path dir) throws IOException {
+    CommandLineFixtures.writeSentencePieceDistillation(dir, List.of("coffee beans"));
+
+    assertEquals(
+        List.of("Assembled and verified a SentencePiece model: 298 rows plus 1 term, dimension 4"),
+        console.run(new AssembleModelTool(), "-modelDir", dir.toString()));
+  }
+
+  @Test
   void testRejectsAModelDirectoryThatDoesNotExist(@TempDir Path dir) {
     final Path missing = dir.resolve("missing");
 
