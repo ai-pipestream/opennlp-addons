@@ -139,12 +139,12 @@ dog.id();  // "omw-es-02084071-n"]]>
 			lexical entries instead of senses needs an
 			<code>ExternalLexicalEntry</code> declaration for a base entry. An invalid
 			declaration names the document containing it and its line, including in
-			intermediate extensions, in the shape the
-			<xref linkend="tools.wordnet.errors"/> section shows.
+			intermediate extensions, in the message shape shown in
+			<xref linkend="tools.wordnet.errors"/>.
 		</para>
 		<para>
 			Lemmas in an extension are folded exactly like the lemmas of its base, as
-			<xref linkend="tools.wordnet.scripts"/> describes, so an added entry
+			described in <xref linkend="tools.wordnet.scripts"/>, so an added entry
 			spelled with capitals, an underscore or a combining mark joins the base
 			lemma it folds to, and lookup returns the base senses first. Entry,
 			sense, synset and lexicon ids are compared exactly: an
