@@ -23,7 +23,6 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Stream;
 
@@ -122,10 +121,9 @@ public class NativeSmokeTest {
 
   @Test
   void testBundledResourceChecksPassOnTheJvm() {
-    final List<String> failures = new ArrayList<>();
-    NativeSmoke.checkBundledResources(failures,
-        new PrintStream(out, true, StandardCharsets.UTF_8));
-    assertEquals(List.of(), failures);
+    final NativeSmoke smoke = new NativeSmoke(new PrintStream(out, true, StandardCharsets.UTF_8));
+    smoke.checkBundledResources();
+    assertEquals(List.of(), smoke.failures());
     assertEquals("stems: talo, main" + System.lineSeparator(), out());
   }
 }

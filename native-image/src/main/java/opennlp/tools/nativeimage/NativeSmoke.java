@@ -92,7 +92,17 @@ public final class NativeSmoke {
 
   static final String MISSING_MODELS = "missing model files in ";
 
-  private NativeSmoke() {
+  private final PrintStream out;
+
+  private final List<String> failures = new ArrayList<>();
+
+  /**
+   * Creates a smoke test run.
+   *
+   * @param out Receives the results of the checks.
+   */
+  NativeSmoke(PrintStream out) {
+    this.out = out;
   }
 
   /**
@@ -132,14 +142,15 @@ public final class NativeSmoke {
       err.println(MISSING_MODELS + dir.toAbsolutePath() + ": " + String.join(", ", missing));
       return EXIT_USAGE;
     }
-    final List<String> failures = new ArrayList<>();
+    final NativeSmoke smoke = new NativeSmoke(out);
     try {
-      checkModels(dir, failures, out);
-      checkBundledResources(failures, out);
+      smoke.checkModels(dir);
+      smoke.checkBundledResources();
     } catch (Exception e) {
-      failures.add("exception: " + e);
+      smoke.failures.add("exception: " + e);
       e.printStackTrace(err);
     }
+    final List<String> failures = smoke.failures();
     if (failures.isEmpty()) {
       out.println("OK: OpenNLP " + Version.currentVersion() + " smoke test passed"
           + (inImage() ? " in a native image" : " on the JVM"));
@@ -152,15 +163,12 @@ public final class NativeSmoke {
   }
 
   /**
-   * Loads the models and runs the components, collecting the failed checks.
+   * Loads the models and runs the components, recording the failed checks.
    *
    * @param dir The directory holding the model files.
-   * @param failures Receives one message per failed check.
-   * @param out Receives the results.
    * @throws IOException Thrown if a model file cannot be read or holds no valid model.
    */
-  private static void checkModels(Path dir, List<String> failures, PrintStream out)
-      throws IOException {
+  void checkModels(Path dir) throws IOException {
     final SentenceModel sentenceModel = load(dir, SENTENCE_MODEL, SentenceModel::new);
     final TokenizerModel tokenizerModel = load(dir, TOKENIZER_MODEL, TokenizerModel::new);
     final POSModel posModel = load(dir, POS_MODEL, POSModel::new);
@@ -168,41 +176,39 @@ public final class NativeSmoke {
 
     final String[] sentences = new SentenceDetectorME(sentenceModel).sentDetect(TEXT);
     out.println("sentences: " + Arrays.toString(sentences));
-    check(failures, sentences.length == 2, "expected 2 sentences, got " + sentences.length);
-    check(failures, sentences.length > 0 && sentences[0].startsWith("Pierre Vinken"),
+    check(sentences.length == 2, "expected 2 sentences, got " + sentences.length);
+    check(sentences.length > 0 && sentences[0].startsWith("Pierre Vinken"),
         "first sentence should start with the name");
 
     final String[] tokens = new TokenizerME(tokenizerModel).tokenize(sentences[0]);
     out.println("tokens: " + Arrays.toString(tokens));
-    check(failures, tokens.length == 16, "expected 16 tokens, got " + tokens.length);
-    check(failures, Arrays.asList(tokens).contains("61"), "tokens should contain 61");
-    check(failures, Arrays.asList(tokens).contains(","), "the comma should be its own token");
+    check(tokens.length == 16, "expected 16 tokens, got " + tokens.length);
+    check(Arrays.asList(tokens).contains("61"), "tokens should contain 61");
+    check(Arrays.asList(tokens).contains(","), "the comma should be its own token");
 
     final String[] tags = new POSTaggerME(posModel).tag(tokens);
     out.println("tags: " + Arrays.toString(tags));
-    check(failures, tags.length == tokens.length, "one tag per token");
-    check(failures, tags.length > 1 && "PROPN".equals(tags[1]), "Vinken should be tagged PROPN");
-    check(failures, Arrays.asList(tags).contains("NUM"), "61 should be tagged NUM");
+    check(tags.length == tokens.length, "one tag per token");
+    check(tags.length > 1 && "PROPN".equals(tags[1]), "Vinken should be tagged PROPN");
+    check(Arrays.asList(tags).contains("NUM"), "61 should be tagged NUM");
 
     final NameFinderME nameFinder = new NameFinderME(nerModel);
     final Span[] names = nameFinder.find(tokens);
     nameFinder.clearAdaptiveData();
     final List<String> found = Arrays.asList(Span.spansToStrings(names, tokens));
     out.println("names: " + found);
-    check(failures, found.contains("Pierre Vinken"), "the person name should be found");
+    check(found.contains("Pierre Vinken"), "the person name should be found");
   }
 
   /**
    * Checks the bundled resources and routines core reads or looks up by a name computed at run
-   * time, which need reachability metadata in an image. Needs no model.
-   *
-   * @param failures Receives one message per failed check.
-   * @param out Receives the results.
+   * time, which need reachability metadata in an image, recording the failed checks. Needs no
+   * model.
    */
-  static void checkBundledResources(List<String> failures, PrintStream out) {
-    check(failures, StopwordLists.forLanguage("en").isStopword("the"),
+  void checkBundledResources() {
+    check(StopwordLists.forLanguage("en").isStopword("the"),
         "bundled English stopword list should be readable");
-    check(failures, StopwordLists.forLanguage("de").isStopword("und"),
+    check(StopwordLists.forLanguage("de").isStopword("und"),
         "bundled German stopword list should be readable");
 
     // the Finnish and Indonesian Snowball stemmers find their routines through method handles
@@ -211,8 +217,8 @@ public final class NativeSmoke {
     final String indonesian = new SnowballStemmer(SnowballStemmer.ALGORITHM.INDONESIAN)
         .stem("bermainlah").toString();
     out.println("stems: " + finnish + ", " + indonesian);
-    check(failures, "talo".equals(finnish), "the Finnish stemmer should stem taloissakin to talo");
-    check(failures, "main".equals(indonesian), "the Indonesian stemmer should stem bermainlah to main");
+    check("talo".equals(finnish), "the Finnish stemmer should stem taloissakin to talo");
+    check("main".equals(indonesian), "the Indonesian stemmer should stem bermainlah to main");
   }
 
   /**
@@ -250,14 +256,18 @@ public final class NativeSmoke {
     T read(InputStream in) throws IOException;
   }
 
+  /** {@return the messages of the failed checks so far, in the order of the checks} */
+  List<String> failures() {
+    return failures;
+  }
+
   /**
    * Records a failed check.
    *
-   * @param failures Receives {@code message} when the condition is false.
    * @param condition The result of the check.
    * @param message Describes the failed check.
    */
-  private static void check(List<String> failures, boolean condition, String message) {
+  private void check(boolean condition, String message) {
     if (!condition) {
       failures.add(message);
     }
