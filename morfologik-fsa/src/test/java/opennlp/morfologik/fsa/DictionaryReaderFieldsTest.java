@@ -202,6 +202,20 @@ class DictionaryReaderFieldsTest {
   }
 
   /**
+   * A byte order mark at the start of the table is not part of the first surface form, so the
+   * first entry is found like every other.
+   *
+   * @throws IOException If loading fails.
+   */
+  @Test
+  void testTextSkipsLeadingByteOrderMark() throws IOException {
+    final DictionaryLemmatizer dictionary = PoliMorfDictionaryReader.read(
+        text("﻿psa\tpies\tsubst:sg:gen:m2\npsy\tpies\tsubst:pl:nom:m2\n"));
+    Assertions.assertEquals(List.of(List.of("pies"), List.of("pies")), dictionary.lemmatize(
+        List.of("psa", "psy"), List.of("subst:sg:gen:m2", "subst:pl:nom:m2")));
+  }
+
+  /**
    * A malformed line reports the line number, including skipped blank lines.
    *
    * @param row The malformed line.
