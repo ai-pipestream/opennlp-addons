@@ -311,12 +311,6 @@ public final class WnLmfReader {
   /** The Lexicon version attribute. */
   private static final String VERSION_ATTRIBUTE = "version";
 
-  /** The required lexicon reference attribute. */
-  private static final String REF_ATTRIBUTE = "ref";
-
-  /** The optional retrieval-hint attribute on Requires and Extends. */
-  private static final String URL_ATTRIBUTE = "url";
-
   /** The part-of-speech attribute shared by lemmas and synsets. */
   private static final String PART_OF_SPEECH_ATTRIBUTE = "partOfSpeech";
 
@@ -1178,9 +1172,9 @@ public final class WnLmfReader {
      * @throws InvalidFormatException Thrown if ref or version is absent or empty.
      */
     private WnLmfDependency dependency(XMLStreamReader reader) throws InvalidFormatException {
-      final String url = reader.getAttributeValue(null, URL_ATTRIBUTE);
+      final String url = reader.getAttributeValue(null, "url");
       return new WnLmfDependency(
-          requireAttribute(reader, REF_ATTRIBUTE),
+          requireAttribute(reader, "ref"),
           requireAttribute(reader, VERSION_ATTRIBUTE),
           Optional.ofNullable(url).filter(value -> !value.isEmpty()));
     }
