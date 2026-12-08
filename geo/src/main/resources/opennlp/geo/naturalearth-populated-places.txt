@@ -1,8 +1,8 @@
 # Bundled gazetteer table, authored by the Apache OpenNLP project as a derivation of the
 # Natural Earth "Populated Places" dataset (loaded by opennlp.geo.BundledGazetteer).
-# 7342 rows. Regenerated with dev/derive-populated-places.py in the project source tree; the
+# 7342 rows. Regenerated with NaturalEarthGenerator.java in the project source tree; the
 # underlying data is in the public domain (see the derivation record below), so this file
-# records the derivation details instead of a source license header. See the Natural Earth
+# carries the derivation record instead of a source license header. See the Natural Earth
 # section of the LICENSE file.
 #
 # Derivation record:
@@ -35,25 +35,40 @@
 #   lat, lon      WGS84 decimal degrees from the feature's point geometry, 5 decimals.
 #   iso2          ISO 3166-1 alpha-2 country code (upstream field ISO_A2); empty where the
 #                 source assigns no code (its -99 sentinel, e.g. disputed territories).
-#   containment   Pipe separated admin containment chain, outermost first. In v1 a single
+#   containment   Pipe separated admin containment chain, outermost first. Here a single
 #                 element, the admin-1 name (upstream field ADM1NAME), possibly empty.
 #   population    Peak population estimate (upstream field POP_MAX); 0 when unknown
 #                 (its -99 sentinel).
 #   featureClass  Always CITY: every record in this dataset is a populated place.
 #   attributes    Pipe separated key=value pairs of stable external identifiers as provided
 #                 by Natural Earth, possibly empty: wikidata (WIKIDATAID), geonames
-#                 (GEONAMESID where positive), whosonfirst (WOF_ID). Absent source values do not
-#                 produce attributes.
+#                 (GEONAMESID where positive), whosonfirst (WOF_ID). Keys the source does not
+#                 provide are never fabricated.
 #
-# ASCII note: this file is pure ASCII. Names and admin-1 values are accent-stripped
-# to ASCII; a display name that is not ASCII after the fold falls back to the upstream
-# transliteration. Accented queries still match because BundledGazetteer folds queries and index
-# keys through the same chain.
+# ASCII note: this file is deliberately pure ASCII. Names and admin-1 values are
+# accent-stripped to ASCII (NFD, drop combining marks, standard stroke-letter
+# transliterations); an alternate name or containment element that is not ASCII after the
+# fold is dropped (0 alternate names, 0
+# containment elements), and a display name that is not ASCII after the fold falls back to
+# the upstream transliteration. Matching still works for accented queries because
+# BundledGazetteer folds queries and index keys through the same chain; this table holds no
+# native-script names.
 #
-# Mojibake note: the upstream distribution has encoding damage in some fields (an accented
-# letter replaced by '?' or by a wrong ASCII letter). This derivation never emits a value it knows
-# to be damaged: such values are omitted, or repaired against an accent-bearing upstream sibling
-# using the audited tables in the generation script, which hard-fails on unrecognized anomalies.
+# Mojibake note: the upstream distribution itself carries encoding damage in some fields
+# (an accented letter replaced by '?' or by a wrong ASCII letter). This derivation never
+# carries a value it knows to be damaged:
+#   - a containment value that announces damage with '?' is omitted (38
+#     elements);
+#   - a value verified against its accent-bearing upstream sibling or the documented place
+#     name is repaired to that spelling (67 containment elements,
+#     5 alternate names, 1 canonical name); the audited repair
+#     tables are in NaturalEarthGenerator;
+#   - an alternate name that is a one-character corruption of the derived name at an
+#     accented position, or the derived name cut inside a word at an accented position or
+#     after its first letter, is dropped (29 values, upstream forms like
+#     'Zarich' for Zurich and 'S' for Sao Paulo).
+# The generator hard-fails on anomalies it does not recognize, so a refresh forces
+# a reviewed decision instead of importing new corruption.
 #
 # A line starting with '#' is a comment; data rows carry no inline comments.
 naturalearth;1159112629;Colonia del Sacramento;;-34.46979;-57.83612;UY;Colonia;21714;CITY;wikidata=Q56064|geonames=3443013|whosonfirst=421199749
@@ -6479,7 +6494,7 @@ naturalearth;1159149679;Nuevo Laredo;;27.49999;-99.55001;MX;Tamaulipas;349550;CI
 naturalearth;1159149683;Colima;;19.22997;-103.72001;MX;Colima;223287;CITY;wikidata=Q61320|geonames=4013516|whosonfirst=101996911
 naturalearth;1159149685;Campeche;;19.82999;-90.49999;MX;Campeche;205212;CITY;wikidata=Q61301|geonames=3531732|whosonfirst=102001379
 naturalearth;1159149687;Oaxaca;Oaxaca de Juarez;17.08269;-96.66995;MX;Oaxaca;530728;CITY;wikidata=Q131429|geonames=3522507|whosonfirst=101995147
-naturalearth;1159149689;Leon;Leon de los Aldamas|Le;21.15193;-101.70198;MX;Guanajuato;1488000;CITY;wikidata=Q189128|geonames=3998655|whosonfirst=101996837
+naturalearth;1159149689;Leon;Leon de los Aldamas;21.15193;-101.70198;MX;Guanajuato;1488000;CITY;wikidata=Q189128|geonames=3998655|whosonfirst=101996837
 naturalearth;1159149691;Maiduguri;;11.85191;13.15807;NG;Borno;896000;CITY;wikidata=Q221436|geonames=2331447|whosonfirst=421168975
 naturalearth;1159149693;Port Harcourt;;4.81195;7.00805;NG;Rivers;1020000;CITY;wikidata=Q217432|geonames=2324774|whosonfirst=421180027
 naturalearth;1159149695;Makurdi;;7.72998;8.53001;NG;Benue;292645;CITY;wikidata=Q994096|geonames=2331140|whosonfirst=421195911
@@ -6915,7 +6930,7 @@ naturalearth;1159150661;Pretoria;;-25.70498;28.22748;ZA;Gauteng;1338000;CITY;wik
 naturalearth;1159150663;Port Moresby;;-9.46471;147.19250;PG;Central;283733;CITY;wikidata=Q36526|geonames=2088122|whosonfirst=890444183
 naturalearth;1159150665;Honiara;;-9.43799;159.94977;SB;Guadalcanal;76328;CITY;wikidata=Q40921|geonames=2108502|whosonfirst=890444217
 naturalearth;1159150667;Panama City;Ciudad de Panam|Panama;8.96996;-79.53498;PA;Panama;1281000;CITY;wikidata=Q3306|geonames=3703443|whosonfirst=890445081
-naturalearth;1159150669;Fez;Fes|F-s|F;34.05654;-5.00232;MA;Fes - Boulemane;1002000;CITY;wikidata=Q80985|geonames=2548885|whosonfirst=421190143
+naturalearth;1159150669;Fez;Fes|F-s;34.05654;-5.00232;MA;Fes - Boulemane;1002000;CITY;wikidata=Q80985|geonames=2548885|whosonfirst=421190143
 naturalearth;1159150673;Rabat;;34.02531;-6.83641;MA;Rabat - Sale - Zemmour - Zaer;1705000;CITY;wikidata=Q3551|geonames=2538475|whosonfirst=890444507
 naturalearth;1159150675;Marrakesh;Marrakech;31.63194;-8.00193;MA;Marrakech - Tensift - Al Haouz;872000;CITY;wikidata=Q101625|geonames=2542997|whosonfirst=890435387
 naturalearth;1159150677;Chisinau;;47.00502;28.85771;MD;Chisinau;688134;CITY;wikidata=Q21197|geonames=618426|whosonfirst=101751793
@@ -6959,7 +6974,7 @@ naturalearth;1159150759;Acapulco;;16.84999;-99.91598;MX;Guerrero;715584;CITY;wik
 naturalearth;1159150763;Veracruz;;19.17734;-96.15998;MX;Veracruz;578963;CITY;wikidata=Q173270|geonames=3514783|whosonfirst=101998203
 naturalearth;1159150765;Tuxtla Gutierrez;;16.75000;-93.15001;MX;Chiapas;481128;CITY;wikidata=Q207429|geonames=3515001|whosonfirst=101994357
 naturalearth;1159150767;Cancun;;21.16996;-86.83001;MX;Quintana Roo;542043;CITY;wikidata=Q8969|geonames=3531673|whosonfirst=102001471
-naturalearth;1159150769;Merida;M;20.96859;-89.61858;MX;Yucatan;965000;CITY;wikidata=Q165204|geonames=3523349|whosonfirst=102001097
+naturalearth;1159150769;Merida;;20.96859;-89.61858;MX;Yucatan;965000;CITY;wikidata=Q165204|geonames=3523349|whosonfirst=102001097
 naturalearth;1159150771;Enugu;;6.45003;7.50000;NG;Enugu;688862;CITY;wikidata=Q465022|geonames=2343279|whosonfirst=890453179
 naturalearth;1159150773;Sokoto;;13.06002;5.24003;NG;Sokoto;732178;CITY;wikidata=Q336350|geonames=2322911|whosonfirst=890432227
 naturalearth;1159150775;Perm;Perm';58.00191;56.24805;RU;Perm';997000;CITY;wikidata=Q915|geonames=511196|whosonfirst=102008455
@@ -7108,12 +7123,12 @@ naturalearth;1159151095;Sucre;;-19.04097;-65.25952;BO;Chuquisaca;224838;CITY;wik
 naturalearth;1159151097;Riberalta;;-10.98301;-66.10001;BO;El Beni;74014;CITY;wikidata=Q941357|geonames=3906466|whosonfirst=890451757
 naturalearth;1159151099;Bahia Blanca;;-38.74003;-62.26502;AR;Ciudad de Buenos Aires;281536;CITY;wikidata=Q54108|geonames=3865086|whosonfirst=421193467
 naturalearth;1159151101;Mar del Plata;;-38.00002;-57.57998;AR;Ciudad de Buenos Aires;555897;CITY;wikidata=Q52607|geonames=3430863|whosonfirst=421169051
-naturalearth;1159151105;Cordoba;C;-31.39801;-64.18424;AR;Cordoba;1452000;CITY;wikidata=Q44210|geonames=3860259|whosonfirst=421172813
+naturalearth;1159151105;Cordoba;;-31.39801;-64.18424;AR;Cordoba;1452000;CITY;wikidata=Q44210|geonames=3860259|whosonfirst=421172813
 naturalearth;1159151107;Posadas;;-27.35783;-55.88511;AR;Misiones;357119;CITY;wikidata=Q44238|geonames=3429886|whosonfirst=890444623
 naturalearth;1159151109;Belmopan;;17.25203;-88.76707;BZ;Cayo;15220;CITY;wikidata=Q3043|geonames=3582672|whosonfirst=890442105
 naturalearth;1159151111;Bangui;;4.36664;18.55829;CF;Bangui;831925;CITY;wikidata=Q3832|geonames=2389853|whosonfirst=421181445
 naturalearth;1159151113;Maroua;;10.59557;14.32470;CM;Extreme-Nord;319941;CITY;wikidata=Q818824|geonames=2228373|whosonfirst=421182409
-naturalearth;1159151115;Yaounde;Yaound;3.86865;11.51470;CM;Centre;1611000;CITY;wikidata=Q3808|geonames=2220957|whosonfirst=421204495
+naturalearth;1159151115;Yaounde;;3.86865;11.51470;CM;Centre;1611000;CITY;wikidata=Q3808|geonames=2220957|whosonfirst=421204495
 naturalearth;1159151117;Tirana;;41.32754;19.81888;AL;Durres;895350;CITY;wikidata=Q19689|geonames=3183875|whosonfirst=890444545
 naturalearth;1159151119;Yerevan;;40.18310;44.51161;AM;Erevan;1102000;CITY;wikidata=Q1953|geonames=616052|whosonfirst=421182367
 naturalearth;1159151123;Baku;;40.39722;49.86027;AZ;Baki;2122300;CITY;wikidata=Q9248|geonames=587084|whosonfirst=421174967
@@ -7173,7 +7188,7 @@ naturalearth;1159151241;Tampa;Tampa-St. Petersburg;27.94893;-82.46057;US;Florida
 naturalearth;1159151243;Philadelphia;;39.94594;-75.17984;US;Pennsylvania;5492000;CITY;wikidata=Q1345|geonames=4560349|whosonfirst=101718083
 naturalearth;1159151245;Detroit;;42.33356;-83.05133;US;Michigan;4101000;CITY;wikidata=Q12439|geonames=4990729|whosonfirst=85951091
 naturalearth;1159151249;Anchorage;;61.21400;-149.88745;US;Alaska;260283;CITY;wikidata=Q39450|geonames=5879400|whosonfirst=85915707
-naturalearth;1159151251;Hanoi;H|Hh Noi;21.03527;105.84807;VN;Thai Nguyen;4378000;CITY;wikidata=Q1858|geonames=1581130|whosonfirst=421177479
+naturalearth;1159151251;Hanoi;Hh Noi;21.03527;105.84807;VN;Thai Nguyen;4378000;CITY;wikidata=Q1858|geonames=1581130|whosonfirst=421177479
 naturalearth;1159151253;Ho Chi Minh City;Th nh Pho Ho Chy Minh|Thanh Pho Ho Cha Minh;10.76212;106.70298;VN;;5314000;CITY;wikidata=Q1854|geonames=1566083|whosonfirst=421176809
 naturalearth;1159151255;Ankara;;39.92918;32.86245;TR;Ankara;3716000;CITY;wikidata=Q3640|geonames=323786|whosonfirst=890460453
 naturalearth;1159151257;Budapest;;47.50195;19.08138;HU;Budapest;1679000;CITY;wikidata=Q1781|geonames=3054643|whosonfirst=101751703
@@ -7256,7 +7271,7 @@ naturalearth;1159151429;Patna;;25.62691;85.12809;IN;Bihar;2158000;CITY;wikidata=
 naturalearth;1159151431;Chennai;Madras;13.09193;80.27805;IN;Tamil Nadu;7163000;CITY;wikidata=Q1352|geonames=1264527|whosonfirst=102029537
 naturalearth;1159151433;Ahmedabad;Ahmadabad;23.03200;72.57806;IN;Dadra and Nagar Haveli;5375000;CITY;wikidata=Q1070|geonames=1279233|whosonfirst=102031017
 naturalearth;1159151435;Surat;;21.20193;72.83809;IN;Dadra and Nagar Haveli;3842000;CITY;wikidata=Q4629|geonames=1255364|whosonfirst=102028539
-naturalearth;1159151437;Kobenhavn;Copenhagen|K;55.68051;12.56154;DK;Hovedstaden;1085000;CITY;wikidata=Q1748|geonames=2618425|whosonfirst=101749159
+naturalearth;1159151437;Kobenhavn;Copenhagen;55.68051;12.56154;DK;Hovedstaden;1085000;CITY;wikidata=Q1748|geonames=2618425|whosonfirst=101749159
 naturalearth;1159151439;Abidjan;;5.32313;-4.02021;CI;Lagunes;3802000;CITY;wikidata=Q1515|geonames=2293538|whosonfirst=421199985
 naturalearth;1159151441;Belem;;-1.44806;-48.48197;BR;Para;2167000;CITY;wikidata=Q12829733|geonames=3405870|whosonfirst=101942553
 naturalearth;1159151443;Brasilia;;-15.78139;-47.91800;BR;Distrito Federal;3716996;CITY;wikidata=Q2844|geonames=3469058|whosonfirst=101964877
@@ -7338,7 +7353,7 @@ naturalearth;1159151613;Paris;;48.85809;2.35299;FR;Ile-de-France;9904000;CITY;wi
 naturalearth;1159151615;Santiago;;-33.44020;-70.65050;CL;Region Metropolitana de Santiago;5720000;CITY;wikidata=Q2887|geonames=3449741|whosonfirst=102016915
 naturalearth;1159151617;Kolkata;Calcutta;22.56958;88.36913;IN;West Bengal;14787000;CITY;wikidata=Q1348|geonames=1275004|whosonfirst=102030585
 naturalearth;1159151619;Rio de Janeiro;;-22.90731;-43.21212;BR;Rio de Janeiro;11748000;CITY;wikidata=Q8678|geonames=3451190|whosonfirst=101953261
-naturalearth;1159151621;Sao Paulo;S;-23.55673;-46.62697;BR;Sao Paulo;18845000;CITY;wikidata=Q174|geonames=3448439|whosonfirst=1141909435
+naturalearth;1159151621;Sao Paulo;;-23.55673;-46.62697;BR;Sao Paulo;18845000;CITY;wikidata=Q174|geonames=3448439|whosonfirst=1141909435
 naturalearth;1159151623;Sydney;;-33.87137;151.21255;AU;New South Wales;4630000;CITY;wikidata=Q3130|geonames=2147714|whosonfirst=101932003
 naturalearth;1159151627;Singapore;;1.29498;103.85388;SG;;5183700;CITY;wikidata=Q334|geonames=1880252|whosonfirst=102032341
 naturalearth;1159151629;Hong Kong;;22.30693;114.18306;HK;;7206000;CITY;wikidata=Q8646|geonames=1819729|whosonfirst=890437279

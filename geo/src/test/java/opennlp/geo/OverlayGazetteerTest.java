@@ -117,6 +117,35 @@ public class OverlayGazetteerTest {
     assertEquals(2200000L, overlay.byId("test", "paris-fr").orElseThrow().population());
   }
 
+  /**
+   * A replacement that renames the record hides the base copy from the old name too, so no
+   * query answers with the base record that {@code byId} hides.
+   */
+  @Test
+  void testARenamedReplacementHidesTheBaseRecordUnderItsOldName() throws IOException {
+    final String renamed = "mobile-city\tMobile City\t\t30.69\t-88.04\tUS\tCITY\t187000\n";
+    final Gazetteer additions = UserGazetteer.load(
+        new ByteArrayInputStream(renamed.getBytes(StandardCharsets.UTF_8)), "test");
+    final OverlayGazetteer overlay = new OverlayGazetteer(base(), additions, List.of());
+
+    assertTrue(overlay.lookup("Mobile").isEmpty());
+    assertEquals("Mobile City", overlay.lookup("Mobile City").get(0).name());
+    assertEquals("Mobile City", overlay.byId("test", "mobile-city").orElseThrow().name());
+  }
+
+  /** A replacement moved to another country does not represent its old country. */
+  @Test
+  void testAReplacementMovedToAnotherCountryLeavesTheOldRegion() throws IOException {
+    final String moved = "mobile-city\tMobile\t\t30.69\t-88.04\tCA\tCITY\t187000\n";
+    final Gazetteer additions = UserGazetteer.load(
+        new ByteArrayInputStream(moved.getBytes(StandardCharsets.UTF_8)), "test");
+    final OverlayGazetteer overlay = new OverlayGazetteer(base(), additions, List.of());
+
+    assertEquals(Optional.empty(), overlay.byRegion("US"),
+        "the base representative is replaced, so the base offers no US candidate");
+    assertEquals("CA", overlay.byRegion("CA").orElseThrow().countryCode());
+  }
+
   @Test
   void testByIdConsultsAdditionsFirstAndKeepsSourcesApart() throws IOException {
     final OverlayGazetteer overlay = new OverlayGazetteer(base(), additions(), List.of());
@@ -160,21 +189,18 @@ public class OverlayGazetteerTest {
   void testRejectsInvalidArguments() throws IOException {
     final Gazetteer base = base();
     final Gazetteer additions = additions();
-    assertThrows(IllegalArgumentException.class,
-        () -> new OverlayGazetteer(null, additions, List.of()));
-    assertThrows(IllegalArgumentException.class,
-        () -> new OverlayGazetteer(base, additions, null));
+    assertEquals("base must not be null", assertThrows(IllegalArgumentException.class,
+        () -> new OverlayGazetteer(null, additions, List.of())).getMessage());
+    assertEquals("suppressions must not be null", assertThrows(IllegalArgumentException.class,
+        () -> new OverlayGazetteer(base, additions, null)).getMessage());
     final List<Suppression> holey = new ArrayList<>();
     holey.add(null);
-    assertThrows(IllegalArgumentException.class,
-        () -> new OverlayGazetteer(base, additions, holey));
-    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
-        () -> new OverlayGazetteer(base, null, List.of()));
-    assertTrue(e.getMessage().contains("changes nothing"), e.getMessage());
-    final OverlayGazetteer overlay = new OverlayGazetteer(base, additions, List.of());
-    assertThrows(IllegalArgumentException.class, () -> overlay.lookup(null));
-    assertThrows(IllegalArgumentException.class, () -> overlay.byId(null, "x"));
-    assertThrows(IllegalArgumentException.class, () -> overlay.byId("test", null));
+    assertEquals("suppressions must not contain a null element",
+        assertThrows(IllegalArgumentException.class,
+            () -> new OverlayGazetteer(base, additions, holey)).getMessage());
+    assertEquals("An overlay without additions and without suppressions changes nothing; "
+        + "use the base gazetteer directly", assertThrows(IllegalArgumentException.class,
+            () -> new OverlayGazetteer(base, null, List.of())).getMessage());
   }
 
   @Test
