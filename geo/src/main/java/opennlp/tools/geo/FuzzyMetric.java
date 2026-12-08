@@ -35,48 +35,18 @@ import opennlp.tools.util.ParamChecks;
 public enum FuzzyMetric {
 
   /** The mean of {@link #NORMALIZED_LEVENSHTEIN} and {@link #JARO_WINKLER}. */
-  COMBINED {
-    @Override
-    double score(int[] a, int[] b) {
-      return 0.5 * (levenshtein(a, b) + jaroWinkler(a, b));
-    }
-
-    @Override
-    double bound(int m, int n) {
-      return 0.5 * (levenshteinBound(m, n) + jaroWinklerBound(m, n));
-    }
-  },
+  COMBINED,
 
   /**
    * One minus the Levenshtein edit distance divided by the length of the longer string.
    */
-  NORMALIZED_LEVENSHTEIN {
-    @Override
-    double score(int[] a, int[] b) {
-      return levenshtein(a, b);
-    }
-
-    @Override
-    double bound(int m, int n) {
-      return levenshteinBound(m, n);
-    }
-  },
+  NORMALIZED_LEVENSHTEIN,
 
   /**
    * The Jaro similarity, raised for a common prefix of up to four code points by a scale
    * of 0.1 when the Jaro similarity is at least 0.7.
    */
-  JARO_WINKLER {
-    @Override
-    double score(int[] a, int[] b) {
-      return jaroWinkler(a, b);
-    }
-
-    @Override
-    double bound(int m, int n) {
-      return jaroWinklerBound(m, n);
-    }
-  };
+  JARO_WINKLER;
 
   /** The weight of each common prefix code point in the Jaro-Winkler boost. */
   private static final double PREFIX_SCALE = 0.1;
@@ -141,7 +111,13 @@ public enum FuzzyMetric {
    * @param b The second string's code points.
    * @return The similarity.
    */
-  abstract double score(int[] a, int[] b);
+  private double score(int[] a, int[] b) {
+    return switch (this) {
+      case COMBINED -> 0.5 * (levenshtein(a, b) + jaroWinkler(a, b));
+      case NORMALIZED_LEVENSHTEIN -> levenshtein(a, b);
+      case JARO_WINKLER -> jaroWinkler(a, b);
+    };
+  }
 
   /**
    * Bounds the score of strings of two different positive lengths.
@@ -150,7 +126,13 @@ public enum FuzzyMetric {
    * @param n The second length.
    * @return The bound before the rounding slack.
    */
-  abstract double bound(int m, int n);
+  private double bound(int m, int n) {
+    return switch (this) {
+      case COMBINED -> 0.5 * (levenshteinBound(m, n) + jaroWinklerBound(m, n));
+      case NORMALIZED_LEVENSHTEIN -> levenshteinBound(m, n);
+      case JARO_WINKLER -> jaroWinklerBound(m, n);
+    };
+  }
 
   /**
    * Computes the normalized Levenshtein similarity with two rolling rows.
@@ -159,7 +141,7 @@ public enum FuzzyMetric {
    * @param b The second string's code points.
    * @return One minus the edit distance over the longer length.
    */
-  private static double levenshtein(int[] a, int[] b) {
+  private double levenshtein(int[] a, int[] b) {
     int[] previous = new int[b.length + 1];
     int[] current = new int[b.length + 1];
     for (int j = 0; j <= b.length; j++) {
@@ -187,7 +169,7 @@ public enum FuzzyMetric {
    * @param b The second string's code points.
    * @return The Jaro similarity.
    */
-  private static double jaro(int[] a, int[] b) {
+  private double jaro(int[] a, int[] b) {
     final int window = Math.max(0, Math.max(a.length, b.length) / 2 - 1);
     final boolean[] aMatched = new boolean[a.length];
     final boolean[] bMatched = new boolean[b.length];
@@ -230,7 +212,7 @@ public enum FuzzyMetric {
    * @param b The second string's code points.
    * @return The Jaro similarity with the common prefix boost.
    */
-  private static double jaroWinkler(int[] a, int[] b) {
+  private double jaroWinkler(int[] a, int[] b) {
     final double jaro = jaro(a, b);
     if (jaro < BOOST_THRESHOLD) {
       return jaro;
@@ -251,7 +233,7 @@ public enum FuzzyMetric {
    * @param n The second length.
    * @return The bound.
    */
-  private static double levenshteinBound(int m, int n) {
+  private double levenshteinBound(int m, int n) {
     return (double) Math.min(m, n) / Math.max(m, n);
   }
 
@@ -263,7 +245,7 @@ public enum FuzzyMetric {
    * @param n The second length.
    * @return The bound.
    */
-  private static double jaroWinklerBound(int m, int n) {
+  private double jaroWinklerBound(int m, int n) {
     final double shorter = Math.min(m, n);
     final double jaro = (shorter / m + shorter / n + 1.0) / 3.0;
     return jaro < BOOST_THRESHOLD ? jaro
