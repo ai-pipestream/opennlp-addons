@@ -85,6 +85,47 @@ class DictionaryReaderFieldsTest {
   }
 
 
+  /** {@return canonically equivalent stored forms and queries for each input format} */
+  static Stream<Arguments> canonicallyEquivalentForms() {
+    return Stream.of(new String[] {"Häuser", "Häuser"},
+            new String[] {"Häuser", "Häuser"},
+            new String[] {"Ångström", "Ångström"},
+            new String[] {"한국", "한국"})
+        .flatMap(pair -> Stream.of("text", "binary", "metadata")
+            .map(reader -> Arguments.of(reader, pair[0], pair[1])));
+  }
+
+  /**
+   * A query finds a stored form that differs only in Unicode normalization, such as a composed
+   * and a decomposed accent, the Angstrom sign and the letter A with ring, or a Hangul syllable
+   * and its jamo.
+   *
+   * @param reader The dictionary input format.
+   * @param stored The stored surface form.
+   * @param query The canonically equivalent query.
+   * @throws IOException If loading fails.
+   */
+  @ParameterizedTest
+  @MethodSource("canonicallyEquivalentForms")
+  void testCanonicallyEquivalentLookup(String reader, String stored, String query)
+      throws IOException {
+    final DictionaryLemmatizer dictionary;
+    if (reader.equals("text")) {
+      dictionary = PoliMorfDictionaryReader.read(text(stored + "\tLemma\tNN\n"));
+    } else {
+      final InputStream automaton = new ByteArrayInputStream(FsaTestData.singleSequence(
+          (stored + "+Lemma+NN").getBytes(StandardCharsets.UTF_8)));
+      dictionary = reader.equals("metadata")
+          ? MorfologikDictionaryReader.read(automaton, text(
+              "fsa.dict.separator=+\nfsa.dict.encoding=UTF-8\nfsa.dict.encoder=NONE\n"
+                  + "fsa.dict.input-conversion=x y\n"))
+          : MorfologikDictionaryReader.read(automaton, (byte) '+', BaseFormEncoding.NONE,
+              StandardCharsets.UTF_8);
+    }
+    Assertions.assertEquals(List.of(List.of("Lemma"), List.of("Lemma")),
+        dictionary.lemmatize(List.of(query, stored), List.of("NN", "NN")));
+  }
+
   /**
    * Supplies field contents, encoders and both automaton formats.
    *
