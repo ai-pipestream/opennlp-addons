@@ -90,7 +90,7 @@ import opennlp.tools.util.normalizer.UnicodeWhitespace;
 public class DehyphenationCharSequenceNormalizer implements OffsetAwareNormalizer {
 
   @Serial
-  private static final long serialVersionUID = 3659585484250150798L;
+  private static final long serialVersionUID = -2660141215575939348L;
 
   /** U+00AD SOFT HYPHEN, which marks a break inside one word. */
   private static final int SOFT_HYPHEN = 0x00AD;
