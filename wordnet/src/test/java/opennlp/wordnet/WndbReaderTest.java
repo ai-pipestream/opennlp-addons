@@ -294,6 +294,8 @@ public class WndbReaderTest {
       "index.noun, berry n 1 0 1 0, berry n 1 0 1 2, Tagged-sense count 2 exceeds sense count 1",
       "index.noun, berry n 1 0 1 0, berry n 2147483647 0 2147483647 0, "
           + "Synset count 2147483647 exceeds the available offset fields",
+      "index.noun, berry n 1 0 1 0 00001564, berry n 1 0 1 0 00001503, "
+          + "Lemma berry references offset 00001503 whose data.noun line does not list it",
       "index.noun, 00001427 00001669, 00001427 00001427, Duplicate synset offset 00001427",
       "index.noun, 00001564  , 00001564 extra , Unexpected field after synset offsets: extra",
   })
