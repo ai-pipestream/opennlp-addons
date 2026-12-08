@@ -88,10 +88,10 @@ class DictionaryReaderFieldsTest {
 
   /** {@return canonically equivalent stored forms and queries for each input format} */
   static Stream<Arguments> canonicallyEquivalentForms() {
-    return Stream.of(new String[] {"Häuser", "Häuser"},
-            new String[] {"Häuser", "Häuser"},
-            new String[] {"Ångström", "Ångström"},
-            new String[] {"한국", "한국"})
+    return Stream.of(new String[] {"H\u00e4user", "Ha\u0308user"},
+            new String[] {"Ha\u0308user", "H\u00e4user"},
+            new String[] {"\u212bngstr\u00f6m", "\u00c5ngstro\u0308m"},
+            new String[] {"\ud55c\uad6d", "\u1112\u1161\u11ab\u1100\u116e\u11a8"})
         .flatMap(pair -> Stream.of("text", "binary", "metadata")
             .map(reader -> Arguments.of(reader, pair[0], pair[1])));
   }
@@ -252,7 +252,7 @@ class DictionaryReaderFieldsTest {
   @Test
   void testTextSkipsLeadingByteOrderMark() throws IOException {
     final DictionaryLemmatizer dictionary = PoliMorfDictionaryReader.read(
-        text("﻿psa\tpies\tsubst:sg:gen:m2\npsy\tpies\tsubst:pl:nom:m2\n"));
+        text("\ufeffpsa\tpies\tsubst:sg:gen:m2\npsy\tpies\tsubst:pl:nom:m2\n"));
     Assertions.assertEquals(List.of(List.of("pies"), List.of("pies")), dictionary.lemmatize(
         List.of("psa", "psy"), List.of("subst:sg:gen:m2", "subst:pl:nom:m2")));
   }

@@ -88,15 +88,15 @@ class MorfologikLemmatizerTest {
   private static Stream<Arguments> decomposedTokens() {
     return Stream.of(
         Arguments.of(FsaTestData.UTF8_DICTIONARY_BASE64, FsaTestData.UTF8_INFO,
-            "Häuser", "NN", "Haus"),
+            "Ha\u0308user", "NN", "Haus"),
         Arguments.of(FsaTestData.UTF8_DICTIONARY_BASE64, FsaTestData.UTF8_INFO,
-            "HÄUSER", "NN", "Haus"),
+            "HA\u0308USER", "NN", "Haus"),
         Arguments.of(FsaTestData.LATIN2_DICTIONARY_BASE64, FsaTestData.LATIN2_INFO,
-            "Kraków", "subst:sg:nom:m3", "Kraków"),
+            "Krako\u0301w", "subst:sg:nom:m3", "Krak\u00f3w"),
         Arguments.of(FsaTestData.LATIN2_DICTIONARY_BASE64, FsaTestData.LATIN2_INFO,
-            "ŻÓŁWIA", "subst:sg:gen:m2", "żółw"),
+            "Z\u0307O\u0301\u0141WIA", "subst:sg:gen:m2", "\u017c\u00f3\u0142w"),
         Arguments.of(FsaTestData.CP1251_DICTIONARY_BASE64, FsaTestData.CP1251_INFO,
-            "ёж", "NN", "ёж"));
+            "\u0435\u0308\u0436", "NN", "\u0451\u0436"));
   }
 
   /**

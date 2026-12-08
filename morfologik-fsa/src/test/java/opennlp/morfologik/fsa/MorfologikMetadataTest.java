@@ -178,7 +178,7 @@ class MorfologikMetadataTest {
   void testMetadataWithByteOrderMark() throws IOException {
     final MorfologikDictionary dictionary = MorfologikDictionary.read(
         FsaTestData.stream(FsaTestData.UTF8_DICTIONARY_BASE64),
-        FsaTestData.info("﻿" + FsaTestData.UTF8_INFO));
+        FsaTestData.info("\ufeff" + FsaTestData.UTF8_INFO));
     Assertions.assertEquals(List.of(new MorfologikWordData("mouse", "NN")),
         dictionary.lookup("mice"));
   }
