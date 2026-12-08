@@ -17,9 +17,11 @@
 
 package opennlp.tools.postag.neural;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.RecordComponent;
+import java.util.Arrays;
 import java.util.List;
 import java.util.function.Function;
 
@@ -297,16 +299,48 @@ class BilstmPOSTrainerTest {
     assertTrue(changed, "fine-tuning must change the stored vector table");
   }
 
-  @Test
-  void testSameSeedTrainsIdenticalModel() throws IOException {
-    final BilstmPOSModel first = BilstmPOSTrainer.train(stream(CORPUS), TINY);
-    final BilstmPOSModel second = BilstmPOSTrainer.train(stream(CORPUS), TINY);
-    final String[] sentence = {"The", "cat", "ran"};
-    final double[][] firstScores = first.score(sentence);
-    final double[][] secondScores = second.score(sentence);
-    for (int t = 0; t < sentence.length; t++) {
-      assertArrayEquals(firstScores[t], secondScores[t], 0.0d);
-    }
+  /**
+   * The same samples, settings and seed train a byte-identical model, with one worker
+   * and with several, and with every optional block switched on; another seed trains
+   * a different model.
+   *
+   * @param threads The worker count.
+   * @param optional Whether to switch on CRF, the second encoder layer, dropout on
+   *                 every path and fine-tuned word vectors.
+   * @throws IOException If training or serialization fails.
+   */
+  @ParameterizedTest(name = "threads={0}, optional={1}")
+  @CsvSource({"1, false", "3, false", "1, true", "3, true"})
+  void testSameSeedTrainsTheSameModelBytes(int threads, boolean optional)
+      throws IOException {
+    final byte[] first = modelBytes(threads, optional, 7L);
+    assertArrayEquals(first, modelBytes(threads, optional, 7L));
+    assertFalse(Arrays.equals(first, modelBytes(threads, optional, 8L)),
+        "another seed must initialize and shuffle differently");
+  }
+
+  /**
+   * Trains on {@link #CORPUS} and saves the model.
+   *
+   * @param threads The worker count.
+   * @param optional Whether to switch on every optional block.
+   * @param seed The seed.
+   * @return The saved model.
+   * @throws IOException If training or serialization fails.
+   */
+  private static byte[] modelBytes(int threads, boolean optional, long seed)
+      throws IOException {
+    final BilstmPOSTrainer.Settings settings = new BilstmPOSTrainer.Settings(8, 4, 4, 8, 5,
+        2, 5e-3d, 5.0d, 0.1d, 1, 12, seed, threads, optional ? 0.1d : 0.0d, 0, optional,
+        optional ? 2 : 1, optional ? 0.1d : 0.0d, optional ? 0.1d : 0.0d, 1.0d,
+        optional ? 0.5d : 0.0d, false);
+    final BilstmPOSModel model = optional
+        ? BilstmPOSTrainer.train(stream(CORPUS), settings,
+            word -> new float[] {word.length(), word.charAt(0)})
+        : BilstmPOSTrainer.train(stream(CORPUS), settings);
+    final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    model.serialize(bytes);
+    return bytes.toByteArray();
   }
 
   @Test
