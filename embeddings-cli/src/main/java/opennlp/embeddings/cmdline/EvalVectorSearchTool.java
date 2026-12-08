@@ -19,6 +19,7 @@ package opennlp.embeddings.cmdline;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Locale;
 
 import opennlp.embeddings.QuantizedEmbeddingMatrix;
 import opennlp.embeddings.StaticEmbeddingModel;
@@ -87,10 +88,10 @@ public class EvalVectorSearchTool extends BasicCmdLineTool {
       throw new TerminateToolException(-1,
           "IO error while evaluating: " + e.getMessage(), e);
     }
-    System.out.println("Fidelity recall@" + report.topK() + " "
-        + report.fidelityRecallAtK() + ", exact QPS "
-        + Math.round(report.flat().queriesPerSecond()) + ", quantized QPS "
-        + Math.round(report.quantized().queriesPerSecond()));
+    System.out.println(String.format(Locale.ROOT,
+        "Fidelity recall@%d %.3f, exact QPS %.0f, quantized QPS %.0f", report.topK(),
+        report.fidelityRecallAtK(), report.flat().queriesPerSecond(),
+        report.quantized().queriesPerSecond()));
     System.out.println("Wrote " + reports);
   }
 }
