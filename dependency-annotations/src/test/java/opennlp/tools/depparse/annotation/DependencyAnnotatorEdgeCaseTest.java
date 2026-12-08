@@ -282,7 +282,7 @@ public class DependencyAnnotatorEdgeCaseTest {
   }
 
   @Test
-  void testWrongSizeGraphIsRejected() {
+  void testWrongSizeTreeIsRejected() {
     final Document document = Document.of("ab cd ef")
         .with(Layers.SENTENCES, List.of(new Annotation<>(new Span(0, 8), "ab cd ef")))
         .with(Layers.TOKENS, List.of(
@@ -296,7 +296,7 @@ public class DependencyAnnotatorEdgeCaseTest {
 
     final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
         () -> new DependencyAnnotator(FIXED).annotate(document));
-    assertEquals("parser returned a graph over 2 tokens for a sentence of 3",
+    assertEquals("parser returned a tree over 2 tokens for a sentence of 3 tokens",
         e.getMessage());
   }
 
@@ -367,10 +367,10 @@ public class DependencyAnnotatorEdgeCaseTest {
   }
 
   @Test
-  void testNullGraphIsRejected() {
-    final DependencyParser noGraph = (tokens, tags) -> null;
+  void testNullTreeIsRejected() {
+    final DependencyParser noTree = (tokens, tags) -> null;
     final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
-        () -> new DependencyAnnotator(noGraph).annotate(twoTokens()));
-    assertEquals("parser returned no dependency graph", e.getMessage());
+        () -> new DependencyAnnotator(noTree).annotate(twoTokens()));
+    assertEquals("parser returned no dependency tree", e.getMessage());
   }
 }
