@@ -19,8 +19,10 @@ package opennlp.tools.postag.neural;
 
 import java.io.BufferedInputStream;
 import java.io.DataInputStream;
+import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UTFDataFormatException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -29,8 +31,16 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** Reads and validates the five BiLSTM binary model layouts. */
+import opennlp.tools.util.InvalidFormatException;
+
+/**
+ * Reads and validates the six BiLSTM binary model layouts, {@code ONLP-BLPT-1} through
+ * {@code ONLP-BLPT-6}. Malformed data is reported as {@link InvalidFormatException}.
+ */
 final class BilstmPOSModelReader {
+
+  /** The common start of every format marker; the version number follows it. */
+  private static final String MAGIC_PREFIX = "ONLP-BLPT-";
 
   private static final int INITIAL_VALUE_CAPACITY = 4096;
   private static final int LSTM_GATES = 4;
@@ -54,17 +64,47 @@ final class BilstmPOSModelReader {
    * Reads compatible vocabularies, layer dimensions and finite parameter values.
    *
    * @return The loaded model.
-   * @throws IOException Thrown if reading fails or the model is malformed.
+   * @throws InvalidFormatException Thrown if the data is not a BiLSTM tagger model, has
+   *         an unsupported format version, ends before the model is complete, or holds
+   *         invalid symbols, dimensions, vocabulary rows or non-finite values.
+   * @throws IOException Thrown if reading fails.
    */
   BilstmPOSModel read() throws IOException {
-    final String magic = data.readUTF();
+    final String magic;
+    try {
+      magic = data.readUTF();
+    } catch (EOFException | UTFDataFormatException e) {
+      throw new InvalidFormatException("not a BiLSTM tagger model", e);
+    }
     if (!BilstmPOSModel.MAGIC.equals(magic) && !BilstmPOSModel.MAGIC_CRF.equals(magic)
         && !BilstmPOSModel.MAGIC_TWO_LAYER.equals(magic)
         && !BilstmPOSModel.MAGIC_TWO_LAYER_CRF.equals(magic)
         && !BilstmPOSModel.MAGIC_ADAPTER.equals(magic)
         && !BilstmPOSModel.MAGIC_CODE_POINTS.equals(magic)) {
-      throw new IOException("not an ONLP-BLPT model: " + magic);
+      if (magic.startsWith(MAGIC_PREFIX)) {
+        throw new InvalidFormatException("unsupported BiLSTM tagger model format " + magic
+            + "; supported formats are " + BilstmPOSModel.MAGIC + " to "
+            + BilstmPOSModel.MAGIC_CODE_POINTS);
+      }
+      throw new InvalidFormatException("not a BiLSTM tagger model: " + magic);
     }
+    try {
+      return readBody(magic);
+    } catch (EOFException e) {
+      throw new InvalidFormatException("truncated BiLSTM tagger model", e);
+    }
+  }
+
+  /**
+   * Reads the fields following a supported format marker.
+   *
+   * @param magic The supported format marker already read.
+   * @return The loaded model.
+   * @throws InvalidFormatException Thrown if a field is invalid.
+   * @throws EOFException Thrown if the stream ends before the model is complete.
+   * @throws IOException Thrown if reading fails.
+   */
+  private BilstmPOSModel readBody(String magic) throws IOException {
     final boolean codePoints = BilstmPOSModel.MAGIC_CODE_POINTS.equals(magic);
     final boolean flagged = codePoints || BilstmPOSModel.MAGIC_ADAPTER.equals(magic);
     final boolean stacked = flagged ? data.readBoolean()
@@ -109,7 +149,7 @@ final class BilstmPOSModelReader {
     final int maxWordLength = readDimension("maximum word length", 0);
     final boolean hasPretrained = data.readBoolean();
     if (adapter && !hasPretrained) {
-      throw new IOException("adapter requires pretrained vectors");
+      throw new InvalidFormatException("adapter requires pretrained vectors");
     }
     LinkedHashMap<String, Integer> pretrainedIds = null;
     float[][] pretrainedVectors = null;
@@ -128,7 +168,8 @@ final class BilstmPOSModelReader {
     final int representationSize = checkedSize(wordEmbeddings[0].length
         + DIRECTIONS * (long) charForward.hiddenSize() + pretrainedDimension, "word representation");
     if (wordForward.inputSize() != representationSize) {
-      throw new IOException("word encoder input does not match word representation size");
+      throw new InvalidFormatException(
+          "word encoder input does not match word representation size");
     }
     double[][] adapterWeights = null;
     double[] adapterBias = null;
@@ -149,26 +190,46 @@ final class BilstmPOSModelReader {
    * @param name The field name used in error messages.
    * @param unknown Whether row zero must be the unknown symbol.
    * @return The vocabulary in file order.
-   * @throws IOException Thrown if reading fails, a key repeats or a row index is invalid.
+   * @throws InvalidFormatException Thrown if the count is negative, a symbol is malformed,
+   *         a key repeats or a row index is invalid.
+   * @throws IOException Thrown if reading fails.
    */
   private LinkedHashMap<String, Integer> readVocabulary(String name, boolean unknown)
       throws IOException {
     final int size = data.readInt();
     if (size < 0) {
-      throw new IOException(name + " count must not be negative");
+      throw new InvalidFormatException(name + " count must not be negative");
     }
     final LinkedHashMap<String, Integer> vocabulary = new LinkedHashMap<>();
     for (int i = 0; i < size; i++) {
-      final String symbol = data.readUTF();
+      final String symbol = readSymbol(name);
       final int row = data.readInt();
       if (row < 0 || vocabulary.putIfAbsent(symbol, row) != null) {
-        throw new IOException(name + " contains a negative row or duplicate symbol: " + symbol);
+        throw new InvalidFormatException(
+            name + " contains a negative row or duplicate symbol: " + symbol);
       }
     }
     if (unknown && !Integer.valueOf(0).equals(vocabulary.get(BilstmPOSModel.UNKNOWN))) {
-      throw new IOException(name + " must map " + BilstmPOSModel.UNKNOWN + " to row zero");
+      throw new InvalidFormatException(
+          name + " must map " + BilstmPOSModel.UNKNOWN + " to row zero");
     }
     return vocabulary;
+  }
+
+  /**
+   * Reads one symbol in modified UTF-8.
+   *
+   * @param name The field name used in error messages.
+   * @return The symbol.
+   * @throws InvalidFormatException Thrown if the bytes are not valid modified UTF-8.
+   * @throws IOException Thrown if reading fails.
+   */
+  private String readSymbol(String name) throws IOException {
+    try {
+      return data.readUTF();
+    } catch (UTFDataFormatException e) {
+      throw new InvalidFormatException("malformed symbol in " + name, e);
+    }
   }
 
   /**
@@ -177,12 +238,14 @@ final class BilstmPOSModelReader {
    * @param vocabulary The symbol-to-row mapping.
    * @param rows The number of parameter rows.
    * @param name The field name used in error messages.
-   * @throws IOException Thrown if a row index is outside the parameter table.
+   * @throws InvalidFormatException Thrown if a row index is outside the parameter table.
    */
-  private void checkRows(Map<String, Integer> vocabulary, int rows, String name) throws IOException {
+  private void checkRows(Map<String, Integer> vocabulary, int rows, String name)
+      throws InvalidFormatException {
     for (Map.Entry<String, Integer> entry : vocabulary.entrySet()) {
       if (entry.getValue() >= rows) {
-        throw new IOException(name + " row is outside the parameter table: " + entry.getKey());
+        throw new InvalidFormatException(
+            name + " row is outside the parameter table: " + entry.getKey());
       }
     }
   }
@@ -191,16 +254,17 @@ final class BilstmPOSModelReader {
    * Reads a nonempty, unique tag inventory in output order.
    *
    * @return The model tags.
-   * @throws IOException Thrown if reading fails or the tag inventory is invalid.
+   * @throws InvalidFormatException Thrown if the tag inventory is invalid.
+   * @throws IOException Thrown if reading fails.
    */
   private String[] readTags() throws IOException {
     final int size = readDimension("tag count", 0);
     final List<String> tags = new ArrayList<>();
     final Set<String> seen = new HashSet<>();
     for (int i = 0; i < size; i++) {
-      final String tag = data.readUTF();
+      final String tag = readSymbol("tags");
       if (!seen.add(tag)) {
-        throw new IOException("duplicate tag: " + tag);
+        throw new InvalidFormatException("duplicate tag: " + tag);
       }
       tags.add(tag);
     }
@@ -237,7 +301,7 @@ final class BilstmPOSModelReader {
   private int readDimension(String name, int expected) throws IOException {
     final int size = checkedSize(data.readInt(), name);
     if (expected != 0 && size != expected) {
-      throw new IOException(name + " must be " + expected + ", got " + size);
+      throw new InvalidFormatException(name + " must be " + expected + ", got " + size);
     }
     return size;
   }
@@ -248,11 +312,11 @@ final class BilstmPOSModelReader {
    * @param size The declared or computed size.
    * @param name The field name used in error messages.
    * @return The positive size as an integer.
-   * @throws IOException Thrown if the size is not a positive integer.
+   * @throws InvalidFormatException Thrown if the size is not a positive integer.
    */
-  private int checkedSize(long size, String name) throws IOException {
+  private int checkedSize(long size, String name) throws InvalidFormatException {
     if (size <= 0 || size > Integer.MAX_VALUE) {
-      throw new IOException(name + " must be a positive integer, got " + size);
+      throw new InvalidFormatException(name + " must be a positive integer, got " + size);
     }
     return (int) size;
   }
@@ -301,7 +365,7 @@ final class BilstmPOSModelReader {
     for (int i = 0; i < length; i++) {
       final double value = data.readDouble();
       if (!Double.isFinite(value)) {
-        throw new IOException(name + " contains a non-finite value at index " + i);
+        throw new InvalidFormatException(name + " contains a non-finite value at index " + i);
       }
       if (i == values.length) {
         values = Arrays.copyOf(values, nextCapacity(values.length, length));
@@ -324,7 +388,7 @@ final class BilstmPOSModelReader {
     for (int i = 0; i < length; i++) {
       final float value = data.readFloat();
       if (!Float.isFinite(value)) {
-        throw new IOException(name + " contains a non-finite value at index " + i);
+        throw new InvalidFormatException(name + " contains a non-finite value at index " + i);
       }
       if (i == values.length) {
         values = Arrays.copyOf(values, nextCapacity(values.length, length));

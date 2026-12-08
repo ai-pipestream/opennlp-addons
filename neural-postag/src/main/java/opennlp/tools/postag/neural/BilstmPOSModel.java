@@ -29,6 +29,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import opennlp.tools.util.InvalidFormatException;
 import opennlp.tools.util.StringUtil;
 
 /**
@@ -713,10 +714,17 @@ public class BilstmPOSModel {
    * Vocabularies, layer dimensions and finite parameter values are checked before
    * the model is returned. Parameter storage grows as values are read.
    *
+   * <p>The stream is read through a buffer, so reading may consume bytes past the end
+   * of the model. Pass a stream that holds the model up to its end, such as a file or
+   * an archive entry, not one that carries further data the caller reads next.</p>
+   *
    * @param in The stream to read from; not closed. Must not be {@code null}.
    * @return The loaded model. Never {@code null}.
    * @throws IllegalArgumentException Thrown if {@code in} is {@code null}.
-   * @throws IOException Thrown if reading fails or the model content is invalid.
+   * @throws InvalidFormatException Thrown if the data is not a BiLSTM tagger model, has
+   *         an unsupported format version, ends before the model is complete, or holds
+   *         invalid symbols, dimensions, vocabulary rows or non-finite values.
+   * @throws IOException Thrown if reading fails.
    */
   public static BilstmPOSModel load(InputStream in) throws IOException {
     if (in == null) {
@@ -731,7 +739,9 @@ public class BilstmPOSModel {
    * @param file The model file. Must not be {@code null}.
    * @return The loaded model. Never {@code null}.
    * @throws IllegalArgumentException Thrown if {@code file} is {@code null}.
-   * @throws IOException Thrown if reading fails or the model content is invalid.
+   * @throws InvalidFormatException Thrown if the file does not hold a valid model, as
+   *         described for {@link #load(InputStream)}.
+   * @throws IOException Thrown if reading fails.
    */
   public static BilstmPOSModel load(Path file) throws IOException {
     if (file == null) {
