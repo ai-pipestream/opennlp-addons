@@ -71,7 +71,8 @@ public final class TurboQuantIndex implements VectorIndex {
   /**
    * Creates an empty index.
    *
-   * @param dimension The dimension every vector and query must have. Must be at least 1.
+   * @param dimension The dimension every vector and query must have. Must be between 1 and
+   *                  {@code Integer.MAX_VALUE - 8}, the most floats one array holds.
    * @param bits      The bit width per stored dimension. Must be between
    *                  {@link QuantizedEmbeddingMatrix#MIN_BITS} and
    *                  {@link QuantizedEmbeddingMatrix#MAX_BITS}.

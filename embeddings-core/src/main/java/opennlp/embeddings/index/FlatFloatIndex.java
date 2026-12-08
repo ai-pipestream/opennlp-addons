@@ -76,8 +76,9 @@ public final class FlatFloatIndex implements VectorIndex {
   /**
    * Creates an empty index.
    *
-   * @param dimension The dimension every vector and query must have. Must be at least 1.
-   * @throws IllegalArgumentException Thrown if {@code dimension} is below 1.
+   * @param dimension The dimension every vector and query must have. Must be between 1 and
+   *                  {@code Integer.MAX_VALUE - 8}, the most floats one array holds.
+   * @throws IllegalArgumentException Thrown if {@code dimension} is out of range.
    */
   public FlatFloatIndex(int dimension) {
     this.buffer = new VectorBuffer(dimension);
@@ -201,7 +202,7 @@ public final class FlatFloatIndex implements VectorIndex {
         }
         final int dimension = data.readInt();
         final int rows = data.readInt();
-        if (dimension < 1 || rows < 1 || rows > Integer.MAX_VALUE / dimension) {
+        if (dimension < 1 || rows < 1 || rows > VectorBuffer.MAX_ARRAY_LENGTH / dimension) {
           throw new InvalidFormatException(vectorsFile + " declares an invalid shape: " + rows
               + " rows of dimension " + dimension);
         }

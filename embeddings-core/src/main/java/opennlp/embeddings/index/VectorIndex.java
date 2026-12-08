@@ -67,7 +67,9 @@ public interface VectorIndex {
    * @param vector The vector. Must not be {@code null}, must have the index's dimension, and
    *               every value must be finite. The array is copied.
    * @throws IllegalArgumentException Thrown if {@code id} or {@code vector} is invalid.
-   * @throws IllegalStateException Thrown if the index is frozen.
+   * @throws IllegalStateException Thrown if the index is frozen or full. An implementation that
+   *     joins the vectors into one float array is full at
+   *     {@code (Integer.MAX_VALUE - 8) / dimension()} vectors.
    */
   void add(String id, float[] vector);
 
