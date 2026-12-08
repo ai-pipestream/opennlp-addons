@@ -122,6 +122,8 @@ import opennlp.wordnet.WnLmfRawModel.RawSynset;
  * examples, and counts the ordinary reader skips. A base gloss is kept; the definitions of an
  * {@code ExternalSynset}, joined in document order with {@code "; "}, only fill an empty one.
  * Extension lemmas are folded like base lemmas, while ids are compared exactly.</p>
+ *
+ * @since 3.0.0
  */
 public final class WnLmfReader {
 

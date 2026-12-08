@@ -104,7 +104,6 @@ public record WnLmfLexicon(
    * @param dependencies  The required lexicons in source order. Must not be {@code null}.
    * @param knowledgeBase The independently queryable lexicon. Must not be {@code null}.
    * @throws IllegalArgumentException Thrown if a component violates its documented constraint.
-   * @since 3.0.0
    */
   public WnLmfLexicon(String id, String label, String language, String version,
       Map<QName, String> metadata, List<WnLmfDependency> dependencies,
