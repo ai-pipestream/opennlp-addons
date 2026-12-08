@@ -27,11 +27,14 @@ import opennlp.tools.util.ParamChecks;
 /**
  * A cursor parser for the JSON header of a safetensors file: a flat object of tensor name to a
  * {@code dtype}/{@code shape}/{@code data_offsets} record, plus an optional {@code __metadata__}
- * string map. Input outside that structure is rejected.
+ * string map, which may also be {@code null}. Input outside that structure is rejected.
  */
 final class SafetensorsHeaderParser {
 
   private static final String METADATA_KEY = "__metadata__";
+
+  /** The JSON literal the reference reader accepts as an absent {@code __metadata__} section. */
+  private static final String NULL_LITERAL = "null";
 
   private final JsonCursor cursor;
 
@@ -69,7 +72,9 @@ final class SafetensorsHeaderParser {
           throw cursor.malformed("Field '__metadata__' appears more than once");
         }
         metadataSeen = true;
-        metadata = parseStringMap();
+        if (!cursor.consumeLiteral(NULL_LITERAL)) {
+          metadata = parseStringMap();
+        }
       } else {
         tensors.add(parseTensorInfo(key));
       }
