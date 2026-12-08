@@ -274,6 +274,23 @@ class DistillModelToolTest {
         Files.readAllLines(output.resolve("terms.txt")));
   }
 
+  /**
+   * A teacher directory named by a relative path that climbs out of the working directory, as a
+   * shell user writes it, is distilled like any other local directory.
+   */
+  @Test
+  void testDistillsATeacherNamedByAPathWithAParentSegment(@TempDir Path dir) throws IOException {
+    final Path teacher = CommandLineFixtures.writeLookupTeacher(dir.resolve("teacher"));
+    final Path relative = Path.of("").toAbsolutePath().relativize(teacher);
+
+    final List<String> printed = console.run(new DistillModelTool(), "-teacher",
+        relative.toString(), "-out", dir.resolve("static-model").toString(), "-pcaDims", "2");
+
+    assertTrue(relative.startsWith(".."), relative.toString());
+    assertEquals("Distilled and verified a WordPiece model: 6 rows, 4d -> 2d, "
+        + "PCA kept 100.0% of the variance", printed.get(printed.size() - 1));
+  }
+
   @Test
   void testCountsASingleTermInTheSingular(@TempDir Path dir) throws IOException {
     final Path teacher = CommandLineFixtures.writeLookupTeacher(dir.resolve("teacher"));
