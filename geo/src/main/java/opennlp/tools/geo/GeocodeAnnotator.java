@@ -137,8 +137,10 @@ public final class GeocodeAnnotator implements DocumentAnnotator {
    *
    * <p>Entities whose type is in the configured set, compared case-insensitively, and
    * that the {@link MentionPolicy} admits become the mention spans of one geocoder call,
-   * and every returned resolution becomes one annotation at its mention's span. A document without qualifying
-   * mentions gets an empty layer without any geocoder call.</p>
+   * in entity layer order, and every returned resolution becomes one annotation at its
+   * mention's span. A span covered by several such entities is one mention, handed to
+   * the geocoder once. A document without qualifying mentions gets an empty layer
+   * without any geocoder call.</p>
    *
    * @param document The document to annotate. Must not be {@code null} and must carry
    *                 the {@link Layers#ENTITIES} layer, which may be empty. An absent
@@ -160,10 +162,16 @@ public final class GeocodeAnnotator implements DocumentAnnotator {
     if (document.layers().contains(LOCATIONS)) {
       throw new IllegalArgumentException("layer is already present: " + LOCATIONS);
     }
+    // Mentions are keyed by character offsets alone: entity spans carry a type, so two
+    // labels on one stretch of text are one mention, and a geocoder rebuilding its result
+    // spans without a type still refers to that mention, which is all the downstream
+    // offset-keyed alignment uses.
+    final Set<Long> given = new HashSet<>();
     final List<Span> mentions = new ArrayList<>();
     for (final Annotation<String> entity : document.get(Layers.ENTITIES)) {
       if (locationTypes.contains(StringUtil.toLowerCase(entity.value()))
-          && admitted(document.text(), entity.span())) {
+          && admitted(document.text(), entity.span())
+          && given.add(spanKey(entity.span()))) {
         mentions.add(entity.span());
       }
     }
@@ -174,13 +182,6 @@ public final class GeocodeAnnotator implements DocumentAnnotator {
         resolutions = geocoder.resolve(document.text(), mentions);
       } catch (IOException e) {
         throw new UncheckedIOException("geocoding failed", e);
-      }
-      // Membership is judged by character offsets alone: entity spans carry a type,
-      // and a geocoder rebuilding its result spans without one still refers to the
-      // same stretch of text, which is all the downstream offset-keyed alignment uses.
-      final Set<Long> given = new HashSet<>(mentions.size());
-      for (final Span mention : mentions) {
-        given.add(spanKey(mention));
       }
       for (final GeoResolution resolution : resolutions) {
         if (!given.contains(spanKey(resolution.mention()))) {
