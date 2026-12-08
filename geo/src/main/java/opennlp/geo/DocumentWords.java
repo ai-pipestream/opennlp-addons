@@ -24,13 +24,20 @@ import opennlp.tools.util.Span;
 
 /**
  * The words of a document, each folded as a gazetteer name is, with its span: the text a
- * region name of a candidate's containment is matched against. A word is a run of letters
- * and digits, with the combining marks that follow them.
+ * region name of a candidate's containment is matched against. The words are the
+ * <a href="https://unicode.org/reports/tr29/">UAX&#160;#29</a> word tokens of
+ * {@link GazetteerIndex#foldWords(CharSequence)}, so a name matches the text wherever it
+ * would match as a gazetteer query: across punctuation and any whitespace, with an
+ * apostrophe inside a word, and in scripts written without spaces, where the tokens are
+ * single characters or syllables. The last word may carry the English possessive
+ * {@code 's}, so {@code Texas's} is an occurrence of {@code Texas}.
  */
 final class DocumentWords {
 
-  private final List<Span> spans = new ArrayList<>();
-  private final List<String> folded = new ArrayList<>();
+  /** The English possessive ending, after apostrophe folding. */
+  private static final String POSSESSIVE = "'s";
+
+  private final List<GazetteerIndex.FoldedWord> words;
 
   /**
    * Splits and folds a document.
@@ -38,24 +45,7 @@ final class DocumentWords {
    * @param text The document text. Must not be {@code null}.
    */
   DocumentWords(CharSequence text) {
-    int start = -1;
-    int i = 0;
-    while (i <= text.length()) {
-      final int cp = i < text.length() ? Character.codePointAt(text, i) : -1;
-      final boolean inWord = cp >= 0 && (Character.isLetterOrDigit(cp)
-          || (start >= 0 && isMark(cp)));
-      if (inWord && start < 0) {
-        start = i;
-      } else if (!inWord && start >= 0) {
-        final String key = GazetteerIndex.foldKey(text.subSequence(start, i));
-        if (!key.isEmpty()) {
-          spans.add(new Span(start, i));
-          folded.add(key);
-        }
-        start = -1;
-      }
-      i += cp >= 0 ? Character.charCount(cp) : 1;
-    }
+    this.words = GazetteerIndex.foldWords(text);
   }
 
   /**
@@ -81,10 +71,10 @@ final class DocumentWords {
     if (phrase.isEmpty()) {
       return found;
     }
-    for (int i = 0; i < folded.size(); i++) {
+    for (int i = 0; i < words.size(); i++) {
       final int last = joinsTo(i, phrase);
       if (last >= 0) {
-        found.add(new Span(spans.get(i).getStart(), spans.get(last).getEnd()));
+        found.add(new Span(words.get(i).span().getStart(), words.get(last).span().getEnd()));
       }
     }
     return found;
@@ -100,14 +90,19 @@ final class DocumentWords {
    */
   private int joinsTo(int first, String phrase) {
     int offset = 0;
-    for (int k = first; k < folded.size(); k++) {
+    for (int k = first; k < words.size(); k++) {
       if (k > first) {
         if (offset >= phrase.length() || phrase.charAt(offset) != ' ') {
           return -1;
         }
         offset++;
       }
-      final String word = folded.get(k);
+      final String word = words.get(k).key();
+      final int rest = phrase.length() - offset;
+      if (word.length() == rest + POSSESSIVE.length() && word.endsWith(POSSESSIVE)
+          && word.regionMatches(0, phrase, offset, rest)) {
+        return k;
+      }
       if (!phrase.startsWith(word, offset)) {
         return -1;
       }

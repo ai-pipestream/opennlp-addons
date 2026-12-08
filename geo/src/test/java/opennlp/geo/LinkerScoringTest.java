@@ -25,6 +25,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 
 import opennlp.tools.geo.GeoPoint;
 import opennlp.tools.util.Span;
+import opennlp.tools.util.StringUtil;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -180,16 +181,32 @@ class LinkerScoringTest {
   }
 
   /**
-   * Verifies that a region name of several words, written with other punctuation and
-   * accents than the gazetteer, still matches.
+   * Verifies where a region name occurs in a text: across other punctuation, case and
+   * accents, with an apostrophe inside a word, with the English possessive, in scripts
+   * written without spaces and with combining marks, but never as part of a longer word.
+   *
+   * @param text     The text.
+   * @param region   The region name as a gazetteer lists it.
+   * @param expected The covered text of each occurrence, separated by {@code |}, or empty.
    */
-  @Test
-  void testRegionPhrasesMatchAcrossPunctuation() {
-    final ProvinceProximity province = new ProvinceProximity(250);
-    final String text = "Paris, Île de France";
-    final double score = province.score(new Span(0, 5),
-        List.of(GazetteerIndex.foldKey("Ile-de-France")), List.of(), new DocumentWords(text));
-    assertTrue(score > 0.95, "score " + score);
+  @ParameterizedTest
+  @CsvSource(delimiter = ';', value = {
+      "Paris, Île de France;Ile-de-France;Île de France",
+      "Paris, ÎLE-DE-FRANCE;Ile-de-France;ÎLE-DE-FRANCE",
+      "Aosta, Valle d’Aosta;Valle d'Aosta;Valle d’Aosta",
+      "Austin is Texas's capital and Texas’ largest;Texas;Texas's|Texas",
+      "St. John's, Newfoundland;St. John's;St. John's",
+      "府中市は東京都にある;東京都;東京都",
+      "ไปกรุงเทพมหานครเมื่อวาน;กรุงเทพมหานคร;กรุงเทพมหานคร",
+      "वह नई दिल्ली में है;नई दिल्ली;नई दिल्ली",
+      "Москва, Московская область;Московская область;Московская область",
+      "Texasville and New Yorkers;Texas;",
+      "Texasville and New Yorkers;New York;"
+  })
+  void testRegionOccurrences(String text, String region, String expected) {
+    final List<String> found = new DocumentWords(text).occurrences(GazetteerIndex.foldKey(region))
+        .stream().map(span -> span.getCoveredText(text).toString()).toList();
+    assertEquals(expected == null ? List.of() : List.of(StringUtil.split(expected, '|')), found);
   }
 
   /**

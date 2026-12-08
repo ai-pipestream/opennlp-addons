@@ -43,6 +43,7 @@ import opennlp.tools.geo.GazetteerEntry;
 import opennlp.tools.geo.GazetteerMatch;
 import opennlp.tools.util.InvalidFormatException;
 import opennlp.tools.util.ParamChecks;
+import opennlp.tools.util.Span;
 import opennlp.tools.util.StringUtil;
 import opennlp.tools.util.normalizer.CharSequenceNormalizer;
 import opennlp.tools.util.normalizer.InvisibleCharSequenceNormalizer;
@@ -475,9 +476,48 @@ final class GazetteerIndex {
       if (!key.isEmpty()) {
         key.append(' ');
       }
-      key.append(INVISIBLES.normalize(QUOTES.normalize(term.normalized())));
+      key.append(foldWord(term));
     }
     return key.toString();
+  }
+
+  /**
+   * Splits a text into its UAX&#160;#29 word tokens, each folded as
+   * {@link #foldKey(CharSequence)} folds it, so a name occurs in the text where the keys of
+   * consecutive words, joined by one space, equal the name's match key. A token that folds to
+   * nothing is left out.
+   *
+   * @param text The text to split. Must not be {@code null}.
+   * @return The folded words with their spans in the text, left to right.
+   */
+  static List<FoldedWord> foldWords(CharSequence text) {
+    final List<FoldedWord> words = new ArrayList<>();
+    for (final Term term : FOLD.analyze(text)) {
+      final String key = foldWord(term);
+      if (!key.isEmpty()) {
+        words.add(new FoldedWord(term.span(), key));
+      }
+    }
+    return words;
+  }
+
+  /**
+   * {@return one word token folded by {@link #FOLD}, with apostrophes folded and invisible
+   * format characters removed}
+   *
+   * @param term The word token.
+   */
+  private static String foldWord(Term term) {
+    return INVISIBLES.normalize(QUOTES.normalize(term.normalized())).toString();
+  }
+
+  /**
+   * One word token of a text, folded as names are.
+   *
+   * @param span The span of the token in the text.
+   * @param key  The folded token, never empty.
+   */
+  record FoldedWord(Span span, String key) {
   }
 
   /**
