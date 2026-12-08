@@ -357,8 +357,8 @@ public final class WndbReader {
    * @param filePos    The part-of-speech file pair.
    * @param rawSynsets The resolved synset table, for offset validation.
    * @param senses     The accumulating sense-order map.
-   * @throws InvalidFormatException Thrown if the line is malformed or references an unknown
-   *     offset.
+   * @throws InvalidFormatException Thrown if the line is malformed, references an unknown
+   *     offset, or references a synset that does not list the lemma.
    */
   private static void parseIndexLine(String line, String fileName, int lineNumber,
                                      FilePos filePos, Map<String, RawSynset> rawSynsets,
@@ -403,14 +403,20 @@ public final class WndbReader {
       throw malformed(fileName, lineNumber, "Synset count " + synsetCount
           + " exceeds the available offset fields");
     }
+    final String foldedLemma = LemmaFolding.fold(lemma);
     final List<String> order = new ArrayList<>(synsetCount);
     for (int i = 0; i < synsetCount; i++) {
       final String offset = tokens.next("synset_offset");
       parseOffset(offset, tokens);
       final String synsetId = synsetId(offset, filePos.posChar);
-      if (!rawSynsets.containsKey(synsetId)) {
+      final RawSynset synset = rawSynsets.get(synsetId);
+      if (synset == null) {
         throw malformed(fileName, lineNumber, "Lemma " + lemma + " references offset " + offset
             + " with no data." + filePos.suffix + " line");
+      }
+      if (!synset.lists(foldedLemma)) {
+        throw malformed(fileName, lineNumber, "Lemma " + lemma + " references offset " + offset
+            + " whose data." + filePos.suffix + " line does not list it");
       }
       if (order.contains(synsetId)) {
         throw malformed(fileName, lineNumber, "Duplicate synset offset " + offset);
@@ -781,6 +787,21 @@ public final class WndbReader {
       this.pointers = pointers;
       this.fileName = fileName;
       this.lineNumber = lineNumber;
+    }
+
+    /**
+     * Tests whether this synset lists a lemma.
+     *
+     * @param foldedLemma The lemma, folded with {@link LemmaFolding#fold(String)}.
+     * @return {@code true} if one of the synset's words folds to {@code foldedLemma}.
+     */
+    private boolean lists(String foldedLemma) {
+      for (final String lemma : lemmas) {
+        if (foldedLemma.equals(LemmaFolding.fold(lemma))) {
+          return true;
+        }
+      }
+      return false;
     }
   }
 
