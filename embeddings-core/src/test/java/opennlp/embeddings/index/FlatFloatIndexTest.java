@@ -18,8 +18,10 @@ package opennlp.embeddings.index;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HexFormat;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
@@ -27,6 +29,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import opennlp.tools.util.InvalidFormatException;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -52,6 +55,31 @@ class FlatFloatIndexTest {
     assertEquals(Math.sqrt(0.5), hits.get(1).score(), 1e-12);
     assertEquals("y", hits.get(2).id());
     assertEquals(0.0, hits.get(2).score(), 1e-12);
+  }
+
+  /**
+   * Rows orthogonal to the query score exactly zero whatever their signs, as does a zero row, so
+   * they tie and keep the order they were added in.
+   */
+  @Test
+  void testOrthogonalRowsTieAtZeroInInsertionOrder() {
+    final FlatFloatIndex index = new FlatFloatIndex(4);
+    index.add("up", new float[] {0f, 1f, 0f, 0f});
+    index.add("back", new float[] {-1f, 0f, 0f, 0f});
+    index.add("down", new float[] {0f, -1f, 0f, 0f});
+    index.add("same", new float[] {2f, 0f, 0f, 0f});
+    index.add("zero", new float[] {0f, 0f, 0f, 0f});
+    index.add("far", new float[] {0f, 0f, -3f, 5f});
+    index.freeze();
+
+    assertEquals(List.of(
+            new VectorIndex.Hit("same", 1.0),
+            new VectorIndex.Hit("up", 0.0),
+            new VectorIndex.Hit("down", 0.0),
+            new VectorIndex.Hit("zero", 0.0),
+            new VectorIndex.Hit("far", 0.0),
+            new VectorIndex.Hit("back", -1.0)),
+        index.topK(new float[] {1f, 0f, 0f, 0f}, 6));
   }
 
   @Test
@@ -120,6 +148,28 @@ class FlatFloatIndexTest {
         () -> reloaded.add("new", new float[] {0f, 0f, 1f}));
   }
 
+  /**
+   * Pins the bytes of a written index: the big-endian vector file, the UTF-8 ids with a line
+   * feed after each, and the ASCII manifest of SHA-256 checksums, the same on every platform.
+   */
+  @Test
+  void testTheWrittenFilesFollowTheDocumentedLayout(@TempDir Path dir) throws IOException {
+    final FlatFloatIndex index = new FlatFloatIndex(2);
+    index.add("Alice", new float[] {1f, 0f});
+    index.add("\u5973\u738b", new float[] {0.5f, -2f});
+    index.freeze();
+    index.write(dir);
+
+    assertEquals("4f4e463100000002000000023f800000000000003f000000c0000000",
+        HexFormat.of().formatHex(Files.readAllBytes(dir.resolve(FlatFloatIndex.VECTORS_FILE))));
+    assertArrayEquals("Alice\n\u5973\u738b\n".getBytes(StandardCharsets.UTF_8),
+        Files.readAllBytes(dir.resolve(FlatFloatIndex.IDS_FILE)));
+    assertEquals("OPENNLP-VECTOR-INDEX-1\n"
+            + "vectors=fa111dcd92c8a34672ac69b4893e900b3676841b05b683db2dcffd45b712e050\n"
+            + "ids=556ceeb53d6cf466ed86013d90d4e1e5cbab8be9ccc56d1526674699f1068540\n",
+        Files.readString(dir.resolve(FlatFloatIndex.MANIFEST_FILE), StandardCharsets.US_ASCII));
+  }
+
   @Test
   void testWritingRequiresAFrozenNonEmptyIndex(@TempDir Path dir) {
     final FlatFloatIndex building = new FlatFloatIndex(2);
@@ -128,14 +178,33 @@ class FlatFloatIndexTest {
 
     final FlatFloatIndex empty = new FlatFloatIndex(2);
     empty.freeze();
-    assertThrows(IllegalStateException.class, () -> empty.write(dir));
-    assertThrows(IllegalArgumentException.class, () -> empty.write(null));
+    final IllegalStateException emptyError =
+        assertThrows(IllegalStateException.class, () -> empty.write(dir));
+    assertEquals("An empty index cannot be persisted", emptyError.getMessage());
+    final IllegalArgumentException nullError =
+        assertThrows(IllegalArgumentException.class, () -> empty.write(null));
+    assertEquals("directory must not be null", nullError.getMessage());
   }
 
   @Test
   void testReadRejectsAMissingFile(@TempDir Path dir) {
-    assertThrows(IllegalArgumentException.class, () -> FlatFloatIndex.read(dir));
-    assertThrows(IllegalArgumentException.class, () -> FlatFloatIndex.read(null));
+    final IllegalArgumentException missing =
+        assertThrows(IllegalArgumentException.class, () -> FlatFloatIndex.read(dir));
+    assertEquals("Index directory " + dir + " does not contain vectors.f32, ids.txt, and "
+        + "manifest.sha256", missing.getMessage());
+    final IllegalArgumentException nullError =
+        assertThrows(IllegalArgumentException.class, () -> FlatFloatIndex.read(null));
+    assertEquals("directory must not be null", nullError.getMessage());
+  }
+
+  @Test
+  void testReadRejectsAPathThatIsNotADirectory(@TempDir Path dir) throws IOException {
+    final Path file = Files.writeString(dir.resolve("index.txt"), "not an index");
+
+    final IllegalArgumentException e =
+        assertThrows(IllegalArgumentException.class, () -> FlatFloatIndex.read(file));
+    assertEquals("Index directory does not exist or is not a directory: " + file,
+        e.getMessage());
   }
 
   @Test
@@ -146,8 +215,7 @@ class FlatFloatIndexTest {
     index.freeze();
     index.write(dir);
     final byte[] vectors = Files.readAllBytes(dir.resolve(FlatFloatIndex.VECTORS_FILE));
-    IndexFiles.write(dir, FlatFloatIndex.VECTORS_FILE, FlatFloatIndex.IDS_FILE,
-        List.of("a", "a"), file -> Files.write(file, vectors));
+    files(dir).write(List.of("a", "a"), file -> Files.write(file, vectors));
 
     assertThrows(InvalidFormatException.class, () -> FlatFloatIndex.read(dir));
   }
@@ -159,8 +227,7 @@ class FlatFloatIndexTest {
     index.freeze();
     index.write(dir);
     final byte[] vectors = Files.readAllBytes(dir.resolve(FlatFloatIndex.VECTORS_FILE));
-    IndexFiles.write(dir, FlatFloatIndex.VECTORS_FILE, FlatFloatIndex.IDS_FILE,
-        List.of("a", "one-extra-id"), file -> Files.write(file, vectors));
+    files(dir).write(List.of("a", "one-extra-id"), file -> Files.write(file, vectors));
 
     final InvalidFormatException e =
         assertThrows(InvalidFormatException.class, () -> FlatFloatIndex.read(dir));
@@ -188,16 +255,14 @@ class FlatFloatIndexTest {
     final Path vectors = dir.resolve(FlatFloatIndex.VECTORS_FILE);
     final byte[] bytes = Files.readAllBytes(vectors);
     final byte[] truncated = java.util.Arrays.copyOf(bytes, bytes.length - 1);
-    IndexFiles.write(dir, FlatFloatIndex.VECTORS_FILE, FlatFloatIndex.IDS_FILE, List.of("a"),
-        file -> Files.write(file, truncated));
+    files(dir).write(List.of("a"), file -> Files.write(file, truncated));
 
     assertThrows(InvalidFormatException.class, () -> FlatFloatIndex.read(dir));
   }
 
   @Test
   void testReadRejectsATruncatedHeader(@TempDir Path dir) throws IOException {
-    IndexFiles.write(dir, FlatFloatIndex.VECTORS_FILE, FlatFloatIndex.IDS_FILE, List.of("a"),
-        file -> Files.write(file, new byte[] {0x4f}));
+    files(dir).write(List.of("a"), file -> Files.write(file, new byte[] {0x4f}));
 
     assertThrows(InvalidFormatException.class, () -> FlatFloatIndex.read(dir));
   }
@@ -210,8 +275,7 @@ class FlatFloatIndexTest {
     file.putInt(1);
     file.putFloat(1f);
     file.putFloat(0f);
-    IndexFiles.write(dir, FlatFloatIndex.VECTORS_FILE, FlatFloatIndex.IDS_FILE, List.of("Alice"),
-        path -> Files.write(path, file.array()));
+    files(dir).write(List.of("Alice"), path -> Files.write(path, file.array()));
 
     assertThrows(InvalidFormatException.class, () -> FlatFloatIndex.read(dir));
   }
@@ -222,10 +286,27 @@ class FlatFloatIndexTest {
     header.put(new byte[] {'O', 'N', 'F', '1'});
     header.putInt(2);
     header.putInt(Integer.MAX_VALUE);
-    IndexFiles.write(dir, FlatFloatIndex.VECTORS_FILE, FlatFloatIndex.IDS_FILE, List.of("Alice"),
-        path -> Files.write(path, header.array()));
+    files(dir).write(List.of("Alice"), path -> Files.write(path, header.array()));
 
     assertThrows(InvalidFormatException.class, () -> FlatFloatIndex.read(dir));
+  }
+
+  /**
+   * A header that declares more floats than one array holds is an invalid shape, even when the
+   * count fits in an {@code int}.
+   */
+  @Test
+  void testReadRejectsAShapeBeyondOneArray(@TempDir Path dir) throws IOException {
+    final ByteBuffer header = ByteBuffer.allocate(3 * Integer.BYTES);
+    header.put(new byte[] {'O', 'N', 'F', '1'});
+    header.putInt(2);
+    header.putInt(1_073_741_820);
+    files(dir).write(List.of("Alice"), path -> Files.write(path, header.array()));
+
+    final InvalidFormatException e =
+        assertThrows(InvalidFormatException.class, () -> FlatFloatIndex.read(dir));
+    assertEquals(dir.resolve(FlatFloatIndex.VECTORS_FILE) + " declares an invalid shape: "
+        + "1073741820 rows of dimension 2", e.getMessage());
   }
 
   @Test
@@ -237,8 +318,7 @@ class FlatFloatIndexTest {
     final Path vectorsFile = dir.resolve(FlatFloatIndex.VECTORS_FILE);
     final byte[] vectors = Files.readAllBytes(vectorsFile);
     final byte[] extended = java.util.Arrays.copyOf(vectors, vectors.length + 1);
-    IndexFiles.write(dir, FlatFloatIndex.VECTORS_FILE, FlatFloatIndex.IDS_FILE, List.of("Alice"),
-        path -> Files.write(path, extended));
+    files(dir).write(List.of("Alice"), path -> Files.write(path, extended));
 
     assertThrows(InvalidFormatException.class, () -> FlatFloatIndex.read(dir));
   }
@@ -253,8 +333,7 @@ class FlatFloatIndexTest {
     final Path vectorsFile = dir.resolve(FlatFloatIndex.VECTORS_FILE);
     final byte[] bytes = Files.readAllBytes(vectorsFile);
     ByteBuffer.wrap(bytes).putFloat(12, Float.NaN);
-    IndexFiles.write(dir, FlatFloatIndex.VECTORS_FILE, FlatFloatIndex.IDS_FILE, List.of("a"),
-        file -> Files.write(file, bytes));
+    files(dir).write(List.of("a"), file -> Files.write(file, bytes));
 
     assertThrows(InvalidFormatException.class, () -> FlatFloatIndex.read(dir));
   }
@@ -265,9 +344,13 @@ class FlatFloatIndexTest {
     header.put(new byte[] {'O', 'N', 'F', '1'});
     header.putInt(2);
     header.putInt(0);
-    IndexFiles.write(dir, FlatFloatIndex.VECTORS_FILE, FlatFloatIndex.IDS_FILE, List.of(),
-        file -> Files.write(file, header.array()));
+    files(dir).write(List.of(), file -> Files.write(file, header.array()));
 
     assertThrows(InvalidFormatException.class, () -> FlatFloatIndex.read(dir));
+  }
+
+  /** {@return the index files of a flat index directory} */
+  private IndexFiles files(Path directory) {
+    return new IndexFiles(directory, FlatFloatIndex.VECTORS_FILE, FlatFloatIndex.IDS_FILE);
   }
 }

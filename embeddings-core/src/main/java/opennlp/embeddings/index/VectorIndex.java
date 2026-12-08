@@ -18,7 +18,6 @@ package opennlp.embeddings.index;
 
 import java.util.List;
 
-import opennlp.tools.util.StringUtil;
 import opennlp.tools.util.java.Experimental;
 
 /**
@@ -39,8 +38,8 @@ public interface VectorIndex {
   /**
    * A query result: an indexed id and its cosine similarity to the query.
    *
-   * @param id    The indexed id. Must not be {@code null} or blank and must not contain a carriage
-   *              return or line feed.
+   * @param id    The indexed id. Must not be {@code null} or blank, and must not contain a
+   *              carriage return, a line feed, or a surrogate that is not part of a pair.
    * @param score The cosine similarity, in {@code [-1, 1]}.
    */
   record Hit(String id, double score) {
@@ -51,14 +50,9 @@ public interface VectorIndex {
      * @throws IllegalArgumentException Thrown if {@code id} or {@code score} is invalid.
      */
     public Hit {
-      if (StringUtil.isUnicodeBlank(id)) {
-        throw new IllegalArgumentException("Id must not be null or blank");
-      }
-      if (id.indexOf('\n') >= 0 || id.indexOf('\r') >= 0) {
-        throw new IllegalArgumentException("Id must not contain a carriage return or line feed");
-      }
+      IndexQueries.checkedId(id);
       if (!Double.isFinite(score) || score < -1.0 || score > 1.0) {
-        throw new IllegalArgumentException("Score must be finite and between -1 and 1, got "
+        throw new IllegalArgumentException("score must be finite and between -1 and 1, got "
             + score);
       }
     }
@@ -68,11 +62,14 @@ public interface VectorIndex {
    * Adds a vector under an id during the build phase.
    *
    * @param id     The vector's id. Must not be {@code null} or blank, must not contain a carriage
-   *               return or line feed, and must not already be indexed.
+   *               return, a line feed, or a surrogate that is not part of a pair, and must not
+   *               already be indexed.
    * @param vector The vector. Must not be {@code null}, must have the index's dimension, and
    *               every value must be finite. The array is copied.
    * @throws IllegalArgumentException Thrown if {@code id} or {@code vector} is invalid.
-   * @throws IllegalStateException Thrown if the index is frozen.
+   * @throws IllegalStateException Thrown if the index is frozen or full. An implementation that
+   *     joins the vectors into one float array is full at
+   *     {@code (Integer.MAX_VALUE - 8) / dimension()} vectors.
    */
   void add(String id, float[] vector);
 

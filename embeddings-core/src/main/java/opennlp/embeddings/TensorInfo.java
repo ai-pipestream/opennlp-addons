@@ -23,7 +23,8 @@ import opennlp.tools.util.java.Experimental;
 
 /**
  * Header metadata for one tensor in a safetensors file, as declared by the file's own JSON
- * header. Carries no data; {@link SafetensorsFile#readFloats(String)} resolves the bytes.
+ * header. Carries no data; {@link SafetensorsFile#readFloats(String)} and
+ * {@link SafetensorsFile#readInts(String)} resolve the bytes.
  *
  * <p>Warning: Experimental new feature; the API might change in a later release.</p>
  *
@@ -35,6 +36,7 @@ import opennlp.tools.util.java.Experimental;
  * @param dataOffsetBegin  Start byte offset into the file's data section (relative to the end
  *                         of the header, not the start of the file).
  * @param dataOffsetEnd    End byte offset (exclusive) into the data section.
+ * @since 3.0.0
  */
 @Experimental
 public record TensorInfo(String name, String dtype, int[] shape, long dataOffsetBegin,
@@ -79,8 +81,9 @@ public record TensorInfo(String name, String dtype, int[] shape, long dataOffset
   /**
    * {@return the number of elements the tensor holds, the product of {@link #shape()}}
    *
-   * @throws IllegalArgumentException Thrown if the product overflows a {@code long}, which only
-   *     a crafted header can produce.
+   * @throws IllegalArgumentException Thrown if the product overflows a {@code long}.
+   *     {@link SafetensorsFile#read(java.nio.file.Path)} rejects such a header, so only a record
+   *     built directly can hold such a shape.
    */
   public long elementCount() {
     long count = 1;

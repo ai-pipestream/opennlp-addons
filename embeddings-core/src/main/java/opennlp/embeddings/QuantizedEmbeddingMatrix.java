@@ -30,10 +30,11 @@ import java.util.Arrays;
 
 import opennlp.tools.commons.ThreadSafe;
 import opennlp.tools.util.InvalidFormatException;
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.java.Experimental;
 
 /**
- * An embedding matrix quantized to {@code 2}-{@code 4} bits per dimension using an MSE-oriented
+ * An embedding matrix quantized to {@code 2} to {@code 4} bits per dimension using an MSE-oriented
  * variant of TurboQuant (Zandieh, Daliri, Hadian, Mirrokni,
  * <a href="https://arxiv.org/abs/2504.19874"><i>TurboQuant: Online Vector Quantization with
  * Near-optimal Distortion Rate</i></a>). Each row is transformed by a seeded
@@ -47,7 +48,22 @@ import opennlp.tools.util.java.Experimental;
  * paper's unbiased inner-product estimator.</p>
  *
  * <p>The storage is {@code bits} per <em>padded</em> dimension plus two doubles per row for the
- * fitted scale and decoded norm. The rotation pads each row to the next power of two.</p>
+ * fitted scale and decoded norm, and a float per row when pooling weights are stored. The
+ * rotation pads each row to the next power of two.</p>
+ *
+ * <p>The grid is symmetric around zero and has no zero point: a row's only free parameter is
+ * its scale. A standardized coordinate is encoded to the nearest grid level, a value exactly
+ * between two levels to the lower one, and a value beyond the outermost level to that level;
+ * the least-squares scale then absorbs the clamping. In rotated space the decoded row is
+ * therefore the projection of the original row onto the decoded direction; dropping the padding
+ * can only shorten it, so a decoded row is never longer than the original.
+ * For rows whose rotated coordinates are near standard normal, which the rotation makes typical
+ * rows, the mean cosine between a row and its decoded row is about 0.94 at 2 bits, 0.98 at 3
+ * bits and 0.995 at 4 bits. The rotation is fixed by the seed and does not adapt to the data:
+ * a row that the rotation maps onto a few coordinates reconstructs worse. A row of 256
+ * dimensions that it maps onto a single coordinate keeps a cosine of only about 0.2 at 2 bits,
+ * 0.48 at 3 bits and 0.8 at 4 bits. Such rows are improbable in a real table, and
+ * {@link ModelQuantizer} reports the mean cosine it measures on the written file.</p>
  *
  * <p>Rows live in <b>rotated space</b>. The rotation is
  * orthonormal, so dot products and norms of rotated vectors equal those of the originals, and
@@ -64,12 +80,12 @@ import opennlp.tools.util.java.Experimental;
  * <p>Instances are immutable and safe for concurrent use after construction.</p>
  *
  * <p>Warning: Experimental new feature; the API might change in a later release.</p>
+ *
+ * @since 3.0.0
  */
 @Experimental
 @ThreadSafe
 public final class QuantizedEmbeddingMatrix {
-
-  private static final String FILE_NULL = "File must not be null";
 
   /** The smallest supported bit width. */
   public static final int MIN_BITS = GaussianQuantizer.MIN_BITS;
@@ -77,7 +93,8 @@ public final class QuantizedEmbeddingMatrix {
   /** The largest supported bit width. */
   public static final int MAX_BITS = GaussianQuantizer.MAX_BITS;
 
-  // "ONQ2": OpenNLP quantized matrix, format 2. Version 2 stores scales and norms as doubles.
+  // "ONQ2": the four ASCII bytes that open a file of this format, version 2. The reader accepts
+  // only this version.
   private static final int MAGIC = 0x4F4E5132;
 
   private final int rowCount;
@@ -94,9 +111,9 @@ public final class QuantizedEmbeddingMatrix {
   // rowBytes region, little-endian within the region.
   private final byte[] codes;
   // The L2 norm of each decoded original-space row. Quantization noise leaves some energy in
-  // the padding coordinates, which truncation drops, so this is computed during quantization
-  // time (one inverse rotation per row) and stored in the file rather than recomputed from the
-  // codes on load.
+  // the padding coordinates, which truncation drops, so this is computed at quantization time
+  // (one inverse rotation per row) and stored in the file rather than recomputed from the codes
+  // on load.
   private final double[] decodedNorms;
   // Optional per-row pooling weights stored alongside the matrix, so a quantized file can
   // fully replace a safetensors file that bundled a "weights" tensor; null when absent. The
@@ -140,17 +157,11 @@ public final class QuantizedEmbeddingMatrix {
    */
   public static QuantizedEmbeddingMatrix quantize(float[] rowMajor, int rowCount, int dimension,
                                                   int bits, long seed) {
-    if (rowMajor == null) {
-      throw new IllegalArgumentException("RowMajor must not be null");
-    }
-    if (rowCount < 1) {
-      throw new IllegalArgumentException("RowCount must be at least 1, got " + rowCount);
-    }
-    if (dimension < 1) {
-      throw new IllegalArgumentException("Dimension must be at least 1, got " + dimension);
-    }
+    ParamChecks.requireNonNullArg(rowMajor, "rowMajor");
+    ParamChecks.requirePositive(rowCount, "rowCount");
+    ParamChecks.requirePositive(dimension, "dimension");
     if (rowMajor.length != (long) rowCount * dimension) {
-      throw new IllegalArgumentException("RowMajor has " + rowMajor.length + " floats but "
+      throw new IllegalArgumentException("rowMajor has " + rowMajor.length + " floats but "
           + rowCount + " rows of dimension " + dimension + " need "
           + ((long) rowCount * dimension));
     }
@@ -183,7 +194,7 @@ public final class QuantizedEmbeddingMatrix {
       if (norm == 0) {
         // A zero row has no direction; a zero scale decodes it to zero whatever the codes say,
         // and encoding zeros keeps the bytes deterministic.
-        scales[row] = 0f;
+        scales[row] = 0.0;
         final int zeroCode = quantizer.encode(0f);
         for (int i = 0; i < paddedDimension; i++) {
           writeCode(codes, row * rowBytes, bits, i, zeroCode);
@@ -253,7 +264,7 @@ public final class QuantizedEmbeddingMatrix {
           codes, decodedNorms, null);
     }
     if (weights.length != rowCount) {
-      throw new IllegalArgumentException("Weights has " + weights.length + " values but this "
+      throw new IllegalArgumentException("weights has " + weights.length + " values but this "
           + "matrix has " + rowCount + " rows");
     }
     for (int row = 0; row < rowCount; row++) {
@@ -345,11 +356,9 @@ public final class QuantizedEmbeddingMatrix {
    *     length.
    */
   public double[] rotate(float[] vector) {
-    if (vector == null) {
-      throw new IllegalArgumentException("Vector must not be null");
-    }
+    ParamChecks.requireNonNullArg(vector, "vector");
     if (vector.length != dimension) {
-      throw new IllegalArgumentException("Vector has length " + vector.length
+      throw new IllegalArgumentException("vector has length " + vector.length
           + " but this matrix has dimension " + dimension);
     }
     final double[] padded = new double[paddedDimension];
@@ -385,11 +394,9 @@ public final class QuantizedEmbeddingMatrix {
    *     length.
    */
   public double[] toOriginal(double[] rotated) {
-    if (rotated == null) {
-      throw new IllegalArgumentException("Rotated must not be null");
-    }
+    ParamChecks.requireNonNullArg(rotated, "rotated");
     if (rotated.length != paddedDimension) {
-      throw new IllegalArgumentException("Rotated has length " + rotated.length
+      throw new IllegalArgumentException("rotated has length " + rotated.length
           + " but this matrix's padded dimension is " + paddedDimension);
     }
     final double[] copy = rotated.clone();
@@ -410,11 +417,9 @@ public final class QuantizedEmbeddingMatrix {
    */
   public void addRowRotated(int row, float weight, double[] sum) {
     requireRow(row);
-    if (sum == null) {
-      throw new IllegalArgumentException("Sum must not be null");
-    }
+    ParamChecks.requireNonNullArg(sum, "sum");
     if (sum.length != paddedDimension) {
-      throw new IllegalArgumentException("Sum has length " + sum.length
+      throw new IllegalArgumentException("sum has length " + sum.length
           + " but this matrix's padded dimension is " + paddedDimension);
     }
     final double scaledWeight = scales[row] * weight;
@@ -439,11 +444,9 @@ public final class QuantizedEmbeddingMatrix {
    */
   public double dotRotated(int row, double[] rotatedQuery) {
     requireRow(row);
-    if (rotatedQuery == null) {
-      throw new IllegalArgumentException("RotatedQuery must not be null");
-    }
+    ParamChecks.requireNonNullArg(rotatedQuery, "rotatedQuery");
     if (rotatedQuery.length != paddedDimension) {
-      throw new IllegalArgumentException("RotatedQuery has length " + rotatedQuery.length
+      throw new IllegalArgumentException("rotatedQuery has length " + rotatedQuery.length
           + " but this matrix's padded dimension is " + paddedDimension);
     }
     final int base = row * rowBytes;
@@ -491,7 +494,7 @@ public final class QuantizedEmbeddingMatrix {
    */
   private void requireRow(int row) {
     if (row < 0 || row >= rowCount) {
-      throw new IllegalArgumentException("Row must be between 0 and " + (rowCount - 1)
+      throw new IllegalArgumentException("row must be between 0 and " + (rowCount - 1)
           + ", got " + row);
     }
   }
@@ -505,9 +508,7 @@ public final class QuantizedEmbeddingMatrix {
    * @throws IOException Thrown if writing fails.
    */
   public void write(Path file) throws IOException {
-    if (file == null) {
-      throw new IllegalArgumentException(FILE_NULL);
-    }
+    ParamChecks.requireNonNullArg(file, "file");
     try (OutputStream out = Files.newOutputStream(file);
          DataOutputStream data = new DataOutputStream(new BufferedOutputStream(out))) {
       data.writeInt(MAGIC);
@@ -548,9 +549,7 @@ public final class QuantizedEmbeddingMatrix {
    * @throws IOException Thrown if reading fails.
    */
   public static QuantizedEmbeddingMatrix read(Path file) throws IOException {
-    if (file == null) {
-      throw new IllegalArgumentException(FILE_NULL);
-    }
+    ParamChecks.requireNonNullArg(file, "file");
     try (InputStream in = Files.newInputStream(file);
          DataInputStream data = new DataInputStream(new BufferedInputStream(in))) {
       final int magic = data.readInt();

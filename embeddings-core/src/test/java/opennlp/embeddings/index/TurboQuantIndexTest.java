@@ -21,8 +21,10 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 
@@ -32,6 +34,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import opennlp.embeddings.QuantizedEmbeddingMatrix;
 import opennlp.tools.util.InvalidFormatException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -115,6 +118,54 @@ class TurboQuantIndexTest {
         "recall@" + k + " at " + bits + " bits: " + recall);
   }
 
+  /**
+   * A quantized score is the cosine between the query and the row as the quantized file decodes
+   * it, so an exact index over the decoded rows gives every row the same score, to float
+   * rounding.
+   */
+  @ParameterizedTest
+  @ValueSource(ints = {2, 3, 4})
+  void testScoresAreExactCosinesOfTheDecodedRows(int bits, @TempDir Path dir)
+      throws IOException {
+    final TurboQuantIndex quantized = quantized(collection(), bits);
+    quantized.write(dir);
+    final QuantizedEmbeddingMatrix matrix =
+        QuantizedEmbeddingMatrix.read(dir.resolve(TurboQuantIndex.VECTORS_FILE));
+    final FlatFloatIndex decoded = new FlatFloatIndex(DIMENSION);
+    for (int row = 0; row < matrix.rowCount(); row++) {
+      decoded.add("v" + row, matrix.decodeRow(row));
+    }
+    decoded.freeze();
+
+    final Random random = new Random(SEED + 2);
+    for (int q = 0; q < 10; q++) {
+      final float[] query = new float[DIMENSION];
+      for (int d = 0; d < DIMENSION; d++) {
+        query[d] = (float) random.nextGaussian();
+      }
+      final Map<String, Double> quantizedScores = new HashMap<>();
+      for (final VectorIndex.Hit hit : quantized.topK(query, COUNT)) {
+        quantizedScores.put(hit.id(), hit.score());
+      }
+      for (final VectorIndex.Hit hit : decoded.topK(query, COUNT)) {
+        assertEquals(hit.score(), quantizedScores.get(hit.id()), 1e-6, hit.id());
+      }
+    }
+  }
+
+  @Test
+  void testAZeroRowScoresZeroAfterReload(@TempDir Path dir) throws IOException {
+    final TurboQuantIndex index = new TurboQuantIndex(3, 4, 42);
+    index.add("Alice", new float[] {1f, 0f, 0f});
+    index.add("blank", new float[] {0f, 0f, 0f});
+    index.freeze();
+    index.write(dir);
+
+    final List<VectorIndex.Hit> hits = TurboQuantIndex.read(dir).topK(new float[] {2f, 0f, 0f}, 2);
+    assertEquals(List.of("Alice", "blank"), hits.stream().map(VectorIndex.Hit::id).toList());
+    assertEquals(0.0, hits.get(1).score());
+  }
+
   @Test
   void testWriteReadRoundTripPreservesScores(@TempDir Path dir) throws IOException {
     final float[][] vectors = collection();
@@ -138,8 +189,12 @@ class TurboQuantIndexTest {
 
     final TurboQuantIndex empty = new TurboQuantIndex(DIMENSION, 4, 42);
     empty.freeze();
-    assertThrows(IllegalStateException.class, () -> empty.write(dir));
-    assertThrows(IllegalArgumentException.class, () -> empty.write(null));
+    final IllegalStateException emptyError =
+        assertThrows(IllegalStateException.class, () -> empty.write(dir));
+    assertEquals("An empty index cannot be persisted", emptyError.getMessage());
+    final IllegalArgumentException nullError =
+        assertThrows(IllegalArgumentException.class, () -> empty.write(null));
+    assertEquals("directory must not be null", nullError.getMessage());
   }
 
   /**
@@ -191,13 +246,20 @@ class TurboQuantIndexTest {
 
     final TurboQuantIndex empty = new TurboQuantIndex(DIMENSION, 4, 42);
     empty.freeze();
-    assertThrows(IllegalStateException.class, empty::bytesPerVector);
+    final IllegalStateException e = assertThrows(IllegalStateException.class,
+        empty::bytesPerVector);
+    assertEquals("An empty index stores no vectors", e.getMessage());
   }
 
   @Test
   void testReadRejectsAMissingFile(@TempDir Path dir) {
-    assertThrows(IllegalArgumentException.class, () -> TurboQuantIndex.read(dir));
-    assertThrows(IllegalArgumentException.class, () -> TurboQuantIndex.read(null));
+    final IllegalArgumentException missing =
+        assertThrows(IllegalArgumentException.class, () -> TurboQuantIndex.read(dir));
+    assertEquals("Index directory " + dir + " does not contain vectors.onq, ids.txt, and "
+        + "manifest.sha256", missing.getMessage());
+    final IllegalArgumentException nullError =
+        assertThrows(IllegalArgumentException.class, () -> TurboQuantIndex.read(null));
+    assertEquals("directory must not be null", nullError.getMessage());
   }
 
   /**
@@ -217,8 +279,7 @@ class TurboQuantIndexTest {
     index.write(dir);
     final byte[] vectors = Files.readAllBytes(dir.resolve(TurboQuantIndex.VECTORS_FILE));
     final byte[] truncated = Arrays.copyOf(vectors, length);
-    IndexFiles.write(dir, TurboQuantIndex.VECTORS_FILE, TurboQuantIndex.IDS_FILE,
-        List.of("Alice"), file -> Files.write(file, truncated));
+    files(dir).write(List.of("Alice"), file -> Files.write(file, truncated));
 
     final InvalidFormatException error = assertThrows(InvalidFormatException.class,
         () -> TurboQuantIndex.read(dir));
@@ -234,8 +295,7 @@ class TurboQuantIndexTest {
     final List<String> ids = Files.readAllLines(dir.resolve(TurboQuantIndex.IDS_FILE));
     final byte[] vectors = Files.readAllBytes(dir.resolve(TurboQuantIndex.VECTORS_FILE));
     ids.set(1, ids.get(0));
-    IndexFiles.write(dir, TurboQuantIndex.VECTORS_FILE, TurboQuantIndex.IDS_FILE, ids,
-        file -> Files.write(file, vectors));
+    files(dir).write(ids, file -> Files.write(file, vectors));
 
     assertThrows(InvalidFormatException.class, () -> TurboQuantIndex.read(dir));
   }
@@ -247,8 +307,7 @@ class TurboQuantIndexTest {
     final byte[] vectors = Files.readAllBytes(dir.resolve(TurboQuantIndex.VECTORS_FILE));
     final List<String> ids = Files.readAllLines(dir.resolve(TurboQuantIndex.IDS_FILE));
     ids.add("one-extra-id");
-    IndexFiles.write(dir, TurboQuantIndex.VECTORS_FILE, TurboQuantIndex.IDS_FILE, ids,
-        file -> Files.write(file, vectors));
+    files(dir).write(ids, file -> Files.write(file, vectors));
 
     final InvalidFormatException e =
         assertThrows(InvalidFormatException.class, () -> TurboQuantIndex.read(dir));
@@ -267,8 +326,15 @@ class TurboQuantIndexTest {
   }
 
   @ParameterizedTest
-  @ValueSource(ints = {0, 1, 5, 32})
+  @ValueSource(ints = {Integer.MIN_VALUE, -1, 0, 1, 5, 32})
   void testAnUnsupportedBitWidthIsRejected(int bits) {
-    assertThrows(IllegalArgumentException.class, () -> new TurboQuantIndex(DIMENSION, bits, 42));
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> new TurboQuantIndex(DIMENSION, bits, 42));
+    assertEquals("bits must be between 2 and 4, got " + bits, e.getMessage());
+  }
+
+  /** {@return the index files of a quantized index directory} */
+  private IndexFiles files(Path directory) {
+    return new IndexFiles(directory, TurboQuantIndex.VECTORS_FILE, TurboQuantIndex.IDS_FILE);
   }
 }

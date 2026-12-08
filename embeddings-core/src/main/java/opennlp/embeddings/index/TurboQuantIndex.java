@@ -16,13 +16,13 @@
  */
 package opennlp.embeddings.index;
 
-import java.io.EOFException;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 
 import opennlp.embeddings.QuantizedEmbeddingMatrix;
 import opennlp.tools.util.InvalidFormatException;
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.java.Experimental;
 
 /**
@@ -38,16 +38,19 @@ import opennlp.tools.util.java.Experimental;
  * After {@link #freeze()}, a safely published index answers concurrent
  * {@link #topK(float[], int)} calls from any number of threads.</p>
  *
+ * <p>It holds at most {@code (Integer.MAX_VALUE - 8) / dimension} vectors: while building, it
+ * keeps a float copy of each, and freezing joins them into one float array.</p>
+ *
  * <p>A frozen, non-empty index persists as a directory containing the quantized matrix
- * ({@value #VECTORS_FILE}), the ids in row order ({@value #IDS_FILE}), and a checksum manifest
- * ({@value #MANIFEST_FILE}); {@link #read(Path)} loads it back frozen.</p>
+ * ({@value #VECTORS_FILE}), the ids in row order ({@value #IDS_FILE}), and a SHA-256 checksum
+ * manifest ({@value #MANIFEST_FILE}); {@link #read(Path)} loads it back frozen.</p>
  *
  * <p>Warning: Experimental new feature; the API might change in a later release.</p>
  */
 @Experimental
 public final class TurboQuantIndex implements VectorIndex {
 
-  private static final String DIRECTORY_NULL = "Directory must not be null";
+  private static final String DIRECTORY = "directory";
   private static final String NOT_FROZEN = "The index is not frozen; freeze() ends the build phase";
 
   /** The quantized vectors of a persisted index, in the TurboQuant file format. */
@@ -70,7 +73,8 @@ public final class TurboQuantIndex implements VectorIndex {
   /**
    * Creates an empty index.
    *
-   * @param dimension The dimension every vector and query must have. Must be at least 1.
+   * @param dimension The dimension every vector and query must have. Must be between 1 and
+   *                  {@code Integer.MAX_VALUE - 8}, the most floats one array holds.
    * @param bits      The bit width per stored dimension. Must be between
    *                  {@link QuantizedEmbeddingMatrix#MIN_BITS} and
    *                  {@link QuantizedEmbeddingMatrix#MAX_BITS}.
@@ -81,7 +85,7 @@ public final class TurboQuantIndex implements VectorIndex {
   public TurboQuantIndex(int dimension, int bits, long seed) {
     this.buffer = new VectorBuffer(dimension);
     if (bits < QuantizedEmbeddingMatrix.MIN_BITS || bits > QuantizedEmbeddingMatrix.MAX_BITS) {
-      throw new IllegalArgumentException("Bits must be between "
+      throw new IllegalArgumentException("bits must be between "
           + QuantizedEmbeddingMatrix.MIN_BITS + " and " + QuantizedEmbeddingMatrix.MAX_BITS
           + ", got " + bits);
     }
@@ -112,7 +116,11 @@ public final class TurboQuantIndex implements VectorIndex {
    * {@inheritDoc}
    *
    * <p>Freezing normalizes and quantizes every added vector; this is the index's one expensive
-   * step.</p>
+   * step. It releases the float copies of the vectors.</p>
+   *
+   * @throws IllegalArgumentException Thrown if the index holds a vector and its dimension is too
+   *     large to quantize at this bit width: above 2<sup>28</sup> at 4 bits, or above
+   *     2<sup>29</sup> at 2 or 3 bits.
    */
   @Override
   public void freeze() {
@@ -222,16 +230,14 @@ public final class TurboQuantIndex implements VectorIndex {
    * @throws IOException Thrown if writing fails.
    */
   public void write(Path directory) throws IOException {
-    if (directory == null) {
-      throw new IllegalArgumentException(DIRECTORY_NULL);
-    }
+    ParamChecks.requireNonNullArg(directory, DIRECTORY);
     if (buffer != null) {
       throw new IllegalStateException(NOT_FROZEN);
     }
     if (ids.isEmpty()) {
       throw new IllegalStateException("An empty index cannot be persisted");
     }
-    IndexFiles.write(directory, VECTORS_FILE, IDS_FILE, ids, matrix::write);
+    new IndexFiles(directory, VECTORS_FILE, IDS_FILE).write(ids, matrix::write);
   }
 
   /**
@@ -248,18 +254,11 @@ public final class TurboQuantIndex implements VectorIndex {
    * @throws IOException Thrown if reading fails.
    */
   public static TurboQuantIndex read(Path directory) throws IOException {
-    if (directory == null) {
-      throw new IllegalArgumentException(DIRECTORY_NULL);
-    }
+    ParamChecks.requireNonNullArg(directory, DIRECTORY);
     final Path vectorsFile = directory.resolve(VECTORS_FILE);
     final Path idsFile = directory.resolve(IDS_FILE);
-    final List<String> ids = IndexFiles.readIds(directory, VECTORS_FILE, IDS_FILE);
-    final QuantizedEmbeddingMatrix matrix;
-    try {
-      matrix = QuantizedEmbeddingMatrix.read(vectorsFile);
-    } catch (EOFException e) {
-      throw new InvalidFormatException(vectorsFile + " is truncated", e);
-    }
+    final List<String> ids = new IndexFiles(directory, VECTORS_FILE, IDS_FILE).readIds();
+    final QuantizedEmbeddingMatrix matrix = QuantizedEmbeddingMatrix.read(vectorsFile);
     if (matrix.rowCount() != ids.size()) {
       throw new InvalidFormatException(idsFile + " contains " + ids.size() + " ids but "
           + vectorsFile + " contains " + matrix.rowCount()

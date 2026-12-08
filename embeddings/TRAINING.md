@@ -22,10 +22,14 @@ The `DistillModel` command produces a static embedding table from a sentence-tra
 ## 1. Distill the teacher
 
 ```
-opennlp-embeddings DistillModel -teacher BAAI/bge-m3 -out bge-m3-static -pcaDims 256
+JAVA_HEAP=8g opennlp-embeddings DistillModel -teacher BAAI/bge-m3 -out bge-m3-static -pcaDims 256
 ```
 
+`opennlp-embeddings` is the launcher in the `bin` directory of the `embeddings-cli` archive. `JAVA_HEAP` sets its maximum heap: the distillation keeps the whole teacher table in memory, and the bge-m3 table of 250,002 rows of 1024 floats alone takes about 1 GB.
+
 `-teacher` is a Hugging Face model id or a local directory. A remote teacher is cached under `~/.cache/opennlp-embeddings/<org>-<model>` with its `tokenizer.json`, optional `tokenizer_config.json`, `onnx/model.onnx`, optional `onnx/model.onnx_data`, and SentencePiece model when required. `-pcaDims` defaults to 256. The command assembles the output directory and verifies it with `StaticEmbeddingModel.load` before printing its summary.
+
+`-terms terms.tsv` adds domain terms, whole words or phrases, as extra rows of the table. The file is UTF-8 with one term per line, most frequent first; text after a tab is ignored, so a learned vocabulary TSV of term, count and source works unchanged.
 
 The command replaces model and tokenizer files produced by an earlier distillation in the output directory. Unrelated files remain. An interrupted run may leave an incomplete output directory, so rerun the command before loading it.
 
@@ -78,9 +82,10 @@ Quantization reduces the matrix size after distillation or assembly:
 opennlp-embeddings QuantizeModel -modelDir bge-m3-static -bits 4
 ```
 
-The command writes `model.quantized` and verifies the written file against sampled source rows.
-Remove `model.safetensors` to select the quantized matrix. Keep the tokenizer, configuration, and
-term files in the directory.
+The command writes `model.quantized` and verifies the written file against sampled source rows,
+printing their mean cosine with the decoded rows: about 0.995 at 4 bits for rows that the rotation
+spreads evenly over a few hundred dimensions. Remove `model.safetensors` to select the quantized
+matrix. Keep the tokenizer, configuration, and term files in the directory.
 
 ## 5. Evaluate retrieval and quantization
 

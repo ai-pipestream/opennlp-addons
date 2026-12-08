@@ -53,7 +53,7 @@ interface DistillModelParams {
    */
   @OptionalParameter
   @ParameterDescription(valueName = "file",
-      description = "A term file: one term per line, text after a tab ignored, so a learned "
+      description = "A UTF-8 term file: one term per line, text after a tab ignored, so a learned "
           + "vocabulary TSV works as-is. Each term is encoded through the teacher as a unit and "
           + "added as an extra row, matched greedily longest-first before subword tokenization.")
   String getTerms();

@@ -45,11 +45,19 @@ import opennlp.tools.util.normalizer.OffsetAwareNormalizer;
 
 /**
  * A pure-Java {@link SubwordTokenizer} for trained SentencePiece {@code .model} files. It supports
- * unigram and byte-pair encoding models and applies the normalizer stored in the model.
+ * unigram and byte-pair encoding models, user-defined symbols and byte fallback, and applies the
+ * normalizer stored in the model. Its pieces, ids and normalized text match those of the
+ * reference sentencepiece library for the same model, and its offsets are the reference's in
+ * UTF-16 units; the manual lists the few differences.
  *
  * <p>Each result includes its exact range in the caller's original text, mapped back
  * through the model's own normalizer, which is also exposed through {@link OffsetAwareNormalizer}
  * for reuse outside tokenization.</p>
+ *
+ * <p>Loading checks the model as the reference does and throws
+ * {@link InvalidFormatException} for one it refuses. It also refuses some models the reference
+ * runs: word and character models, pieces that are not UTF-8 or whose type the format does not
+ * define, and known fields with an unexpected wire type.</p>
  *
  * <p>Instances are immutable after loading and safe for concurrent use by multiple threads.</p>
  *
@@ -84,7 +92,11 @@ public final class SentencePieceTokenizer implements SubwordTokenizer, OffsetAwa
   private static final int TYPE_UNUSED = ModelProtoReader.RawModel.TYPE_UNUSED;
   private static final int TYPE_BYTE = ModelProtoReader.RawModel.TYPE_BYTE;
 
-  private static final int MAX_PIECE_LENGTH = 8000;
+  // The reference refuses a piece of this many UTF-8 bytes or more.
+  private static final int MAX_PIECE_BYTES = 8000;
+
+  // U+FFFD REPLACEMENT CHARACTER, which stands for normalized bytes that are not UTF-8.
+  private static final int REPLACEMENT_CHARACTER = 0xFFFD;
 
   private final Algorithm algorithm;
   private final String[] pieces;
@@ -127,7 +139,9 @@ public final class SentencePieceTokenizer implements SubwordTokenizer, OffsetAwa
     };
 
     // Splits the vocabulary the way the reference does: pieces of the normal, user-defined, and
-    // unused types participate in segmentation, all others are reserved ids.
+    // unused types participate in segmentation, all others are reserved ids. A unigram model keeps
+    // the two in separate maps, so a reserved piece may share its text with a segmenting one; a
+    // BPE model keeps every piece in one map.
     mainPieces = new HashMap<>(count * 2);
     reservedPieces = new HashMap<>();
     final List<String> userDefined = new ArrayList<>();
@@ -137,9 +151,14 @@ public final class SentencePieceTokenizer implements SubwordTokenizer, OffsetAwa
     float minScore = Float.MAX_VALUE;
     for (int i = 0; i < count; i++) {
       final String piece = pieces[i];
-      if (piece.length() >= MAX_PIECE_LENGTH) {
-        throw new InvalidFormatException("The piece with id " + i + " must be shorter than "
-            + MAX_PIECE_LENGTH + " characters.");
+      // The reference limits the UTF-8 length. A UTF-16 unit takes at most three UTF-8 bytes,
+      // so only a piece of a third of the limit or more in UTF-16 units needs to be encoded.
+      if (piece.length() >= MAX_PIECE_BYTES / 3) {
+        final int bytes = piece.getBytes(StandardCharsets.UTF_8).length;
+        if (bytes >= MAX_PIECE_BYTES) {
+          throw new InvalidFormatException("The piece with id " + i + " has " + bytes
+              + " bytes in UTF-8; a piece must have fewer than " + MAX_PIECE_BYTES + ".");
+        }
       }
       if (piece.indexOf(0) >= 0) {
         throw new InvalidFormatException(
@@ -149,10 +168,9 @@ public final class SentencePieceTokenizer implements SubwordTokenizer, OffsetAwa
           types[i] == TYPE_NORMAL || types[i] == TYPE_USER_DEFINED || types[i] == TYPE_UNUSED;
       final Map<String, Integer> target =
           isMain || algorithm == Algorithm.BPE ? mainPieces : reservedPieces;
-      if (mainPieces.containsKey(piece) || reservedPieces.containsKey(piece)) {
+      if (target.putIfAbsent(piece, i) != null) {
         throw new InvalidFormatException(PieceTrie.duplicatePiece(piece).getMessage());
       }
-      target.put(piece, i);
       switch (types[i]) {
         case TYPE_NORMAL -> minScore = Math.min(minScore, scores[i]);
         case TYPE_USER_DEFINED -> userDefined.add(piece);
@@ -209,6 +227,10 @@ public final class SentencePieceTokenizer implements SubwordTokenizer, OffsetAwa
     }
 
     if (algorithm == Algorithm.UNIGRAM) {
+      if (mainPieces.isEmpty()) {
+        throw new InvalidFormatException("The unigram model defines no piece of the normal,"
+            + " user-defined or unused type.");
+      }
       final List<String> mainList = new ArrayList<>(mainPieces.size());
       final List<Integer> mainIds = new ArrayList<>(mainPieces.size());
       for (int i = 0; i < count; i++) {
@@ -279,7 +301,8 @@ public final class SentencePieceTokenizer implements SubwordTokenizer, OffsetAwa
 
   /**
    * Serializes this tokenizer to the given {@link OutputStream} using Java object serialization.
-   * The resulting stream can be read back with {@link #deserialize(InputStream)}.
+   * The resulting stream can be read back with {@link #deserialize(InputStream)}. The stream is
+   * closed when this method returns.
    *
    * @param out The {@link OutputStream} to write to; must not be null.
    * @throws IOException Thrown if IO errors occurred during serialization.
@@ -306,7 +329,7 @@ public final class SentencePieceTokenizer implements SubwordTokenizer, OffsetAwa
    * large model, use
    * {@link #deserialize(InputStream, DeserializationLimits)} to supply higher limits. The class
    * allow-list is intentionally not configurable; loosening it would defeat the purpose of the
-   * filter.</p>
+   * filter. The stream is closed when this method returns.</p>
    *
    * @param in The {@link InputStream} to read from; must not be null.
    * @return The reconstructed tokenizer.
@@ -328,7 +351,7 @@ public final class SentencePieceTokenizer implements SubwordTokenizer, OffsetAwa
    * <p>Use this overload when the {@link DeserializationLimits#DEFAULT default limits} reject a
    * legitimate model, for example one with a very large vocabulary. The class allow-list applied
    * to the stream is the same as for {@link #deserialize(InputStream)}; only the numeric limits
-   * change.</p>
+   * change. The stream is closed when this method returns.</p>
    *
    * @param in The {@link InputStream} to read from; must not be null.
    * @param limits The {@link DeserializationLimits} to apply; must not be null.
@@ -451,7 +474,17 @@ public final class SentencePieceTokenizer implements SubwordTokenizer, OffsetAwa
       "java.util.Map$Entry"
   );
 
-  /** {@inheritDoc} */
+  /**
+   * {@inheritDoc}
+   *
+   * <p>The pieces are those of the reference library. Adjacent characters that no piece covers
+   * form one piece with the unknown id, unless the model has byte fallback; then each such
+   * character becomes the pieces of its UTF-8 bytes, the last of which spans the character while
+   * the others have an empty span at its start. Control pieces are not matched in the text:
+   * {@code <s>} written there is ordinary text. The exception, as in the reference, is a control
+   * piece of one character in a BPE model, which is emitted with an empty span where that
+   * character stands.</p>
+   */
   @Override
   public List<SubwordPiece> encode(CharSequence text) {
     ParamChecks.requireNonNullArg(text, "text");
@@ -498,10 +531,9 @@ public final class SentencePieceTokenizer implements SubwordTokenizer, OffsetAwa
         }
         // Decomposes the unknown region into byte pieces; the final byte receives the source range.
         for (int i = segment.from(); i < segment.to(); i++) {
-          final int b = norm[i] & 0xFF;
+          final int id = byteToId[norm[i] & 0xFF];
           final boolean last = i == segment.to() - 1;
-          out.add(new SubwordPiece(BYTE_PIECES[b], byteToId[b], origBegin,
-              last ? origEnd : origBegin));
+          out.add(new SubwordPiece(pieces[id], id, origBegin, last ? origEnd : origBegin));
         }
       } else if (isUnk) {
         if (pendingUnk == null) {
@@ -531,17 +563,23 @@ public final class SentencePieceTokenizer implements SubwordTokenizer, OffsetAwa
     return normalizeAligned(text).normalized();
   }
 
-  /** {@inheritDoc} */
+  /**
+   * {@inheritDoc}
+   *
+   * <p>The normalized text decodes the normalizer's UTF-8 output. A model's character map can
+   * write bytes that are not UTF-8; each maximal subpart of a malformed sequence becomes one
+   * U+FFFD, as the Unicode Standard recommends.</p>
+   */
   @Override
   public AlignedText normalizeAligned(CharSequence text) {
     ParamChecks.requireNonNullArg(text, "text");
     final Utf8Text input = Utf8Text.of(text);
     final SentencePieceNormalizer.Normalized result =
         normalizer.normalize(input.bytes(), input.byteLength());
-    final String normalized = new String(result.bytes(), 0, result.length(),
-        StandardCharsets.UTF_8);
     final int[] normToOrig = result.normToOrig();
     final byte[] norm = result.bytes();
+    final int normLength = result.length();
+    final StringBuilder normalized = new StringBuilder(normLength);
 
     // Walks the normalized code points, grouping neighbors that came from the same original
     // block into one replace run; gaps between blocks are deletions.
@@ -551,13 +589,15 @@ public final class SentencePieceTokenizer implements SubwordTokenizer, OffsetAwa
     int groupOrigEnd = -1;
     int groupChars = 0;
     int b = 0;
-    final int normLength = result.length();
     while (b < normLength) {
-      final int byteLength = Math.min(SentencePieceNormalizer.utf8Length(norm[b]),
-          normLength - b);
+      final int sequence = SentencePieceNormalizer.sequenceLength(norm, b, normLength);
+      final int byteLength = Math.abs(sequence);
+      final int codePoint = sequence > 0
+          ? SentencePieceNormalizer.codePointAt(norm, b, sequence) : REPLACEMENT_CHARACTER;
+      normalized.appendCodePoint(codePoint);
       final int origStart = input.charOffset(normToOrig[b]);
       final int origEnd = input.charOffset(normToOrig[b + byteLength]);
-      final int chars = byteLength == 4 ? 2 : 1;
+      final int chars = Character.charCount(codePoint);
       if (groupChars > 0 && origStart == groupOrigStart && origEnd == groupOrigEnd) {
         groupChars += chars;
       } else {
@@ -572,7 +612,7 @@ public final class SentencePieceTokenizer implements SubwordTokenizer, OffsetAwa
     if (cursor < input.charLength()) {
       builder.replace(input.charLength() - cursor, 0);
     }
-    return new AlignedText(text, normalized, builder.build(input.charLength()));
+    return new AlignedText(text, normalized.toString(), builder.build(input.charLength()));
   }
 
   /**
@@ -624,7 +664,9 @@ public final class SentencePieceTokenizer implements SubwordTokenizer, OffsetAwa
    * Returns the id of a piece string.
    *
    * @param piece The piece to look up; must not be {@code null}.
-   * @return The id, or the unknown id when the vocabulary does not contain the piece.
+   * @return The id, or the unknown id when the vocabulary does not contain the piece. When a
+   *     reserved piece (unknown, control or byte) and a piece of another type share the text, as
+   *     a unigram model allows, the reserved piece's id.
    * @throws IllegalArgumentException Thrown if {@code piece} is {@code null}.
    */
   public int pieceToId(String piece) {
@@ -715,16 +757,6 @@ public final class SentencePieceTokenizer implements SubwordTokenizer, OffsetAwa
   // The prefix of a byte-fallback piece string; a full piece has the form "<0xAB>".
   private static final String BYTE_PIECE_PREFIX = "<0x";
 
-  // "<0xAB>" piece strings for all byte values, as byte fallback emits them.
-  private static final String[] BYTE_PIECES = new String[256];
-
-  static {
-    final char[] hex = "0123456789ABCDEF".toCharArray();
-    for (int b = 0; b < 256; b++) {
-      BYTE_PIECES[b] = BYTE_PIECE_PREFIX + hex[b >>> 4] + hex[b & 0xF] + ">";
-    }
-  }
-
   /**
    * Parses a byte-fallback piece string of the form {@code <0xAB>} into its byte value.
    *
@@ -735,27 +767,25 @@ public final class SentencePieceTokenizer implements SubwordTokenizer, OffsetAwa
     if (piece.length() != 6 || !piece.startsWith(BYTE_PIECE_PREFIX) || piece.charAt(5) != '>') {
       return -1;
     }
-    final int high = asciiHexValue(piece.charAt(3));
-    final int low = asciiHexValue(piece.charAt(4));
+    final int high = upperHexValue(piece.charAt(3));
+    final int low = upperHexValue(piece.charAt(4));
     return high < 0 || low < 0 ? -1 : (high << 4) | low;
   }
 
   /**
-   * Returns the value of a hexadecimal digit. The SentencePiece model format spells byte pieces
-   * with ASCII digits only, so digits from other scripts are rejected.
+   * Returns the value of a hexadecimal digit as a byte piece spells it. The reference writes
+   * byte pieces with ASCII digits and upper-case letters and refuses any other spelling, so
+   * lower-case letters and digits from other scripts are rejected.
    *
    * @param c The character to convert.
    * @return The digit value in {@code [0, 15]}, or {@code -1} for any other character.
    */
-  private int asciiHexValue(char c) {
+  private int upperHexValue(char c) {
     if (c >= '0' && c <= '9') {
       return c - '0';
     }
     if (c >= 'A' && c <= 'F') {
       return c - 'A' + 10;
-    }
-    if (c >= 'a' && c <= 'f') {
-      return c - 'a' + 10;
     }
     return -1;
   }

@@ -29,6 +29,7 @@ import java.nio.file.Path;
 import java.util.List;
 
 import opennlp.tools.util.InvalidFormatException;
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.java.Experimental;
 
 /**
@@ -41,17 +42,24 @@ import opennlp.tools.util.java.Experimental;
  * After {@link #freeze()}, a safely published index answers concurrent
  * {@link #topK(float[], int)} calls from any number of threads.</p>
  *
- * <p>A frozen index can be persisted: {@link #write(Path)} stores the full-precision
- * row-major floats ({@value #VECTORS_FILE}), the ids in row order ({@value #IDS_FILE}), and an
- * checksum manifest ({@value #MANIFEST_FILE}); {@link #read(Path)} loads them into a frozen
- * index with the same scores.</p>
+ * <p>A frozen index keeps 4 bytes per dimension and an 8-byte norm for each vector. It holds at
+ * most {@code (Integer.MAX_VALUE - 8) / dimension} vectors, the most one float array can
+ * hold.</p>
+ *
+ * <p>A frozen, non-empty index can be persisted: {@link #write(Path)} stores the
+ * full-precision row-major floats ({@value #VECTORS_FILE}), the ids in row order
+ * ({@value #IDS_FILE}), and a SHA-256 checksum manifest ({@value #MANIFEST_FILE});
+ * {@link #read(Path)} loads them into a frozen index with the same scores. Every file is the
+ * same on every platform: {@value #VECTORS_FILE} holds the ASCII bytes {@code ONF1}, the
+ * dimension and the row count as big-endian 32-bit integers, then the vectors as big-endian
+ * 32-bit floats, row by row.</p>
  *
  * <p>Warning: Experimental new feature; the API might change in a later release.</p>
  */
 @Experimental
 public final class FlatFloatIndex implements VectorIndex {
 
-  private static final String DIRECTORY_NULL = "Directory must not be null";
+  private static final String DIRECTORY = "directory";
   private static final String NOT_FROZEN = "The index is not frozen; freeze() ends the build phase";
 
   /** File name of the row-major float vectors inside a written index directory. */
@@ -75,8 +83,9 @@ public final class FlatFloatIndex implements VectorIndex {
   /**
    * Creates an empty index.
    *
-   * @param dimension The dimension every vector and query must have. Must be at least 1.
-   * @throws IllegalArgumentException Thrown if {@code dimension} is below 1.
+   * @param dimension The dimension every vector and query must have. Must be between 1 and
+   *                  {@code Integer.MAX_VALUE - 8}, the most floats one array holds.
+   * @throws IllegalArgumentException Thrown if {@code dimension} is out of range.
    */
   public FlatFloatIndex(int dimension) {
     this.buffer = new VectorBuffer(dimension);
@@ -143,16 +152,14 @@ public final class FlatFloatIndex implements VectorIndex {
    * @throws IOException Thrown if writing fails.
    */
   public void write(Path directory) throws IOException {
-    if (directory == null) {
-      throw new IllegalArgumentException(DIRECTORY_NULL);
-    }
+    ParamChecks.requireNonNullArg(directory, DIRECTORY);
     if (buffer != null) {
       throw new IllegalStateException(NOT_FROZEN);
     }
     if (ids.isEmpty()) {
       throw new IllegalStateException("An empty index cannot be persisted");
     }
-    IndexFiles.write(directory, VECTORS_FILE, IDS_FILE, ids, this::writeVectors);
+    new IndexFiles(directory, VECTORS_FILE, IDS_FILE).write(ids, this::writeVectors);
   }
 
   /**
@@ -187,12 +194,10 @@ public final class FlatFloatIndex implements VectorIndex {
    * @throws IOException Thrown if reading fails.
    */
   public static FlatFloatIndex read(Path directory) throws IOException {
-    if (directory == null) {
-      throw new IllegalArgumentException(DIRECTORY_NULL);
-    }
+    ParamChecks.requireNonNullArg(directory, DIRECTORY);
     final Path vectorsFile = directory.resolve(VECTORS_FILE);
     final Path idsFile = directory.resolve(IDS_FILE);
-    final List<String> ids = IndexFiles.readIds(directory, VECTORS_FILE, IDS_FILE);
+    final List<String> ids = new IndexFiles(directory, VECTORS_FILE, IDS_FILE).readIds();
     try (InputStream in = Files.newInputStream(vectorsFile);
          DataInputStream data = new DataInputStream(new BufferedInputStream(in))) {
       try {
@@ -204,7 +209,7 @@ public final class FlatFloatIndex implements VectorIndex {
         }
         final int dimension = data.readInt();
         final int rows = data.readInt();
-        if (dimension < 1 || rows < 1 || rows > Integer.MAX_VALUE / dimension) {
+        if (dimension < 1 || rows < 1 || rows > VectorBuffer.MAX_ARRAY_LENGTH / dimension) {
           throw new InvalidFormatException(vectorsFile + " declares an invalid shape: " + rows
               + " rows of dimension " + dimension);
         }

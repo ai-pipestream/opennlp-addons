@@ -101,9 +101,11 @@ public final class CLI {
 
   /**
    * Runs the tool named by the first argument, passing it the remaining arguments. Without
-   * arguments it logs the usage overview instead, and a tool invoked with the {@code help}
-   * parameter logs that tool's help. Exits the JVM with the tool's error code when the tool
-   * terminates exceptionally.
+   * arguments it logs the list of tools instead, and a tool invoked without arguments or with
+   * {@code help} as its first argument logs its help; both exit the JVM with 0. When the tool
+   * terminates with a {@link TerminateToolException}, the message is logged and the JVM exits
+   * with the exception's code: 1 for an unknown tool and the argument and input errors of the
+   * tools, -1 for the read, write and teacher failures.
    *
    * @param args The tool name followed by that tool's arguments; may be empty.
    */

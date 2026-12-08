@@ -278,10 +278,11 @@ final class JsonCursor {
   long parseLong() throws InvalidFormatException {
     final int start = position;
     skipIntegerPart();
+    final String number = text.substring(start, position);
     try {
-      return Long.parseLong(text.substring(start, position));
+      return Long.parseLong(number);
     } catch (NumberFormatException e) {
-      throw malformed("Malformed integer: " + text.substring(start, position));
+      throw malformed("Integer out of the long range: " + number, e);
     }
   }
 
@@ -302,7 +303,7 @@ final class JsonCursor {
       }
       return value;
     } catch (NumberFormatException e) {
-      throw malformed("Malformed number: " + number);
+      throw malformed("Malformed number: " + number, e);
     }
   }
 
@@ -580,5 +581,16 @@ final class JsonCursor {
   InvalidFormatException malformed(String message) {
     return new InvalidFormatException(
         "Malformed " + inputName + " at offset " + position + ": " + message);
+  }
+
+  /**
+   * {@return an exception naming the input and the cursor offset, caused by {@code cause}}
+   *
+   * @param message What was wrong at the cursor.
+   * @param cause   The exception that detected it.
+   */
+  InvalidFormatException malformed(String message, Throwable cause) {
+    return new InvalidFormatException(
+        "Malformed " + inputName + " at offset " + position + ": " + message, cause);
   }
 }

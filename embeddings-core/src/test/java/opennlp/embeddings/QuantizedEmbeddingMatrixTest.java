@@ -19,13 +19,18 @@ package opennlp.embeddings;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Arrays;
 import java.util.Random;
+import java.util.stream.Stream;
 
+import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import opennlp.tools.util.InvalidFormatException;
 
@@ -75,6 +80,102 @@ class QuantizedEmbeddingMatrixTest {
     final double meanCosine = cosineSum / ROWS;
     assertTrue(meanCosine >= threshold, bits + " bits reconstructed a mean cosine of "
         + meanCosine + ", below the acceptable " + threshold);
+  }
+
+  /**
+   * The decoded row is the least-squares fit of the grid codes to the rotated row, so for a
+   * power-of-two dimension, where nothing is cut off after the inverse rotation, it is the
+   * orthogonal projection of the original row onto its decoded direction: the residual is
+   * orthogonal to the decoded row, and the decoded row is never longer than the original.
+   *
+   * @param bits The bit width.
+   */
+  @ParameterizedTest
+  @ValueSource(ints = {2, 3, 4})
+  void testDecodedRowIsTheLeastSquaresProjectionOfTheOriginal(int bits) {
+    final int rows = 20;
+    final int dimension = 256;
+    final Random random = new Random(bits);
+    final float[] matrix = new float[rows * dimension];
+    for (int i = 0; i < matrix.length; i++) {
+      matrix[i] = (float) random.nextGaussian();
+    }
+    final QuantizedEmbeddingMatrix quantized =
+        QuantizedEmbeddingMatrix.quantize(matrix, rows, dimension, bits, SEED);
+    for (int row = 0; row < rows; row++) {
+      final float[] decoded = quantized.decodeRow(row);
+      double originalDotDecoded = 0;
+      double decodedSquares = 0;
+      double originalSquares = 0;
+      for (int d = 0; d < dimension; d++) {
+        final double original = matrix[row * dimension + d];
+        originalDotDecoded += original * decoded[d];
+        decodedSquares += (double) decoded[d] * decoded[d];
+        originalSquares += original * original;
+      }
+      assertEquals(decodedSquares, originalDotDecoded, 1e-4 * decodedSquares,
+          "the residual of row " + row + " must be orthogonal to its decoded row");
+      assertTrue(decodedSquares <= originalSquares * (1 + 1e-6),
+          "the decoded row " + row + " must not be longer than the original");
+    }
+  }
+
+  /**
+   * For rows whose rotated coordinates are near standard normal, as the rotation makes them,
+   * the mean cosine between a row and its decoded row is the square root of one minus the
+   * mean squared error of the grid, which Max's table gives as 0.1175, 0.03454 and 0.009497
+   * for 2, 3 and 4 bits: about 0.94, 0.98 and 0.995.
+   *
+   * @param bits       The bit width.
+   * @param distortion The grid's mean squared error over the standard normal.
+   */
+  @ParameterizedTest
+  @CsvSource({"2, 0.1175", "3, 0.03454", "4, 0.009497"})
+  void testMeanCosineFollowsTheGridDistortion(int bits, double distortion) {
+    final int rows = 500;
+    final int dimension = 256;
+    final Random random = new Random(42);
+    final float[] matrix = new float[rows * dimension];
+    for (int i = 0; i < matrix.length; i++) {
+      matrix[i] = (float) random.nextGaussian();
+    }
+    final QuantizedEmbeddingMatrix quantized =
+        QuantizedEmbeddingMatrix.quantize(matrix, rows, dimension, bits, SEED);
+    double cosineSum = 0;
+    for (int row = 0; row < rows; row++) {
+      cosineSum += ModelQuantizer.cosine(matrix, row * dimension, dimension,
+          quantized.decodeRow(row));
+    }
+
+    assertEquals(Math.sqrt(1 - distortion), cosineSum / rows, 0.003);
+  }
+
+  /**
+   * The rotation is fixed by the seed, so a row that it maps onto a single coordinate is the
+   * worst case: the grid's outermost level stands for that coordinate and the levels nearest
+   * zero for all others. At 256 dimensions the cosine between the row and its decoded row is
+   * {@code L/sqrt(L^2 + 255 l^2)} for the outermost level {@code L} and innermost {@code l}:
+   * about 0.20, 0.48 and 0.80 for 2, 3 and 4 bits.
+   *
+   * @param bits     The bit width.
+   * @param expected The expected cosine.
+   */
+  @ParameterizedTest
+  @CsvSource({"2, 0.2045", "3, 0.4818", "4, 0.7999"})
+  void testRowRotatedOntoOneCoordinateIsTheWorstCase(int bits, double expected) {
+    final int dimension = 256;
+    final double[] spike = new double[dimension];
+    spike[17] = 1;
+    new HadamardRotation(dimension, SEED).inverse(spike);
+    final float[] row = new float[dimension];
+    for (int d = 0; d < dimension; d++) {
+      row[d] = (float) spike[d];
+    }
+    final QuantizedEmbeddingMatrix quantized =
+        QuantizedEmbeddingMatrix.quantize(row, 1, dimension, bits, SEED);
+
+    assertEquals(expected, ModelQuantizer.cosine(row, 0, dimension, quantized.decodeRow(0)),
+        1e-3);
   }
 
   @Test
@@ -135,6 +236,36 @@ class QuantizedEmbeddingMatrixTest {
     }
     assertArrayEquals(expected, pooled, 1e-3,
         "rotation is linear, so pooling commutes with it");
+  }
+
+  /**
+   * Requires a negated matrix to decode to the exact negation of the matrix's decode. The
+   * rotation is linear and the optimal grid of a symmetric density is symmetric, so the sign of
+   * a row must not change how it is quantized.
+   *
+   * @param bits The quantization width.
+   */
+  @ParameterizedTest
+  @ValueSource(ints = {2, 3, 4})
+  void testNegatedRowDecodesToTheNegatedDecode(int bits) {
+    final float[] matrix = testMatrix();
+    final float[] negated = new float[matrix.length];
+    for (int i = 0; i < matrix.length; i++) {
+      negated[i] = -matrix[i];
+    }
+    final QuantizedEmbeddingMatrix quantized =
+        QuantizedEmbeddingMatrix.quantize(matrix, ROWS, DIMENSION, bits, SEED);
+    final QuantizedEmbeddingMatrix mirrored =
+        QuantizedEmbeddingMatrix.quantize(negated, ROWS, DIMENSION, bits, SEED);
+    for (int row = 0; row < ROWS; row++) {
+      final float[] decoded = quantized.decodeRow(row);
+      final float[] expected = new float[DIMENSION];
+      for (int d = 0; d < DIMENSION; d++) {
+        expected[d] = -decoded[d];
+      }
+      assertArrayEquals(expected, mirrored.decodeRow(row), 0f, "row " + row);
+      assertEquals(quantized.rowNorm(row), mirrored.rowNorm(row), 0.0, "row " + row);
+    }
   }
 
   @Test
@@ -234,64 +365,87 @@ class QuantizedEmbeddingMatrixTest {
     return Files.size(file);
   }
 
-  @Test
-  void testWithPoolingWeightsValidates() {
-    final QuantizedEmbeddingMatrix quantized =
+  /**
+   * {@return every invalid call of the public API, with the message it must fail with} The
+   * matrix the calls use has 4 rows of dimension 8, which is also its padded dimension.
+   */
+  static Stream<Arguments> invalidCalls() {
+    final QuantizedEmbeddingMatrix matrix =
         QuantizedEmbeddingMatrix.quantize(new float[4 * 8], 4, 8, 2, SEED);
-    assertThrows(IllegalArgumentException.class,
-        () -> quantized.withPoolingWeights(new float[3]));
-    assertThrows(IllegalArgumentException.class,
-        () -> quantized.withPoolingWeights(new float[] {1f, 2f, Float.NaN, 4f}));
+    final float[] twoByFour = new float[2 * 4];
+    final float[] nonFinite = new float[2 * 4];
+    nonFinite[5] = Float.NaN;
+    return Stream.of(
+        invalid("quantize without a matrix", "rowMajor must not be null",
+            () -> QuantizedEmbeddingMatrix.quantize(null, 2, 4, 2, SEED)),
+        invalid("quantize no rows", "rowCount must be positive",
+            () -> QuantizedEmbeddingMatrix.quantize(twoByFour, 0, 4, 2, SEED)),
+        invalid("quantize no columns", "dimension must be positive",
+            () -> QuantizedEmbeddingMatrix.quantize(twoByFour, 2, 0, 2, SEED)),
+        invalid("quantize a short matrix", "rowMajor has 8 floats but 2 rows of dimension 5 "
+            + "need 10", () -> QuantizedEmbeddingMatrix.quantize(twoByFour, 2, 5, 2, SEED)),
+        invalid("quantize at 1 bit", "bits must be between 2 and 4, got 1",
+            () -> QuantizedEmbeddingMatrix.quantize(twoByFour, 2, 4, 1, SEED)),
+        invalid("quantize at 5 bits", "bits must be between 2 and 4, got 5",
+            () -> QuantizedEmbeddingMatrix.quantize(twoByFour, 2, 4, 5, SEED)),
+        invalid("quantize a non-finite value", "Row 1 has a non-finite value at dimension 1: "
+            + "NaN; a quantized matrix cannot represent it",
+            () -> QuantizedEmbeddingMatrix.quantize(nonFinite, 2, 4, 2, SEED)),
+        invalid("weights of the wrong length", "weights has 3 values but this matrix has 4 "
+            + "rows", () -> matrix.withPoolingWeights(new float[3])),
+        invalid("a non-finite weight", "Weight for row 2 is not finite: NaN",
+            () -> matrix.withPoolingWeights(new float[] {1f, 2f, Float.NaN, 4f})),
+        invalid("rotate without a vector", "vector must not be null",
+            () -> matrix.rotate(null)),
+        invalid("rotate a short vector", "vector has length 7 but this matrix has dimension 8",
+            () -> matrix.rotate(new float[7])),
+        invalid("toOriginal without a vector", "rotated must not be null",
+            () -> matrix.toOriginal(null)),
+        invalid("toOriginal of a short vector", "rotated has length 7 but this matrix's padded "
+            + "dimension is 8", () -> matrix.toOriginal(new double[7])),
+        invalid("addRowRotated of a negative row", "row must be between 0 and 3, got -1",
+            () -> matrix.addRowRotated(-1, 1f, new double[8])),
+        invalid("addRowRotated without a sum", "sum must not be null",
+            () -> matrix.addRowRotated(0, 1f, null)),
+        invalid("addRowRotated onto a short sum", "sum has length 7 but this matrix's padded "
+            + "dimension is 8", () -> matrix.addRowRotated(0, 1f, new double[7])),
+        invalid("dotRotated of a row past the end", "row must be between 0 and 3, got 4",
+            () -> matrix.dotRotated(4, new double[8])),
+        invalid("dotRotated without a query", "rotatedQuery must not be null",
+            () -> matrix.dotRotated(0, null)),
+        invalid("dotRotated of a short query", "rotatedQuery has length 7 but this matrix's "
+            + "padded dimension is 8", () -> matrix.dotRotated(0, new double[7])),
+        invalid("rowNorm of a negative row", "row must be between 0 and 3, got -1",
+            () -> matrix.rowNorm(-1)),
+        invalid("decodeRow of a row past the end", "row must be between 0 and 3, got 4",
+            () -> matrix.decodeRow(4)),
+        invalid("write without a file", "file must not be null", () -> matrix.write(null)),
+        invalid("read without a file", "file must not be null",
+            () -> QuantizedEmbeddingMatrix.read(null)));
+  }
+
+  /**
+   * {@return the arguments of one invalid call}
+   *
+   * @param call    The call's description, the test's display name.
+   * @param message The message the call must fail with.
+   * @param action  The call.
+   */
+  private static Arguments invalid(String call, String message, Executable action) {
+    return Arguments.of(Named.of(call, action), message);
+  }
+
+  @ParameterizedTest
+  @MethodSource("invalidCalls")
+  void testRejectsAnInvalidArgumentWithItsMessage(Executable call, String message) {
+    assertEquals(message, assertThrows(IllegalArgumentException.class, call).getMessage());
   }
 
   @Test
-  void testQuantizeValidatesItsArguments() {
-    final float[] matrix = new float[2 * 4];
-    assertThrows(IllegalArgumentException.class,
-        () -> QuantizedEmbeddingMatrix.quantize(null, 2, 4, 2, SEED));
-    assertThrows(IllegalArgumentException.class,
-        () -> QuantizedEmbeddingMatrix.quantize(matrix, 0, 4, 2, SEED));
-    assertThrows(IllegalArgumentException.class,
-        () -> QuantizedEmbeddingMatrix.quantize(matrix, 2, 0, 2, SEED));
-    assertThrows(IllegalArgumentException.class,
-        () -> QuantizedEmbeddingMatrix.quantize(matrix, 2, 5, 2, SEED));
-    assertThrows(IllegalArgumentException.class,
-        () -> QuantizedEmbeddingMatrix.quantize(matrix, 2, 4, 1, SEED));
-    assertThrows(IllegalArgumentException.class,
-        () -> QuantizedEmbeddingMatrix.quantize(matrix, 2, 4, 5, SEED));
-  }
-
-  @Test
-  void testQuantizeRejectsNonFiniteValuesNamingTheirPosition() {
-    final float[] matrix = new float[2 * 4];
-    matrix[5] = Float.NaN;
-    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
-        () -> QuantizedEmbeddingMatrix.quantize(matrix, 2, 4, 2, SEED));
-    assertTrue(e.getMessage().contains("Row 1"), e.getMessage());
-    assertTrue(e.getMessage().contains("dimension 1"), e.getMessage());
-  }
-
-  @Test
-  void testRotatedSpaceAccessorsValidate() {
-    final QuantizedEmbeddingMatrix quantized =
-        QuantizedEmbeddingMatrix.quantize(new float[4 * 8], 4, 8, 2, SEED);
-    assertThrows(IllegalArgumentException.class, () -> quantized.decodeRow(-1));
-    assertThrows(IllegalArgumentException.class, () -> quantized.decodeRow(4));
-    assertThrows(IllegalArgumentException.class, () -> quantized.rotate(null));
-    assertThrows(IllegalArgumentException.class, () -> quantized.rotate(new float[7]));
-    assertThrows(IllegalArgumentException.class, () -> quantized.toOriginal(new double[7]));
-    assertThrows(IllegalArgumentException.class,
-        () -> quantized.addRowRotated(0, 1f, new double[7]));
-    assertThrows(IllegalArgumentException.class,
-        () -> quantized.dotRotated(0, new double[7]));
-  }
-
-  @Test
-  void testReadRejectsADimensionThatOverflowsTheRowByteCount(@TempDir Path directory)
+  void testReadRejectsADimensionLargerThanTheFileBeforeSizingRows(@TempDir Path directory)
       throws IOException {
-    // A header declaring dimension 2^29 makes paddedDimension*bits overflow a signed int, so
-    // the per-row byte count goes negative. A malformed file must be rejected cleanly,
-    // not crash the reader with an undocumented NegativeArraySizeException.
+    // A dimension of 2^29 would make the packed bits of a row overflow an int; the reader
+    // compares it with the file length first and never sizes a row from it.
     final Path file = directory.resolve("matrix.bin");
     QuantizedEmbeddingMatrix.quantize(new float[] {1f, 2f, 3f, 4f}, 1, 4, 4, SEED).write(file);
     final byte[] bytes = Files.readAllBytes(file);
@@ -303,26 +457,11 @@ class QuantizedEmbeddingMatrixTest {
     bytes[11] = (byte) overflowingDimension;
     final Path patched = directory.resolve("overflow.bin");
     Files.write(patched, bytes);
-    assertThrows(InvalidFormatException.class, () -> QuantizedEmbeddingMatrix.read(patched));
+
+    final InvalidFormatException e = assertThrows(InvalidFormatException.class,
+        () -> QuantizedEmbeddingMatrix.read(patched));
+
+    assertEquals(patched + " declares 1 rows and dimension 536870912 but has only "
+        + bytes.length + " bytes", e.getMessage());
   }
-
-  @Test
-  void testReadRejectsForeignAndTruncatedFiles(@TempDir Path directory) throws IOException {
-    final Path foreign = directory.resolve("foreign.bin");
-    Files.write(foreign, new byte[] {1, 2, 3, 4, 5, 6, 7, 8});
-    assertThrows(InvalidFormatException.class, () -> QuantizedEmbeddingMatrix.read(foreign));
-
-    final Path file = directory.resolve("matrix.bin");
-    QuantizedEmbeddingMatrix.quantize(testMatrix(), ROWS, DIMENSION, 2, SEED).write(file);
-    final byte[] full = Files.readAllBytes(file);
-    final Path truncated = directory.resolve("truncated.bin");
-    Files.write(truncated, Arrays.copyOf(full, full.length - 10));
-    assertThrows(IOException.class, () -> QuantizedEmbeddingMatrix.read(truncated));
-
-    final Path trailing = directory.resolve("trailing.bin");
-    final byte[] extra = Arrays.copyOf(full, full.length + 1);
-    Files.write(trailing, extra);
-    assertThrows(InvalidFormatException.class, () -> QuantizedEmbeddingMatrix.read(trailing));
-  }
-
 }

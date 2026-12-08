@@ -53,8 +53,8 @@ final class PieceTrie implements Serializable {
   private final int[] directPool;
 
   /**
-   * Wraps the packed arrays produced by {@link Builder} and derives the direct-dispatch tables
-   * for wide nodes.
+   * Wraps the packed arrays produced by {@link #build(byte[][], int[])} and derives the
+   * direct-dispatch tables for wide nodes.
    *
    * @param childStart Per node, the start of its edge slice; one trailing entry marks the end.
    * @param labels     The transition label of every edge.
@@ -91,6 +91,12 @@ final class PieceTrie implements Serializable {
   /**
    * Builds a trie from pieces and their ids.
    *
+   * <p>The keys are sorted by unsigned byte order, so the keys that share a prefix form one
+   * range. The build walks these ranges breadth first: a node is a range of keys at a byte depth,
+   * nodes are numbered in the order they are queued, and the edges of a node are written when it
+   * is taken from the queue, so the edges of node {@code n} directly follow those of node
+   * {@code n - 1}. The walk keeps no call stack, so a long piece needs no deep recursion.</p>
+   *
    * @param pieces The UTF-8 bytes of each piece; must not be {@code null} or contain empty keys.
    * @param ids    The id stored for each piece, parallel to {@code pieces}.
    * @return The packed trie.
@@ -103,12 +109,49 @@ final class PieceTrie implements Serializable {
     }
     Arrays.sort(order, Comparator.comparing(i -> pieces[i], Arrays::compareUnsigned));
 
-    // The count and fill passes traverse the same sorted keys with the same recursion.
-    final Builder builder = new Builder(pieces, ids, order);
-    builder.count(0, pieces.length, 0);
-    builder.allocate();
-    builder.fill(0, pieces.length, 0);
-    return new PieceTrie(builder.childStart, builder.labels, builder.childNodes, builder.values);
+    // Per queued node: its range [rangeFrom, rangeTo) of sorted keys and its byte depth.
+    final IntBuilder rangeFrom = new IntBuilder(pieces.length + 1);
+    final IntBuilder rangeTo = new IntBuilder(pieces.length + 1);
+    final IntBuilder depths = new IntBuilder(pieces.length + 1);
+    final IntBuilder childStart = new IntBuilder(pieces.length + 2);
+    final ByteBuilder labels = new ByteBuilder(pieces.length);
+    final IntBuilder childNodes = new IntBuilder(pieces.length);
+    final IntBuilder values = new IntBuilder(pieces.length + 1);
+    rangeFrom.append(0);
+    rangeTo.append(pieces.length);
+    depths.append(0);
+    for (int node = 0; node < rangeFrom.length(); node++) {
+      final int to = rangeTo.get(node);
+      final int depth = depths.get(node);
+      int i = rangeFrom.get(node);
+      int value = -1;
+      // The sort puts the key that ends at this depth first; a second one is a duplicate.
+      if (i < to && pieces[order[i]].length == depth) {
+        if (i + 1 < to && pieces[order[i + 1]].length == depth) {
+          throw duplicatePiece(new String(pieces[order[i]], StandardCharsets.UTF_8));
+        }
+        value = ids[order[i]];
+        i++;
+      }
+      values.append(value);
+      childStart.append(labels.length());
+      while (i < to) {
+        final byte label = pieces[order[i]][depth];
+        int j = i + 1;
+        while (j < to && pieces[order[j]][depth] == label) {
+          j++;
+        }
+        labels.append(label);
+        childNodes.append(rangeFrom.length());
+        rangeFrom.append(i);
+        rangeTo.append(j);
+        depths.append(depth + 1);
+        i = j;
+      }
+    }
+    childStart.append(labels.length());
+    return new PieceTrie(childStart.toArray(), labels.toArray(), childNodes.toArray(),
+        values.toArray());
   }
 
   /** {@return the root node id} */
@@ -180,131 +223,5 @@ final class PieceTrie implements Serializable {
    */
   static IllegalArgumentException duplicatePiece(String piece) {
     return new IllegalArgumentException("The piece '" + piece + "' is defined more than once.");
-  }
-
-  // Builds the packed form from keys sorted by unsigned byte order. Key ranges sharing a prefix
-  // are contiguous after the sort, so each recursion partitions its range by the byte at the
-  // current depth.
-  private static final class Builder {
-
-    private final byte[][] pieces;
-    private final int[] ids;
-    private final Integer[] order;
-
-    private int nodeCount;
-    private int edgeCount;
-
-    private int[] childStart;
-    private byte[] labels;
-    private int[] childNodes;
-    private int[] values;
-    private int nextNode;
-    private int nextEdge;
-
-    /**
-     * Prepares a builder over the keys and their sort order; {@link #count} and {@link #fill}
-     * perform the actual construction.
-     *
-     * @param pieces The UTF-8 bytes of each piece.
-     * @param ids    The id stored for each piece, parallel to {@code pieces}.
-     * @param order  The indices of {@code pieces} sorted by unsigned byte order.
-     */
-    Builder(byte[][] pieces, int[] ids, Integer[] order) {
-      this.pieces = pieces;
-      this.ids = ids;
-      this.order = order;
-    }
-
-    /**
-     * Counts the nodes and edges of the subtrie for the sorted key range {@code [from, to)} at the
-     * given depth.
-     *
-     * @param from  The inclusive start index into {@code order}.
-     * @param to    The exclusive end index into {@code order}.
-     * @param depth The byte depth this node partitions on.
-     * @throws IllegalArgumentException Thrown if a key is defined more than once.
-     */
-    void count(int from, int to, int depth) {
-      nodeCount++;
-      int i = from;
-      if (i < to && pieces[order[i]].length == depth) {
-        i++;
-        // A second key ending at the same depth is a duplicate; the sort made them adjacent.
-        if (i < to && pieces[order[i]].length == depth) {
-          throw duplicatePiece(new String(pieces[order[i]], StandardCharsets.UTF_8));
-        }
-      }
-      while (i < to) {
-        final byte label = pieces[order[i]][depth];
-        int j = i;
-        while (j < to && pieces[order[j]][depth] == label) {
-          j++;
-        }
-        edgeCount++;
-        count(i, j, depth + 1);
-        i = j;
-      }
-    }
-
-    /** Allocates the packed arrays to the node and edge counts gathered by {@link #count}. */
-    void allocate() {
-      childStart = new int[nodeCount + 1];
-      labels = new byte[edgeCount];
-      childNodes = new int[edgeCount];
-      values = new int[nodeCount];
-    }
-
-    /**
-     * Fills the packed arrays for the sorted key range {@code [from, to)} at the given depth and
-     * returns the node id assigned to it.
-     *
-     * @param from  The inclusive start index into {@code order}.
-     * @param to    The exclusive end index into {@code order}.
-     * @param depth The byte depth this node partitions on.
-     * @return The id of the node created for this range.
-     * @throws IllegalArgumentException Thrown if a key is defined more than once.
-     */
-    int fill(int from, int to, int depth) {
-      final int node = nextNode++;
-      values[node] = -1;
-      int i = from;
-      if (i < to && pieces[order[i]].length == depth) {
-        if (values[node] != -1 || (i + 1 < to && pieces[order[i + 1]].length == depth)) {
-          throw duplicatePiece(new String(pieces[order[i]], StandardCharsets.UTF_8));
-        }
-        values[node] = ids[order[i]];
-        i++;
-      }
-      // Reserve this node's edge slice before recursing so siblings stay contiguous.
-      final int sliceStart = nextEdge;
-      int sliceCount = 0;
-      int scan = i;
-      while (scan < to) {
-        final byte label = pieces[order[scan]][depth];
-        int j = scan;
-        while (j < to && pieces[order[j]][depth] == label) {
-          j++;
-        }
-        sliceCount++;
-        scan = j;
-      }
-      nextEdge += sliceCount;
-      childStart[node] = sliceStart;
-      childStart[node + 1] = nextEdge;
-
-      int edge = sliceStart;
-      while (i < to) {
-        final byte label = pieces[order[i]][depth];
-        int j = i;
-        while (j < to && pieces[order[j]][depth] == label) {
-          j++;
-        }
-        labels[edge] = label;
-        childNodes[edge] = fill(i, j, depth + 1);
-        edge++;
-        i = j;
-      }
-      return node;
-    }
   }
 }

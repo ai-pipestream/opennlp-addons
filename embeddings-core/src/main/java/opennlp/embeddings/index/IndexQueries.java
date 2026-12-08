@@ -16,13 +16,45 @@
  */
 package opennlp.embeddings.index;
 
+import java.util.HexFormat;
+
+import opennlp.tools.util.ParamChecks;
+import opennlp.tools.util.StringUtil;
+
 /**
- * The query-argument checks shared by the index implementations.
+ * The argument checks shared by the index implementations and their hits.
  */
 final class IndexQueries {
 
+  private static final String ID = "id";
+  private static final HexFormat UPPER_CASE_HEX = HexFormat.of().withUpperCase();
+
   /** Not instantiable. */
   private IndexQueries() {
+  }
+
+  /**
+   * Validates an indexed id. The rules keep every id writable as one line of the UTF-8 ids file.
+   *
+   * @param id The id. Must not be {@code null} or blank, and must not contain a carriage return,
+   *           a line feed, or a surrogate that is not part of a pair.
+   * @return The id.
+   * @throws IllegalArgumentException Thrown if {@code id} is invalid.
+   */
+  static String checkedId(String id) {
+    ParamChecks.requireNonBlank(id, ID);
+    if (id.indexOf('\n') >= 0 || id.indexOf('\r') >= 0) {
+      throw new IllegalArgumentException(ID + " must not contain a carriage return or line feed");
+    }
+    for (int i = 0; i < id.length(); ) {
+      final int codePoint = id.codePointAt(i);
+      if (StringUtil.isUnpairedSurrogate(codePoint)) {
+        throw new IllegalArgumentException(ID + " must not contain an unpaired surrogate, found U+"
+            + UPPER_CASE_HEX.toHexDigits((char) codePoint) + " at index " + i);
+      }
+      i += Character.charCount(codePoint);
+    }
+    return id;
   }
 
   /**
@@ -36,21 +68,17 @@ final class IndexQueries {
    *     length, or contains a non-finite value, or {@code k} is less than 1.
    */
   static double checkedQueryNorm(float[] query, int k, int dimension) {
-    if (query == null) {
-      throw new IllegalArgumentException("Query must not be null");
-    }
+    ParamChecks.requireNonNullArg(query, "query");
     if (query.length != dimension) {
-      throw new IllegalArgumentException("Query has length " + query.length
+      throw new IllegalArgumentException("query has length " + query.length
           + " but this index has dimension " + dimension);
     }
-    if (k < 1) {
-      throw new IllegalArgumentException("K must be at least 1, got " + k);
-    }
+    ParamChecks.requirePositive(k, "k");
     double sumOfSquares = 0;
     for (int dimensionIndex = 0; dimensionIndex < query.length; dimensionIndex++) {
       final float value = query[dimensionIndex];
       if (!Float.isFinite(value)) {
-        throw new IllegalArgumentException("Query has a non-finite value at dimension "
+        throw new IllegalArgumentException("query has a non-finite value at dimension "
             + dimensionIndex + ": " + value);
       }
       sumOfSquares += (double) value * value;
