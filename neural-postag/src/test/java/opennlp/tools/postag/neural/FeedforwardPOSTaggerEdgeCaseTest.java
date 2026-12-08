@@ -136,8 +136,8 @@ public class FeedforwardPOSTaggerEdgeCaseTest {
 
   /**
    * Tokens outside the training script must still tag, one tag per token: the
-   * Turkish dotted capital I lowercases to a combining-dot form on its way to the
-   * unknown embedding, and an emoji token reaches inference as a surrogate pair.
+   * Turkish dotted capital I lowercases to a plain i on its way to the unknown
+   * embedding, and an emoji token reaches inference as a surrogate pair.
    * Both are pinned only as not throwing and producing a tag per token; repeating
    * the call pins that inference on the frozen model is stable.
    */

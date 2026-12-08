@@ -28,13 +28,16 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import opennlp.tools.postag.POSSample;
+import opennlp.tools.util.FilterObjectStream;
+import opennlp.tools.util.ObjectStream;
 import opennlp.tools.util.ObjectStreamUtils;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
-/** Pins the default settings and the reproducibility of feedforward POS training. */
+/** Pins the default settings, the sample stream handling and the reproducibility of training. */
 class FeedforwardPOSTrainerTest {
 
   /**
@@ -112,5 +115,52 @@ class FeedforwardPOSTrainerTest {
     assertEquals(2, FeedforwardPOSTrainer.Settings.DEFAULT_WORD_CUTOFF);
     assertEquals(2, FeedforwardPOSTrainer.Settings.DEFAULT_SUFFIX_CUTOFF);
     assertEquals(17L, FeedforwardPOSTrainer.Settings.DEFAULT_SEED);
+  }
+
+  /**
+   * Samples without tokens contribute no example, so interleaving them leaves the
+   * trained model unchanged.
+   *
+   * @throws IOException If training or serialization fails.
+   */
+  @Test
+  void testSamplesWithoutTokensAreSkipped() throws IOException {
+    final List<POSSample> withEmpty = new ArrayList<>();
+    final POSSample empty = new POSSample(new String[0], new String[0]);
+    for (final POSSample sample : corpus()) {
+      withEmpty.add(empty);
+      withEmpty.add(sample);
+    }
+    final FeedforwardPOSTrainer.Settings settings = new FeedforwardPOSTrainer.Settings(
+        8, 16, 3, 4, 0.05, 1e-8, 0.5, 2, 2, 17L);
+    final ByteArrayOutputStream out = new ByteArrayOutputStream();
+    FeedforwardPOSTrainer.train(ObjectStreamUtils.createObjectStream(withEmpty), settings)
+        .serialize(out);
+    assertArrayEquals(train(17L, false), out.toByteArray());
+  }
+
+  /**
+   * Training reads the sample stream to its end and leaves closing it to the caller.
+   *
+   * @throws IOException If training fails.
+   */
+  @Test
+  void testTrainingReadsTheStreamToItsEndWithoutClosingIt() throws IOException {
+    final boolean[] closed = new boolean[1];
+    final ObjectStream<POSSample> samples =
+        new FilterObjectStream<>(ObjectStreamUtils.createObjectStream(corpus())) {
+          @Override
+          public POSSample read() throws IOException {
+            return samples.read();
+          }
+
+          @Override
+          public void close() {
+            closed[0] = true;
+          }
+        };
+    FeedforwardPOSTrainer.train(samples, FeedforwardPOSTrainer.Settings.defaults());
+    assertNull(samples.read(), "training must read every sample");
+    assertFalse(closed[0], "training must not close the stream");
   }
 }

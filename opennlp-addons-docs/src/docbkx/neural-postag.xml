@@ -120,8 +120,9 @@ double accuracy = evaluator.getWordAccuracy();]]></programlisting>
         <listitem><para>two tags: the tags assigned to the two previous words.</para></listitem>
       </itemizedlist>
       <para>
-        Words are matched case-insensitively: they are lowercased with the locale-independent
-        <code>StringUtil.toLowerCase</code>, and their capitalization reaches the network
+        Words are matched case-insensitively: they are lowercased code point by code point
+        with the locale-independent <code>StringUtil.toLowerCase</code>, so the dotted capital
+        I becomes a plain i in every locale, and their capitalization reaches the network
         through the shapes. A token starting with <code>*</code> is matched as written,
         because the vocabularies reserve that prefix for their special symbols. Suffixes
         count code points, so a supplementary character is never split. A position outside
@@ -180,9 +181,9 @@ double accuracy = evaluator.getWordAccuracy();]]></programlisting>
       </table>
       <para>
         <code>FeedforwardPOSTaggerTest.testFeatureTemplate</code> pins the twelve symbols of a
-        position, and <code>FeedforwardPOSTaggerTest.testShapes</code> and
-        <code>testSuffixes</code> pin the shape classes and suffixes, including
-        supplementary characters.
+        position, and <code>FeedforwardPOSTaggerTest.testWordNormalization</code>,
+        <code>testShapes</code> and <code>testSuffixes</code> pin the word lookup, the shape
+        classes and the suffixes, including supplementary characters.
       </para>
     </section>
 

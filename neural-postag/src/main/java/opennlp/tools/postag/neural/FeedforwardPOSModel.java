@@ -316,7 +316,7 @@ public final class FeedforwardPOSModel {
      * @param slots The number of feature slots.
      * @param rows The number of embedding rows.
      */
-    @SuppressWarnings("unchecked")
+    @SuppressWarnings({"unchecked", "rawtypes"})
     private ContributionCache(int slots, int rows) {
       bySlot = new AtomicReferenceArray[slots];
       for (int f = 0; f < slots; f++) {

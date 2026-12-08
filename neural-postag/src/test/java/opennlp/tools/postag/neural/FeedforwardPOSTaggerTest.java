@@ -212,6 +212,29 @@ public class FeedforwardPOSTaggerTest {
   }
 
   /**
+   * Pins the word normalization of the vocabulary lookup: locale-independent,
+   * code point by code point lowercasing, so the dotted capital I becomes a plain
+   * {@code i} and a capital sigma always becomes the medial form, while symbols
+   * starting with {@code *} stay as written.
+   *
+   * @param word The word symbol.
+   * @param expected The normalized symbol.
+   */
+  @ParameterizedTest
+  @CsvSource({
+      "Dog, dog",
+      "USA, usa",
+      "\u0130stanbul, istanbul",
+      "\u039F\u0394\u039F\u03A3, \u03BF\u03B4\u03BF\u03C3",
+      "\uD801\uDC00\uD801\uDC01, \uD801\uDC28\uD801\uDC29",
+      "*UNK*, *UNK*",
+      "*Foo, *Foo",
+      "'', ''"})
+  void testWordNormalization(String word, String expected) {
+    assertEquals(expected, FeedforwardPOSModel.normalize(word));
+  }
+
+  /**
    * Pins the feature template of one position: five words around it as written, the
    * two- and three-character suffixes of the lowercased word, the shapes of the
    * previous, current and next word, and the two previous tags, with {@code null} for
