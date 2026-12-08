@@ -31,11 +31,18 @@ import opennlp.tools.document.LayerKey;
 import opennlp.tools.util.ParamChecks;
 
 /**
- * Writes the annotations of one layer that pass a predicate to a second layer. A
- * predicate may inspect an annotation, or both the annotation and its document. The
- * source layer is unchanged.
+ * Writes the annotations of one layer that pass a predicate to a second layer of the same
+ * scope. A predicate may inspect an annotation, or both the annotation and its document.
+ * The target layer holds the passing annotation instances in source order, and the source
+ * layer is unchanged. An empty source layer, or one in which no annotation passes, yields
+ * an empty target layer.
  *
- * <p>This annotator is safe for concurrent use when its predicate is.</p>
+ * <p>The filter requires its source layer. A predicate that reads other layers declares
+ * them with {@link #requiring(LayerKey...)}, so a pipeline orders their producers first
+ * and a document without one of them is rejected before the predicate runs. An exception
+ * thrown by the predicate reaches the caller unchanged.</p>
+ *
+ * <p>This annotator is immutable and safe for concurrent use when its predicate is.</p>
  *
  * @param <T> The value type of the filtered layer.
  *

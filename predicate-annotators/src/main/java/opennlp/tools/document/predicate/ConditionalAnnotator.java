@@ -34,13 +34,19 @@ import opennlp.tools.util.ParamChecks;
  * form adds the true branch's provided layers empty when the condition does not hold.
  * The three-argument form runs an explicit false branch with the same output layers.
  *
+ * <p>Before the condition is tested, the document must carry every layer either branch
+ * requires and every layer declared with {@link #requiring(LayerKey...)}, whichever
+ * branch then runs. The condition is tested once per document, and an exception it
+ * throws reaches the caller unchanged.</p>
+ *
  * <p>{@link #requires()} lists the true branch's layers, then the false branch's, then
  * the layers given to {@link #requiring(LayerKey...)}, each once and in that order, so a
  * document that lacks several of them is always reported with the same one.
  * {@link #provides()} keeps the true branch's order, which is also the order in which a
  * skipped delegate's layers are added.</p>
  *
- * <p>This annotator is safe for concurrent use when its condition and delegates are.</p>
+ * <p>This annotator is immutable and safe for concurrent use when its condition and
+ * delegates are.</p>
  *
  * @since 3.0.0
  */

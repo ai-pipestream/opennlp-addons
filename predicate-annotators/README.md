@@ -17,7 +17,23 @@ limitations under the License.
 
 # predicate-annotators
 
-Optional OpenNLP components, published as `org.apache.opennlp.addons:predicate-annotators`.
+Pipeline steps for OpenNLP documents that take a predicate, published as
+`org.apache.opennlp.addons:predicate-annotators`. Both classes are `DocumentAnnotator`
+implementations in `opennlp.tools.document.predicate`.
+
+- `ConditionalAnnotator` runs a step only when a condition over the document holds and
+  otherwise adds the step's layers empty, or chooses between two steps that provide the
+  same layers.
+- `FilterAnnotator` writes the annotations of one layer that pass a predicate to a second
+  layer of the same scope and leaves the source layer unchanged. The predicate can also
+  read the document.
+- `requiring(...)` on either class declares the other layers a predicate reads, so a
+  pipeline orders their producers first and a document without one of them is rejected
+  before the predicate runs.
+
+The chapter "Conditional and filter annotators" of the add-ons manual describes each
+feature. Its code examples run in `PredicateManualExampleTest`, and
+`PredicateAnnotatorsTest` covers the edge cases and the argument checks.
 
 Build and run the module tests from the repository root:
 
@@ -25,11 +41,5 @@ Build and run the module tests from the repository root:
 mvn -pl predicate-annotators -am verify -Dopennlp.forkCount=1
 ```
 
-This research module pins core `3.0.0-SNAPSHOT`. Use exact versions when consuming
-snapshots; Maven version ranges may select branch snapshots ahead of releases.
-
-## Source
-
-Migrated from [ai-pipestream/opennlp OPENNLP-XXXX-predicate-annotators](https://github.com/ai-pipestream/opennlp/tree/989e8cd0a2cb5fa3900789ef3e986e599fbb2bac).
-The original feature source and tests remain in that commit. Family contracts
-live in this module; shared document and normalization contracts come from core.
+The module depends on `opennlp-api` and `opennlp-runtime` at the core version set by
+`opennlp.version` in the root POM.

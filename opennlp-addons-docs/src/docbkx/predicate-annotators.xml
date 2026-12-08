@@ -1,128 +1,144 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE chapter PUBLIC "-//OASIS//DTD DocBook XML 5.0//EN"
-"http://docbook.org/xml/5.0/dtd/docbook.dtd"[
-]>
-<!-- Licensed to the Apache Software Foundation (ASF) under one or more contributor
-	license agreements. See the NOTICE file distributed with this work for additional
-	information regarding copyright ownership. The ASF licenses this file to
-	you under the Apache License, Version 2.0 (the "License"); you may not use
-	this file except in compliance with the License. You may obtain a copy of
-	the License at http://www.apache.org/licenses/LICENSE-2.0 Unless required
-	by applicable law or agreed to in writing, software distributed under the
-	License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS
-	OF ANY KIND, either express or implied. See the License for the specific
-	language governing permissions and limitations under the License. -->
+"http://docbook.org/xml/5.0/dtd/docbook.dtd">
+<!--
+   Licensed to the Apache Software Foundation (ASF) under one
+   or more contributor license agreements. See the NOTICE file
+   distributed with this work for additional information
+   regarding copyright ownership. The ASF licenses this file
+   to you under the Apache License, Version 2.0 (the
+   "License"); you may not use this file except in compliance
+   with the License. You may obtain a copy of the License at
 
-<chapter xml:id="addons.document.predicates" xmlns:xlink="http://www.w3.org/1999/xlink">
-<title>Conditional and filter annotators</title>
-<para>The examples use the text <code>The dog barks. It naps.</code>, tokenized on whitespace.</para>
-	<section xml:id="tools.document.custom">
-		<title>Writing a custom annotator</title>
-		<para>
-			The annotator below defines its own key in its own code, reads the token
-			layer, and provides one integer annotation per token; the analyzer's
-			build-time validation guarantees a tokenizer ran earlier:
-		</para>
-		<programlisting language="java"><![CDATA[
-static final LayerKey<Integer> TOKEN_LENGTHS =
+     http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing,
+   software distributed under the License is distributed on an
+   "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+   KIND, either express or implied. See the License for the
+   specific language governing permissions and limitations
+   under the License.
+-->
+<chapter xml:id="addons.predicates" xmlns="http://docbook.org/ns/docbook"
+         xmlns:xlink="http://www.w3.org/1999/xlink">
+  <title>Conditional and filter annotators</title>
+  <para>The <code>predicate-annotators</code> artifact adds two pipeline steps that take a
+        predicate. <code>ConditionalAnnotator</code> runs a step only when a condition over the
+        document holds, or chooses between two steps. <code>FilterAnnotator</code> copies the
+        annotations of one layer that pass a predicate to another layer. Both are
+        <code>DocumentAnnotator</code> implementations in the package
+        <code>opennlp.tools.document.predicate</code>, so they work in any
+        <code>DocumentAnalyzer</code> pipeline.</para>
+  <programlisting language="xml"><![CDATA[<dependency>
+  <groupId>org.apache.opennlp.addons</groupId>
+  <artifactId>predicate-annotators</artifactId>
+  <version>${opennlp-addons.version}</version>
+</dependency>]]></programlisting>
+
+  <section xml:id="addons.predicates.layers">
+    <title>Example layers</title>
+    <para>The examples analyze the text <code>The dog barks. It naps.</code>, tokenized on
+          whitespace by the core <code>TokenizerAnnotator</code> with
+          <code>WhitespaceTokenizer</code>. They reuse <code>TokenLengthAnnotator</code> from the
+          section <emphasis>Writing a custom annotator</emphasis> of the
+          <link xlink:href="https://opennlp.apache.org/docs/">Apache OpenNLP manual</link>. It
+          requires the token layer and provides one <code>Integer</code> per token, the token's
+          length, under this key:</para>
+    <programlisting language="java"><![CDATA[static final LayerKey<Integer> TOKEN_LENGTHS =
     LayerKey.of("token-lengths", Integer.class);
 
-class TokenLengthAnnotator implements DocumentAnnotator {
+DocumentAnalyzer analyzer = DocumentAnalyzer.builder()
+    .add(new TokenizerAnnotator(WhitespaceTokenizer.INSTANCE))
+    .add(new TokenLengthAnnotator())
+    .build();
+Document document = analyzer.analyze("The dog barks. It naps.");
+// TOKEN_LENGTHS holds 3, 3, 6, 2, 5. The first value sits on [0..3), "The".]]></programlisting>
+    <para><code>PredicateManualExampleTest.testExampleLayers</code> runs this example.</para>
+  </section>
 
-  @Override
-  public Document annotate(Document document) {
-    DocumentAnnotators.requireLayers(document, Layers.TOKENS);
-    List<Annotation<String>> tokens = document.get(Layers.TOKENS);
-    List<Annotation<Integer>> lengths = new ArrayList<>(tokens.size());
-    for (Annotation<String> token : tokens) {
-      lengths.add(new Annotation<>(token.span(), token.value().length()));
-    }
-    return document.with(TOKEN_LENGTHS, lengths);
-  }
+  <section xml:id="addons.predicates.conditional">
+    <title>Running a step only when a condition holds</title>
+    <para><code>new ConditionalAnnotator(condition, delegate)</code> tests a
+          <code>Predicate&lt;Document&gt;</code> once per document. When it holds, the delegate
+          runs. When it does not, the delegate's provided layers are added empty, so a later step
+          that requires them still finds them. The wrapper requires and provides the same layers
+          as its delegate:</para>
+    <programlisting language="java"><![CDATA[DocumentAnnotator guarded = new ConditionalAnnotator(
+    d -> d.text().length() >= 20, new TokenLengthAnnotator());
+DocumentAnalyzer analyzer = DocumentAnalyzer.builder()
+    .add(new TokenizerAnnotator(WhitespaceTokenizer.INSTANCE))
+    .add(guarded)
+    .build();
+// "The dog barks. It naps." has 23 characters,
+// so TOKEN_LENGTHS holds 3, 3, 6, 2, 5.
+// "It naps." has 8 characters, so TOKEN_LENGTHS is present and empty.]]></programlisting>
+    <para><code>PredicateManualExampleTest.testConditionalExample</code> runs this example.</para>
+    <para>The delegate's required layers are checked before the condition is tested, also on a
+          document where the delegate will not run, because a missing layer is an assembly error
+          whichever way the condition goes. Applied to <code>Document.of("It naps.")</code>,
+          which has no token layer, <code>guarded</code> throws an
+          <code>IllegalArgumentException</code> with the message <code>document lacks the
+          required layer opennlp:tokens&lt;String&gt;</code>
+          (<code>testSkippedStepStillNeedsItsInputs</code>). The empty layers are added like any
+          other layer, so a layer the delegate provides must not already be on the
+          document.</para>
+  </section>
 
-  @Override
-  public Set<LayerKey<?>> requires() {
-    return Set.of(Layers.TOKENS);
-  }
-
-  @Override
-  public Set<LayerKey<?>> provides() {
-    return Set.of(TOKEN_LENGTHS);
-  }
-}]]>
-		</programlisting>
-		<para>
-			Because the key declares the value type, the values come back as numbers
-			without a cast; for the text above the five values are
-			<code>3, 3, 6, 2, 5</code>, each on its token's span:
-		</para>
-		<programlisting language="java"><![CDATA[
-List<Annotation<Integer>> lengths = document.get(TOKEN_LENGTHS);
-int firstTokenLength = lengths.get(0).value(); // 3, for "The" at [0..3)]]>
-		</programlisting>
-		<para>
-			Required layers must be present, but they may be empty: an empty token layer
-			yields the annotator's provided layers present but empty, so a pipeline degrades
-			gracefully on documents without content. An absent required layer is rejected
-			with an <code>IllegalArgumentException</code> naming the layer, because a
-			missing pipeline stage is an assembly error, not an empty document.
-			<code>DocumentAnnotators.requireLayers</code> performs exactly that rejection,
-			including the null check on the document, and is what the toolkit's own
-			adapters use.
-		</para>
-	</section>
-
-	<section xml:id="tools.document.predicates">
-		<title>Conditional and filter annotators</title>
-		<para>
-			<code>ConditionalAnnotator</code> selects a pipeline stage from a predicate over
-			the document. The two-argument form runs its delegate when the predicate is true.
-			When it is false, the delegate's output layers are added empty:
-		</para>
-		<programlisting language="java">
-				<![CDATA[
-DocumentAnnotator guarded =
-    new ConditionalAnnotator(d -> d.text().length() >= 20, new TokenLengthAnnotator());
-// A short document has the output layer, with no annotations.]]>
-		</programlisting>
-		<para>
-			The three-argument form selects between explicit true and false branches. Both
-			branches must provide the same layers. The wrapper declares the union of their
-			required layers:
-		</para>
-		<programlisting language="java">
-				<![CDATA[
-LayerKey<Integer> SELECTED_LENGTHS =
+  <section xml:id="addons.predicates.branches">
+    <title>Choosing between two steps</title>
+    <para><code>new ConditionalAnnotator(condition, whenTrue, whenFalse)</code> runs one of two
+          steps. Both must provide the same layers, so later steps see the same layers whichever
+          branch ran. Otherwise the constructor throws an <code>IllegalArgumentException</code>
+          with the message <code>branches must provide the same layers</code>. The wrapper
+          requires the layers of both branches:</para>
+    <programlisting language="java"><![CDATA[static final LayerKey<Integer> SELECTED_LENGTHS =
     LayerKey.of("token-lengths-selected", Integer.class);
 
 DocumentAnnotator selected = new ConditionalAnnotator(
     d -> d.text().length() >= 20,
     new FilterAnnotator<>(TOKEN_LENGTHS, SELECTED_LENGTHS, a -> a.value() >= 5),
-    new FilterAnnotator<>(TOKEN_LENGTHS, SELECTED_LENGTHS, a -> a.value() < 5));]]>
-		</programlisting>
-		<para>
-			<code>FilterAnnotator</code> copies matching annotations to a distinct layer without
-			modifying the source layer:
-		</para>
-		<programlisting language="java">
-				<![CDATA[
-LayerKey<Integer> SELECTED_LENGTHS =
-    LayerKey.of("token-lengths-selected", Integer.class);
+    new FilterAnnotator<>(TOKEN_LENGTHS, SELECTED_LENGTHS, a -> a.value() < 5));
+// After the tokenizer and TokenLengthAnnotator:
+// "The dog barks. It naps." selects 6 and 5, and "It naps." selects 2.]]></programlisting>
+    <para><code>PredicateManualExampleTest.testBranchesExample</code> runs this example in a
+          pipeline.</para>
+  </section>
 
-DocumentAnnotator filter =
+  <section xml:id="addons.predicates.filter">
+    <title>Filtering a layer</title>
+    <para><code>new FilterAnnotator&lt;&gt;(source, target, keep)</code> writes the annotations
+          of the source layer that pass <code>keep</code> to the target layer, in source order.
+          The target holds the same annotation instances, spans included, and the source layer
+          is unchanged. An empty source layer, or one in which nothing passes, yields an empty
+          target layer:</para>
+    <programlisting language="java"><![CDATA[DocumentAnnotator filter =
     new FilterAnnotator<>(TOKEN_LENGTHS, SELECTED_LENGTHS, a -> a.value() >= 5);
-// SELECTED_LENGTHS contains 6 and 5. TOKEN_LENGTHS still contains all five values.]]>
-		</programlisting>
-		<para>
-			A filter function receives an annotation and can also receive the document,
-			so it can compare a normalized value with
-			the original text at the annotation span:
-		</para>
-		<programlisting language="java">
-				<![CDATA[
-LayerKey<String> NORMALIZED_WORDS =
+// SELECTED_LENGTHS holds 6 and 5. TOKEN_LENGTHS still holds all five values.]]></programlisting>
+    <para><code>PredicateManualExampleTest.testFilterExample</code> runs this example. The
+          filter requires its source layer, and a document without it is rejected with an
+          <code>IllegalArgumentException</code> that names the layer
+          (<code>testMissingLayerExample</code>):</para>
+    <programlisting language="java"><![CDATA[filter.annotate(Document.of("The dog barks. It naps."));
+// IllegalArgumentException:
+// document lacks the required layer token-lengths<Integer>]]></programlisting>
+    <para>The target must differ from the source, because a document holds each layer once.
+          It must also have the source's scope, because a positional annotation keeps its span
+          and a document-scoped annotation has none. The constructor rejects a target that
+          breaks either rule, with the message <code>target must differ from source</code> or
+          <code>target must have the same scope as source</code>
+          (<code>testScopeRule</code>).</para>
+  </section>
+
+  <section xml:id="addons.predicates.document">
+    <title>Predicates that read the document</title>
+    <para>A filter predicate can be a
+          <code>BiPredicate&lt;Document, Annotation&lt;T&gt;&gt;</code> that also receives the
+          document, for example to compare a normalized value with the original text at the
+          annotation's span. The filter below keeps the normalized words whose original text
+          starts with an uppercase letter:</para>
+    <programlisting language="java"><![CDATA[static final LayerKey<String> NORMALIZED_WORDS =
     LayerKey.of("normalized-words", String.class);
-LayerKey<String> CAPITALIZED_WORDS =
+static final LayerKey<String> CAPITALIZED_WORDS =
     LayerKey.of("capitalized-words", String.class);
 
 DocumentAnnotator capitalized = new FilterAnnotator<>(
@@ -133,38 +149,103 @@ DocumentAnnotator capitalized = new FilterAnnotator<>(
         return false;
       }
       int initial = Character.codePointAt(document.text(), span.getStart());
-      return Character.charCount(initial) <= span.length() && Character.isUpperCase(initial);
-    });]]>
-		</programlisting>
-		<para>
-			Offsets use UTF-16 units, while capitalization is tested on Unicode code points.
-			For example, the Deseret capital letter U+10400 starts the Java string
-			<code>"\uD801\uDC00lice"</code> and occupies UTF-16 offsets 0 to 2.
-			Empty spans and spans containing only part of that
-			character do not pass the filter.
-		</para>
-		<para>
-			Both wrappers reject a document that lacks a required layer, with an
-			<code>IllegalArgumentException</code> naming the layer: the filter needs its
-			source layer, and the conditional needs the declared inputs of every branch.
-			For the filter above, a document without the token-length layer produces:
-		</para>
-		<programlisting language="java">
-				<![CDATA[
-filter.annotate(Document.of("The dog barks. It naps."));
-// IllegalArgumentException: document lacks the required layer token-lengths<Integer>]]>
-		</programlisting>
-		<para>
-			A predicate that reads other layers declares them with <code>requiring</code>,
-			which returns a copy of the wrapper that lists those layers in
-			<code>requires()</code> and checks them before the predicate runs. A filter that
-			keeps entities only in documents with a language layer is written
-			<code>new FilterAnnotator&lt;&gt;(Layers.ENTITIES, target, (document, entity) -&gt;
-			...).requiring(languageLayer)</code>, and a pipeline then knows that the language
-			layer must be produced first.
-		</para>
-		<para>
-			<code>PredicateManualExampleTest</code> runs the examples above.
-		</para>
-	</section>
+      return Character.charCount(initial) <= span.length()
+          && Character.isUpperCase(initial);
+    });
+// For "Alice met bob" with alice [0..5), met [6..9) and bob [10..13),
+// CAPITALIZED_WORDS holds alice.]]></programlisting>
+    <para>Offsets count UTF-16 units, while the predicate tests a whole Unicode code point. The
+          Deseret capital letter U+10400 starts the Java string
+          <code>"\uD801\uDC00lice"</code> and covers offsets 0 to 2, so that word passes. An
+          empty span, or a span that holds only half of that character, does not pass.
+          <code>PredicateManualExampleTest.testDocumentAwareFilterExample</code> runs this
+          example, and <code>testCapitalizationSpans</code> checks it on Greek, Deseret, Gothic,
+          mathematical, titlecase, combining and emoji characters and on an unpaired
+          surrogate.</para>
+  </section>
+
+  <section xml:id="addons.predicates.requiring">
+    <title>Declaring the layers a predicate reads</title>
+    <para>A pipeline knows only the layers an annotator declares. A condition or filter
+          predicate that reads another layer declares it with <code>requiring</code>, which
+          returns a copy of the wrapper that lists the layer in <code>requires()</code> and
+          checks it before the predicate runs. The original wrapper does not change. The
+          condition below runs <code>TokenLengthAnnotator</code> only on English documents, as
+          a document-scoped language layer tells:</para>
+    <programlisting language="java"><![CDATA[static final LayerKey<String> LANGUAGE =
+    LayerKey.document("language", String.class);
+
+ConditionalAnnotator englishOnly = new ConditionalAnnotator(
+    d -> d.get(LANGUAGE).stream().anyMatch(lang -> lang.value().equals("en")),
+    new TokenLengthAnnotator())
+    .requiring(LANGUAGE);
+// requires() lists opennlp:tokens<String>, then language<String>.
+// A tokenized document without the language layer is rejected:
+// IllegalArgumentException:
+// document lacks the required layer language<String>
+// With the language "en", TOKEN_LENGTHS holds 3, 3, 6, 2, 5.
+// With "de", it is empty.]]></programlisting>
+    <para><code>PredicateManualExampleTest.testRequiringConditionExample</code> runs this
+          example. A filter declares its layers the same way. The filter below keeps the token
+          lengths that reach a minimum held in a document-scoped layer. A pipeline without a step
+          that provides that layer is rejected when it is built:</para>
+    <programlisting language="java"><![CDATA[static final LayerKey<Integer> MIN_LENGTH =
+    LayerKey.document("min-token-length", Integer.class);
+
+FilterAnnotator<Integer> longEnough = new FilterAnnotator<>(
+    TOKEN_LENGTHS, SELECTED_LENGTHS,
+    (document, length) -> document.get(MIN_LENGTH).stream()
+        .allMatch(min -> length.value() >= min.value()))
+    .requiring(MIN_LENGTH);
+
+DocumentAnalyzer.builder()
+    .add(new TokenizerAnnotator(WhitespaceTokenizer.INSTANCE))
+    .add(new TokenLengthAnnotator())
+    .add(longEnough)
+    .build();
+// IllegalArgumentException: annotator
+// FilterAnnotator[source=token-lengths<Integer>,
+// target=token-lengths-selected<Integer>] requires layer
+// min-token-length<Integer>, which no earlier annotator provides
+
+DocumentAnnotator tokenizer =
+    new TokenizerAnnotator(WhitespaceTokenizer.INSTANCE);
+DocumentAnnotator lengths = new TokenLengthAnnotator();
+Document document = Document.of("The dog barks. It naps.")
+    .with(MIN_LENGTH, List.of(Annotation.of(5)));
+document = longEnough.annotate(lengths.annotate(tokenizer.annotate(document)));
+// SELECTED_LENGTHS holds 6 and 5.]]></programlisting>
+    <para><code>PredicateManualExampleTest.testRequiringFilterExample</code> runs this example.
+          A layer listed twice, or a filter's own source layer, is required once.
+          <code>requiring</code> rejects <code>null</code> and a layer the wrapper provides, such
+          as a filter's target, because that layer would have to be present before the wrapper
+          adds it. The message is <code>layers must not contain the provided layer</code>
+          followed by the layer.</para>
+  </section>
+
+  <section xml:id="addons.predicates.contracts">
+    <title>Pipelines, errors and threads</title>
+    <itemizedlist>
+      <listitem><para>Pipeline validation messages name a filter as
+            <code>FilterAnnotator[source=..., target=...]</code> and a conditional as
+            <code>ConditionalAnnotator[delegate=...]</code> or
+            <code>ConditionalAnnotator[whenTrue=..., whenFalse=...]</code>, where each branch
+            is named by its own <code>toString()</code>.</para></listitem>
+      <listitem><para>A filter's <code>requires()</code> lists its source first. A conditional's
+            lists the true branch's layers, then the false branch's, then the layers given to
+            <code>requiring</code>, so a document that lacks several of them is always reported
+            with the same one. <code>requires()</code> and <code>provides()</code> return
+            unmodifiable sets.</para></listitem>
+      <listitem><para>A delegate whose <code>requires()</code> or <code>provides()</code> returns
+            <code>null</code>, or a set that holds <code>null</code>, is rejected when the
+            conditional is built, for example with the message <code>delegate.provides() must not
+            be null</code>.</para></listitem>
+      <listitem><para>An exception thrown by a condition or a predicate reaches the caller
+            unchanged.</para></listitem>
+      <listitem><para>Both wrappers are immutable. They are safe for concurrent use when their
+            predicates and delegates are.</para></listitem>
+    </itemizedlist>
+    <para><code>PredicateAnnotatorsTest</code> checks each of these rules, and runs 200 documents
+          through one pipeline on four threads.</para>
+  </section>
 </chapter>

@@ -22,6 +22,9 @@
 <chapter xml:id="modules" xmlns="http://docbook.org/ns/docbook">
   <title>Module Catalog</title>
   <para>All modules use the Maven group <code>org.apache.opennlp.addons</code>.</para>
-  <para>The repository currently ships no add-on modules. The former add-ons were removed because
-        Apache OpenNLP itself, or a maintained replacement, now covers their functionality.</para>
+  <itemizedlist>
+    <listitem><para><code>predicate-annotators</code>: pipeline steps that run another step only
+          when a condition over the document holds, choose between two steps, or filter a layer,
+          see <xref linkend="addons.predicates"/>.</para></listitem>
+  </itemizedlist>
 </chapter>

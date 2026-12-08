@@ -39,6 +39,7 @@ Each add-on is published as its own Maven artifact, so an application can take a
 Currently, the repository has the following modules:
 
 * `opennlp-addons-docs` : The DocBook sources of the add-ons manual.
+* `predicate-annotators` : Pipeline steps that run another step only when a condition over the document holds, choose between two steps, or filter a layer.
 
 ## Getting Started
 
