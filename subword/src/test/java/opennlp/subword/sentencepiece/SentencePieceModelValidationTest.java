@@ -272,6 +272,24 @@ class SentencePieceModelValidationTest {
   }
 
   /**
+   * Verifies that a piece type outside the six the format defines is refused rather than read
+   * as some other type.
+   *
+   * @param type The piece type.
+   */
+  @ParameterizedTest
+  @ValueSource(ints = {0, 7, 100, -1})
+  void testRejectsUnknownPieceType(int type) {
+    final ModelProtoBuilder model = new ModelProtoBuilder()
+        .piece("<unk>", 0, ModelProtoBuilder.UNKNOWN)
+        .piece("a", -1, type);
+
+    final InvalidFormatException error = assertThrows(InvalidFormatException.class, model::load);
+
+    assertEquals("The piece 'a' has the unknown type " + type + ".", error.getMessage());
+  }
+
+  /**
    * Verifies that a piece of 8000 or more bytes in UTF-8 is refused, as the reference refuses it,
    * whatever its length in UTF-16 units.
    *
