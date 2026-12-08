@@ -27,28 +27,36 @@ import org.junit.jupiter.params.provider.CsvSource;
 
 import opennlp.tools.tokenize.uax29.WordSegmenter;
 import opennlp.tools.util.Span;
-import opennlp.tools.util.StringUtil;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /** Compares the automaton and its boundary shortcuts with direct term lookup. */
 class AhoCorasickGlossaryOracleTest {
 
+  /**
+   * The registered terms. Dotless i is left out: {@link String#regionMatches(boolean, int,
+   * String, int, int)} equates it with i, while the matchers keep it apart.
+   */
   private static final List<String> TERMS = List.of("a", "a b", "a b c", "b", "b c", "c",
       "cat", "CAT", "cat dog", "dog", "cat", "1", "12", "_", "a_b", ":", ".", ",",
       "can't", "\u4E2D", "\u6587", "\u4E2D\u6587", "\u05D0", "\u0628",
-      "cafe\u0301", "\uD801\uDC00", "\uD801\uDC28", "\uD83D\uDC08");
+      "cafe\u0301", "\uD801\uDC00", "\uD801\uDC28", "\uD83D\uDC08", "i", "s",
+      "\u03C3", "\u00DF", "\u0E01", "\u05D0\u05F4\u05D0");
 
+  /** The pieces sample texts are made of, chosen to sit on either side of a boundary. */
   private static final List<String> FRAGMENTS = List.of("a", "b", "c", "cat", "CAT", "dog",
       "1", "12", "_", "'", ":", ".", ",", "-", " ", "  ", "\r\n", "\t", "\u0301",
       "\u200D", "\u00AD", "\u05D0", "\u0628", "\u4E2D", "\u6587", "\u3042",
-      "\u30A2", "\uAC00", "\uD801\uDC00", "\uD801\uDC28", "\uD83D\uDC08");
+      "\u30A2", "\uAC00", "\uD801\uDC00", "\uD801\uDC28", "\uD83D\uDC08",
+      "\u00A0", "\u202F", "\u3000", "\u2060", "\u05F4", "\u0E01", "\u0E32",
+      "\uD83C\uDDE9\uD83C\uDDEA", "i", "I", "\u0130", "s", "S", "\u017F", "\u03C3",
+      "\u03C2", "\u03A3", "\u00DF", "\u1E9E");
 
   /**
    * Tests failure links, registration ties, overlap selection, and Unicode boundaries.
    *
    * @param seed The reproducible input generator seed.
-   * @param ignoreCase Whether to compare lowercase forms.
+   * @param ignoreCase Whether to compare regardless of case.
    */
   @ParameterizedTest
   @CsvSource({"1,false", "1,true", "17,false", "17,true", "42,false", "42,true",
@@ -77,7 +85,8 @@ class AhoCorasickGlossaryOracleTest {
    *
    * @param entries The terms in registration order.
    * @param text The source text.
-   * @param ignoreCase Whether to apply the documented lowercase mapping.
+   * @param ignoreCase Whether to compare as {@link String#regionMatches(boolean, int, String,
+   *                   int, int)} compares regardless of case.
    * @return Non-overlapping matches selected from left to right.
    */
   private List<GlossaryMatch> directLookup(List<GlossaryEntry> entries, String text,
@@ -85,15 +94,15 @@ class AhoCorasickGlossaryOracleTest {
     final BitSet boundaries = new BitSet(text.length() + 1);
     boundaries.set(0);
     WordSegmenter.forEachSegment(text, (start, end) -> boundaries.set(end));
-    final String input = ignoreCase ? StringUtil.toLowerCase(text) : text;
     final List<GlossaryMatch> matches = new ArrayList<>();
     int start = 0;
-    while (start < input.length()) {
+    while (start < text.length()) {
       GlossaryMatch longest = null;
       for (GlossaryEntry entry : entries) {
-        final String pattern = ignoreCase ? StringUtil.toLowerCase(entry.term()) : entry.term();
+        final String pattern = entry.term();
         final int end = start + pattern.length();
-        if (input.startsWith(pattern, start) && boundaries.get(start) && boundaries.get(end)
+        if (text.regionMatches(ignoreCase, start, pattern, 0, pattern.length())
+            && boundaries.get(start) && boundaries.get(end)
             && (longest == null || end > longest.span().getEnd())) {
           longest = new GlossaryMatch(new Span(start, end), entry.id(), entry.term());
         }

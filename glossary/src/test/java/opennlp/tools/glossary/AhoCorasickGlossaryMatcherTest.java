@@ -798,6 +798,87 @@ public class AhoCorasickGlossaryMatcherTest {
   }
 
   /**
+   * Matches a term inside a longer run of a script written without spaces between words.
+   * UAX&#160;#29 has no dictionary for Thai, Lao, Khmer, or Myanmar, so every grapheme
+   * cluster ends a word there. Boundaries are approximate: a term matches inside any
+   * longer word, as the Thai word for eye does inside the word for die.
+   *
+   * @param term The registered term.
+   * @param text The unspaced text.
+   * @param start The expected start of the hit.
+   * @param end The expected end of the hit.
+   */
+  @ParameterizedTest
+  @CsvSource({
+      // Thai: thai in phasa thai
+      "\u0E44\u0E17\u0E22, \u0E20\u0E32\u0E29\u0E32\u0E44\u0E17\u0E22, 4, 7",
+      // Thai: ta (eye) in tai (die)
+      "\u0E15\u0E32, \u0E15\u0E32\u0E22, 0, 2",
+      // Lao: lao in phasa lao
+      "\u0EA5\u0EB2\u0EA7, \u0E9E\u0EB2\u0EAA\u0EB2\u0EA5\u0EB2\u0EA7, 4, 7",
+      // Khmer: khmae in phiasa khmae
+      "\u1781\u17D2\u1798\u17C2\u179A,"
+          + " \u1797\u17B6\u179F\u17B6\u1781\u17D2\u1798\u17C2\u179A, 4, 9",
+      // Myanmar: sa (writing) in myanma sa
+      "\u1005\u102C, \u1019\u103C\u1014\u103A\u1019\u102C\u1005\u102C, 6, 8"
+  })
+  void testUnspacedScriptTermMatchesInsideLongerRun(String term, String text, int start,
+      int end) {
+    Assertions.assertEquals(List.of(new GlossaryMatch(new Span(start, end), "T", term)),
+        new AhoCorasickGlossaryMatcher(List.of(new GlossaryEntry("T", term)), false)
+            .match(text));
+  }
+
+  /**
+   * Keeps a grapheme cluster whole in a script without spaces: a Khmer consonant followed
+   * by the coeng sign joins the next consonant, so the consonant alone does not match.
+   */
+  @Test
+  void testUnspacedScriptBoundaryKeepsClusterWhole() {
+    Assertions.assertTrue(new AhoCorasickGlossaryMatcher(
+        List.of(new GlossaryEntry("KHA", "\u1781")), false)
+        .match("\u1797\u17B6\u179F\u17B6\u1781\u17D2\u1798\u17C2\u179A").isEmpty());
+  }
+
+  /**
+   * Maps a hit back to the original text after full case folding expands capital I with
+   * dot above into i and a combining dot, behind a supplementary character. Full folding
+   * keeps that dot, so the term must carry it too; simple case comparison without the
+   * normalizer matches plain i.
+   */
+  @Test
+  void testFullCaseFoldOfDottedCapitalIMapsToOriginalSpan() {
+    final String text = "\uD83D\uDE42 \u0130STANBUL today";
+    final OffsetAwareNormalizer fold = FullCaseFoldCharSequenceNormalizer.getInstance();
+
+    Assertions.assertEquals(
+        List.of(new GlossaryMatch(new Span(3, 11), "IST", "\u0130stanbul")),
+        new AhoCorasickGlossaryMatcher(
+            List.of(new GlossaryEntry("IST", "\u0130stanbul")), false, fold).match(text));
+    Assertions.assertTrue(new AhoCorasickGlossaryMatcher(
+        List.of(new GlossaryEntry("IST", "istanbul")), false, fold).match(text).isEmpty());
+    Assertions.assertEquals(
+        List.of(new GlossaryMatch(new Span(3, 11), "IST", "istanbul")),
+        new AhoCorasickGlossaryMatcher(
+            List.of(new GlossaryEntry("IST", "istanbul")), true).match(text));
+  }
+
+  /**
+   * Matches a term registered with an ASCII space across no-break and ideographic spaces
+   * only through the whitespace normalizer, and maps the hit to the original characters.
+   */
+  @Test
+  void testWhitespaceNormalizerMatchesNoBreakAndIdeographicSpaces() {
+    final List<GlossaryEntry> glossary = List.of(new GlossaryEntry("HD", "hot dog"));
+    final String text = "a hot\u00A0\u3000dog b";
+
+    Assertions.assertTrue(new AhoCorasickGlossaryMatcher(glossary, false).match(text).isEmpty());
+    Assertions.assertEquals(List.of(new GlossaryMatch(new Span(2, 10), "HD", "hot dog")),
+        new AhoCorasickGlossaryMatcher(glossary, false,
+            WhitespaceCharSequenceNormalizer.getInstance()).match(text));
+  }
+
+  /**
    * Checks Han source boundaries when a normalizer is configured.
    */
   @Test

@@ -56,9 +56,9 @@ import opennlp.tools.util.normalizer.OffsetAwareNormalizer;
  * point through the lowercase of each code point's uppercase mapping, as
  * {@link String#equalsIgnoreCase(String)} compares them. Every lowercase form of a capital
  * letter matches it, so a term ending in Greek final sigma matches the same word in
- * capitals. Dotless i matches only itself and capital I; capital I with dot above matches
- * i. Source offsets are unchanged. Locale rules and multi-character folds are not applied;
- * use an {@link OffsetAwareNormalizer} such as
+ * capitals. Dotless i matches only itself, as Unicode case folding keeps it apart; capital
+ * I with dot above matches i. Source offsets are unchanged. Locale rules and
+ * multi-character folds are not applied; use an {@link OffsetAwareNormalizer} such as
  * {@link opennlp.tools.util.normalizer.FullCaseFoldCharSequenceNormalizer} for expansions
  * such as sharp s to {@code ss}. Word boundaries and case comparison operate on Unicode
  * code points.</p>

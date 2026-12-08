@@ -45,15 +45,73 @@ class GlossaryIgnoreCaseTest {
       // Greek has two lowercase forms of capital sigma, medial and final.
       "λόγος|ΛΌΓΟΣ",
       "ΛΌΓΟΣ|λόγος",
-      "ΚΑΛΗ ΟΔΟΣ|καλη οδος"
+      "ΚΑΛΗ ΟΔΟΣ|καλη οδος",
+      // Capital I with dot above lowercases to i.
+      "\u0130STANBUL|istanbul",
+      "istanbul|\u0130STANBUL",
+      // Capital sharp s lowercases to sharp s.
+      "stra\u00DFe|STRA\u1E9EE",
+      // Long s, the micro sign, and the Kelvin sign fold with s, mu, and k.
+      "Me\u017F\u017Fe|MESSE",
+      "5 \u00B5g|5 \u03BCG",
+      "300 \u212A|300 k",
+      // Deseret, outside the Basic Multilingual Plane.
+      "\uD801\uDC28\uD801\uDC29|\uD801\uDC00\uD801\uDC01",
+      // A combining mark matches itself after a folded base letter.
+      "cafe\u0301|CAFE\u0301"
   })
   void testCaseVariantMatches(String term, String text) {
-    final List<GlossaryMatch> expected =
-        List.of(new GlossaryMatch(new Span(0, text.length()), ID, term));
-    assertEquals(expected,
-        new AhoCorasickGlossaryMatcher(List.of(new GlossaryEntry(ID, term)), true).match(text));
-    assertEquals(expected, new TokenValueGlossaryMatcher(List.of(new GlossaryEntry(ID, term)),
+    assertEquals(List.of(new GlossaryMatch(new Span(0, text.length()), ID, term)),
+        characterMatches(term, text));
+    assertEquals(List.of(new GlossaryMatch(new Span(0, text.length()), ID, term)),
+        tokenValueMatches(term, text));
+  }
+
+  /**
+   * Does not match a term against text that differs from it in more than case.
+   *
+   * @param term The registered term.
+   * @param text The text, which a locale rule, a one-to-many fold, or canonical
+   *             composition would equate with the term.
+   */
+  @ParameterizedTest(name = "{0} does not match {1}")
+  @CsvSource(delimiter = '|', value = {
+      // Dotless i is a letter of its own; Turkish capitals need a locale rule.
+      "\u0131rmak|IRMAK",
+      "\u0131rmak|irmak",
+      "IRMAK|\u0131rmak",
+      // Sharp s to ss expands one character into two.
+      "stra\u00DFe|STRASSE",
+      // Precomposed and decomposed e with acute accent are canonical equivalents.
+      "caf\u00E9|CAFE\u0301"
+  })
+  void testOtherDifferencesDoNotMatch(String term, String text) {
+    assertEquals(List.of(), characterMatches(term, text));
+    assertEquals(List.of(), tokenValueMatches(term, text));
+  }
+
+  /**
+   * Matches a term with a character matcher that ignores case.
+   *
+   * @param term The registered term.
+   * @param text The text to search.
+   * @return The matches.
+   */
+  private List<GlossaryMatch> characterMatches(String term, String text) {
+    return new AhoCorasickGlossaryMatcher(List.of(new GlossaryEntry(ID, term)), true)
+        .match(text);
+  }
+
+  /**
+   * Matches a term with a token value matcher that ignores case, over whitespace tokens.
+   *
+   * @param term The registered term.
+   * @param text The text to search.
+   * @return The matches.
+   */
+  private List<GlossaryMatch> tokenValueMatches(String term, String text) {
+    return new TokenValueGlossaryMatcher(List.of(new GlossaryEntry(ID, term)),
         value -> List.of(StringUtil.splitOnUnicodeWhitespace(value)), true)
-        .match(tokens(text, StringUtil.splitOnUnicodeWhitespace(text))));
+        .match(tokens(text, StringUtil.splitOnUnicodeWhitespace(text)));
   }
 }
