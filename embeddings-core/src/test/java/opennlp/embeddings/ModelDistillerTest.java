@@ -16,15 +16,76 @@
  */
 package opennlp.embeddings;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
+import opennlp.embeddings.spi.TeacherEncoderProvider;
+import opennlp.tools.embeddings.EmbeddingException;
+import opennlp.tools.util.ext.Providers;
+import opennlp.tools.util.ext.UnsatisfiedProviderException;
 
-/** Argument checks of {@link ModelDistiller} that need no teacher model. */
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * The distillation pipeline of {@link ModelDistiller} with a lookup teacher in place of a
+ * transformer: which sequences the teacher sees and in which batches, how its pooled vectors are
+ * weighted and written, and what the written directory holds. The teacher is a
+ * {@link LookupTeacherEncoder} found through {@link FakeTeacherEncoderProvider}, so no ONNX
+ * Runtime is needed.
+ */
 class ModelDistillerTest {
+
+  /** Model2Vec's SIF coefficient, the value the distiller weights with. */
+  private static final double SIF = 1e-4;
+
+  /** A hidden dimension of four, so a four-row table keeps the teacher's dimension. */
+  private static final int DIMENSION = 4;
+
+  /** Teacher ids 0 to 5, [PAD] [UNK] [CLS] [SEP] coffee tea: each content row is a unit axis. */
+  private static final float[][] UNIT_TABLE = {
+      {3, 0, 0, 0}, {0, 3, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 3, 0}, {0, 0, 0, 3}
+  };
+
+  private final List<String> progress = new ArrayList<>();
+
+  /**
+   * Writes the four-row teacher of {@link #UNIT_TABLE} and installs a lookup teacher for it.
+   *
+   * @param directory The teacher directory.
+   * @param teacher   The teacher to install.
+   * @return The teacher directory.
+   * @throws IOException Thrown if a fixture file cannot be written.
+   */
+  private Path unitTeacher(Path directory, LookupTeacherEncoder teacher) throws IOException {
+    DistillationFixtures.writeWordpieceTeacher(directory, List.of("coffee", "tea"));
+    FakeTeacherEncoderProvider.install(directory, teacher);
+    return directory;
+  }
+
+  /**
+   * {@return a distiller that reports into {@link #progress} and finds the lookup teachers}
+   *
+   * @param pcaDims The PCA size.
+   * @param scratch An empty directory for the provider lookup's service file.
+   * @throws IOException Thrown if the service file cannot be written.
+   */
+  private ModelDistiller distiller(int pcaDims, Path scratch) throws IOException {
+    return new ModelDistiller(pcaDims, progress::add, FakeTeacherEncoderProvider.providers(
+        Files.createDirectories(scratch)));
+  }
 
   @ParameterizedTest
   @ValueSource(ints = {0, -1, Integer.MIN_VALUE})
@@ -39,5 +100,263 @@ class ModelDistillerTest {
     final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
         () -> new ModelDistiller(1, null, null));
     assertEquals("encoders must not be null", e.getMessage());
+  }
+
+  /**
+   * Each surviving token reaches the teacher wrapped as {@code [CLS] token [SEP]}, the first one
+   * alone and the rest in one batch, and its row is the teacher's mean-pooled vector scaled by
+   * its Zipf weight. Four rows of dimension four leave nothing for the PCA to reduce, so the
+   * written rows are the pooled vectors times the weights.
+   */
+  @Test
+  void testWritesEachPooledTokenScaledByItsZipfWeight(@TempDir Path dir) throws IOException {
+    final LookupTeacherEncoder teacher = new LookupTeacherEncoder(UNIT_TABLE);
+    final Path output = dir.resolve("output");
+
+    final ModelDistiller.Result result = distiller(256, dir.resolve("scratch"))
+        .distill(unitTeacher(dir.resolve("teacher"), teacher), output);
+
+    assertEquals(new ModelDistiller.Result("WordPiece", 4, 0, DIMENSION, DIMENSION, 1.0), result);
+    assertEquals(List.of(1, 3), teacher.batchSizes());
+    assertArrayEquals(new long[][] {{2, 0, 3}}, teacher.batches().get(0));
+    assertArrayEquals(new long[][] {{2, 1, 3}, {2, 4, 3}, {2, 5, 3}}, teacher.batches().get(1));
+    assertEquals(1, teacher.closeCount());
+    // The Zipf distribution over four rows is 1/(r + 2) normalized by 1/2 + 1/3 + 1/4 + 1/5,
+    // which is 77/60, so row r has probability 60 / (77 (r + 2)).
+    final double[] weights = {
+        SIF / (SIF + 30.0 / 77), SIF / (SIF + 20.0 / 77), SIF / (SIF + 15.0 / 77),
+        SIF / (SIF + 12.0 / 77)
+    };
+    final float[][] rows = DistillationFixtures.distilledRows(output);
+    for (int row = 0; row < rows.length; row++) {
+      for (int d = 0; d < DIMENSION; d++) {
+        assertEquals(row == d ? weights[row] : 0, rows[row][d], 1e-9, "row " + row + ", " + d);
+      }
+    }
+    assertEquals(List.of("[PAD]", "[UNK]", "coffee", "tea"),
+        Files.readAllLines(output.resolve(ModelFileNames.VOCABULARY)));
+  }
+
+  /**
+   * The written {@code config.json} mirrors Model2Vec's fields and, like Model2Vec, sets no
+   * {@code max_length}: the loaded model pools up to the Model2Vec default of 512 tokens and
+   * normalizes its vectors.
+   */
+  @Test
+  void testWritesTheModel2VecConfigurationWithoutATokenLimit(@TempDir Path dir)
+      throws IOException {
+    final Path output = dir.resolve("output");
+    distiller(256, dir.resolve("scratch"))
+        .distill(unitTeacher(dir.resolve("teacher"), new LookupTeacherEncoder(UNIT_TABLE)),
+            output);
+
+    assertEquals("{\n"
+        + "  \"model_type\": \"model2vec\",\n"
+        + "  \"architectures\": [\"StaticModel\"],\n"
+        + "  \"tokenizer_name\": \"teacher\",\n"
+        + "  \"apply_pca\": 256,\n"
+        + "  \"sif_coefficient\": 1.0E-4,\n"
+        + "  \"hidden_dim\": 4,\n"
+        + "  \"seq_length\": 1000000,\n"
+        + "  \"normalize\": true,\n"
+        + "  \"pooling\": \"mean\",\n"
+        + "  \"embedding_dtype\": \"float32\"\n"
+        + "}\n", Files.readString(output.resolve(ModelFileNames.CONFIG)));
+    final StaticEmbeddingModel model = StaticEmbeddingModel.load(output);
+    assertEquals(512, model.maxTokens());
+    assertArrayEquals(new float[] {0, 0, 1, 0}, model.embed("coffee"), 1e-6f);
+  }
+
+  @Test
+  void testRecordsTheCommitACachedTeacherWasDownloadedAt(@TempDir Path dir) throws IOException {
+    final String commit = "0123456789abcdef0123456789abcdef01234567";
+    final Path teacher = unitTeacher(dir.resolve("teacher"), new LookupTeacherEncoder(UNIT_TABLE));
+    Files.writeString(teacher.resolve(HuggingFaceModelCache.REVISION_FILE), commit + "\n");
+    final Path output = dir.resolve("output");
+
+    distiller(256, dir.resolve("scratch")).distill(teacher, output);
+
+    assertTrue(Files.readString(output.resolve(ModelFileNames.CONFIG))
+        .contains("  \"teacher_revision\": \"" + commit + "\",\n"));
+  }
+
+  /**
+   * The vocabulary runs through the teacher one row first, which tells the distiller the hidden
+   * dimension, then in batches of 256 rows; progress is reported per phase and per batch.
+   */
+  @Test
+  void testEncodesTheVocabularyInBatchesOf256(@TempDir Path dir) throws IOException {
+    final List<String> content = new ArrayList<>();
+    for (int i = 0; i < 300; i++) {
+      content.add("token" + i);
+    }
+    final Path teacher = DistillationFixtures.writeWordpieceTeacher(dir.resolve("teacher"), content);
+    final LookupTeacherEncoder encoder =
+        new LookupTeacherEncoder(DistillationFixtures.gaussianTable(304, DIMENSION, 3));
+    FakeTeacherEncoderProvider.install(teacher, encoder);
+    final Path output = dir.resolve("output");
+
+    final ModelDistiller.Result result = distiller(2, dir.resolve("scratch"))
+        .distill(teacher, output);
+
+    assertEquals(List.of(1, 256, 45), encoder.batchSizes());
+    assertEquals(List.of(
+        "Encoding 302 vocabulary tokens of " + teacher + " through its ONNX graph",
+        "Encoded 257 / 302 vocabulary tokens",
+        "Encoded 302 / 302 vocabulary tokens",
+        "Reducing 302 x 4 to 2 principal components",
+        "Writing and verifying the model directory " + output), progress);
+    assertEquals(302, result.vocabularySize());
+    assertEquals(2, result.dimension());
+    assertTrue(result.explainedVarianceRatio() > 0 && result.explainedVarianceRatio() < 1,
+        "two of four Gaussian dimensions keep part of the variance, got "
+            + result.explainedVarianceRatio());
+  }
+
+  /**
+   * Two distillations of one teacher write the same bytes: the PCA seed is fixed and nothing in
+   * the output depends on the time or on iteration order of a hash table.
+   */
+  @Test
+  void testTwoDistillationsWriteIdenticalFiles(@TempDir Path dir) throws IOException {
+    final List<String> content = new ArrayList<>();
+    for (int i = 0; i < 40; i++) {
+      content.add("token" + i);
+    }
+    final Path teacher = DistillationFixtures.writeWordpieceTeacher(dir.resolve("teacher"), content);
+    FakeTeacherEncoderProvider.install(teacher,
+        new LookupTeacherEncoder(DistillationFixtures.gaussianTable(44, 8, 5)));
+    final ModelDistiller distiller = distiller(3, dir.resolve("scratch"));
+
+    distiller.distill(teacher, dir.resolve("first"), List.of("token1 token2"));
+    distiller.distill(teacher, dir.resolve("second"), List.of("token1 token2"));
+
+    for (final String file : List.of(ModelFileNames.SAFETENSORS, ModelFileNames.TOKENIZER_JSON,
+        ModelFileNames.CONFIG, ModelFileNames.VOCABULARY, ModelFileNames.TOKENIZER_CONFIG,
+        ModelFileNames.TERMS)) {
+      assertEquals(-1L, Files.mismatch(dir.resolve("first").resolve(file),
+          dir.resolve("second").resolve(file)), file);
+    }
+  }
+
+  /**
+   * A NaN or infinite hidden state value becomes zero before the reduction, so one broken value
+   * cannot poison the column means; the rest of its row is kept.
+   */
+  @ParameterizedTest
+  @ValueSource(floats = {Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY})
+  void testWritesANonFiniteTeacherValueAsZero(float value, @TempDir Path dir)
+      throws IOException {
+    final float[][] table = UNIT_TABLE.clone();
+    table[4] = new float[] {0, value, 3, 0};
+    final Path output = dir.resolve("output");
+
+    distiller(256, dir.resolve("scratch"))
+        .distill(unitTeacher(dir.resolve("teacher"), new LookupTeacherEncoder(table)), output);
+
+    final float[][] rows = DistillationFixtures.distilledRows(output);
+    assertArrayEquals(new float[] {0, 0, (float) (SIF / (SIF + 15.0 / 77)), 0}, rows[2], 1e-9f);
+  }
+
+  /**
+   * A term is segmented by the teacher's own tokenizer, wrapped like a vocabulary token, and
+   * encoded after the vocabulary; a term that is already a vocabulary token is dropped.
+   */
+  @Test
+  void testEncodesTermsAfterTheVocabularyAndDropsVocabularyTokens(@TempDir Path dir)
+      throws IOException {
+    final LookupTeacherEncoder teacher = new LookupTeacherEncoder(UNIT_TABLE);
+    final Path output = dir.resolve("output");
+
+    final ModelDistiller.Result result = distiller(256, dir.resolve("scratch")).distill(
+        unitTeacher(dir.resolve("teacher"), teacher), output, List.of("Tea  Coffee", "coffee"));
+
+    assertEquals(1, result.termCount());
+    assertEquals(List.of(1, 3, 1), teacher.batchSizes());
+    assertArrayEquals(new long[][] {{2, 5, 4, 3}}, teacher.batches().get(2));
+    assertEquals(List.of("tea coffee"), Files.readAllLines(output.resolve(ModelFileNames.TERMS)));
+    assertTrue(progress.contains("Dropped 1 terms already present as vocabulary tokens"),
+        progress.toString());
+  }
+
+  /** A term file left by an earlier distillation cannot describe a matrix without term rows. */
+  @Test
+  void testRemovesATermFileOfAnEarlierDistillation(@TempDir Path dir) throws IOException {
+    final Path output = Files.createDirectories(dir.resolve("output"));
+    Files.writeString(output.resolve(ModelFileNames.TERMS), "stale term\n");
+
+    final ModelDistiller.Result result = distiller(256, dir.resolve("scratch")).distill(
+        unitTeacher(dir.resolve("teacher"), new LookupTeacherEncoder(UNIT_TABLE)), output);
+
+    assertEquals(0, result.termCount());
+    assertFalse(Files.exists(output.resolve(ModelFileNames.TERMS)));
+  }
+
+  /**
+   * A Unigram teacher's trained SentencePiece file is copied into the model directory, which
+   * then loads in the SentencePiece layout; the teacher sees each piece between {@code <s>} and
+   * {@code </s>}.
+   */
+  @Test
+  void testCopiesTheSentencePieceFileOfAUnigramTeacher(@TempDir Path dir) throws IOException {
+    final Path teacher = dir.resolve("teacher");
+    final List<String> vocabulary = DistillationFixtures.writeUnigramTeacher(teacher);
+    final LookupTeacherEncoder encoder = new LookupTeacherEncoder(
+        DistillationFixtures.gaussianTable(vocabulary.size(), DIMENSION, 11));
+    FakeTeacherEncoderProvider.install(teacher, encoder);
+    final Path output = dir.resolve("output");
+
+    final ModelDistiller.Result result = distiller(2, dir.resolve("scratch"))
+        .distill(teacher, output);
+
+    assertEquals("SentencePiece", result.family());
+    assertEquals(vocabulary.size(), result.vocabularySize());
+    assertEquals(-1L, Files.mismatch(teacher.resolve(DistillationFixtures.SENTENCEPIECE_FILE),
+        output.resolve(DistillationFixtures.SENTENCEPIECE_FILE)));
+    assertArrayEquals(new long[][] {{DistillationFixtures.BOS_ID, 0, DistillationFixtures.EOS_ID}},
+        encoder.batches().get(0));
+    assertEquals(2, StaticEmbeddingModel.load(output).dimension());
+  }
+
+  /**
+   * A teacher that fails part way is closed, its exception reaches the caller unchanged, and no
+   * output directory is created.
+   */
+  @Test
+  void testClosesATeacherThatFailsAndWritesNothing(@TempDir Path dir) throws IOException {
+    final EmbeddingException failure = new EmbeddingException("forward pass failed", null);
+    final LookupTeacherEncoder teacher = new LookupTeacherEncoder(UNIT_TABLE) {
+      @Override
+      public float[][] encodeBatch(long[][] batch) {
+        if (!batches().isEmpty()) {
+          throw failure;
+        }
+        return super.encodeBatch(batch);
+      }
+    };
+    final Path output = dir.resolve("output");
+    final ModelDistiller distiller = distiller(256, dir.resolve("scratch"));
+    final Path teacherDirectory = unitTeacher(dir.resolve("teacher"), teacher);
+
+    assertSame(failure, assertThrows(EmbeddingException.class,
+        () -> distiller.distill(teacherDirectory, output)));
+    assertEquals(1, teacher.closeCount());
+    assertFalse(Files.exists(output));
+  }
+
+  /** A lookup without a provider for the teacher's graph fails before anything is written. */
+  @Test
+  void testFailsWhenNoProviderSupportsTheTeacher(@TempDir Path dir) throws IOException {
+    final Path teacher = DistillationFixtures.writeWordpieceTeacher(dir.resolve("teacher"),
+        List.of("coffee"));
+    Files.createDirectories(teacher.resolve("onnx"));
+    Files.writeString(teacher.resolve(ModelFileNames.ONNX_MODEL), "not installed");
+    final Path output = dir.resolve("output");
+    final ModelDistiller distiller = new ModelDistiller(256, null,
+        Providers.of(TeacherEncoderProvider.class));
+
+    assertThrows(UnsatisfiedProviderException.class,
+        () -> distiller.distill(teacher, output));
+    assertFalse(Files.exists(output));
   }
 }
