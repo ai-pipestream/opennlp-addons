@@ -19,7 +19,7 @@ package opennlp.morfologik.fsa;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InputStreamReader;
+import java.io.StringReader;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.CharacterCodingException;
@@ -47,7 +47,7 @@ record MorfologikMetadata(byte separator, Charset charset, BaseFormEncoding enco
   private static final String KEY_ENCODER = "fsa.dict.encoder";
 
   /**
-   * Reads the UTF-8 {@code .info} properties.
+   * Reads the UTF-8 {@code .info} properties. A leading byte order mark is skipped.
    *
    * @param info The metadata, referenced by an open {@link InputStream}.
    * @return The settings.
@@ -56,8 +56,10 @@ record MorfologikMetadata(byte separator, Charset charset, BaseFormEncoding enco
    * @throws IOException Thrown on IO errors or invalid UTF-8 metadata.
    */
   static MorfologikMetadata read(InputStream info) throws IOException {
+    final String text = StandardCharsets.UTF_8.newDecoder()
+        .decode(ByteBuffer.wrap(info.readAllBytes())).toString();
     final Properties properties = new Properties();
-    properties.load(new InputStreamReader(info, StandardCharsets.UTF_8.newDecoder()));
+    properties.load(new StringReader(StringUtil.stripByteOrderMark(text)));
 
     final String separator = required(properties, KEY_SEPARATOR);
     if (separator.length() != 1) {
