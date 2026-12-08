@@ -225,10 +225,8 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
   /** Whether the symbol table knows {@code $}, which the region prefixes build on. */
   private final boolean dollarPrefixes;
 
-  private final NumberNotation notation;
   /** The number scanner for the configured notation. */
   private final NumberScan scan;
-
 
   /**
    * Initializes the extractor with the default symbol table and
@@ -283,7 +281,6 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
     ParamChecks.requireNonNullArg(symbolCurrencies, SYMBOL_CURRENCIES);
     ParamChecks.requireNonEmpty(symbolCurrencies.keySet(), SYMBOL_CURRENCIES);
     ParamChecks.requireNonNullArg(notation, "notation");
-    this.notation = notation;
     this.scan = new NumberScan(notation);
     final TreeMap<Integer, String> symbols = new TreeMap<>();
     for (final Map.Entry<Integer, String> symbol : symbolCurrencies.entrySet()) {
@@ -670,10 +667,13 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
   }
 
   /**
+   * Classifies a letter of an ISO 4217 code or a dollar prefix.
+   *
    * @param cp The code point to classify.
    * @return {@code true} if {@code cp} is an ASCII capital letter.
    */
   private boolean isUpperAscii(int cp) {
+    // ISO 4217 alphabetic codes, and the region prefixes built on them, are uppercase ASCII.
     return cp >= 'A' && cp <= 'Z';
   }
 

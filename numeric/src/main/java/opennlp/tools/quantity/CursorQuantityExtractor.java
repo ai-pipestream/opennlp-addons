@@ -113,7 +113,6 @@ public final class CursorQuantityExtractor implements QuantityExtractor {
 
   private final Set<String> units;
 
-  private final NumberNotation notation;
   /** The number scanner for the configured notation. */
   private final NumberScan scan;
 
@@ -167,7 +166,6 @@ public final class CursorQuantityExtractor implements QuantityExtractor {
   public CursorQuantityExtractor(Set<String> units, NumberNotation notation) {
     ParamChecks.requireNonEmpty(units, "units");
     ParamChecks.requireNonNullArg(notation, "notation");
-    this.notation = notation;
     this.scan = new NumberScan(notation);
     for (final String unit : units) {
       if (!validUnit(unit)) {
