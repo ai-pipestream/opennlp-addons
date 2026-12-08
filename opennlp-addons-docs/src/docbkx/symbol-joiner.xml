@@ -15,84 +15,139 @@
 
 <chapter xml:id="addons.symbol-joiner" xmlns:xlink="http://www.w3.org/1999/xlink">
 <title>Symbol joiner</title>
+	<para>
+		The <code>symbol-joiner</code> module reads symbols such as <code>&amp;</code>,
+		<code>%</code> and the trademark sign as English words for matching, and keeps
+		symbol sequences such as <code>C++</code> and <code>R&amp;D</code> together as one
+		token. Its classes are in the package <code>opennlp.tools.symboljoiner</code>, and it
+		depends only on <code>opennlp-api</code> and <code>opennlp-runtime</code>. The two
+		normalizers are stateless and thread-safe; a <code>SymbolSequenceTokenizer</code> is
+		safe for concurrent use when its delegate is.
+	</para>
+	<programlisting language="xml"><![CDATA[<dependency>
+  <groupId>org.apache.opennlp.addons</groupId>
+  <artifactId>symbol-joiner</artifactId>
+  <version>${opennlp-addons.version}</version>
+</dependency>]]></programlisting>
+
+	<section xml:id="tools.normalizer.symbolwords">
+		<title>Symbols and words</title>
+		<para>
+			Both normalizers read the same table:
+		</para>
+		<informaltable>
+			<tgroup cols="3">
+				<thead>
+					<row>
+						<entry>Symbol</entry>
+						<entry>Code points</entry>
+						<entry>Word</entry>
+					</row>
+				</thead>
+				<tbody>
+					<row><entry>&amp;</entry><entry>U+0026, U+FF06, U+FE60</entry><entry><code>and</code></entry></row>
+					<row><entry>+</entry><entry>U+002B, U+FF0B, U+FE62</entry><entry><code>plus</code></entry></row>
+					<row><entry>@</entry><entry>U+0040, U+FF20, U+FE6B</entry><entry><code>at</code></entry></row>
+					<row><entry>%</entry><entry>U+0025, U+FF05, U+FE6A</entry><entry><code>percent</code></entry></row>
+					<row><entry>§</entry><entry>U+00A7</entry><entry><code>section</code></entry></row>
+					<row><entry>¶</entry><entry>U+00B6</entry><entry><code>paragraph</code></entry></row>
+					<row><entry>°</entry><entry>U+00B0</entry><entry><code>degree</code></entry></row>
+					<row><entry>©</entry><entry>U+00A9</entry><entry><code>copyright</code></entry></row>
+					<row><entry>®</entry><entry>U+00AE</entry><entry><code>registered</code></entry></row>
+					<row><entry>™</entry><entry>U+2122</entry><entry><code>trademark</code></entry></row>
+				</tbody>
+			</tgroup>
+		</informaltable>
+		<para>
+			The second and third code points of the first four rows are the fullwidth and small
+			forms of the ASCII symbols. One presentation selector, <code>U+FE0E</code> or
+			<code>U+FE0F</code>, after a symbol is part of it: emoji keyboards write the
+			copyright, registered and trademark signs followed by <code>U+FE0F</code>. The
+			words are fixed matching conventions in English, not readings of the symbols in
+			context: <code>%</code> is always <code>percent</code>. Currency symbols, other
+			symbols such as <code>U+2030</code> PER MILLE SIGN, <code>U+2117</code> SOUND
+			RECORDING COPYRIGHT and <code>U+2103</code> DEGREE CELSIUS, and a symbol followed
+			by a combining mark or by another variation selector are not mapped. This example
+			runs as <code>SymbolJoinerManualExampleTest.testSymbolsAndWords</code>.
+		</para>
+		<programlisting language="java"><![CDATA[final CharSequenceNormalizer symbols = SymbolJoinerCharSequenceNormalizer.getInstance();
+
+Assertions.assertEquals("and", symbols.normalize("&").toString());
+Assertions.assertEquals("and", symbols.normalize("\uFF06").toString());
+Assertions.assertEquals("copyright", symbols.normalize("\u00A9\uFE0F").toString());
+Assertions.assertEquals("\u20AC", symbols.normalize("\u20AC").toString());]]></programlisting>
+		<para>
+			In a <code>TextNormalizer</code> pipeline, add the symbol normalizers before
+			<code>nfkc()</code>: NFKC folds <code>U+2122</code> to the letters
+			<code>TM</code>, so the normalizer would no longer see the trademark sign.
+		</para>
+	</section>
+
 	<section xml:id="tools.normalizer.symboltokens">
 		<title>Normalizing symbol tokens</title>
 		<para>
 			<code>SymbolJoinerCharSequenceNormalizer</code> maps a supported symbol only when
 			it is the complete input. A phrase such as <code>Dungeons &amp; Dragons</code>,
 			an embedded symbol such as <code>R&amp;D</code>, padded input such as
-			<code>" &amp; "</code>, and ASCII forms such as <code>(TM)</code> are unchanged.
-			The fixed English replacements are matching conventions, not rules for reading
-			symbols in context. The fullwidth and small forms of <code>&amp;</code>,
-			<code>+</code>, <code>@</code> and <code>%</code>, such as <code>U+FF06</code>
-			and <code>U+FE60</code>, map to the same words. One presentation selector,
-			<code>U+FE0E</code> or <code>U+FE0F</code>, after a symbol is part of it: emoji
-			keyboards write the copyright sign followed by <code>U+FE0F</code>, and it maps
-			to <code>copyright</code> as well. Currency symbols, other symbols such as
-			<code>U+2030</code> and <code>U+2117</code>, and symbols followed by a combining
-			mark or by another variation selector are unchanged.
+			<code>" &amp; "</code>, and ASCII forms such as <code>(TM)</code> are unchanged,
+			and unchanged input is returned as the same object. For per-token matching, use
+			tokens that retain the symbols. The following example uses whitespace boundaries
+			and stores normalized forms with the original spans. This example runs as
+			<code>SymbolJoinerManualExampleTest.testNormalizingSymbolTokens</code>.
 		</para>
-		<para>
-			In a <code>TextNormalizer</code> pipeline, add the symbol joiner before
-			<code>nfkc()</code>: NFKC folds <code>U+2122</code> to the letters
-			<code>TM</code>, so the joiner would no longer see the trademark sign.
-		</para>
-		<para>
-			For per-token matching, use tokens that retain the symbols. The following example
-			uses whitespace boundaries and stores normalized forms with the original spans:
-		</para>
-		<programlisting language="java">
-<![CDATA[import opennlp.tools.tokenize.WhitespaceTokenizer;
-import opennlp.tools.util.Span;
-import opennlp.tools.util.normalizer.CharSequenceNormalizer;
-import opennlp.tools.symboljoiner.SymbolJoinerCharSequenceNormalizer;
-import opennlp.tools.util.normalizer.TextNormalizer;
-
-String text = "Dungeons & Dragons";
-CharSequenceNormalizer normalizer = TextNormalizer.builder()
+		<programlisting language="java"><![CDATA[final String text = "Dungeons & Dragons";
+final CharSequenceNormalizer normalizer = TextNormalizer.builder()
     .with(SymbolJoinerCharSequenceNormalizer.getInstance())
     .caseFold()
     .build();
-Span[] spans = WhitespaceTokenizer.INSTANCE.tokenizePos(text);
-String[] forms = new String[spans.length];
+final Span[] spans = WhitespaceTokenizer.INSTANCE.tokenizePos(text);
+final String[] forms = new String[spans.length];
 for (int i = 0; i < spans.length; i++) {
   forms[i] = normalizer.normalize(spans[i].getCoveredText(text)).toString();
 }
-// forms: ["dungeons", "and", "dragons"]
-// spans[1]: [9, 10), covering the original ampersand]]>
-		</programlisting>
+
+Assertions.assertArrayEquals(new String[] {"dungeons", "and", "dragons"}, forms);
+Assertions.assertEquals(new Span(9, 10), spans[1]);]]></programlisting>
 		<para>
 			<code>WordTokenizer</code>, used by default in <code>TermAnalyzer</code>, omits the
 			ampersand; applying a normalizer afterward cannot recover it. Choose a tokenizer
 			that retains the symbols needed for matching, or supply pretokenized input.
-			<code>TermAnalyzer</code> has no dimension that expands symbols; normalize token forms
-			explicitly as above.
-			This normalizer does not implement <code>OffsetAwareNormalizer</code> and cannot
-			be included in <code>buildAligned()</code>. In the example, the spans refer to the
-			original tokens, not character positions within the expanded words.
+			<code>TermAnalyzer</code> has no dimension that expands symbols; normalize token
+			forms explicitly as above. This normalizer does not implement
+			<code>OffsetAwareNormalizer</code> and cannot be included in
+			<code>buildAligned()</code>. In the example, the spans refer to the original
+			tokens, not character positions within the expanded words.
 		</para>
 	</section>
 
 	<section xml:id="tools.normalizer.symboltext">
 		<title>Normalizing symbols in running text</title>
 		<para>
-			<code>StandaloneSymbolCharSequenceNormalizer</code> applies the same map to
-			running text. A symbol is replaced when whitespace or the edge of the text is on
-			both sides of it, so no tokenizer is needed, and <code>R&amp;D</code>,
-			<code>100%</code> and a symbol followed by a combining mark are unchanged. It
-			is offset-aware, so it composes into an aligned pipeline, and each word maps back
-			to its symbol:
+			<code>StandaloneSymbolCharSequenceNormalizer</code> applies the same table to
+			running text. A symbol is replaced when a character with the Unicode
+			<code>White_Space</code> property, or the edge of the text, is on both sides of
+			it, so no tokenizer is needed. <code>R&amp;D</code>, <code>100%</code> and a
+			symbol followed by a combining mark are unchanged. Zero width characters such as
+			<code>U+200B</code> ZERO WIDTH SPACE and <code>U+FEFF</code> are not whitespace and
+			do not separate a symbol. A list marker written as <code>+</code> at the start of a
+			line is replaced too. The normalizer is offset-aware, so it composes into an
+			aligned pipeline, and each word maps back to its symbol, including a presentation
+			selector after it. Text without a standalone symbol is returned as the same
+			object. This example runs as
+			<code>SymbolJoinerManualExampleTest.testNormalizingSymbolsInRunningText</code>.
 		</para>
-		<programlisting language="java">
-<![CDATA[OffsetAwareNormalizer pipeline = TextNormalizer.builder()
+		<programlisting language="java"><![CDATA[final OffsetAwareNormalizer pipeline = TextNormalizer.builder()
     .with(StandaloneSymbolCharSequenceNormalizer.getInstance())
     .fullCaseFold()
     .buildAligned();
 
-AlignedText aligned = pipeline.normalizeAligned("Dungeons & Dragons");
-// aligned.normalizedString(): "dungeons and dragons"
-// aligned.toOriginalSpan(9, 12): [9..10), the ampersand]]>
-		</programlisting>
+final AlignedText aligned =
+    pipeline.normalizeAligned("Dungeons & Dragons, R&D \u00A9\uFE0F 2026");
+
+Assertions.assertEquals("dungeons and dragons, r&d copyright 2026",
+    aligned.normalizedString());
+Assertions.assertEquals(new Span(9, 10), aligned.toOriginalSpan(9, 12));
+Assertions.assertEquals(new Span(24, 26), aligned.toOriginalSpan(26, 35));]]></programlisting>
 	</section>
 
 	<section xml:id="tools.normalizer.symbolsequences">
@@ -100,22 +155,52 @@ AlignedText aligned = pipeline.normalizeAligned("Dungeons & Dragons");
 		<para>
 			Many tokenizers split <code>C++</code>, <code>.NET</code>, <code>-&gt;</code> or
 			<code>R&amp;D</code> at each symbol. <code>SymbolSequenceTokenizer</code> wraps a
-			tokenizer and joins each run of touching tokens whose text is a listed sequence,
-			preferring the longest:
+			tokenizer and, from left to right, joins the longest run of touching tokens whose
+			text is a listed sequence. A run grows only while its text is the start of a
+			listed sequence, so <code>x--&gt;0</code> gives <code>--</code> and
+			<code>&gt;</code>, as a lexer would. Tokens with a gap between them are not
+			joined. The delegate must return the symbols as tokens:
+			<code>WordTokenizer</code> removes them, so no symbol is left to join. This example
+			runs as <code>SymbolJoinerManualExampleTest.testJoiningSymbolSequences</code>.
 		</para>
-		<programlisting language="java">
-<![CDATA[Tokenizer tokenizer = new SymbolSequenceTokenizer(SimpleTokenizer.INSTANCE);
-String[] tokens = tokenizer.tokenize("C++ and C# on .NET");
-// tokens: ["C++", "and", "C#", "on", ".NET"]]]>
-		</programlisting>
+		<programlisting language="java"><![CDATA[final Tokenizer tokenizer = new SymbolSequenceTokenizer(SimpleTokenizer.INSTANCE);
+
+Assertions.assertArrayEquals(new String[] {"C++", "and", "C#", "on", ".NET", "->", "R&D"},
+    tokenizer.tokenize("C++ and C# on .NET -> R&D"));
+Assertions.assertArrayEquals(new String[] {"x", "--", ">", "0"}, tokenizer.tokenize("x-->0"));]]></programlisting>
 		<para>
-			<code>DEFAULT_SEQUENCES</code> holds programming operators, language and framework
-			names written with symbols, abbreviations such as <code>I/O</code> and
-			<code>Q&amp;A</code>, and the UTF encoding names. Matching is case-sensitive, so
-			the table lists each accepted case form. A second constructor takes a custom
-			table, and <code>join(CharSequence, Span[])</code> joins spans from any source.
-			Tokens separated by a gap are never joined. <code>SymbolJoinerUsageExampleTest</code>
-			verifies both examples.
+			<code>DEFAULT_SEQUENCES</code> holds programming operators such as
+			<code>::</code>, <code>&lt;&lt;=</code> and <code>===</code>, language and
+			framework names written with symbols such as <code>C#</code>,
+			<code>Objective-C</code>, <code>ASP.NET</code> and <code>Node.js</code>,
+			abbreviations written with a slash or an ampersand such as <code>I/O</code>,
+			<code>a/k/a</code>, <code>Q&amp;A</code> and <code>AT&amp;T</code>, and the UTF
+			encoding names. Matching compares UTF-16 code units and is case-sensitive, so the
+			table lists each accepted case form: <code>R&amp;D</code> and <code>r&amp;d</code>
+			are listed, <code>R&amp;d</code> is not.
 		</para>
+	</section>
+
+	<section xml:id="tools.normalizer.symbolsequences.custom">
+		<title>Custom sequences and spans from other sources</title>
+		<para>
+			The constructor that takes a collection uses it instead of the default table,
+			without duplicates, and <code>sequences()</code> returns the table sorted.
+			<code>join(CharSequence, Span[])</code> joins spans from any source. A joined span
+			has the type that all of its tokens share, or no type when their types differ;
+			other spans are returned as the given objects. A span is joined only to the span
+			before it in the array, and only when it starts where that span ends, so spans out
+			of order, overlapping or with a gap between them are returned as given. This
+			example runs as <code>SymbolJoinerManualExampleTest.testCustomSequencesAndSpans</code>.
+		</para>
+		<programlisting language="java"><![CDATA[final SymbolSequenceTokenizer joiner =
+    new SymbolSequenceTokenizer(SimpleTokenizer.INSTANCE, List.of("TCP/IP", "R&D"));
+final String text = "TCP/IP R&D";
+final Span[] tokens = {new Span(0, 3, "tok"), new Span(3, 4, "tok"), new Span(4, 6, "tok"),
+    new Span(7, 8, "tok"), new Span(8, 9, "sym"), new Span(9, 10, "tok")};
+
+Assertions.assertEquals(List.of("R&D", "TCP/IP"), joiner.sequences());
+Assertions.assertArrayEquals(new Span[] {new Span(0, 6, "tok"), new Span(7, 10)},
+    joiner.join(text, tokens));]]></programlisting>
 	</section>
 </chapter>

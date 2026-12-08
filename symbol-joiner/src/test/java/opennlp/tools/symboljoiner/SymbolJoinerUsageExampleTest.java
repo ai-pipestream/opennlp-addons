@@ -29,14 +29,8 @@ import java.util.concurrent.Executors;
 
 import org.junit.jupiter.api.Test;
 
-import opennlp.tools.tokenize.SimpleTokenizer;
-import opennlp.tools.tokenize.Tokenizer;
-import opennlp.tools.tokenize.WhitespaceTokenizer;
 import opennlp.tools.tokenize.uax29.WordTokenizer;
-import opennlp.tools.util.Span;
-import opennlp.tools.util.normalizer.AlignedText;
 import opennlp.tools.util.normalizer.CharSequenceNormalizer;
-import opennlp.tools.util.normalizer.OffsetAwareNormalizer;
 import opennlp.tools.util.normalizer.TextNormalizer;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -45,31 +39,12 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** Tests per-token usage with the normalizer builder and source spans. */
+/** Tests the normalizers with tokenizers, pipelines, serialization and threads. */
 class SymbolJoinerUsageExampleTest {
 
   private static final String SOURCE = "Dungeons & Dragons";
   private static final SymbolJoinerCharSequenceNormalizer SYMBOLS =
       SymbolJoinerCharSequenceNormalizer.getInstance();
-
-  /** Normalizes token forms without changing their original character spans. */
-  @Test
-  void testManualExample() {
-    String text = SOURCE;
-    CharSequenceNormalizer normalizer = TextNormalizer.builder()
-        .with(SymbolJoinerCharSequenceNormalizer.getInstance())
-        .caseFold()
-        .build();
-    Span[] spans = WhitespaceTokenizer.INSTANCE.tokenizePos(text);
-    String[] forms = new String[spans.length];
-    for (int i = 0; i < spans.length; i++) {
-      forms[i] = normalizer.normalize(spans[i].getCoveredText(text)).toString();
-    }
-
-    assertArrayEquals(new String[] {"dungeons", "and", "dragons"}, forms);
-    assertArrayEquals(new Span[] {new Span(0, 8), new Span(9, 10), new Span(11, 18)}, spans);
-    assertEquals("&", spans[1].getCoveredText(text).toString());
-  }
 
   /** Passing a complete phrase does not normalize individual symbol tokens. */
   @Test
@@ -119,29 +94,6 @@ class SymbolJoinerUsageExampleTest {
       assertEquals("and", restored.normalize("\uFF06").toString());
       assertEquals("r&d", restored.normalize("R&D").toString());
     }
-  }
-
-  /** The running-text example composes into an aligned pipeline. */
-  @Test
-  void testStandaloneExample() {
-    OffsetAwareNormalizer pipeline = TextNormalizer.builder()
-        .with(StandaloneSymbolCharSequenceNormalizer.getInstance())
-        .fullCaseFold()
-        .buildAligned();
-
-    AlignedText aligned = pipeline.normalizeAligned("Dungeons & Dragons");
-
-    assertEquals("dungeons and dragons", aligned.normalizedString());
-    assertEquals(new Span(9, 10), aligned.toOriginalSpan(9, 12));
-  }
-
-  /** The sequence example joins the split symbols. */
-  @Test
-  void testSequenceExample() {
-    Tokenizer tokenizer = new SymbolSequenceTokenizer(SimpleTokenizer.INSTANCE);
-    String[] tokens = tokenizer.tokenize("C++ and C# on .NET");
-
-    assertArrayEquals(new String[] {"C++", "and", "C#", "on", ".NET"}, tokens);
   }
 
   /** The symbol normalizer does not supply character-level alignment. */

@@ -31,12 +31,15 @@ import opennlp.tools.util.Span;
  * {@code ->} or {@code R&D}, into one token.
  *
  * <p>Many tokenizers split these sequences at each symbol. This tokenizer runs a delegate
- * and joins each run of tokens with no gap between them whose text is in its table. The
- * longest listed match wins, and matching is case-sensitive, so the table lists the case
- * forms it accepts. A run is extended only while its text is a prefix of a listed
- * sequence. {@link #join(CharSequence, Span[])} applies the same rule to spans from any
- * source. A joined span has the type that all of its tokens share, or no type when their
- * types differ; other spans are returned as given.</p>
+ * and, from left to right, joins the longest run of touching tokens whose text is in its
+ * table. A token is touching the one before it when it starts where that token ends. A
+ * run is extended only while its text is a prefix of a listed sequence, so {@code x-->0}
+ * gives {@code --} and {@code >}, as a lexer would. Matching compares UTF-16 code units and
+ * is case-sensitive, so the table lists the case forms it accepts. The delegate must return
+ * the symbols as tokens: {@link opennlp.tools.tokenize.uax29.WordTokenizer} removes them,
+ * so no symbol is left to join. {@link #join(CharSequence, Span[])} applies the same rule to
+ * spans from any source. A joined span has the type that all of its tokens share, or no
+ * type when their types differ; other spans are returned as given.</p>
  *
  * <p>An instance is safe for concurrent use when its delegate is.</p>
  *
@@ -80,7 +83,7 @@ public final class SymbolSequenceTokenizer implements Tokenizer {
    * @param delegate The tokenizer whose tokens are joined. Must not be {@code null}.
    * @param sequences The sequences to join. Must not be {@code null} or contain
    *                  {@code null} or an empty string. It may be empty, which joins
-   *                  nothing. The collection is copied.
+   *                  nothing. The collection is copied and duplicates are removed.
    * @throws IllegalArgumentException Thrown if an argument is invalid.
    */
   public SymbolSequenceTokenizer(Tokenizer delegate, Collection<String> sequences) {
@@ -101,7 +104,7 @@ public final class SymbolSequenceTokenizer implements Tokenizer {
     longest = max;
   }
 
-  /** {@return the table of sequences, sorted} */
+  /** {@return the table of sequences in the order of {@link String#compareTo(String)}, unmodifiable} */
   public List<String> sequences() {
     return List.of(sequences);
   }
@@ -109,6 +112,8 @@ public final class SymbolSequenceTokenizer implements Tokenizer {
   /**
    * {@inheritDoc}
    *
+   * @param text The text to tokenize. Must not be {@code null}.
+   * @return The tokens, with the listed sequences joined.
    * @throws IllegalArgumentException Thrown if {@code text} is {@code null}, or if the
    *     delegate returns spans that {@link #join(CharSequence, Span[])} rejects.
    */
@@ -120,6 +125,8 @@ public final class SymbolSequenceTokenizer implements Tokenizer {
   /**
    * {@inheritDoc}
    *
+   * @param text The text to tokenize. Must not be {@code null}.
+   * @return The spans of the tokens in {@code text}, with the listed sequences joined.
    * @throws IllegalArgumentException Thrown if {@code text} is {@code null}, or if the
    *     delegate returns spans that {@link #join(CharSequence, Span[])} rejects.
    */
@@ -130,11 +137,14 @@ public final class SymbolSequenceTokenizer implements Tokenizer {
   }
 
   /**
-   * Joins touching tokens whose text is a listed sequence.
+   * Joins touching tokens whose text is a listed sequence. A token is joined only to the
+   * token before it in the array, and only when it starts where that token ends, so spans
+   * that are out of order, overlap or have a gap between them are returned as given, in the
+   * given order. An empty span inside a run of touching tokens becomes part of the run.
    *
    * @param text The text the tokens cover. Must not be {@code null}.
-   * @param tokens The tokens in text order. Must not be {@code null}, contain
-   *               {@code null}, or reach past the text.
+   * @param tokens The tokens, normally in text order. Must not be {@code null}, contain
+   *               {@code null}, or reach past the text. The array is not modified.
    * @return The tokens with the listed sequences joined. Unjoined spans are the given
    *         objects. A joined span has the type that all of its tokens share, or no type
    *         when their types differ.
