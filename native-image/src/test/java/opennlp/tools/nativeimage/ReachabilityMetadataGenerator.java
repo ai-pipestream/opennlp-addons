@@ -32,7 +32,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
-import java.util.TreeMap;
 import java.util.stream.Stream;
 
 import opennlp.tools.commons.Trainer;
@@ -76,12 +75,24 @@ public final class ReachabilityMetadataGenerator {
       "opennlp/tools/util/normalizer/*.txt",
       "opennlp/tools/util/opennlp.version");
 
-  /** Types ExtensionLoader creates through their no-argument constructor. */
+  /**
+   * Types ExtensionLoader creates through their no-argument constructor, from a class name in a
+   * model manifest (tool factories, artifact serializers, sequence codecs, the document
+   * categorizer feature generators and the sentiment tokenizer), a feature descriptor (feature
+   * generator factories), the training parameters (trainers, data indexers), the entity linker
+   * properties or the {@code opennlp.interner.class} system property (string interners).
+   */
   private static final List<Class<?>> NO_ARG_TYPES = List.of(
       BaseToolFactory.class, ArtifactSerializer.class, SequenceCodec.class,
       FeatureGenerator.class, EntityLinker.class, Trainer.class, Tokenizer.class,
       GeneratorFactory.AbstractXmlFeatureGeneratorFactory.class, StringInterner.class,
       DataIndexer.class);
+
+  /**
+   * The static field ExtensionLoader reads when the no-argument constructor of a class it
+   * creates is not accessible, as for a singleton.
+   */
+  static final String INSTANCE_FIELD = "INSTANCE";
 
   /** Constructors model loading and the model resolver look up by their parameter types. */
   private static final Map<Class<?>, List<Class<?>[]>> TYPED_CONSTRUCTORS = Map.of(
@@ -119,8 +130,7 @@ public final class ReachabilityMetadataGenerator {
 
   /** {@return the metadata JSON for the OpenNLP jars on the class path} */
   static String generate() throws IOException, URISyntaxException {
-    final Map<String, List<List<String>>> constructors = new TreeMap<>();
-    final List<String> methodTypes = new ArrayList<>();
+    final List<String> entries = new ArrayList<>();
     for (String name : classNames()) {
       final Class<?> clazz;
       try {
@@ -133,32 +143,51 @@ public final class ReachabilityMetadataGenerator {
       if (clazz.isInterface() || Modifier.isAbstract(clazz.getModifiers())) {
         continue;
       }
-      final List<List<String>> found = new ArrayList<>();
-      for (Class<?> type : NO_ARG_TYPES) {
-        if (type.isAssignableFrom(clazz)) {
-          addConstructor(clazz, found, new Class<?>[0]);
+      final List<List<String>> constructors = new ArrayList<>();
+      final List<String> fields = new ArrayList<>();
+      if (NO_ARG_TYPES.stream().anyMatch(type -> type.isAssignableFrom(clazz))) {
+        final Constructor<?> noArgument = addConstructor(clazz, constructors, new Class<?>[0]);
+        if (noArgument != null && !isAccessible(noArgument) && declaresInstanceField(clazz)) {
+          fields.add(INSTANCE_FIELD);
         }
       }
       for (Map.Entry<Class<?>, List<Class<?>[]>> e : TYPED_CONSTRUCTORS.entrySet()) {
         if (e.getKey().isAssignableFrom(clazz)) {
           for (Class<?>[] parameters : e.getValue()) {
-            addConstructor(clazz, found, parameters);
+            addConstructor(clazz, constructors, parameters);
           }
         }
       }
       if (clazz.getSuperclass() != null && COMPUTE_TASK.equals(clazz.getSuperclass().getName())) {
         for (Constructor<?> c : clazz.getDeclaredConstructors()) {
-          addConstructor(clazz, found, c.getParameterTypes());
+          addConstructor(clazz, constructors, c.getParameterTypes());
         }
       }
-      if (!found.isEmpty()) {
-        constructors.put(name, found.stream().distinct().toList());
-      }
-      if (extendsSnowballProgram(clazz)) {
-        methodTypes.add(name);
+      final boolean allDeclaredMethods = extendsSnowballProgram(clazz);
+      if (!constructors.isEmpty() || !fields.isEmpty() || allDeclaredMethods) {
+        entries.add(entry(name, constructors.stream().distinct().toList(), fields,
+            allDeclaredMethods));
       }
     }
-    return toJson(constructors, methodTypes);
+    return toJson(entries);
+  }
+
+  /**
+   * @param constructor A constructor of a class ExtensionLoader creates.
+   * @return Whether ExtensionLoader, which is in another package, may call it.
+   */
+  private static boolean isAccessible(Constructor<?> constructor) {
+    return Modifier.isPublic(constructor.getModifiers())
+        && Modifier.isPublic(constructor.getDeclaringClass().getModifiers());
+  }
+
+  /**
+   * @param clazz The class to inspect.
+   * @return Whether {@code clazz} declares a static field named {@value #INSTANCE_FIELD}.
+   */
+  private static boolean declaresInstanceField(Class<?> clazz) {
+    return Arrays.stream(clazz.getDeclaredFields()).anyMatch(
+        f -> INSTANCE_FIELD.equals(f.getName()) && Modifier.isStatic(f.getModifiers()));
   }
 
   /** Snowball stemmers look up their own routines through method handles. */
@@ -177,15 +206,18 @@ public final class ReachabilityMetadataGenerator {
    * @param clazz The class to inspect.
    * @param found Receives the parameter type names of each constructor found.
    * @param parameters The parameter types of the wanted constructor.
+   * @return The constructor, or {@code null} if {@code clazz} does not declare it.
    */
-  private static void addConstructor(Class<?> clazz, List<List<String>> found,
+  private static Constructor<?> addConstructor(Class<?> clazz, List<List<String>> found,
       Class<?>[] parameters) {
+    final Constructor<?> constructor;
     try {
-      clazz.getDeclaredConstructor(parameters);
+      constructor = clazz.getDeclaredConstructor(parameters);
     } catch (NoSuchMethodException e) {
-      return;
+      return null;
     }
     found.add(Arrays.stream(parameters).map(Class::getTypeName).toList());
+    return constructor;
   }
 
   /**
@@ -244,34 +276,47 @@ public final class ReachabilityMetadataGenerator {
   }
 
   /**
-   * Renders the metadata, one reflection entry per type in sorted order, followed by the
-   * resource globs.
+   * Renders the reflection entry of one type.
    *
-   * @param constructors The parameter type names of the registered constructors, by type.
-   * @param methodTypes The types whose declared methods are all registered.
-   * @return The JSON document.
+   * @param type The binary name of the type.
+   * @param constructors The parameter type names of the registered constructors.
+   * @param fields The names of the registered fields.
+   * @param allDeclaredMethods Whether all methods the type declares are registered.
+   * @return The entry, on one line.
    */
-  private static String toJson(Map<String, List<List<String>>> constructors,
-      List<String> methodTypes) {
-    final StringBuilder json = new StringBuilder();
-    json.append("{\n  \"comment\": \"GraalVM native image metadata for the OpenNLP core jars, ")
-        .append("generated by ReachabilityMetadataGenerator.\",\n  \"reflection\": [\n");
-    final List<String> entries = new ArrayList<>();
-    final Map<String, String> sorted = new TreeMap<>();
-    constructors.forEach((type, list) -> {
+  private static String entry(String type, List<List<String>> constructors, List<String> fields,
+      boolean allDeclaredMethods) {
+    final StringBuilder entry = new StringBuilder("    {\"type\": \"").append(type).append('"');
+    if (!constructors.isEmpty()) {
       final List<String> methods = new ArrayList<>();
-      for (List<String> parameters : list) {
+      for (List<String> parameters : constructors) {
         final String types = parameters.isEmpty() ? ""
             : "\"" + String.join("\", \"", parameters) + "\"";
         methods.add("{\"name\": \"<init>\", \"parameterTypes\": [" + types + "]}");
       }
-      sorted.put(type, "    {\"type\": \"" + type + "\", \"methods\": [" + String.join(", ", methods) + "]}");
-    });
-    for (String type : methodTypes) {
-      sorted.merge(type, "    {\"type\": \"" + type + "\", \"allDeclaredMethods\": true}",
-          (a, b) -> a.substring(0, a.length() - 1) + ", \"allDeclaredMethods\": true}");
+      entry.append(", \"methods\": [").append(String.join(", ", methods)).append(']');
     }
-    entries.addAll(sorted.values());
+    if (!fields.isEmpty()) {
+      entry.append(", \"fields\": [").append(String.join(", ", fields.stream()
+          .map(f -> "{\"name\": \"" + f + "\"}").toList())).append(']');
+    }
+    if (allDeclaredMethods) {
+      entry.append(", \"allDeclaredMethods\": true");
+    }
+    return entry.append('}').toString();
+  }
+
+  /**
+   * Renders the metadata: the reflection entries in the given order, followed by the resource
+   * globs.
+   *
+   * @param entries The reflection entries, one line each.
+   * @return The JSON document.
+   */
+  private static String toJson(List<String> entries) {
+    final StringBuilder json = new StringBuilder();
+    json.append("{\n  \"comment\": \"GraalVM native image metadata for the OpenNLP core jars, ")
+        .append("generated by ReachabilityMetadataGenerator.\",\n  \"reflection\": [\n");
     json.append(String.join(",\n", entries)).append("\n  ],\n  \"resources\": [\n");
     json.append(String.join(",\n", RESOURCE_GLOBS.stream()
         .map(g -> "    {\"glob\": \"" + g + "\"}").toList()));
