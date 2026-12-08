@@ -18,6 +18,7 @@
 package opennlp.morfologik.fsa;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -30,6 +31,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import opennlp.tools.lemmatizer.DictionaryLemmatizer;
+import opennlp.tools.util.InvalidFormatException;
 
 /** Tests looking words up in a Morfologik automaton without expanding it. */
 class MorfologikDictionaryTest {
@@ -85,6 +87,28 @@ class MorfologikDictionaryTest {
     final MorfologikDictionary dictionary = MorfologikDictionary.read(
         FsaTestData.stream(FsaTestData.DICTIONARY_BASE64), FsaTestData.info(FsaTestData.ISO_INFO));
     Assertions.assertEquals(List.of(), dictionary.lookup(word));
+  }
+
+  /**
+   * An entry that does not decode under the metadata, here an ISO-8859-2 dictionary whose
+   * metadata declares UTF-8 or the PREFIX encoder, fails the lookup and names the form
+   * instead of being left out.
+   *
+   * @param info The wrong metadata.
+   * @throws IOException Thrown if the fixture cannot be read.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {
+      "fsa.dict.separator=+\nfsa.dict.encoding=UTF-8\nfsa.dict.encoder=SUFFIX\n",
+      "fsa.dict.separator=+\nfsa.dict.encoding=ISO-8859-2\nfsa.dict.encoder=PREFIX\n"})
+  void testReportsEntriesThatDoNotDecode(String info) throws IOException {
+    final MorfologikDictionary dictionary =
+        FsaTestData.dictionary(FsaTestData.LATIN2_DICTIONARY_BASE64, info);
+    final UncheckedIOException error = Assertions.assertThrows(UncheckedIOException.class,
+        () -> dictionary.lookup("Krakowa"));
+    Assertions.assertInstanceOf(InvalidFormatException.class, error.getCause());
+    Assertions.assertTrue(error.getCause().getMessage().contains("Krakowa"),
+        error.getCause().getMessage());
   }
 
   @Test
