@@ -26,15 +26,19 @@ import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import opennlp.addons.eval.EvalReport;
 import opennlp.addons.eval.EvalRuns;
 import opennlp.subword.sentencepiece.SentencePieceTokenizer;
 import opennlp.tools.tokenize.SubwordPiece;
+import opennlp.tools.util.InvalidFormatException;
 import opennlp.tools.util.StringUtil;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
@@ -91,6 +95,32 @@ class SentencePieceParityEvalTest {
         EvalReport.atLeast("fixtures", DATASET, model, 40, MIN_FIXTURES),
         EvalReport.atLeast("piece.parity", DATASET, model, 1.0, 1.0),
         EvalReport.atLeast("normalized.parity", DATASET, model, 1.0, 1.0)), reports);
+  }
+
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', value = {
+      "abc|expected at least 3 columns, found 1",
+      "a\tx\t\\e|piece count is not a number: x",
+      "a\t-1\t\\e|piece count is negative: -1",
+      "a\t1\tp\t5\t0\t\\e|expected 3 + 4 * 1 = 7 columns, found 6",
+      "a\t0\t\\e\textra|expected 3 + 4 * 0 = 3 columns, found 4",
+      "a\t1\tp\tx\t0\t1\t\\e|id of piece 0 is not a number: x",
+      "a\t1\tp\t5\t1\t0\t\\e|piece 0 is invalid: end must be at least start",
+      "a\\q\t0\t\\e|unknown escape \\q in cell: a\\q",
+      "a\\\t0\t\\e|escape at the end of cell: a\\"})
+  void testRejectsMalformedFixtureLines(String line, String reason, @TempDir Path dir)
+      throws IOException {
+    final Path file = dir.resolve("m.fixtures.tsv");
+    Files.writeString(file, "\\e\t0\t\\e\n" + line + "\n", StandardCharsets.UTF_8);
+    assertEquals(file + ", line 2: " + reason,
+        assertThrows(InvalidFormatException.class, () -> readFixtures(file)).getMessage());
+  }
+
+  @Test
+  void testFixtureFileMayStartWithAByteOrderMark(@TempDir Path dir) throws IOException {
+    final Path file = dir.resolve("m.fixtures.tsv");
+    Files.writeString(file, "\ufeff\\e\t0\t\\e\n", StandardCharsets.UTF_8);
+    assertEquals(List.of(new Fixture("", List.of(), "")), readFixtures(file));
   }
 
   /**
