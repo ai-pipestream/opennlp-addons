@@ -18,6 +18,8 @@
 package opennlp.tools.document.predicate;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.Callable;
@@ -39,6 +41,7 @@ import opennlp.tools.document.Annotation;
 import opennlp.tools.document.Document;
 import opennlp.tools.document.DocumentAnalyzer;
 import opennlp.tools.document.DocumentAnnotator;
+import opennlp.tools.document.DocumentAnnotators;
 import opennlp.tools.document.LayerKey;
 import opennlp.tools.util.Span;
 
@@ -369,6 +372,104 @@ public class PredicateAnnotatorsTest {
         () -> new ConditionalAnnotator(d -> true, PRODUCER,
             new FilterAnnotator<>(WORDS, LONG_WORDS, a -> true)));
     assertEquals("branches must provide the same layers", error.getMessage());
+  }
+
+  /**
+   * A delegate that declares its layers in a fixed order, as one returning a
+   * {@link LinkedHashSet} does, and adds its outputs empty.
+   *
+   * @param inputs The required layers, in declaration order.
+   * @param outputs The provided layers, in declaration order.
+   * @return The delegate.
+   */
+  private static DocumentAnnotator orderedDelegate(List<LayerKey<String>> inputs,
+      List<LayerKey<String>> outputs) {
+    return new DocumentAnnotator() {
+      /** {@inheritDoc} */
+      @Override
+      public Document annotate(Document document) {
+        DocumentAnnotators.requireLayers(document, inputs.toArray(LayerKey<?>[]::new));
+        Document result = document;
+        for (final LayerKey<String> output : outputs) {
+          result = result.with(output, List.of());
+        }
+        return result;
+      }
+
+      /** {@inheritDoc} */
+      @Override
+      public Set<LayerKey<?>> requires() {
+        return Collections.unmodifiableSet(new LinkedHashSet<>(inputs));
+      }
+
+      /** {@inheritDoc} */
+      @Override
+      public Set<LayerKey<?>> provides() {
+        return Collections.unmodifiableSet(new LinkedHashSet<>(outputs));
+      }
+    };
+  }
+
+  /**
+   * {@return positional string layers with the given ids, in that order}
+   *
+   * @param ids The layer ids.
+   */
+  private static List<LayerKey<String>> stringLayers(String... ids) {
+    return Stream.of(ids).map(id -> LayerKey.of(id, String.class)).toList();
+  }
+
+  /**
+   * A conditional reports and adds the delegate's layers in the delegate's order, so the
+   * missing layer it names and the layer order of a skipped document do not change from
+   * run to run.
+   */
+  @Test
+  void testConditionalKeepsTheDelegateLayerOrder() {
+    final List<LayerKey<String>> inputs = stringLayers("sentences", "tokens", "pos", "chunks",
+        "lemmas", "entities", "language", "parse");
+    final List<LayerKey<String>> outputs = stringLayers("phrases", "heads", "roles", "frames");
+    final ConditionalAnnotator guarded =
+        new ConditionalAnnotator(d -> false, orderedDelegate(inputs, outputs));
+
+    assertEquals(inputs, List.copyOf(guarded.requires()));
+    assertEquals(outputs, List.copyOf(guarded.provides()));
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> guarded.annotate(Document.of("text")));
+    assertEquals("document lacks the required layer sentences<String>", e.getMessage());
+
+    Document document = Document.of("text");
+    for (final LayerKey<String> input : inputs) {
+      document = document.with(input, List.of());
+    }
+    final List<LayerKey<String>> expected = new ArrayList<>(inputs);
+    expected.addAll(outputs);
+    assertEquals(expected, List.copyOf(guarded.annotate(document).layers()));
+  }
+
+  /**
+   * A conditional with two branches requires the true branch's layers first, then the
+   * false branch's, then the layers given to {@code requiring}, and provides the layers in
+   * the true branch's order.
+   */
+  @Test
+  void testConditionalListsTheTrueBranchLayersFirst() {
+    final List<LayerKey<String>> trueInputs = stringLayers("sentences", "tokens", "pos", "chunks");
+    final List<LayerKey<String>> falseInputs = stringLayers("lemmas", "entities", "language",
+        "parse");
+    final List<LayerKey<String>> outputs = stringLayers("phrases", "heads", "roles", "frames");
+    final List<LayerKey<String>> falseOrder = new ArrayList<>(falseInputs);
+    falseOrder.add(trueInputs.getFirst());
+    final ConditionalAnnotator conditional = new ConditionalAnnotator(d -> true,
+        orderedDelegate(trueInputs, outputs),
+        orderedDelegate(falseOrder, outputs.reversed()))
+        .requiring(OTHER_WORDS);
+
+    final List<LayerKey<?>> expected = new ArrayList<>(trueInputs);
+    expected.addAll(falseInputs);
+    expected.add(OTHER_WORDS);
+    assertEquals(expected, List.copyOf(conditional.requires()));
+    assertEquals(outputs, List.copyOf(conditional.provides()));
   }
 
   /**
