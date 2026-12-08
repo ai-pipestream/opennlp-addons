@@ -43,6 +43,8 @@ import opennlp.tools.document.DocumentAnalyzer;
 import opennlp.tools.document.DocumentAnnotator;
 import opennlp.tools.document.DocumentAnnotators;
 import opennlp.tools.document.LayerKey;
+import opennlp.tools.tokenize.TokenizerAnnotator;
+import opennlp.tools.tokenize.WhitespaceTokenizer;
 import opennlp.tools.util.Span;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -470,6 +472,46 @@ public class PredicateAnnotatorsTest {
     expected.add(OTHER_WORDS);
     assertEquals(expected, List.copyOf(conditional.requires()));
     assertEquals(outputs, List.copyOf(conditional.provides()));
+  }
+
+  /**
+   * @return Annotators that require a layer no earlier annotator provides, with the
+   *         message of the pipeline that rejects them.
+   */
+  private static Stream<Arguments> unsatisfiedPipelines() {
+    final DocumentAnnotator longWords =
+        new FilterAnnotator<>(WORDS, LONG_WORDS, a -> a.value().length() > 4);
+    final DocumentAnnotator shortWords =
+        new FilterAnnotator<>(WORDS, LONG_WORDS, a -> a.value().length() <= 4);
+    return Stream.of(
+        Arguments.of(longWords, "annotator FilterAnnotator[source=test.words<String>, "
+            + "target=test.words.long<String>] requires layer test.words<String>, "
+            + "which no earlier annotator provides"),
+        Arguments.of(new ConditionalAnnotator(d -> true,
+            new TokenizerAnnotator(WhitespaceTokenizer.INSTANCE)).requiring(OTHER_WORDS),
+            "annotator ConditionalAnnotator[delegate=TokenizerAnnotator] requires layer "
+            + "test.words.other<String>, which no earlier annotator provides"),
+        Arguments.of(new ConditionalAnnotator(d -> true, longWords, shortWords),
+            "annotator ConditionalAnnotator[whenTrue=FilterAnnotator[source=test.words<String>, "
+            + "target=test.words.long<String>], whenFalse=FilterAnnotator["
+            + "source=test.words<String>, target=test.words.long<String>]] requires layer "
+            + "test.words<String>, which no earlier annotator provides"));
+  }
+
+  /**
+   * A pipeline that rejects a predicate annotator names it by its layers and branches.
+   *
+   * @param annotator The annotator with an unsatisfied requirement.
+   * @param expectedMessage The pipeline's rejection message.
+   */
+  @ParameterizedTest
+  @MethodSource("unsatisfiedPipelines")
+  void testPipelineErrorsDescribeTheAnnotator(DocumentAnnotator annotator,
+      String expectedMessage) {
+    final DocumentAnalyzer.Builder pipeline = DocumentAnalyzer.builder().add(annotator);
+    final IllegalArgumentException e =
+        assertThrows(IllegalArgumentException.class, pipeline::build);
+    assertEquals(expectedMessage, e.getMessage());
   }
 
   /**
