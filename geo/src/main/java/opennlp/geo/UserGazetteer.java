@@ -63,7 +63,7 @@ import opennlp.tools.util.StringUtil;
  *       <a href="https://datatracker.ietf.org/doc/html/rfc7946#section-5">RFC 7946,
  *       section 5</a></li>
  *   <li>administrative containment chain, outermost first, separated by {@code |}</li>
- *   <li>further columns: one {@code key=value} attribute each</li>
+ *   <li>further columns: one {@code key=value} attribute each; an empty column holds none</li>
  * </ol>
  *
  * <p>A row needs either both coordinates or a bounding box; with only a bounding box the point
@@ -250,6 +250,9 @@ public final class UserGazetteer implements Gazetteer {
       final Map<String, AttributeValue> attributes = new LinkedHashMap<>();
       for (int i = 10; i < fields.length; i++) {
         final String field = StringUtil.trimUnicodeWhitespace(fields[i]);
+        if (field.isEmpty()) {
+          continue;
+        }
         final int separator = field.indexOf(ATTRIBUTE_SEPARATOR);
         if (separator < 1) {
           throw new IllegalArgumentException(
