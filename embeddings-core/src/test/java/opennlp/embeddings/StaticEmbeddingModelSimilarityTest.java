@@ -311,26 +311,35 @@ class StaticEmbeddingModelSimilarityTest {
   void testMostSimilarRejectsInvalidArguments(@TempDir Path dir) throws IOException {
     final StaticEmbeddingModel model = load(dir);
 
-    assertThrows(IllegalArgumentException.class, () -> model.mostSimilar(null, 1));
-    assertThrows(IllegalArgumentException.class, () -> model.mostSimilar("king", 0));
-    assertThrows(IllegalArgumentException.class, () -> model.mostSimilar("king", -1));
+    assertEquals("text must not be null", assertThrows(IllegalArgumentException.class,
+        () -> model.mostSimilar(null, 1)).getMessage());
+    assertEquals("topK must be positive", assertThrows(IllegalArgumentException.class,
+        () -> model.mostSimilar("king", 0)).getMessage());
+    assertEquals("topK must be positive", assertThrows(IllegalArgumentException.class,
+        () -> model.mostSimilar("king", -1)).getMessage());
   }
 
   @Test
   void testAnalogyRejectsInvalidArguments(@TempDir Path dir) throws IOException {
     final StaticEmbeddingModel model = load(dir);
 
-    assertThrows(IllegalArgumentException.class, () -> model.analogy(null, "king", "woman", 1));
-    assertThrows(IllegalArgumentException.class, () -> model.analogy("man", null, "woman", 1));
-    assertThrows(IllegalArgumentException.class, () -> model.analogy("man", "king", null, 1));
-    assertThrows(IllegalArgumentException.class, () -> model.analogy("man", "king", "woman", 0));
+    assertEquals("a must not be null", assertThrows(IllegalArgumentException.class,
+        () -> model.analogy(null, "king", "woman", 1)).getMessage());
+    assertEquals("b must not be null", assertThrows(IllegalArgumentException.class,
+        () -> model.analogy("man", null, "woman", 1)).getMessage());
+    assertEquals("c must not be null", assertThrows(IllegalArgumentException.class,
+        () -> model.analogy("man", "king", null, 1)).getMessage());
+    assertEquals("topK must be positive", assertThrows(IllegalArgumentException.class,
+        () -> model.analogy("man", "king", "woman", 0)).getMessage());
   }
 
   @Test
   void testSimilarityRejectsNullArguments(@TempDir Path dir) throws IOException {
     final StaticEmbeddingModel model = load(dir);
 
-    assertThrows(IllegalArgumentException.class, () -> model.similarity(null, "king"));
-    assertThrows(IllegalArgumentException.class, () -> model.similarity("king", null));
+    assertEquals("text1 must not be null", assertThrows(IllegalArgumentException.class,
+        () -> model.similarity(null, "king")).getMessage());
+    assertEquals("text2 must not be null", assertThrows(IllegalArgumentException.class,
+        () -> model.similarity("king", null)).getMessage());
   }
 }

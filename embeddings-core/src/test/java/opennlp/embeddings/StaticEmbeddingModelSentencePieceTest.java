@@ -254,7 +254,10 @@ class StaticEmbeddingModelSentencePieceTest {
 
     final InvalidFormatException e =
         assertThrows(InvalidFormatException.class, () -> loadFromDirectory(dir));
-    assertTrue(e.getMessage().contains("do not belong"), e.getMessage());
+    assertEquals(dir.resolve("sentencepiece.bpe.model") + " defines 1 pieces that "
+        + dir.resolve("tokenizer.json") + " does not map to a matrix row (first: '"
+        + rows.get(rows.size() - 1) + "'); these files do not belong to the same model",
+        e.getMessage());
   }
 
   @Test
@@ -266,7 +269,10 @@ class StaticEmbeddingModelSentencePieceTest {
 
     final InvalidFormatException e =
         assertThrows(InvalidFormatException.class, () -> loadFromDirectory(dir));
-    assertTrue(e.getMessage().contains("rows"), e.getMessage());
+    assertEquals("Vocabulary " + dir.resolve("tokenizer.json") + " has " + (rows.size() + 1)
+        + " tokens but embedding matrix 'embeddings' in " + dir.resolve("model.safetensors")
+        + " has " + rows.size() + " rows; these files do not belong to the same model",
+        e.getMessage());
   }
 
   @Test
@@ -290,14 +296,18 @@ class StaticEmbeddingModelSentencePieceTest {
     final Path json = dir.resolve("tokenizer.json");
     final Path tensors = dir.resolve("model.safetensors");
 
-    assertThrows(IllegalArgumentException.class, () ->
-        StaticEmbeddingModel.loadSentencePiece(null, json, tensors, Normalization.NONE));
-    assertThrows(IllegalArgumentException.class, () ->
-        StaticEmbeddingModel.loadSentencePiece(model, null, tensors, Normalization.NONE));
-    assertThrows(IllegalArgumentException.class, () ->
-        StaticEmbeddingModel.loadSentencePiece(model, json, null, Normalization.NONE));
-    assertThrows(IllegalArgumentException.class, () ->
-        StaticEmbeddingModel.loadSentencePiece(model, json, tensors, null));
+    assertEquals("sentencePieceModelFile must not be null",
+        assertThrows(IllegalArgumentException.class, () -> StaticEmbeddingModel
+            .loadSentencePiece(null, json, tensors, Normalization.NONE)).getMessage());
+    assertEquals("tokenizerJsonFile must not be null",
+        assertThrows(IllegalArgumentException.class, () -> StaticEmbeddingModel
+            .loadSentencePiece(model, null, tensors, Normalization.NONE)).getMessage());
+    assertEquals("safetensorsFile must not be null",
+        assertThrows(IllegalArgumentException.class, () -> StaticEmbeddingModel
+            .loadSentencePiece(model, json, null, Normalization.NONE)).getMessage());
+    assertEquals("normalization must not be null",
+        assertThrows(IllegalArgumentException.class, () -> StaticEmbeddingModel
+            .loadSentencePiece(model, json, tensors, null)).getMessage());
   }
 
   /**

@@ -189,7 +189,7 @@ class Model2VecUnigramTokenizerTest {
     final InvalidFormatException error = assertThrows(InvalidFormatException.class,
         () -> Model2VecUnigramTokenizer.load(tokenizer));
 
-    assertTrue(error.getMessage().contains("model.vocab"), error.getMessage());
+    assertEquals(tokenizer + " has no model.vocab entries", error.getMessage());
   }
 
   @Test
