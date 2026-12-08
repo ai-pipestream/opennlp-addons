@@ -24,9 +24,9 @@ import opennlp.embeddings.spi.TeacherEncoder;
 /**
  * A teacher whose hidden state at a position is the table row of the token id there: it
  * mean-pools the rows of each sequence in double precision, as a transformer teacher pools its
- * last hidden states. It records every batch it encodes and how often it was closed, so a test
- * can check what the distillation fed it. A test that needs a misbehaving teacher overrides
- * {@link #encodeBatch(long[][])}.
+ * last hidden states, and like a real teacher it rejects a batch of unequal lengths. It records
+ * every batch it encodes and how often it was closed, so a test can check what the distillation
+ * fed it. A test that needs a misbehaving teacher overrides {@link #encodeBatch(long[][])}.
  */
 class LookupTeacherEncoder implements TeacherEncoder {
 
@@ -46,6 +46,11 @@ class LookupTeacherEncoder implements TeacherEncoder {
   /** {@inheritDoc} */
   @Override
   public float[][] encodeBatch(long[][] batch) {
+    for (final long[] sequence : batch) {
+      if (sequence.length != batch[0].length) {
+        throw new IllegalArgumentException("batch is ragged: sequence lengths differ");
+      }
+    }
     batches.add(batch);
     final float[][] pooled = new float[batch.length][];
     for (int b = 0; b < batch.length; b++) {

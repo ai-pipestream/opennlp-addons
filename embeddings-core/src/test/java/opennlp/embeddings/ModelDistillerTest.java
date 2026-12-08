@@ -455,6 +455,41 @@ class ModelDistillerTest {
         progress.toString());
   }
 
+  /**
+   * The teacher takes only batches of equal length, so terms are grouped by sequence length;
+   * each pooled vector still lands in the row of its term. Seven rows of dimension eight leave
+   * nothing for the PCA to reduce, so the written rows are the pooled vectors times the weights.
+   */
+  @Test
+  void testGroupsTermsByLengthAndKeepsTheirRowOrder(@TempDir Path dir) throws IOException {
+    final float[][] table = new float[6][8];
+    for (int id = 0; id < UNIT_TABLE.length; id++) {
+      System.arraycopy(UNIT_TABLE[id], 0, table[id], 0, DIMENSION);
+    }
+    final LookupTeacherEncoder teacher = new LookupTeacherEncoder(table);
+    final Path output = dir.resolve("output");
+
+    final ModelDistiller.Result result = distiller(256, dir.resolve("scratch")).distill(
+        unitTeacher(dir.resolve("teacher"), teacher), output,
+        List.of("tea coffee tea", "coffee tea", "coffee coffee tea"));
+
+    assertEquals(new ModelDistiller.Result("WordPiece", 4, 3, 8, 8, 1.0), result);
+    assertEquals(List.of(1, 3, 1, 2), teacher.batchSizes());
+    assertArrayEquals(new long[][] {{2, 4, 5, 3}}, teacher.batches().get(2));
+    assertArrayEquals(new long[][] {{2, 5, 4, 5, 3}, {2, 4, 4, 5, 3}}, teacher.batches().get(3));
+    // Seven rows: the Zipf normalizer is 1/2 + ... + 1/8 = 1443/840.
+    final float[][] rows = DistillationFixtures.distilledRows(output);
+    final double[][] pooled = {{0.6, 1.2}, {0.75, 0.75}, {1.2, 0.6}};
+    for (int term = 0; term < pooled.length; term++) {
+      final int row = 4 + term;
+      final double weight = SIF / (SIF + 840.0 / (1443.0 * (row + 2)));
+      assertEquals(pooled[term][0] * weight, rows[row][2], 1e-9, "term " + term);
+      assertEquals(pooled[term][1] * weight, rows[row][3], 1e-9, "term " + term);
+    }
+    assertEquals(List.of("tea coffee tea", "coffee tea", "coffee coffee tea"),
+        Files.readAllLines(output.resolve(ModelFileNames.TERMS)));
+  }
+
   /** A term file left by an earlier distillation cannot describe a matrix without term rows. */
   @Test
   void testRemovesATermFileOfAnEarlierDistillation(@TempDir Path dir) throws IOException {
