@@ -35,6 +35,7 @@ import opennlp.tools.geo.GeoPoint;
 import opennlp.tools.util.InvalidFormatException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -61,7 +62,11 @@ public class GazetteerFoldingRuleTest {
       entry("ny", "New York", List.of("NYC")),
       entry("sp", SAO_PAULO, List.of()),
       entry("ist", "Istanbul", List.of("Constantinople")),
-      entry("des", "Deseret " + DESERET_CAPITAL, List.of()));
+      entry("des", "Deseret " + DESERET_CAPITAL, List.of()),
+      entry("cdi", "Côte d'Ivoire", List.of()),
+      entry("fj", "Fiji", List.of()),
+      entry("gr", "Ελλάς", List.of()),
+      entry("tyo", "東京", List.of("トウキョウ")));
 
   private static GazetteerEntry entry(String id, String name, List<String> alternates) {
     return new GazetteerEntry("fixture", id, name, alternates, new GeoPoint(1.0, 2.0), "US",
@@ -132,7 +137,34 @@ public class GazetteerFoldingRuleTest {
   }
 
   static Stream<Arguments> gazetteersAndQueries() throws IOException {
-    return gazetteers().flatMap(g -> queries().map(q ->
+    return withEveryGazetteer(queries());
+  }
+
+  /**
+   * Spellings Unicode treats as equivalent for matching: typographic apostrophes, compatibility
+   * forms (a ligature, fullwidth and halfwidth letters), a soft hyphen, and a Greek final sigma
+   * written as the medial form, as code point by code point lower casing produces it.
+   */
+  static Stream<Arguments> equivalentSpellings() {
+    return Stream.of(
+        Arguments.of("Côte d\u2019Ivoire", "cdi"),
+        Arguments.of("COTE D\u02BCIVOIRE", "cdi"),
+        Arguments.of("Cote d\uFF07Ivoire", "cdi"),
+        Arguments.of("\uFB01ji", "fj"),
+        Arguments.of("ελλασ", "gr"),
+        Arguments.of("Istan\u00ADbul", "ist"),
+        Arguments.of("\uFF2E\uFF25\uFF37 \uFF39\uFF2F\uFF32\uFF2B", "ny"),
+        Arguments.of("\uFF84\uFF73\uFF77\uFF6E\uFF73", "tyo"));
+  }
+
+  static Stream<Arguments> gazetteersAndEquivalentSpellings() throws IOException {
+    return withEveryGazetteer(equivalentSpellings());
+  }
+
+  private static Stream<Arguments> withEveryGazetteer(Stream<Arguments> queries)
+      throws IOException {
+    final List<Arguments> cases = queries.toList();
+    return gazetteers().flatMap(g -> cases.stream().map(q ->
         Arguments.of(g.get()[0], g.get()[1], q.get()[0], q.get()[1])));
   }
 
@@ -143,6 +175,17 @@ public class GazetteerFoldingRuleTest {
       throws IOException {
     final List<GazetteerEntry> found = gazetteer.lookup(query);
     assertTrue(!found.isEmpty(), () -> kind + " misses " + query);
+    for (final GazetteerEntry entry : found) {
+      assertEquals(expectedId, entry.recordId(), kind);
+    }
+  }
+
+  @ParameterizedTest(name = "{0}: {2}")
+  @MethodSource("gazetteersAndEquivalentSpellings")
+  void testEquivalentSpellingsFoldToTheSameKey(String kind, Gazetteer gazetteer, String query,
+                                               String expectedId) throws IOException {
+    final List<GazetteerEntry> found = gazetteer.lookup(query);
+    assertFalse(found.isEmpty(), () -> kind + " misses " + query);
     for (final GazetteerEntry entry : found) {
       assertEquals(expectedId, entry.recordId(), kind);
     }
