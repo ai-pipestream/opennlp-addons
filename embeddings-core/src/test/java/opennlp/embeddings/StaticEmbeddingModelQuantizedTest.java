@@ -447,7 +447,9 @@ class StaticEmbeddingModelQuantizedTest {
     final InvalidFormatException error = assertThrows(InvalidFormatException.class,
         () -> ModelQuantizer.quantize(directory, 4, SEED));
 
-    assertTrue(error.getMessage().contains("1-D"), error.getMessage());
+    // The loader's message for the same file.
+    assertEquals("Tensor 'weights' in " + directory.resolve(ModelFileNames.SAFETENSORS)
+        + " must be 1-D, but its shape is [2, 1]", error.getMessage());
   }
 
   @Test
