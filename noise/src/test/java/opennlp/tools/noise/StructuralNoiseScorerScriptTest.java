@@ -329,6 +329,41 @@ public class StructuralNoiseScorerScriptTest {
     assertEquals(List.of(), scorer.score(word, List.of()), word);
   }
 
+  /**
+   * @return A core holding the replacement character, and its expected severity and score.
+   */
+  static Stream<Arguments> replacementCharacters() {
+    return Stream.of(
+        Arguments.of("caf\uFFFD", NoiseSpan.SEVERITY_DAMAGED, 0.5),
+        Arguments.of("Stra\uFFFD\uFFFDe", NoiseSpan.SEVERITY_DAMAGED, 0.5),
+        Arguments.of("数据\uFFFD\uFFFD丢失", NoiseSpan.SEVERITY_DAMAGED, 0.5),
+        Arguments.of("\uFFFD\uFFFD\uFFFD", NoiseSpan.SEVERITY_DAMAGED, 0.5),
+        // Vowelless as well.
+        Arguments.of("bcdfg\uFFFD", NoiseSpan.SEVERITY_GIBBERISH, 0.5));
+  }
+
+  /**
+   * U+FFFD REPLACEMENT CHARACTER marks bytes a decoder could not read, so a core that
+   * holds it is damaged.
+   *
+   * @param core The core.
+   * @param severity The expected severity.
+   * @param score The expected score.
+   */
+  @ParameterizedTest
+  @MethodSource("replacementCharacters")
+  void testReplacementCharacterIsDamage(String core, String severity, double score) {
+    final String text = "(" + core + ")";
+    assertEquals(List.of(new NoiseSpan(new Span(1, 1 + core.length()), severity, score)),
+        scorer.score(text, List.of()), core);
+  }
+
+  /** A replacement character in a core below the minimum length is not scored. */
+  @Test
+  void testShortCoreWithReplacementCharacterIsNotScored() {
+    assertEquals(List.of(), scorer.score("\uFFFD a\uFFFD (\uFFFD\uFFFD)", List.of()));
+  }
+
   /** The OCR repair runs on cores outside ASCII too. */
   @Test
   void testRepairAppliesToCoresOutsideAscii() {

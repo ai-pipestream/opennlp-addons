@@ -41,6 +41,7 @@ import opennlp.tools.util.StringUtil;
  *   <li>4 or more changes between a letter and a digit in a core of at least 8 code
  *       points, unless the core holds a letter of a script written without spaces between
  *       words: Han, Hiragana, Katakana, Thai, Lao, Khmer, Myanmar or Tibetan;</li>
+ *   <li>U+FFFD REPLACEMENT CHARACTER, which decoders write for bytes they cannot read;</li>
  *   <li>a Latin letter directly next to a Cyrillic letter, as when a look-alike letter of
  *       the other alphabet replaces one in a word;</li>
  *   <li>no vowel among 5 or more letters, a vowel share of at most 0.10 among 8 or more
@@ -141,6 +142,9 @@ public final class StructuralNoiseScorer implements NoiseScorer {
       {"0", "o"}, {"o", "0"},
       {"5", "s"},
   };
+
+  /** U+FFFD REPLACEMENT CHARACTER, written by decoders for bytes they cannot read. */
+  private static final int REPLACEMENT_CHARACTER = 0xFFFD;
 
   /** The Arabic tatweel, which stretches the joint between two letters. */
   private static final int TATWEEL = 0x0640;
@@ -328,6 +332,7 @@ public final class StructuralNoiseScorer implements NoiseScorer {
     int maxRepeatRun = 1;
     int interleave = 0;
     boolean mixedScripts = false;
+    boolean replacement = false;
     boolean lastDigit = false;
     boolean lastLetter = false;
     Character.UnicodeScript lastScript = null;
@@ -372,6 +377,7 @@ public final class StructuralNoiseScorer implements NoiseScorer {
         lastScript = script;
       } else {
         consonantRun = 0;
+        replacement |= codePoint == REPLACEMENT_CHARACTER;
       }
       if ((letter && lastDigit) || (digit && lastLetter)) {
         interleave++;
@@ -403,6 +409,9 @@ public final class StructuralNoiseScorer implements NoiseScorer {
       signals++;
     }
     if (mixedScripts) {
+      signals++;
+    }
+    if (replacement) {
       signals++;
     }
     if (!unspaced && length >= INTERLEAVE_MIN_LENGTH && interleave >= INTERLEAVE_SIGNAL) {
