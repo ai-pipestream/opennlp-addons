@@ -43,6 +43,8 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import opennlp.tools.util.InvalidFormatException;
+
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -295,6 +297,95 @@ class BilstmPOSModelValidationTest {
   }
 
   /**
+   * A stream that ends inside the model names the problem.
+   *
+   * @param version The format version.
+   * @throws IOException If fixture encoding fails.
+   */
+  @ParameterizedTest
+  @ValueSource(ints = {1, 2, 3, 4, 5, 6})
+  void testTruncatedModelMessage(int version) throws IOException {
+    final byte[] bytes = new ModelData(version).bytes();
+    final InvalidFormatException error = assertThrows(InvalidFormatException.class,
+        () -> BilstmPOSModel.load(new ByteArrayInputStream(
+            Arrays.copyOf(bytes, bytes.length - 1))));
+    assertEquals("truncated BiLSTM tagger model", error.getMessage());
+  }
+
+  /** {@return format markers this release does not read, with the expected message} */
+  private static Stream<Arguments> foreignMarkers() {
+    final String supported = "; supported formats are ONLP-BLPT-1 to ONLP-BLPT-6";
+    return Stream.of(
+        Arguments.of("ONLP-BLPT-7", "unsupported BiLSTM tagger model format ONLP-BLPT-7"
+            + supported),
+        Arguments.of("ONLP-BLPT-0", "unsupported BiLSTM tagger model format ONLP-BLPT-0"
+            + supported),
+        Arguments.of("ONLP-BLPT-", "unsupported BiLSTM tagger model format ONLP-BLPT-"
+            + supported),
+        Arguments.of("ONLP-FFPT-1", "not a BiLSTM tagger model: ONLP-FFPT-1"),
+        Arguments.of("", "not a BiLSTM tagger model: "));
+  }
+
+  /**
+   * A foreign or newer format marker is rejected before any field is read, and the
+   * message tells which versions this release reads.
+   *
+   * @param marker The format marker at the start of the data.
+   * @param message The expected message.
+   * @throws IOException If fixture encoding fails.
+   */
+  @ParameterizedTest
+  @MethodSource("foreignMarkers")
+  void testFormatMarker(String marker, String message) throws IOException {
+    final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    final DataOutputStream data = new DataOutputStream(bytes);
+    data.writeUTF(marker);
+    data.writeInt(0);
+    final InvalidFormatException error = assertThrows(InvalidFormatException.class,
+        () -> BilstmPOSModel.load(new ByteArrayInputStream(bytes.toByteArray())));
+    assertEquals(message, error.getMessage());
+  }
+
+  /**
+   * Bytes that do not decode as a format marker are not a model.
+   *
+   * @param bytes The data.
+   */
+  @ParameterizedTest
+  @MethodSource("undecodableMarkers")
+  void testUndecodableMarker(byte[] bytes) {
+    final InvalidFormatException error = assertThrows(InvalidFormatException.class,
+        () -> BilstmPOSModel.load(new ByteArrayInputStream(bytes)));
+    assertEquals("not a BiLSTM tagger model", error.getMessage());
+  }
+
+  /** {@return empty data, a short length field and a marker that is not modified UTF-8} */
+  private static Stream<byte[]> undecodableMarkers() {
+    return Stream.of(new byte[0], new byte[] {0}, new byte[] {0, 2, (byte) 0xC0, 0},
+        new byte[] {0, 1, (byte) 0x80});
+  }
+
+  /**
+   * A vocabulary symbol that is not modified UTF-8 names the vocabulary.
+   *
+   * @throws IOException If fixture encoding fails.
+   */
+  @Test
+  void testMalformedSymbol() throws IOException {
+    final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    final DataOutputStream data = new DataOutputStream(bytes);
+    data.writeUTF("ONLP-BLPT-6");
+    data.writeBoolean(false);
+    data.writeBoolean(false);
+    data.writeBoolean(false);
+    data.writeInt(1);
+    data.write(new byte[] {0, 1, (byte) 0x80});
+    final InvalidFormatException error = assertThrows(InvalidFormatException.class,
+        () -> BilstmPOSModel.load(new ByteArrayInputStream(bytes.toByteArray())));
+    assertEquals("malformed symbol in words", error.getMessage());
+  }
+
+  /**
    * Large declarations without values cannot exhaust a small child heap.
    *
    * @param field The field overwritten with the maximum signed integer.
@@ -506,7 +597,8 @@ class BilstmPOSModelValidationTest {
    * @param description The invalid field.
    */
   private void assertInvalid(byte[] bytes, String description) {
-    assertThrows(IOException.class, () -> BilstmPOSModel.load(new ByteArrayInputStream(bytes)), description);
+    assertThrows(InvalidFormatException.class,
+        () -> BilstmPOSModel.load(new ByteArrayInputStream(bytes)), description);
   }
 
   /** Loads one truncated model in a small child JVM. */

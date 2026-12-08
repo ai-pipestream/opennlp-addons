@@ -255,13 +255,6 @@ class BilstmPOSModelTest {
   }
 
   @Test
-  void testRejectsForeignMagic() {
-    final byte[] junk = "ONLP-FFPT-2\0\0\0\0".getBytes();
-    assertThrows(IOException.class,
-        () -> BilstmPOSModel.load(new ByteArrayInputStream(junk)));
-  }
-
-  @Test
   void testRejectsNullAndEmpty() {
     final BilstmPOSTagger tagger;
     try {
