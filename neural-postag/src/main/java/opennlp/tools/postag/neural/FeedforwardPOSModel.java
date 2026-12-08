@@ -521,9 +521,11 @@ public final class FeedforwardPOSModel {
   }
 
   /**
-   * Writes the model in the versioned binary format.
+   * Writes the model in the versioned binary format: {@code ONLP-FFPT-2} if the model
+   * carries pretrained word vectors, {@code ONLP-FFPT-1} otherwise. The model is written
+   * through a buffer that is flushed before this method returns.
    *
-   * @param out The stream to write to. Must not be {@code null}. Not closed.
+   * @param out The stream to write to. Must not be {@code null}. Flushed, not closed.
    * @throws IOException Thrown if writing fails.
    * @throws IllegalArgumentException Thrown if {@code out} is {@code null}.
    */
@@ -556,6 +558,10 @@ public final class FeedforwardPOSModel {
   /**
    * Loads a model from the versioned binary format. Both format versions,
    * {@code ONLP-FFPT-1} and {@code ONLP-FFPT-2}, are read.
+   *
+   * <p>The stream is read through a buffer, so reading may consume bytes past the end
+   * of the model. Pass a stream that holds the model up to its end, such as a file or
+   * an archive entry, not one that carries further data the caller reads next.</p>
    *
    * @param in The stream to read from. Must not be {@code null}. Not closed.
    * @return The loaded model. Never {@code null}.

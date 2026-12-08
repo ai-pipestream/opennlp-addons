@@ -159,7 +159,8 @@ public final class FeedforwardPOSTrainer {
   /**
    * Trains a model from POS samples.
    *
-   * @param samples The training samples. Must not be {@code null}.
+   * @param samples The training samples, read to the end and not closed. Must not be
+   *                {@code null}.
    * @param settings The hyperparameters. Must not be {@code null}.
    * @return A trained {@link FeedforwardPOSModel}. Never {@code null}.
    * @throws IOException Thrown if reading the samples fails.
@@ -178,7 +179,8 @@ public final class FeedforwardPOSTrainer {
    * vector. Training copies
    * the vectors without updating them and stores them in the model.
    *
-   * @param samples The training samples. Must not be {@code null}.
+   * @param samples The training samples, read to the end and not closed. Must not be
+   *                {@code null}.
    * @param settings The hyperparameters. Must not be {@code null}.
    * @param wordVectors The word vector source consulted at training time. Must not be
    *                    {@code null}; must return vectors of one consistent positive
@@ -199,7 +201,8 @@ public final class FeedforwardPOSTrainer {
    * Trains with pretrained vectors and stores vectors for additional words. The
    * lexicon extends vector lookup at inference but does not supply training examples.
    *
-   * @param samples The training samples. Must not be {@code null}.
+   * @param samples The training samples, read to the end and not closed. Must not be
+   *                {@code null}.
    * @param settings The hyperparameters. Must not be {@code null}.
    * @param wordVectors The word vector source consulted at training time. Must not be
    *                    {@code null}; must return vectors of one consistent positive
@@ -225,7 +228,8 @@ public final class FeedforwardPOSTrainer {
   /**
    * Trains from samples, with optional vectors and additional words.
    *
-   * @param samples The training samples. Must not be {@code null}.
+   * @param samples The training samples, read to the end and not closed. Must not be
+   *                {@code null}.
    * @param settings The hyperparameters. Must not be {@code null}.
    * @param wordVectors The word vector source, or {@code null} to train without the
    *                    vector block.

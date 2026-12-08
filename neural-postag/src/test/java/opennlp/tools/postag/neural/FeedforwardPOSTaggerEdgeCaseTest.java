@@ -19,8 +19,11 @@ package opennlp.tools.postag.neural;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.FilterInputStream;
+import java.io.FilterOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -35,8 +38,10 @@ import opennlp.tools.util.ObjectStreamUtils;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Exercises the boundaries of the feedforward tagging tier: degenerate inputs such as
@@ -257,5 +262,42 @@ public class FeedforwardPOSTaggerEdgeCaseTest {
         () -> FeedforwardPOSModel.load((InputStream) null)).getMessage());
     assertEquals("path must not be null", assertThrows(IllegalArgumentException.class,
         () -> FeedforwardPOSModel.load((Path) null)).getMessage());
+  }
+
+  /**
+   * Saving flushes the caller's stream without closing it, and loading leaves the
+   * caller's stream open, as the stream overloads document.
+   *
+   * @throws IOException Thrown if the in-memory round trip fails.
+   */
+  @Test
+  void testStreamOverloadsLeaveTheStreamOpen() throws IOException {
+    final boolean[] events = new boolean[3];
+    final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    final OutputStream out = new FilterOutputStream(bytes) {
+      @Override
+      public void flush() throws IOException {
+        events[0] = true;
+        super.flush();
+      }
+
+      @Override
+      public void close() {
+        events[1] = true;
+      }
+    };
+    model.serialize(out);
+    assertTrue(events[0], "serialize must flush the stream");
+    assertFalse(events[1], "serialize must not close the stream");
+
+    final InputStream in = new FilterInputStream(new ByteArrayInputStream(bytes.toByteArray())) {
+      @Override
+      public void close() {
+        events[2] = true;
+      }
+    };
+    final FeedforwardPOSModel loaded = FeedforwardPOSModel.load(in);
+    assertFalse(events[2], "load must not close the stream");
+    assertArrayEquals(model.tags(), loaded.tags());
   }
 }
