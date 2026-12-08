@@ -105,15 +105,15 @@ public final class HnswBaseline {
             "definitionToHeadword must be null exactly when headwordCount is zero");
       }
       if (definitionToHeadword != null
-          && definitionToHeadword.queries() > indexedHeadwordCount) {
+          && definitionToHeadword.queries() > headwordCount) {
         throw new IllegalArgumentException(
-            "definition query count must not exceed indexedHeadwordCount: "
-                + definitionToHeadword.queries() + " > " + indexedHeadwordCount);
+            "definition query count must not exceed headwordCount: "
+                + definitionToHeadword.queries() + " > " + headwordCount);
       }
-      if (halfPassage.queries() > indexedPassageCount) {
+      if (halfPassage.queries() > passageCount) {
         throw new IllegalArgumentException(
-            "half-passage query count must not exceed indexedPassageCount: "
-                + halfPassage.queries() + " > " + indexedPassageCount);
+            "half-passage query count must not exceed passageCount: "
+                + halfPassage.queries() + " > " + passageCount);
       }
       if (!Double.isFinite(fidelityRecallAtK) || fidelityRecallAtK < 0
           || fidelityRecallAtK > 1) {
@@ -178,11 +178,12 @@ public final class HnswBaseline {
         md.append("Skipped: no dictionary entries were supplied.\n\n");
         return;
       }
-      md.append("| index | queries | MRR@").append(topK)
+      md.append("| index | queries | zero-vector queries | MRR@").append(topK)
           .append(" | recall@1 | recall@").append(topK).append(" |\n");
-      md.append("|---|---|---|---|---|\n");
+      md.append("|---|---|---|---|---|---|\n");
       md.append("| ").append(metrics.name())
           .append(" | ").append(metrics.queries())
+          .append(" | ").append(metrics.zeroVectorQueries())
           .append(" | ").append(format(metrics.mrr()))
           .append(" | ").append(format(metrics.recallAt1()))
           .append(" | ").append(format(metrics.recallAtK()))
@@ -226,6 +227,7 @@ public final class HnswBaseline {
      */
     private void retrievalLines(StringBuilder tsv, String prefix, RetrievalMetrics m) {
       line(tsv, prefix + ".queries", m.queries());
+      line(tsv, prefix + ".zeroVectorQueries", m.zeroVectorQueries());
       line(tsv, prefix + ".mrr", format(m.mrr()));
       line(tsv, prefix + ".recallAt1", format(m.recallAt1()));
       line(tsv, prefix + ".recallAtK", format(m.recallAtK()));
@@ -322,23 +324,23 @@ public final class HnswBaseline {
           final List<float[]> queries = new ArrayList<>(dictionary.size());
           for (final DictionaryEntry entry : dictionary) {
             final float[] vector = model.embed(entry.headword());
-            if (!SearchEvaluator.hasDirection(vector)) {
-              continue;
+            if (SearchEvaluator.hasDirection(vector)) {
+              headwords.add(entry.headword(), vector);
+              indexedHeadwordCount++;
             }
-            headwords.add(entry.headword(), vector);
+            // As in SearchEvaluator, every definition counts; an unindexed headword is a miss.
             targets.add(entry.headword());
             queries.add(model.embed(entry.definition()));
           }
           headwords.freeze();
-          indexedHeadwordCount = targets.size();
           definitionToHeadword =
               SearchEvaluator.retrieval(INDEX_NAME, headwords, queries, targets, topK);
         }
       }
 
-      final List<String> passageTargets = new ArrayList<>(indexed.size());
-      final List<float[]> halfQueries = new ArrayList<>(indexed.size());
-      for (final CasePassage passage : indexed) {
+      final List<String> passageTargets = new ArrayList<>(passages.size());
+      final List<float[]> halfQueries = new ArrayList<>(passages.size());
+      for (final CasePassage passage : passages) {
         halfQueries.add(model.embed(SearchEvaluator.firstHalf(passage.text())));
         passageTargets.add(passage.id());
       }
