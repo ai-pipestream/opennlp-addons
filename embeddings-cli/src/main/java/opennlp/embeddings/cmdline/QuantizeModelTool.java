@@ -65,12 +65,20 @@ public class QuantizeModelTool extends BasicCmdLineTool {
     System.out.println("Quantized " + result.rowCount() + " rows of dimension "
         + result.dimension() + " to " + result.bits() + " bits"
         + (result.hasWeights() ? ", including the per-token weights" : ""));
+    final boolean smaller = result.quantizedBytes() <= result.safetensorsBytes();
     System.out.println(String.format(Locale.ROOT,
-        "Size: %,d bytes safetensors, %,d bytes quantized (%.1fx smaller)",
+        "Size: %,d bytes safetensors, %,d bytes quantized (%.1fx %s)",
         result.safetensorsBytes(), result.quantizedBytes(),
-        result.safetensorsBytes() / (double) result.quantizedBytes()));
-    System.out.println(String.format(Locale.ROOT,
-        "Verified from disk: mean cosine %.4f between original and reconstructed rows "
-            + "(%d sampled)", result.meanCosine(), result.sampledRows()));
+        smaller ? result.safetensorsBytes() / (double) result.quantizedBytes()
+            : result.quantizedBytes() / (double) result.safetensorsBytes(),
+        smaller ? "smaller" : "larger"));
+    if (Double.isNaN(result.meanCosine())) {
+      System.out.println("Verified from disk: every sampled row is zero, so no cosine was "
+          + "measured (" + result.sampledRows() + " sampled)");
+    } else {
+      System.out.println(String.format(Locale.ROOT,
+          "Verified from disk: mean cosine %.4f between original and reconstructed rows "
+              + "(%d sampled)", result.meanCosine(), result.sampledRows()));
+    }
   }
 }
