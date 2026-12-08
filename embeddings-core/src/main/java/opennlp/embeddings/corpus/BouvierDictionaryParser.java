@@ -27,6 +27,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Set;
 
+import opennlp.tools.util.InvalidFormatException;
 import opennlp.tools.util.StringUtil;
 
 /**
@@ -66,8 +67,8 @@ public final class BouvierDictionaryParser {
    *                  {@code bouvier_z.htm}. Must not be {@code null}.
    * @return The entries of all files, first occurrence of each headword only. Never
    *         {@code null}.
-   * @throws IOException Thrown if reading fails or the directory holds no {@code .htm}
-   *         file.
+   * @throws InvalidFormatException Thrown if the directory holds no page.
+   * @throws IOException Thrown if the directory or a page cannot be read.
    * @throws IllegalArgumentException Thrown if {@code directory} is {@code null}.
    */
   public static List<DictionaryEntry> parseDirectory(Path directory) throws IOException {
@@ -83,7 +84,7 @@ public final class BouvierDictionaryParser {
       }
     }
     if (files.isEmpty()) {
-      throw new IOException("No .htm files in " + directory);
+      throw new InvalidFormatException("No .htm files in " + directory);
     }
     files.sort(null);
     final List<DictionaryEntry> entries = new ArrayList<>();

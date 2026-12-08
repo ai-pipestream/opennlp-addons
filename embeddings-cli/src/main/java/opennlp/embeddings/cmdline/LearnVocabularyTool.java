@@ -50,13 +50,18 @@ public class LearnVocabularyTool extends BasicCmdLineTool {
     return getBasicHelp(Params.class);
   }
 
-  /** {@inheritDoc} */
+  /**
+   * {@inheritDoc}
+   * The frequency and size limits are checked before any file is read.
+   */
   @Override
   public void run(String[] args) {
     final Params params = validateAndParseParams(args, Params.class);
     final List<TermCount> vocabulary;
     long dictionaryTerms;
     try {
+      final VocabularyLearner learner =
+          new VocabularyLearner(params.getMinFrequency(), params.getMaxTerms());
       final List<DictionaryEntry> entries =
           DictionaryEntry.readTsv(params.getDictionary().toPath());
       final List<String> headwords = new ArrayList<>(entries.size());
@@ -68,8 +73,7 @@ public class LearnVocabularyTool extends BasicCmdLineTool {
       for (CasePassage passage : passages) {
         texts.add(passage.text());
       }
-      vocabulary = new VocabularyLearner(params.getMinFrequency(), params.getMaxTerms())
-          .learn(texts, headwords);
+      vocabulary = learner.learn(texts, headwords);
       TermCount.writeTsv(vocabulary, params.getOut().toPath());
       dictionaryTerms = vocabulary.stream().filter(TermCount::fromDictionary).count();
     } catch (IllegalArgumentException | InvalidFormatException e) {
