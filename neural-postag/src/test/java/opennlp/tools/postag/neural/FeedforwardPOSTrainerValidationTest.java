@@ -20,13 +20,18 @@ package opennlp.tools.postag.neural;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.stream.Stream;
 
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -36,6 +41,7 @@ import opennlp.tools.util.ObjectStreamUtils;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Checks numerical inputs and failure reporting during feedforward POS training. */
 class FeedforwardPOSTrainerValidationTest {
@@ -45,6 +51,9 @@ class FeedforwardPOSTrainerValidationTest {
   private static final String OWL = "owl";
   private static final List<POSSample> SAMPLES = List.of(
       new POSSample(new String[] {"Cat", "DOG"}, new String[] {"NN", "VB"}));
+
+  @TempDir
+  Path temporary;
 
   /** {@return non-finite values for each floating-point setting} */
   private static Stream<Arguments> nonFiniteSettings() {
@@ -246,6 +255,64 @@ class FeedforwardPOSTrainerValidationTest {
         new FeedforwardPOSTagger(assertLoadable(model)).tag(sentence));
     assertEquals(stored,
         model.pretrainedRows(sentence, 0)[2] != FeedforwardPOSModel.NO_VECTOR);
+  }
+
+  /**
+   * Settings whose model would hold a matrix larger than the model format stores are
+   * rejected before any weight is allocated, so training never produces a model that
+   * cannot be loaded. The run happens in a child JVM with a small heap, where
+   * allocating such a matrix would fail at once.
+   *
+   * @param embeddingSize The embedding dimensionality.
+   * @param hiddenSize The hidden layer width.
+   * @param message The expected exception message.
+   * @throws Exception If the child JVM cannot run.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', value = {
+      "67108864 | 1 | the embedding matrix would hold 1476395008 values, "
+          + "more than the 1073741824 the model format stores",
+      "16777216 | 8 | the hidden weight matrix would hold 1610612736 values, "
+          + "more than the 1073741824 the model format stores"})
+  void testModelTooLargeForTheFormat(int embeddingSize, int hiddenSize, String message)
+      throws Exception {
+    final Path log = temporary.resolve("trainer.log");
+    final Process process = new ProcessBuilder(
+        Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+        "-Xmx64m", "-cp", System.getProperty("surefire.test.class.path",
+            System.getProperty("java.class.path")), TrainProbe.class.getName(),
+        Integer.toString(embeddingSize), Integer.toString(hiddenSize))
+        .redirectErrorStream(true).redirectOutput(log.toFile()).start();
+    try {
+      assertTrue(process.waitFor(20, TimeUnit.SECONDS), "trainer did not finish");
+      assertEquals(0, process.exitValue(), Files.readString(log));
+      assertTrue(Files.readAllLines(log).contains(message), Files.readString(log));
+    } finally {
+      process.destroyForcibly();
+      assertTrue(process.waitFor(5, TimeUnit.SECONDS), "trainer process did not exit");
+    }
+  }
+
+  /** Trains on the shared samples in a child JVM with the given layer sizes. */
+  public static class TrainProbe {
+
+    /**
+     * Exits normally only when training rejects the settings with an
+     * {@link IllegalArgumentException}, whose message it prints.
+     *
+     * @param arguments The embedding size and the hidden size.
+     * @throws IOException If reading the in-memory samples fails.
+     */
+    public static void main(String[] arguments) throws IOException {
+      try {
+        FeedforwardPOSTrainer.train(ObjectStreamUtils.createObjectStream(SAMPLES),
+            new FeedforwardPOSTrainer.Settings(Integer.parseInt(arguments[0]),
+                Integer.parseInt(arguments[1]), 1, 1, 0.05, 0, 0, 1, 1, 17));
+        throw new AssertionError("the settings were accepted");
+      } catch (IllegalArgumentException expected) {
+        System.out.println(expected.getMessage());
+      }
+    }
   }
 
   /**
