@@ -293,8 +293,10 @@ final class SentencePieceNormalizer implements Serializable {
       if (match >= 0) {
         final int value = (int) (match >>> 32);
         final int length = (int) (match & 0xFFFFFFFFL);
-        final int replacementFrom = replacementsFrom + value;
-        if (replacementFrom < blob.length) {
+        // A value past the replacement strings names no rule, as in the reference. Comparing it
+        // with the replacement length rather than adding it to their start cannot overflow.
+        if (value < blob.length - replacementsFrom) {
+          final int replacementFrom = replacementsFrom + value;
           int replacementTo = replacementFrom;
           while (blob[replacementTo] != 0) {
             replacementTo++;
