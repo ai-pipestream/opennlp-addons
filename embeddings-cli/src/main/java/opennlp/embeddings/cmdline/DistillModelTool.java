@@ -81,7 +81,7 @@ public class DistillModelTool extends BasicCmdLineTool {
       final List<String> terms = params.getTerms() == null
           ? List.of() : readTerms(Path.of(params.getTerms()));
       result = new ModelDistiller(params.getPcaDims(), listener)
-          .distill(params.getTeacher(), Path.of(params.getOut()), terms);
+          .distill(teacherReference(params.getTeacher()), Path.of(params.getOut()), terms);
     } catch (IllegalArgumentException | InvalidFormatException | ProviderResolutionException e) {
       throw new TerminateToolException(1, e.getMessage(), e);
     } catch (EmbeddingException e) {
@@ -96,6 +96,19 @@ public class DistillModelTool extends BasicCmdLineTool {
         + ", " + result.teacherDimension() + "d -> "
         + result.dimension() + "d, PCA kept "
         + formatPercentage(result.explainedVarianceRatio()) + "% of the variance");
+  }
+
+  /**
+   * {@return the teacher reference to hand to the distiller} A teacher that names an existing
+   * directory is passed as its absolute path, so that a relative path with a parent segment,
+   * such as {@code ../teacher}, names the directory the shell would open. Any other teacher is
+   * passed unchanged, to be read as a Hugging Face model id.
+   *
+   * @param teacher The {@code -teacher} argument.
+   */
+  private String teacherReference(String teacher) {
+    final Path local = Path.of(teacher);
+    return Files.isDirectory(local) ? local.toAbsolutePath().toString() : teacher;
   }
 
   /**
