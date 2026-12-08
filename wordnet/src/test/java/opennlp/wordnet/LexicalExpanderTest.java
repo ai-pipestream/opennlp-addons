@@ -54,6 +54,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 public class LexicalExpanderTest {
 
+  /** The verb shikaru, to scold, U+53F1 U+308B. */
+  private static final String SHIKARU = "\u53f1\u308b";
+
   // dog: sense 1 = {dog, domestic dog} -> canid -> carnivore, with hyponym puppy;
   //      sense 2 = {dog, frank, hot dog} -> sausage. The verb sense = {dog, chase}.
   // hot dog: the standalone multiword sense {hot dog, red hot}.
@@ -61,6 +64,8 @@ public class LexicalExpanderTest {
   // poly: four singleton-synonym senses, one more than the default maxSenses of 3.
   // hub: one synset with 24 synonyms, more than the default maxExpansions of 20.
   // swimming: the noun sense {swimming, swim}; swim is also a verb {swim}.
+  // U+53F1 U+308B (shikaru, to scold): the verb sense with its supplementary-plane kanji
+  // spelling U+20B9F U+308B and its halfwidth katakana spelling U+FF7C U+FF76 U+FF99.
   // Lookups fold through LemmaFolding, exactly as the readers fold their keys at load time.
   private static LexicalKnowledgeBase lexicon() {
     final Map<String, Synset> synsets = new HashMap<>();
@@ -104,9 +109,11 @@ public class LexicalExpanderTest {
         "the act of swimming", Map.of());
     final Synset s2 = new Synset("s2", WordNetPOS.VERB, List.of("swim"),
         "travel through water", Map.of());
+    final Synset j1 = new Synset("j1", WordNetPOS.VERB,
+        List.of(SHIKARU, "\ud842\udf9f\u308b", "\uff7c\uff76\uff99"), "to scold", Map.of());
 
     for (final Synset synset : List.of(n1, n2, n3, n4, n5, n6, v1, m1, c1, c2,
-        p1, p2, p3, p4, b1, s1, s2)) {
+        p1, p2, p3, p4, b1, s1, s2, j1)) {
       synsets.put(synset.id(), synset);
     }
     senses.put("dog|NOUN", List.of(n1, n5));
@@ -119,6 +126,7 @@ public class LexicalExpanderTest {
     senses.put("swimming|NOUN", List.of(s1));
     senses.put("swim|NOUN", List.of(s1));
     senses.put("swim|VERB", List.of(s2));
+    senses.put(SHIKARU + "|VERB", List.of(j1));
 
     return new LexicalKnowledgeBase() {
       @Override
@@ -279,6 +287,18 @@ public class LexicalExpanderTest {
     assertEquals(expansions,
         LexicalExpander.builder(lexicon()).hypernymDepth(2).includeHyponyms(true).build()
             .expand("dog", WordNetPOS.NOUN));
+  }
+
+  /**
+   * Orders terms of equal weight and kind by code point: the halfwidth katakana spelling
+   * (U+FF7C) comes before the supplementary-plane kanji spelling (U+20B9F), although its UTF-16
+   * code unit is greater than the high surrogate U+D842.
+   */
+  @Test
+  void testOrdersTiedTermsByCodePoint() {
+    assertEquals(List.of("\uff7c\uff76\uff99", "\ud842\udf9f\u308b"),
+        LexicalExpander.builder(lexicon()).build().expand(SHIKARU, WordNetPOS.VERB).stream()
+            .map(Expansion::term).toList());
   }
 
   @Test
