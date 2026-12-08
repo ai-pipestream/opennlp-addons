@@ -70,9 +70,11 @@ final class Model2VecUnigramTokenizer implements SubwordTokenizer {
    * @throws IOException Thrown if an internal SentencePiece model cannot be loaded.
    */
   private Model2VecUnigramTokenizer(Parsed parsed) throws IOException {
+    // The normalizer model only normalizes text. A unigram model needs one piece that takes
+    // part in segmentation; a normal piece does, and it does not change normalization.
     final byte[] normalizerModel = modelBytes(
-        List.of(new Piece("<unk>", 0f, TYPE_UNKNOWN)), 0, false,
-        parsed.precompiledCharsMap(), true);
+        List.of(new Piece("<unk>", 0f, TYPE_UNKNOWN), new Piece(MARKER, 0f, TYPE_NORMAL)), 0,
+        false, parsed.precompiledCharsMap(), true);
     normalizer = SentencePieceTokenizer.load(new ByteArrayInputStream(normalizerModel));
     segmenter = SentencePieceTokenizer.load(new ByteArrayInputStream(modelBytes(
         parsed.pieces(), parsed.unknownId(), parsed.byteFallback(), new byte[0], false)));
