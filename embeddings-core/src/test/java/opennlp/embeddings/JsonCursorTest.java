@@ -79,6 +79,60 @@ class JsonCursorTest {
   }
 
   @ParameterizedTest
+  @CsvSource({"0, 0", "-0, 0", "42, 42", "-9223372036854775808, -9223372036854775808",
+      "9223372036854775807, 9223372036854775807"})
+  void testParsesAnInteger(String json, long expected) throws InvalidFormatException {
+    final JsonCursor cursor = new JsonCursor(json, INPUT);
+
+    assertEquals(expected, cursor.parseLong());
+    cursor.requireEnd(TRAILING_CONTENT);
+  }
+
+  @ParameterizedTest
+  @CsvSource({"0, 0", "-0.5, -0.5", "1.5e3, 1500", "2E-2, 0.02", "1e+2, 100",
+      "1e308, 1e308"})
+  void testParsesANumber(String json, double expected) throws InvalidFormatException {
+    final JsonCursor cursor = new JsonCursor(json, INPUT);
+
+    assertEquals(expected, cursor.parseDouble());
+    cursor.requireEnd(TRAILING_CONTENT);
+  }
+
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', quoteCharacter = '`', value = {
+      "1e400|Malformed test input at offset 5: Number is not finite: 1e400",
+      "-1e400|Malformed test input at offset 6: Number is not finite: -1e400",
+      ".5|Malformed test input at offset 0: Malformed number",
+      "01.5|Malformed test input at offset 1: Malformed number: leading zeros are not allowed",
+      "1.|Malformed test input at offset 2: Malformed number: digit expected after the decimal"
+          + " point",
+      "1e|Malformed test input at offset 2: Malformed number: digit expected in the exponent",
+      "``|Malformed test input at offset 0: Unexpected end of input"})
+  void testRejectsAMalformedOrInfiniteNumber(String json, String message) {
+    final JsonCursor cursor = new JsonCursor(json, INPUT);
+
+    final InvalidFormatException e =
+        assertThrows(InvalidFormatException.class, cursor::parseDouble);
+
+    assertEquals(message, e.getMessage());
+  }
+
+  @ParameterizedTest
+  @CsvSource({"true, true", "false, false"})
+  void testParsesABoolean(String json, boolean expected) throws InvalidFormatException {
+    assertEquals(expected, new JsonCursor(json, INPUT).parseBoolean());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"null", "TRUE", "1", "\"true\""})
+  void testRejectsAValueThatIsNotABoolean(String json) {
+    final InvalidFormatException e = assertThrows(InvalidFormatException.class,
+        new JsonCursor(json, INPUT)::parseBoolean);
+
+    assertEquals("Malformed test input at offset 0: Expected a boolean", e.getMessage());
+  }
+
+  @ParameterizedTest
   @ValueSource(strings = {"99999999999999999999", "-9223372036854775809"})
   void testReportsAnIntegerOutsideTheLongRangeWithItsCause(String json) {
     final JsonCursor cursor = new JsonCursor(json, INPUT);
