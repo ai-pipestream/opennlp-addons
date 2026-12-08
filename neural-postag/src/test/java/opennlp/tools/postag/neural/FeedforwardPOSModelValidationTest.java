@@ -39,6 +39,8 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import opennlp.tools.util.InvalidFormatException;
+
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -233,7 +235,9 @@ class FeedforwardPOSModelValidationTest {
   }
 
   /**
-   * Every truncated prefix of a small valid model is rejected as an I/O error.
+   * Every truncated prefix of a small valid model is rejected as a format error: a
+   * prefix that ends inside the format marker is not a model, and any longer prefix is
+   * a truncated model.
    *
    * @param pretrained Whether the model includes word vectors.
    * @throws IOException If fixture serialization fails.
@@ -242,8 +246,13 @@ class FeedforwardPOSModelValidationTest {
   @ValueSource(booleans = {false, true})
   void testTruncation(boolean pretrained) throws IOException {
     final byte[] bytes = new ModelData(pretrained).bytes();
+    final int markerBytes = 2 + "ONLP-FFPT-1".length();
     for (int length = 0; length < bytes.length; length++) {
-      assertInvalid(Arrays.copyOf(bytes, length), "prefix length " + length);
+      final byte[] prefix = Arrays.copyOf(bytes, length);
+      final InvalidFormatException e = assertThrows(InvalidFormatException.class,
+          () -> FeedforwardPOSModel.load(new ByteArrayInputStream(prefix)));
+      assertEquals(length < markerBytes ? "not a feedforward tagger model"
+          : "truncated feedforward tagger model", e.getMessage(), "prefix length " + length);
     }
   }
 
@@ -286,13 +295,13 @@ class FeedforwardPOSModelValidationTest {
   }
 
   /**
-   * Checks that malformed input fails at the loading boundary.
+   * Checks that malformed input fails at the loading boundary as a format error.
    *
    * @param bytes The encoded model.
    * @param description The malformed field or prefix.
    */
   private void assertInvalid(byte[] bytes, String description) {
-    assertThrows(IOException.class,
+    assertThrows(InvalidFormatException.class,
         () -> FeedforwardPOSModel.load(new ByteArrayInputStream(bytes)), description);
   }
 
@@ -300,7 +309,7 @@ class FeedforwardPOSModelValidationTest {
   public static class LoadProbe {
 
     /**
-     * Exits normally only when the loader rejects the input with an I/O error.
+     * Exits normally only when the loader rejects the input with a format error.
      *
      * @param arguments The model path.
      */
@@ -308,8 +317,10 @@ class FeedforwardPOSModelValidationTest {
       try {
         FeedforwardPOSModel.load(Path.of(arguments[0]));
         throw new AssertionError("the malformed model was accepted");
-      } catch (IOException expected) {
+      } catch (InvalidFormatException expected) {
         System.out.println(expected.getMessage());
+      } catch (IOException e) {
+        throw new AssertionError("the malformed model failed with an I/O error", e);
       }
     }
   }

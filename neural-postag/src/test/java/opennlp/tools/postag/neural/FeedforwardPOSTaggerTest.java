@@ -37,6 +37,7 @@ import opennlp.tools.parser.HeadRules;
 import opennlp.tools.parser.Parse;
 import opennlp.tools.postag.POSSample;
 import opennlp.tools.postag.POSTagger;
+import opennlp.tools.util.InvalidFormatException;
 import opennlp.tools.util.ObjectStreamUtils;
 import opennlp.tools.util.Sequence;
 import opennlp.tools.util.Span;
@@ -128,11 +129,13 @@ public class FeedforwardPOSTaggerTest {
         new FeedforwardPOSTagger(reloaded).tag(new String[] {"the", "dog", "barks"}));
   }
 
-  /** Content that is not a model must be rejected with an {@link IOException}. */
+  /** Content that is not a model must be rejected with an {@link InvalidFormatException}. */
   @Test
   void testCorruptModelFailsLoud() {
-    assertThrows(IOException.class, () -> FeedforwardPOSModel.load(
-        new ByteArrayInputStream("not a model".getBytes(StandardCharsets.UTF_8))));
+    final InvalidFormatException e = assertThrows(InvalidFormatException.class,
+        () -> FeedforwardPOSModel.load(
+            new ByteArrayInputStream("not a model".getBytes(StandardCharsets.UTF_8))));
+    assertEquals("not a feedforward tagger model", e.getMessage());
   }
 
   /**

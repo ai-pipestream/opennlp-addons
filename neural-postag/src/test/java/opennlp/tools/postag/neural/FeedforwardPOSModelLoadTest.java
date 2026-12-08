@@ -22,17 +22,23 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Arrays;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
+import opennlp.tools.util.InvalidFormatException;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Pins the fail-loud loading contract of {@link FeedforwardPOSModel#load(InputStream)}
- * on streams that begin with a valid format marker but continue with corrupt length
- * fields: a negative or implausibly large count must surface as an {@link IOException}
- * naming the field, never as a {@link NegativeArraySizeException} or an
+ * on streams with an unknown format marker, or with a valid marker followed by corrupt
+ * length fields or symbols: each must surface as an {@link InvalidFormatException}
+ * naming the problem, never as a {@link NegativeArraySizeException} or an
  * {@link OutOfMemoryError} from allocating whatever the garbage bytes claim.
  */
 public class FeedforwardPOSModelLoadTest {
@@ -84,16 +90,16 @@ public class FeedforwardPOSModelLoadTest {
   }
 
   /**
-   * Asserts that loading the stream fails with an {@link IOException} whose message
-   * names the corrupt field, so garbage after a valid marker can never escape as an
-   * unchecked throwable.
+   * Asserts that loading the stream fails with an {@link InvalidFormatException} whose
+   * message names the corrupt field, so garbage after a valid marker can never escape
+   * as an unchecked throwable.
    *
    * @param in The corrupt stream to load.
    * @param field The field name the error message must contain.
    */
   private static void assertRejected(InputStream in, String field) {
-    final IOException e =
-        assertThrows(IOException.class, () -> FeedforwardPOSModel.load(in));
+    final InvalidFormatException e =
+        assertThrows(InvalidFormatException.class, () -> FeedforwardPOSModel.load(in));
     assertTrue(e.getMessage() != null && e.getMessage().contains(field),
         "the error must name the corrupt field '" + field + "': " + e.getMessage());
   }
@@ -179,5 +185,100 @@ public class FeedforwardPOSModelLoadTest {
       writeEmptyBase(data, 11);
       data.writeInt(-5);
     }), "pretrained vector size");
+  }
+
+  /**
+   * A marker of a feedforward tagger format this version does not read names the
+   * formats it does read, so a model written by a newer release fails with a clear
+   * message rather than as an unknown file.
+   *
+   * @param magic The unsupported format marker.
+   * @throws IOException Thrown if the in-memory assembly fails.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"ONLP-FFPT-0", "ONLP-FFPT-3", "ONLP-FFPT-10", "ONLP-FFPT-"})
+  void testUnsupportedFormatVersionIsAFormatError(String magic) throws IOException {
+    final InvalidFormatException e = assertThrows(InvalidFormatException.class,
+        () -> FeedforwardPOSModel.load(stream(magic, data -> { })));
+    assertEquals("unsupported feedforward tagger model format " + magic
+        + "; supported formats are ONLP-FFPT-1 and ONLP-FFPT-2", e.getMessage());
+  }
+
+  /**
+   * A stream whose leading string is not a feedforward tagger format marker is
+   * rejected with the marker it found.
+   *
+   * @param magic The foreign format marker.
+   * @throws IOException Thrown if the in-memory assembly fails.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"", "onlp-ffpt-1", "ONLP-BLPT-5", "ONLP-FFPT1"})
+  void testForeignMarkerIsAFormatError(String magic) throws IOException {
+    final InvalidFormatException e = assertThrows(InvalidFormatException.class,
+        () -> FeedforwardPOSModel.load(stream(magic, data -> { })));
+    assertEquals("not a feedforward tagger model: " + magic, e.getMessage());
+  }
+
+  /**
+   * A stream too short to hold a format marker is not a model.
+   *
+   * @param length The number of bytes in the stream.
+   */
+  @ParameterizedTest
+  @ValueSource(ints = {0, 1, 2, 12})
+  void testStreamWithoutAMarkerIsAFormatError(int length) {
+    final byte[] bytes = Arrays.copyOf(new byte[] {0, 11, 'O', 'N', 'L', 'P', '-',
+        'F', 'F', 'P', 'T', '-', '1'}, length);
+    final InvalidFormatException e = assertThrows(InvalidFormatException.class,
+        () -> FeedforwardPOSModel.load(new ByteArrayInputStream(bytes)));
+    assertEquals("not a feedforward tagger model", e.getMessage());
+  }
+
+  /**
+   * A model that ends inside its fields is reported as truncated.
+   *
+   * @throws IOException Thrown if the in-memory assembly fails.
+   */
+  @Test
+  void testTruncatedModelIsAFormatError() throws IOException {
+    final InvalidFormatException e = assertThrows(InvalidFormatException.class,
+        () -> FeedforwardPOSModel.load(stream("ONLP-FFPT-1", data -> writeEmptyBase(data, 3))));
+    assertEquals("truncated feedforward tagger model", e.getMessage());
+  }
+
+  /**
+   * A symbol whose bytes are not valid modified UTF-8 is a format error naming the
+   * vocabulary it was read for.
+   *
+   * @throws IOException Thrown if the in-memory assembly fails.
+   */
+  @Test
+  void testMalformedSymbolIsAFormatError() throws IOException {
+    final InvalidFormatException e = assertThrows(InvalidFormatException.class,
+        () -> FeedforwardPOSModel.load(stream("ONLP-FFPT-1", data -> {
+          data.writeInt(1);
+          data.writeShort(1);
+          data.writeByte(0xFF);
+          data.writeInt(0);
+        })));
+    assertEquals("malformed symbol in word vocabulary", e.getMessage());
+  }
+
+  /**
+   * A malformed output tag is a format error naming the tag list.
+   *
+   * @throws IOException Thrown if the in-memory assembly fails.
+   */
+  @Test
+  void testMalformedTagIsAFormatError() throws IOException {
+    final InvalidFormatException e = assertThrows(InvalidFormatException.class,
+        () -> FeedforwardPOSModel.load(stream("ONLP-FFPT-1", data -> {
+          writeEmptyBase(data, 4);
+          data.writeInt(1);
+          data.writeShort(2);
+          data.writeByte(0xC0);
+          data.writeByte(0x41);
+        })));
+    assertEquals("malformed symbol in output tags", e.getMessage());
   }
 }
