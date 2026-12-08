@@ -205,6 +205,118 @@ public class BoundedUrlCharSequenceNormalizerTest {
     Assertions.assertEquals(expected, NORMALIZER.normalize(text));
   }
 
+  /** Paths with balanced brackets, IPv6 hosts, and what follows the last bracket. */
+  private static Stream<Arguments> brackets() {
+    return Stream.of(
+        Arguments.of("http://en.wikipedia.org/wiki/Foo_(bar)", " "),
+        Arguments.of("(see http://en.wikipedia.org/wiki/Foo_(bar))", "(see  )"),
+        Arguments.of("http://example.com/{a}[b]", " "),
+        Arguments.of("http://example.com/a}", " }"),
+        Arguments.of("http://example.com/a)]}", " )]}"),
+        Arguments.of("http://example.com/a').", " ')."),
+        Arguments.of("http://example.com/a''", " ''"),
+        Arguments.of("http://[::1]:8080/x", " "),
+        Arguments.of("[http://[::1]]", "[ ]"),
+        Arguments.of("http://[::1]]", " ]"),
+        Arguments.of("http://[2001:db8::1]/x)", " )"),
+        Arguments.of("http://[::1", " "));
+  }
+
+  @ParameterizedTest(name = "\"{0}\"")
+  @MethodSource("brackets")
+  void normalizeKeepsBalancedBracketsInTheUrl(String text, String expected) {
+    Assertions.assertEquals(expected, NORMALIZER.normalize(text));
+  }
+
+  /** Only quotation marks of category Pi or Pf end the body among the typographic quotes. */
+  private static Stream<Arguments> quotationMarks() {
+    return Stream.of(
+        Arguments.of("http://example.com/a\u2019s", " \u2019s"),
+        Arguments.of("http://example.com/a\u2018b", " \u2018b"),
+        Arguments.of("http://example.com/a\u00BBb", " \u00BBb"),
+        Arguments.of("http://example.com/a\u203Ab", " \u203Ab"),
+        Arguments.of("http://example.com/a\u201Ab", " "),
+        Arguments.of("http://example.com/a\u300Db", " "));
+  }
+
+  @ParameterizedTest(name = "\"{0}\"")
+  @MethodSource("quotationMarks")
+  void normalizeEndsTheBodyAtInitialAndFinalQuotes(String text, String expected) {
+    Assertions.assertEquals(expected, NORMALIZER.normalize(text));
+  }
+
+  /**
+   * A URL with another scheme is kept with any address in it. A scheme after a colon starts no
+   * URL, so an address after it is replaced like one in running text.
+   */
+  private static Stream<Arguments> schemesInsideTokens() {
+    return Stream.of(
+        Arguments.of("git+https://user@github.com/x", "git+https://user@github.com/x"),
+        Arguments.of("svn+ssh://user@host.org/r", "svn+ssh://user@host.org/r"),
+        Arguments.of("view-source:http://example.com/", "view-source:http://example.com/"),
+        Arguments.of("blob:https://user:pass@example.com/", "blob:https://user: /"),
+        Arguments.of("view-source:http://user@example.com/", "view-source:http:// /"),
+        Arguments.of("\uD835\uDC00http://example.com/", "\uD835\uDC00http://example.com/"),
+        Arguments.of("HtTp://Example.com", " "),
+        Arguments.of("http://http://x", " "),
+        Arguments.of("//example.com/relative", "//example.com/relative"));
+  }
+
+  @ParameterizedTest(name = "\"{0}\"")
+  @MethodSource("schemesInsideTokens")
+  void normalizeMatchesOnlySchemesThatStartAToken(String text, String expected) {
+    Assertions.assertEquals(expected, NORMALIZER.normalize(text));
+  }
+
+  /** Addresses and URLs that touch each other. */
+  private static Stream<Arguments> addressesNextToUrls() {
+    return Stream.of(
+        Arguments.of("me@example.org,https://example.com/", " , "),
+        Arguments.of("https://example.com/,me@example.org", " "),
+        Arguments.of("me@example.org/http://x.y/", " / "),
+        Arguments.of("(me@example.org) http://example.com/a.", "( )  ."),
+        Arguments.of("<me@example.org>", "< >"),
+        Arguments.of("mailto:me@example.org", "mailto: "),
+        Arguments.of("user@example.com:25", " :25"),
+        Arguments.of("a@bchttp://x.y/", " ://x.y/"));
+  }
+
+  @ParameterizedTest(name = "\"{0}\"")
+  @MethodSource("addressesNextToUrls")
+  void normalizeSeparatesAddressesAndUrls(String text, String expected) {
+    Assertions.assertEquals(expected, NORMALIZER.normalize(text));
+  }
+
+  /**
+   * The edges of the address pattern: a local part may start or end with a dot, and the
+   * domain takes a final dot or hyphen with it.
+   */
+  private static Stream<Arguments> addressEdges() {
+    return Stream.of(
+        Arguments.of("write to me@example.com.", "write to  "),
+        Arguments.of(".user@x.com", " "),
+        Arguments.of("user.@x.com", " "),
+        Arguments.of("_a@b.co", " "),
+        Arguments.of("x@y-", " "),
+        Arguments.of("a@-b", " "),
+        Arguments.of("x@y..z", " "),
+        Arguments.of("a@b.co,c@d.eu", " , "),
+        Arguments.of("a@b@cd.com", "a@ "),
+        Arguments.of("\uD83D\uDE00a@b.co", "\uD83D\uDE00 "),
+        Arguments.of("a@.com", "a@.com"),
+        Arguments.of("user@@example.com", "user@@example.com"),
+        Arguments.of("a_b@c_d.co", "a_b@c_d.co"),
+        Arguments.of("user@[1.2.3.4]", "user@[1.2.3.4]"),
+        Arguments.of("a@b", "a@b"),
+        Arguments.of("a@b" + (char) 0xD800 + "c", "a@b" + (char) 0xD800 + "c"));
+  }
+
+  @ParameterizedTest(name = "\"{0}\"")
+  @MethodSource("addressEdges")
+  void normalizeFollowsTheEdgesOfTheAddressPattern(String text, String expected) {
+    Assertions.assertEquals(expected, NORMALIZER.normalize(text));
+  }
+
   @Test
   void normalizeNullThrows() {
     IllegalArgumentException e = Assertions.assertThrows(IllegalArgumentException.class,
@@ -226,13 +338,19 @@ public class BoundedUrlCharSequenceNormalizerTest {
   }
 
   @Test
-  void deserializationYieldsTheSharedInstance() throws Exception {
+  void deserializationYieldsTheSharedInstances() throws Exception {
+    BoundedUrlCharSequenceNormalizer internationalized = NORMALIZER.withInternationalizedAddresses();
+    Object[] graph = {NORMALIZER, internationalized, NORMALIZER};
     ByteArrayOutputStream bytes = new ByteArrayOutputStream();
     try (ObjectOutputStream out = new ObjectOutputStream(bytes)) {
       out.writeObject(NORMALIZER);
+      out.writeObject(internationalized);
+      out.writeObject(graph);
     }
     try (ObjectInputStream in = new ObjectInputStream(new ByteArrayInputStream(bytes.toByteArray()))) {
       Assertions.assertSame(NORMALIZER, in.readObject());
+      Assertions.assertSame(internationalized, in.readObject());
+      Assertions.assertArrayEquals(graph, (Object[]) in.readObject());
     }
   }
 
@@ -250,37 +368,4 @@ public class BoundedUrlCharSequenceNormalizerTest {
     String input = "http://example.org/(a)[b]{c}" + tail;
     Assertions.assertEquals(" " + tail, NORMALIZER.normalize(new ReadBudget(input)));
   }
-
-  /** Counts character accesses so complexity regressions fail without a timing threshold. */
-  private static final class ReadBudget implements CharSequence {
-    private final String text;
-    private int remaining;
-
-    private ReadBudget(String text) {
-      this.text = text;
-      remaining = 32 * text.length();
-    }
-
-    @Override
-    public int length() {
-      return text.length();
-    }
-
-    @Override
-    public char charAt(int index) {
-      Assertions.assertTrue(remaining-- > 0, "Normalization exceeded the linear character-read budget");
-      return text.charAt(index);
-    }
-
-    @Override
-    public CharSequence subSequence(int start, int end) {
-      return text.subSequence(start, end);
-    }
-
-    @Override
-    public String toString() {
-      return text;
-    }
-  }
-
 }

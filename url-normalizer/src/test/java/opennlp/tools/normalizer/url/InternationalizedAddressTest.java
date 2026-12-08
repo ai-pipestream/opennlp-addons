@@ -17,11 +17,6 @@
 
 package opennlp.tools.normalizer.url;
 
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
-import java.io.ObjectInputStream;
-import java.io.ObjectOutputStream;
 import java.util.List;
 
 import org.junit.jupiter.api.Assertions;
@@ -164,17 +159,5 @@ class InternationalizedAddressTest {
     Assertions.assertNotSame(ASCII, INTERNATIONALIZED);
     Assertions.assertFalse(ASCII.internationalizedAddresses());
     Assertions.assertTrue(INTERNATIONALIZED.internationalizedAddresses());
-  }
-
-  @Test
-  void testDeserializationYieldsTheSharedInstance() throws IOException, ClassNotFoundException {
-    final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-    try (ObjectOutputStream output = new ObjectOutputStream(bytes)) {
-      output.writeObject(INTERNATIONALIZED);
-    }
-    try (ObjectInputStream input = new ObjectInputStream(
-        new ByteArrayInputStream(bytes.toByteArray()))) {
-      Assertions.assertSame(INTERNATIONALIZED, input.readObject());
-    }
   }
 }

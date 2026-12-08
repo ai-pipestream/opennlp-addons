@@ -17,6 +17,7 @@
 
 package opennlp.tools.normalizer.url;
 
+import java.nio.CharBuffer;
 import java.util.List;
 
 import org.junit.jupiter.api.Assertions;
@@ -61,7 +62,30 @@ class BoundedUrlSpansTest {
   @ParameterizedTest
   @ValueSource(strings = {"", "plain text", "http://", "a@b", "git+https://x.org/"})
   void testFindReportsNothingWithoutAMatch(String text) {
-    Assertions.assertEquals(List.of(), NORMALIZER.find(text));
+    final List<Span> found = NORMALIZER.find(text);
+
+    Assertions.assertEquals(List.of(), found);
+    Assertions.assertThrows(UnsupportedOperationException.class, () -> found.add(new Span(0, 1)));
+  }
+
+  @Test
+  void testSpansAreUtf16OffsetsOfTheText() {
+    final String text = "\uD83D\uDE00 http://x.y/\uD83D\uDE00 a@bc \uD835\uDC00";
+
+    final List<Span> found = NORMALIZER.find(text);
+
+    Assertions.assertEquals(List.of(new Span(3, 16, BoundedUrlCharSequenceNormalizer.TYPE_URL),
+        new Span(17, 21, BoundedUrlCharSequenceNormalizer.TYPE_EMAIL)), found);
+    Assertions.assertEquals("http://x.y/\uD83D\uDE00", found.get(0).getCoveredText(text));
+  }
+
+  @Test
+  void testFindAcceptsAnyCharSequence() {
+    final String text = "a http://example.com/x b@cd";
+    final List<Span> expected = NORMALIZER.find(text);
+
+    Assertions.assertEquals(expected, NORMALIZER.find(new StringBuilder(text)));
+    Assertions.assertEquals(expected, NORMALIZER.find(CharBuffer.wrap(text.toCharArray())));
   }
 
   @Test
@@ -88,6 +112,31 @@ class BoundedUrlSpansTest {
   void testAlignedOutputEqualsNormalize(String text) {
     Assertions.assertEquals(NORMALIZER.normalize(text).toString(),
         NORMALIZER.normalizeAligned(text).normalizedString());
+  }
+
+  @Test
+  void testKeptTextMapsOneToOne() {
+    final String text = "\uD83D\uDE00 http://x.y/ \u00E9";
+
+    final AlignedText aligned = NORMALIZER.normalizeAligned(text);
+
+    Assertions.assertEquals("\uD83D\uDE00   \u00E9", aligned.normalizedString());
+    Assertions.assertEquals(new Span(0, 2), aligned.toOriginalSpan(0, 2));
+    Assertions.assertEquals(new Span(3, 14), aligned.toOriginalSpan(3, 4));
+    Assertions.assertEquals(new Span(15, 16), aligned.toOriginalSpan(5, 6));
+    Assertions.assertEquals(new Span(3, 4), aligned.toNormalizedSpan(3, 14));
+    Assertions.assertEquals(new Span(3, 4), aligned.toNormalizedSpan(5, 9));
+  }
+
+  @Test
+  void testAlignedTextKeepsTheOriginal() {
+    final String text = "mail me@example.org";
+
+    final AlignedText aligned = NORMALIZER.normalizeAligned(text);
+
+    Assertions.assertSame(text, aligned.original());
+    Assertions.assertEquals(text.length(), aligned.alignment().originalLength());
+    Assertions.assertEquals(6, aligned.alignment().normalizedLength());
   }
 
   @Test
