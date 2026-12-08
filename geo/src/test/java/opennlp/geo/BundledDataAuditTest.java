@@ -21,6 +21,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -63,6 +64,9 @@ public class BundledDataAuditTest {
   /** Values the case-anomaly check flags that are verified correct upstream spellings. */
   private static final Set<String> LEGIT_CASE_ANOMALIES =
       Set.of("KwaZulu-Natal", "HaMerkaz", "HaDarom", "HaZafon");
+
+  /** Alternate names that cut the canonical name inside a word and are upstream spellings. */
+  private static final Set<String> VERIFIED_SHORT_FORMS = Set.of("Antwerp", "Atbara", "Padang");
 
   private static List<GazetteerEntry> entries;
 
@@ -188,6 +192,34 @@ public class BundledDataAuditTest {
   /** {@return {@code true} if {@code c} is an ASCII capital letter} */
   private static boolean isAsciiUpperCase(char c) {
     return StringUtil.isAsciiLetter(c) && !StringUtil.isAsciiLowerCase(c);
+  }
+
+  /**
+   * The upstream distribution cuts some names at their first accented letter, as in {@code S}
+   * for São Paulo. Such a cut would make a lone initial in a text resolve to the city, so an
+   * alternate name that is the canonical name cut inside a word must be a verified short form.
+   * A cut at a word boundary, as in {@code Mexico} for Mexico City, is not checked.
+   */
+  @Test
+  void testNoAlternateNameIsTheNameCutInsideAWord() {
+    final List<String> cuts = new ArrayList<>();
+    for (final GazetteerEntry entry : entries) {
+      for (final String alternateName : entry.alternateNames()) {
+        final String name = entry.name();
+        if (name.length() > alternateName.length() && name.startsWith(alternateName)
+            && Character.isLetter(name.codePointAt(alternateName.length()))
+            && !VERIFIED_SHORT_FORMS.contains(alternateName)) {
+          cuts.add(entry.recordId() + " " + name + ": " + alternateName);
+        }
+      }
+    }
+    assertEquals(List.of(), cuts);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"S", "Le", "F", "M", "C", "Yaound", "H", "K"})
+  void testANameCutAtAnAccentResolvesToNothing(String cut) {
+    assertEquals(List.of(), BundledGazetteer.getInstance().lookup(cut));
   }
 
   @Test
