@@ -136,6 +136,17 @@ class SymbolSequenceTokenizerTest {
   }
 
   @Test
+  void testJoinedSpanKeepsTheTypeAllTokensShare() {
+    final Span[] typed = {new Span(0, 1, "sym"), new Span(1, 2, "sym"), new Span(2, 3, "sym")};
+    final Span[] mixed = {new Span(0, 1, "word"), new Span(1, 2, "sym"), new Span(2, 3, "sym")};
+    final Span[] partly = {new Span(0, 1), new Span(1, 2, "sym"), new Span(2, 3, "sym")};
+
+    Assertions.assertArrayEquals(new Span[] {new Span(0, 3, "sym")}, JOINER.join("C++", typed));
+    Assertions.assertArrayEquals(new Span[] {new Span(0, 3)}, JOINER.join("C++", mixed));
+    Assertions.assertArrayEquals(new Span[] {new Span(0, 3)}, JOINER.join("C++", partly));
+  }
+
+  @Test
   void testDefaultSequencesAreSortedAndUnmodifiable() {
     final List<String> sorted = new ArrayList<>(SymbolSequenceTokenizer.DEFAULT_SEQUENCES);
     sorted.sort(null);

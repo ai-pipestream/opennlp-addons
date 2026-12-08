@@ -19,6 +19,7 @@ package opennlp.tools.symboljoiner;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Objects;
 import java.util.TreeSet;
 
 import opennlp.tools.tokenize.Tokenizer;
@@ -34,7 +35,8 @@ import opennlp.tools.util.Span;
  * longest listed match wins, and matching is case-sensitive, so the table lists the case
  * forms it accepts. A run is extended only while its text is a prefix of a listed
  * sequence. {@link #join(CharSequence, Span[])} applies the same rule to spans from any
- * source. Joined spans carry no type; other spans are returned as given.</p>
+ * source. A joined span has the type that all of its tokens share, or no type when their
+ * types differ; other spans are returned as given.</p>
  *
  * <p>An instance is safe for concurrent use when its delegate is.</p>
  *
@@ -121,7 +123,8 @@ public final class SymbolSequenceTokenizer implements Tokenizer {
    * @param tokens The tokens in text order. Must not be {@code null}, contain
    *               {@code null}, or reach past the text.
    * @return The tokens with the listed sequences joined. Unjoined spans are the given
-   *         objects.
+   *         objects. A joined span has the type that all of its tokens share, or no type
+   *         when their types differ.
    * @throws IllegalArgumentException Thrown if an argument is invalid.
    */
   public Span[] join(CharSequence text, Span[] tokens) {
@@ -139,10 +142,29 @@ public final class SymbolSequenceTokenizer implements Tokenizer {
     int i = 0;
     while (i < tokens.length) {
       final int last = longestMatch(text, tokens, i);
-      joined.add(last == i ? tokens[i] : new Span(tokens[i].getStart(), tokens[last].getEnd()));
+      joined.add(last == i ? tokens[i] : joinedSpan(tokens, i, last));
       i = last + 1;
     }
     return joined.toArray(new Span[0]);
+  }
+
+  /**
+   * Creates the span of joined tokens.
+   *
+   * @param tokens The tokens.
+   * @param first The index of the first joined token.
+   * @param last The index of the last joined token.
+   * @return The span from the first to the last token, with the type that all of them
+   *     share, or without a type when their types differ.
+   */
+  private Span joinedSpan(Span[] tokens, int first, int last) {
+    final String type = tokens[first].getType();
+    for (int k = first + 1; k <= last; k++) {
+      if (!Objects.equals(type, tokens[k].getType())) {
+        return new Span(tokens[first].getStart(), tokens[last].getEnd());
+      }
+    }
+    return new Span(tokens[first].getStart(), tokens[last].getEnd(), type);
   }
 
   /**
