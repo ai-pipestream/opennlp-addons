@@ -16,7 +16,6 @@
  */
 package opennlp.embeddings.index;
 
-import java.io.EOFException;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
@@ -252,12 +251,7 @@ public final class TurboQuantIndex implements VectorIndex {
     final Path vectorsFile = directory.resolve(VECTORS_FILE);
     final Path idsFile = directory.resolve(IDS_FILE);
     final List<String> ids = IndexFiles.readIds(directory, VECTORS_FILE, IDS_FILE);
-    final QuantizedEmbeddingMatrix matrix;
-    try {
-      matrix = QuantizedEmbeddingMatrix.read(vectorsFile);
-    } catch (EOFException e) {
-      throw new InvalidFormatException(vectorsFile + " is truncated", e);
-    }
+    final QuantizedEmbeddingMatrix matrix = QuantizedEmbeddingMatrix.read(vectorsFile);
     if (matrix.rowCount() != ids.size()) {
       throw new InvalidFormatException(idsFile + " contains " + ids.size() + " ids but "
           + vectorsFile + " contains " + matrix.rowCount()
