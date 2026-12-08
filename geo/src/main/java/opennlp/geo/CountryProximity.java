@@ -22,6 +22,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 import opennlp.tools.util.Span;
@@ -95,7 +96,8 @@ final class CountryProximity {
   /**
    * Finds the country names and flags of a text. Names are matched longest first, so
    * {@code Guinea-Bissau} names Guinea-Bissau and not Guinea. A flag is a regional indicator
-   * pair of an assigned ISO 3166-1 code.
+   * pair of an assigned ISO 3166-1 code. A name or flag inside a longer location mention is
+   * part of that mention's name and left out, as {@code Mexico} in {@code New Mexico}.
    *
    * @param words The words of the document text. Must not be {@code null}.
    * @return The signals, each of weight 1, left to right.
@@ -104,25 +106,52 @@ final class CountryProximity {
     final List<Signal> signals = new ArrayList<>();
     int i = 0;
     while (i < words.size()) {
-      final String word = words.phrase(i, 1);
-      int matched = 0;
-      if (EmojiFlags.isFlag(word)) {
-        final String code = EmojiFlags.isoRegion(word).orElse(null);
-        if (ISO_COUNTRIES.contains(code)) {
-          signals.add(new Signal(words.span(i, i), code, 1.0));
-        }
-      } else {
-        for (int n = Math.min(MAX_WORDS, words.size() - i); n >= 1 && matched == 0; n--) {
-          final String code = countryOf(words, words.phrase(i, n));
-          if (code != null) {
-            signals.add(new Signal(words.span(i, i + n - 1), code, 1.0));
-            matched = n;
-          }
-        }
-      }
-      i += Math.max(1, matched);
+      i += addSignalAt(words, i, signals);
     }
     return signals;
+  }
+
+  /**
+   * Adds the flag or the longest country name that starts at a word, unless it lies inside
+   * a longer mention.
+   *
+   * @param words   The words of the document text.
+   * @param first   The index of the word.
+   * @param signals The signals found so far.
+   * @return The number of words the flag or name spans, or 1 when none starts there.
+   */
+  private int addSignalAt(DocumentWords words, int first, List<Signal> signals) {
+    final String word = words.phrase(first, 1);
+    if (EmojiFlags.isFlag(word)) {
+      final Optional<String> code = EmojiFlags.isoRegion(word).filter(ISO_COUNTRIES::contains);
+      if (code.isPresent()) {
+        addUnlessInsideALongerMention(words, words.span(first, first), code.get(), signals);
+      }
+      return 1;
+    }
+    for (int n = Math.min(MAX_WORDS, words.size() - first); n >= 1; n--) {
+      final String code = countryOf(words, words.phrase(first, n));
+      if (code != null) {
+        addUnlessInsideALongerMention(words, words.span(first, first + n - 1), code, signals);
+        return n;
+      }
+    }
+    return 1;
+  }
+
+  /**
+   * Adds a text signal of weight 1, unless it lies inside a longer mention.
+   *
+   * @param words   The words of the document text.
+   * @param span    The span of the flag or name.
+   * @param country The ISO 3166-1 alpha-2 code it names.
+   * @param signals The signals found so far.
+   */
+  private void addUnlessInsideALongerMention(DocumentWords words, Span span, String country,
+      List<Signal> signals) {
+    if (!words.insideLongerMention(span)) {
+      signals.add(new Signal(span, country, 1.0));
+    }
   }
 
   /**

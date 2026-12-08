@@ -161,7 +161,8 @@ class LinkerScoringTest {
    * @param text The text.
    */
   private static List<String> codes(CountryProximity country, String text) {
-    return country.textSignals(new DocumentWords(text)).stream().map(CountryProximity.Signal::country).toList();
+    return country.textSignals(new DocumentWords(text, List.of())).stream()
+        .map(CountryProximity.Signal::country).toList();
   }
 
   /**
@@ -174,13 +175,15 @@ class LinkerScoringTest {
     final CountryProximity country = new CountryProximity(250);
     final String text = "We drove from Paris, Texas in the United States.";
     final Span paris = new Span(14, 19);
-    final List<CountryProximity.Signal> signals = country.textSignals(new DocumentWords(text));
+    final List<CountryProximity.Signal> signals =
+        country.textSignals(new DocumentWords(text, List.of()));
     assertTrue(country.score(paris, "US", signals) > 0.9);
     assertTrue(country.score(paris, "FR", signals) < 0.1);
     assertEquals(0.5, country.score(paris, null, signals));
 
     final String panama = "Panama City, Florida";
-    final List<CountryProximity.Signal> overlapping = country.textSignals(new DocumentWords(panama));
+    final List<CountryProximity.Signal> overlapping =
+        country.textSignals(new DocumentWords(panama, List.of()));
     assertEquals(List.of("PA"), codes(country, panama));
     assertEquals(0.5, country.score(new Span(0, 11), "US", overlapping));
     assertEquals(0.5, country.score(new Span(0, 11), "PA", overlapping));
@@ -196,15 +199,15 @@ class LinkerScoringTest {
     final List<String> illinois = List.of("illinois");
     final Span springfield = new Span(0, 11);
     final double near = province.score(springfield, illinois, List.of(),
-        new DocumentWords("Springfield, Illinois"));
+        new DocumentWords("Springfield, Illinois", List.of()));
     final double far = province.score(springfield, illinois, List.of(),
-        new DocumentWords("Springfield " + "x ".repeat(5_000) + "Illinois"));
+        new DocumentWords("Springfield " + "x ".repeat(5_000) + "Illinois", List.of()));
     assertTrue(near > 0.95, "near " + near);
     assertTrue(far > 0.5 && far < 0.6, "far " + far);
     assertEquals(0.5, province.score(new Span(7, 15), List.of("new york"), List.of(),
-        new DocumentWords("I love New York.")));
+        new DocumentWords("I love New York.", List.of())));
     assertEquals(0.5, province.score(springfield, List.of(), List.of(),
-        new DocumentWords("Springfield, Illinois")));
+        new DocumentWords("Springfield, Illinois", List.of())));
   }
 
   /**
@@ -231,9 +234,30 @@ class LinkerScoringTest {
       "Texasville and New Yorkers;New York;"
   })
   void testRegionOccurrences(String text, String region, String expected) {
-    final List<String> found = new DocumentWords(text).occurrences(GazetteerIndex.foldKey(region))
-        .stream().map(span -> span.getCoveredText(text).toString()).toList();
+    final List<String> found = new DocumentWords(text, List.of())
+        .occurrences(GazetteerIndex.foldKey(region)).stream()
+        .map(span -> span.getCoveredText(text).toString()).toList();
     assertEquals(expected == null ? List.of() : List.of(StringUtil.split(expected, '|')), found);
+  }
+
+  /**
+   * Verifies that a name inside a longer location mention is part of that mention's name:
+   * {@code Mexico} in {@code New Mexico} is neither a region occurrence nor a country
+   * signal, while a mention that is the whole name, and the name outside any mention, are.
+   */
+  @Test
+  void testNamesInsideALongerMentionAreLeftOut() {
+    final String text = "Santa Fe, New Mexico, is far from Mexico City and from Mexico.";
+    final List<Span> mentions = List.of(new Span(0, 8), new Span(10, 20), new Span(34, 45),
+        new Span(55, 61));
+    assertEquals("New Mexico", mentions.get(1).getCoveredText(text).toString());
+    assertEquals("Mexico City", mentions.get(2).getCoveredText(text).toString());
+    assertEquals("Mexico", mentions.get(3).getCoveredText(text).toString());
+    final DocumentWords words = new DocumentWords(text, mentions);
+    assertEquals(List.of(new Span(55, 61)), words.occurrences("mexico"));
+    assertEquals(List.of(new Span(55, 61)), new CountryProximity(250).textSignals(words).stream()
+        .map(CountryProximity.Signal::span).toList());
+    assertEquals(3, new DocumentWords(text, List.of()).occurrences("mexico").size());
   }
 
   /**
@@ -243,7 +267,7 @@ class LinkerScoringTest {
   @Test
   void testRegionSignalsFromOtherMentions() {
     final ProvinceProximity province = new ProvinceProximity(250);
-    final DocumentWords words = new DocumentWords("Springfield near Decatur");
+    final DocumentWords words = new DocumentWords("Springfield near Decatur", List.of());
     final Span springfield = new Span(0, 11);
     final ProvinceProximity.Signal illinois =
         new ProvinceProximity.Signal(new Span(17, 24), "illinois", 0.5);

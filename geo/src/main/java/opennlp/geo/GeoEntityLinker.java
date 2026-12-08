@@ -207,7 +207,7 @@ public final class GeoEntityLinker implements Geocoder {
     }
 
     final double[][] geohashScores = geohashScores(hashes, keyIds);
-    final DocumentWords words = new DocumentWords(text);
+    final DocumentWords words = new DocumentWords(text, locationMentions);
     final List<CountryProximity.Signal> textCountries = country.textSignals(words);
     final List<List<LinkedCandidate>> linked = new ArrayList<>(count);
     for (int m = 0; m < count; m++) {

@@ -31,6 +31,9 @@ import opennlp.tools.util.Span;
  * apostrophe inside a word, and in scripts written without spaces, where the tokens are
  * single characters or syllables. The last word may carry the English possessive
  * {@code 's}, so {@code Texas's} is an occurrence of {@code Texas}.
+ *
+ * <p>A phrase that lies inside a longer location mention is part of that mention's name,
+ * as {@code Mexico} in {@code New Mexico}, and is not an occurrence.</p>
  */
 final class DocumentWords {
 
@@ -38,14 +41,17 @@ final class DocumentWords {
   private static final String POSSESSIVE = "'s";
 
   private final List<GazetteerIndex.FoldedWord> words;
+  private final List<Span> mentions;
 
   /**
    * Splits and folds a document.
    *
-   * @param text The document text. Must not be {@code null}.
+   * @param text     The document text. Must not be {@code null}.
+   * @param mentions The location mentions of the text. Must not be {@code null}.
    */
-  DocumentWords(CharSequence text) {
+  DocumentWords(CharSequence text, List<Span> mentions) {
     this.words = GazetteerIndex.foldWords(text);
+    this.mentions = mentions;
   }
 
   /** {@return the number of words} */
@@ -93,7 +99,23 @@ final class DocumentWords {
   }
 
   /**
-   * Collects the spans of every run of words that, joined by one space, equals a phrase.
+   * Tells whether a span lies inside a location mention that is longer than the span.
+   *
+   * @param span The span of a phrase.
+   * @return {@code true} if the phrase is part of a longer mention's name.
+   */
+  boolean insideLongerMention(Span span) {
+    for (final Span mention : mentions) {
+      if (mention.contains(span) && mention.length() > span.length()) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Collects the spans of every run of words that, joined by one space, equals a phrase,
+   * leaving out the runs inside a longer mention.
    *
    * @param phrase A folded phrase. Must not be {@code null}.
    * @return The spans of its occurrences, left to right.
@@ -106,7 +128,10 @@ final class DocumentWords {
     for (int i = 0; i < words.size(); i++) {
       final int last = joinsTo(i, phrase);
       if (last >= 0) {
-        found.add(span(i, last));
+        final Span occurrence = span(i, last);
+        if (!insideLongerMention(occurrence)) {
+          found.add(occurrence);
+        }
       }
     }
     return found;
