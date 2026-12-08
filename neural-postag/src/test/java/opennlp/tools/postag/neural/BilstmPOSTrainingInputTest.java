@@ -244,6 +244,30 @@ class BilstmPOSTrainingInputTest {
   }
 
   /**
+   * A lexicon only names extra words whose vectors the model stores, so multi-task
+   * training rejects a lexicon without a vector source instead of ignoring it. An empty
+   * lexicon counts as a lexicon.
+   *
+   * @param lexicon The lexicon passed without a vector source.
+   */
+  @ParameterizedTest
+  @MethodSource("lexicons")
+  void testMultiTaskLexiconRequiresWordVectors(List<String> lexicon) {
+    final List<BilstmPOSTrainer.MultiTaskSample> corpus = CORPUS.stream().map(sample ->
+        new BilstmPOSTrainer.MultiTaskSample(sample.getSentence(), sample.getTags(), null,
+            null)).toList();
+    final IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+        () -> BilstmPOSTrainer.trainMultiTask(new CollectionObjectStream<>(corpus),
+            settings(Parameter.DROPOUT, 0), null, lexicon));
+    assertEquals("a lexicon requires wordVectors", error.getMessage());
+  }
+
+  /** {@return a lexicon with a word and an empty lexicon} */
+  private static Stream<List<String>> lexicons() {
+    return Stream.of(List.of(UNSEEN), List.of());
+  }
+
+  /**
    * A provider must return at least one vector across the requested words.
    *
    * @param mode The training path.
