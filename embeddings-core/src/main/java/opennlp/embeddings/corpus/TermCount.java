@@ -37,7 +37,8 @@ import opennlp.tools.util.StringUtil;
  * Terms are case-folded; multi-word terms join their words with single spaces.</p>
  *
  * @param term The folded term, e.g. {@code habeas corpus}. Must not be {@code null} or
- *             blank and must not contain a tab, carriage return, or line feed.
+ *             blank and must not contain a tab, carriage return, line feed, or unpaired
+ *             surrogate.
  * @param count The number of occurrences counted in the corpus. Must not be negative;
  *              a dictionary term absent from the corpus has count zero.
  * @param fromDictionary Whether the term was kept because the dictionary lists it.
@@ -55,20 +56,11 @@ public record TermCount(String term, long count, boolean fromDictionary) {
    * Validates the term.
    *
    * @throws IllegalArgumentException Thrown if {@code term} is {@code null}, blank, or
-   *         contains a tab, carriage return, or line feed, or {@code count} is
-   *         negative.
+   *         contains a tab, carriage return, line feed, or unpaired surrogate, or
+   *         {@code count} is negative.
    */
   public TermCount {
-    if (term == null) {
-      throw new IllegalArgumentException("term must not be null");
-    }
-    if (StringUtil.isUnicodeBlank(term)) {
-      throw new IllegalArgumentException("term must not be blank");
-    }
-    if (term.indexOf('\t') >= 0 || term.indexOf('\n') >= 0 || term.indexOf('\r') >= 0) {
-      throw new IllegalArgumentException(
-          "term must not contain a tab, carriage return, or line feed");
-    }
+    TsvCells.require(term, "term");
     if (count < 0) {
       throw new IllegalArgumentException("count must not be negative: " + count);
     }

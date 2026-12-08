@@ -26,7 +26,6 @@ import java.util.ArrayList;
 import java.util.List;
 
 import opennlp.tools.util.InvalidFormatException;
-import opennlp.tools.util.StringUtil;
 
 /**
  * One law dictionary entry: a headword and its definition.
@@ -37,9 +36,9 @@ import opennlp.tools.util.StringUtil;
  * whitespace-collapsed single lines.</p>
  *
  * @param headword The dictionary headword. Must not be {@code null} or blank and must
- *                 not contain a tab, carriage return, or line feed.
+ *                 not contain a tab, carriage return, line feed, or unpaired surrogate.
  * @param definition The definition text. Must not be {@code null} or blank and must not
- *                   contain a tab, carriage return, or line feed.
+ *                   contain a tab, carriage return, line feed, or unpaired surrogate.
  *
  * @since 3.0.0
  */
@@ -51,11 +50,11 @@ public record DictionaryEntry(String headword, String definition) {
    * Validates the entry.
    *
    * @throws IllegalArgumentException Thrown if either component is {@code null}, blank,
-   *         or contains a tab, carriage return, or line feed.
+   *         or contains a tab, carriage return, line feed, or unpaired surrogate.
    */
   public DictionaryEntry {
-    requireCell(headword, "headword");
-    requireCell(definition, "definition");
+    TsvCells.require(headword, "headword");
+    TsvCells.require(definition, "definition");
   }
 
   /**
@@ -122,26 +121,5 @@ public record DictionaryEntry(String headword, String definition) {
       }
     });
     return entries;
-  }
-
-  /**
-   * Validates one TSV cell.
-   *
-   * @param value The cell value.
-   * @param name The component name used in error messages.
-   * @throws IllegalArgumentException Thrown if the value is {@code null}, blank, or
-   *         contains a TSV record delimiter.
-   */
-  private static void requireCell(String value, String name) {
-    if (value == null) {
-      throw new IllegalArgumentException(name + " must not be null");
-    }
-    if (StringUtil.isUnicodeBlank(value)) {
-      throw new IllegalArgumentException(name + " must not be blank");
-    }
-    if (value.indexOf('\t') >= 0 || value.indexOf('\n') >= 0 || value.indexOf('\r') >= 0) {
-      throw new IllegalArgumentException(
-          name + " must not contain a tab, carriage return, or line feed");
-    }
   }
 }
