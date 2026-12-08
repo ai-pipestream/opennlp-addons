@@ -199,6 +199,26 @@ class StaticEmbeddingModelSimilarityTest {
   }
 
   @Test
+  void testAnalogyExcludesTheRowsOfTheCutText(@TempDir Path dir) throws IOException {
+    // The median token is one code point long and max_length is 1, so every text is cut to
+    // its first code point before it is tokenized: "xy" embeds as the row of x.
+    Files.write(dir.resolve("vocab.txt"),
+        List.of("[CLS]", "[SEP]", "[UNK]", "x", "y", "u", "t", "v", "w", "z", "xy"));
+    SafetensorsTestFiles.write(dir.resolve("model.safetensors"),
+        SafetensorsTestFiles.matrix("embeddings", new float[][] {
+            {0f, 0f}, {0f, 0f}, {0f, 0f}, {1f, 0f}, {1f, 0.5f}, {5f, 5f}, {5f, 5f},
+            {0f, 1f}, {0f, 1f}, {0f, 1f}, {1f, 0f}}));
+    Files.writeString(dir.resolve("config.json"), "{\"normalize\":false,\"max_length\":1}");
+    Files.writeString(dir.resolve("tokenizer_config.json"), "{\"do_lower_case\":true}");
+    final StaticEmbeddingModel model = StaticEmbeddingModel.load(dir);
+
+    // t - u + x = [1, 0]. The inputs pooled u, t and x, which are left out; xy was cut away,
+    // so its row, which points the same way, is the answer.
+    assertEquals(List.of("xy"),
+        model.analogy("u", "t", "xy", 1).stream().map(Neighbor::token).toList());
+  }
+
+  @Test
   void testZeroVectorRowScoresZeroNotNaN(@TempDir Path dir) throws IOException {
     // A non-special all-zero row has no direction; it must score exactly 0.0, not the NaN a
     // naive 0/0 cosine would produce.
