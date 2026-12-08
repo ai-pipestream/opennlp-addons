@@ -31,6 +31,7 @@ import java.util.Set;
 
 import opennlp.embeddings.spi.TeacherEncoder;
 import opennlp.embeddings.spi.TeacherEncoderProvider;
+import opennlp.tools.embeddings.EmbeddingException;
 import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.ext.ProviderSpec;
 import opennlp.tools.util.ext.Providers;
@@ -62,9 +63,10 @@ import opennlp.tools.util.java.Experimental;
  * ONNX export every sentence-transformer ships on the Hugging Face hub); a local
  * {@code tokenizer_config.json} supplies the pad token when present.</p>
  *
- * <p>The teacher must produce a consistent vector length across batches. A change in length
- * causes an {@link opennlp.tools.embeddings.EmbeddingException} before output files are
- * written.</p>
+ * <p>The teacher must return one vector per sequence, all of the same length across batches.
+ * A missing or empty vector, a missing result, or a change in length causes an
+ * {@link EmbeddingException} before output files are written, whichever
+ * {@link TeacherEncoderProvider} made the teacher.</p>
  *
  * <p>Warning: Experimental new feature; the API might change in a later release.</p>
  */
@@ -232,7 +234,8 @@ public final class ModelDistiller {
    *     directory lacks its files.
    * @throws opennlp.tools.util.ext.ProviderResolutionException Thrown if no available provider
    *     supports the teacher's ONNX file, or if several share the highest priority.
-   * @throws opennlp.tools.embeddings.EmbeddingException Thrown if the teacher fails to encode.
+   * @throws EmbeddingException Thrown if the teacher fails to encode, or returns other than one
+   *     non-empty vector per sequence, all of the first vector's length.
    * @throws IOException Thrown if reading or writing a file fails, including the teacher's ONNX
    *     file.
    */
@@ -281,7 +284,7 @@ public final class ModelDistiller {
     final int teacherDimension;
     final ProviderSpec spec = ProviderSpec.of(onnxFile);
     try (TeacherEncoder encoder = encoders.select(spec).create(spec)) {
-      float[][] first = encoder.encodeBatch(new long[][] {tokenizer.inputSequence(0)});
+      final float[][] first = encode(encoder, new long[][] {tokenizer.inputSequence(0)}, -1);
       teacherDimension = first[0].length;
       embeddings = new float[totalRows * teacherDimension];
       System.arraycopy(first[0], 0, embeddings, 0, teacherDimension);
@@ -292,7 +295,7 @@ public final class ModelDistiller {
         for (int b = 0; b < batchSize; b++) {
           batch[b] = tokenizer.inputSequence(row + b);
         }
-        final float[][] pooled = encoder.encodeBatch(batch);
+        final float[][] pooled = encode(encoder, batch, teacherDimension);
         for (int b = 0; b < batchSize; b++) {
           System.arraycopy(pooled[b], 0, embeddings, (row + b) * teacherDimension,
               teacherDimension);
@@ -413,7 +416,7 @@ public final class ModelDistiller {
       for (int b = 0; b < batch.length; b++) {
         batch[b] = sequences[byLength[encoded + b]];
       }
-      final float[][] pooled = encoder.encodeBatch(batch);
+      final float[][] pooled = encode(encoder, batch, teacherDimension);
       for (int b = 0; b < batch.length; b++) {
         System.arraycopy(pooled[b], 0, embeddings,
             (vocabularyRows + byLength[encoded + b]) * teacherDimension, teacherDimension);
@@ -421,6 +424,47 @@ public final class ModelDistiller {
       encoded = end;
       report("Encoded " + encoded + " / " + termList.size() + " terms");
     }
+  }
+
+  /**
+   * Runs one batch through the teacher and checks the result against the
+   * {@link TeacherEncoder#encodeBatch(long[][])} contract, so that a provider's mistake fails the
+   * distillation instead of corrupting or truncating rows.
+   *
+   * @param encoder   The open teacher encoder.
+   * @param batch     The id sequences.
+   * @param dimension The length every vector must have, or {@code -1} to take it from the first
+   *                  vector of this batch.
+   * @return The pooled vectors, one per sequence, in input order.
+   * @throws EmbeddingException Thrown if the teacher fails, returns no result, returns a number
+   *     of vectors other than the number of sequences, or returns a missing, empty, or
+   *     differently sized vector.
+   */
+  private float[][] encode(TeacherEncoder encoder, long[][] batch, int dimension) {
+    final float[][] pooled = encoder.encodeBatch(batch);
+    if (pooled == null || pooled.length != batch.length) {
+      throw new EmbeddingException("The teacher encoder returned "
+          + (pooled == null ? "no" : String.valueOf(pooled.length)) + " vectors for a batch of "
+          + batch.length + " sequences", null);
+    }
+    int expected = dimension;
+    for (int i = 0; i < pooled.length; i++) {
+      final String where = " for sequence " + i + " of a batch of " + batch.length;
+      if (pooled[i] == null) {
+        throw new EmbeddingException("The teacher encoder returned no vector" + where, null);
+      }
+      if (pooled[i].length == 0) {
+        throw new EmbeddingException("The teacher encoder returned an empty vector" + where,
+            null);
+      }
+      if (expected < 0) {
+        expected = pooled[i].length;
+      } else if (pooled[i].length != expected) {
+        throw new EmbeddingException("The teacher encoder returned a vector of dimension "
+            + pooled[i].length + where + "; the first vector had dimension " + expected, null);
+      }
+    }
+    return pooled;
   }
 
   /**
