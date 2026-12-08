@@ -47,7 +47,8 @@ final class VectorBuffer {
    * Validates and stores one id and vector.
    *
    * @param id     The vector's id. Must not be {@code null} or blank, must not contain a carriage
-   *               return or line feed, and must not already be present.
+   *               return, a line feed, or a surrogate that is not part of a pair, and must not
+   *               already be present.
    * @param vector The vector. Must not be {@code null}, must have the buffer's dimension, and
    *               every value must be finite. The array is copied.
    * @throws IllegalArgumentException Thrown if {@code id} or {@code vector} is invalid.

@@ -38,8 +38,8 @@ public interface VectorIndex {
   /**
    * A query result: an indexed id and its cosine similarity to the query.
    *
-   * @param id    The indexed id. Must not be {@code null} or blank and must not contain a carriage
-   *              return or line feed.
+   * @param id    The indexed id. Must not be {@code null} or blank, and must not contain a
+   *              carriage return, a line feed, or a surrogate that is not part of a pair.
    * @param score The cosine similarity, in {@code [-1, 1]}.
    */
   record Hit(String id, double score) {
@@ -62,7 +62,8 @@ public interface VectorIndex {
    * Adds a vector under an id during the build phase.
    *
    * @param id     The vector's id. Must not be {@code null} or blank, must not contain a carriage
-   *               return or line feed, and must not already be indexed.
+   *               return, a line feed, or a surrogate that is not part of a pair, and must not
+   *               already be indexed.
    * @param vector The vector. Must not be {@code null}, must have the index's dimension, and
    *               every value must be finite. The array is copied.
    * @throws IllegalArgumentException Thrown if {@code id} or {@code vector} is invalid.

@@ -16,7 +16,10 @@
  */
 package opennlp.embeddings.index;
 
+import java.util.HexFormat;
+
 import opennlp.tools.util.ParamChecks;
+import opennlp.tools.util.StringUtil;
 
 /**
  * The argument checks shared by the index implementations and their hits.
@@ -24,16 +27,17 @@ import opennlp.tools.util.ParamChecks;
 final class IndexQueries {
 
   private static final String ID = "id";
+  private static final HexFormat UPPER_CASE_HEX = HexFormat.of().withUpperCase();
 
   /** Not instantiable. */
   private IndexQueries() {
   }
 
   /**
-   * Validates an indexed id.
+   * Validates an indexed id. The rules keep every id writable as one line of the UTF-8 ids file.
    *
-   * @param id The id. Must not be {@code null} or blank and must not contain a carriage return
-   *           or line feed.
+   * @param id The id. Must not be {@code null} or blank, and must not contain a carriage return,
+   *           a line feed, or a surrogate that is not part of a pair.
    * @return The id.
    * @throws IllegalArgumentException Thrown if {@code id} is invalid.
    */
@@ -41,6 +45,14 @@ final class IndexQueries {
     ParamChecks.requireNonBlank(id, ID);
     if (id.indexOf('\n') >= 0 || id.indexOf('\r') >= 0) {
       throw new IllegalArgumentException(ID + " must not contain a carriage return or line feed");
+    }
+    for (int i = 0; i < id.length(); ) {
+      final int codePoint = id.codePointAt(i);
+      if (StringUtil.isUnpairedSurrogate(codePoint)) {
+        throw new IllegalArgumentException(ID + " must not contain an unpaired surrogate, found U+"
+            + UPPER_CASE_HEX.toHexDigits((char) codePoint) + " at index " + i);
+      }
+      i += Character.charCount(codePoint);
     }
     return id;
   }
