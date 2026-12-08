@@ -25,6 +25,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import opennlp.embeddings.ModelDistiller;
+import opennlp.tools.cmdline.ArgumentParser;
 import opennlp.tools.cmdline.BasicCmdLineTool;
 import opennlp.tools.cmdline.TerminateToolException;
 import opennlp.tools.embeddings.EmbeddingException;
@@ -48,10 +49,14 @@ public class DistillModelTool extends BasicCmdLineTool {
     return "Distills a sentence-transformer teacher into a static embedding model";
   }
 
-  /** {@inheritDoc} */
+  /**
+   * {@inheritDoc}
+   *
+   * <p>The usage line names the {@code opennlp-embeddings} launcher that runs this tool.</p>
+   */
   @Override
   public String getHelp() {
-    return getBasicHelp(Params.class);
+    return "Usage: " + CLI.CMD + " " + getName() + " " + ArgumentParser.createUsage(Params.class);
   }
 
   /** {@inheritDoc} */

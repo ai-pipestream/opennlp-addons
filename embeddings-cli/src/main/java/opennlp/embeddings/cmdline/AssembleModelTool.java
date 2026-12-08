@@ -20,6 +20,7 @@ import java.io.File;
 import java.io.IOException;
 
 import opennlp.embeddings.ModelAssembler;
+import opennlp.tools.cmdline.ArgumentParser;
 import opennlp.tools.cmdline.BasicCmdLineTool;
 import opennlp.tools.cmdline.TerminateToolException;
 import opennlp.tools.util.InvalidFormatException;
@@ -40,10 +41,14 @@ public class AssembleModelTool extends BasicCmdLineTool {
     return "Completes and verifies a distilled static embedding model directory";
   }
 
-  /** {@inheritDoc} */
+  /**
+   * {@inheritDoc}
+   *
+   * <p>The usage line names the {@code opennlp-embeddings} launcher that runs this tool.</p>
+   */
   @Override
   public String getHelp() {
-    return getBasicHelp(Params.class);
+    return "Usage: " + CLI.CMD + " " + getName() + " " + ArgumentParser.createUsage(Params.class);
   }
 
   /** {@inheritDoc} */

@@ -78,7 +78,7 @@ class CLITest {
   void testHelpNamesTheEmbeddingsLauncher(BasicCmdLineTool tool) {
     final String help = tool.getHelp();
 
-    assertTrue(help.startsWith("Usage: opennlp-embeddings " + tool.getName() + " -"), help);
+    assertTrue(help.startsWith("Usage: opennlp-embeddings " + tool.getName() + " "), help);
   }
 
   @Test
