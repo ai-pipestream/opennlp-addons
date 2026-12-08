@@ -135,7 +135,8 @@ public final class BoundedUrlCharSequenceNormalizer implements OffsetAwareNormal
    * <p>In text written without spaces between words, such as Chinese or Japanese, both runs
    * continue through the neighboring letters, and the domain also through a full stop that
    * is directly followed by more letters, so an address takes the adjacent words with it.
-   * The default scan leaves such an address in place.</p>
+   * The default scan matches ASCII characters only, so there it replaces an ASCII address
+   * without the neighboring words.</p>
    *
    * @return The shared instance that matches internationalized addresses.
    */

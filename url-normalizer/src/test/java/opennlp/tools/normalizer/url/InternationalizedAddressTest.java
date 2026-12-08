@@ -35,17 +35,6 @@ class InternationalizedAddressTest {
   private static final BoundedUrlCharSequenceNormalizer INTERNATIONALIZED =
       ASCII.withInternationalizedAddresses();
 
-  @Test
-  void testManualExample() {
-    BoundedUrlCharSequenceNormalizer normalizer =
-        BoundedUrlCharSequenceNormalizer.getInstance().withInternationalizedAddresses();
-
-    String text = normalizer.normalize(
-        "write to Jos\u00E9@example.com or \u7528\u6237@\u4F8B\u5B50.\u5E7F\u544A").toString();
-
-    Assertions.assertEquals("write to   or  ", text);
-  }
-
   @ParameterizedTest
   @CsvSource(delimiter = '|', value = {
       "write to Jos\u00E9@example.com today|'write to   today'",

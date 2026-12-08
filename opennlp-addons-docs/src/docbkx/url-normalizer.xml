@@ -18,85 +18,243 @@
 	<section xml:id="tools.normalizer.url">
 		<title>Removing whole URLs</title>
 		<para>
-			The package <code>opennlp.tools.normalizer.url</code> provides
-			<code>BoundedUrlCharSequenceNormalizer</code>, a <code>CharSequenceNormalizer</code>
-			that replaces each HTTP or HTTPS URL and each email address with one space. A URL
-			runs to the next Unicode whitespace, control character, typographic quotation mark,
-			or one of <code>&lt; &gt; "</code>, so ports, user information, percent escapes,
-			bracketed IPv6 hosts, and non-ASCII host names and paths are removed with it.
-			Trailing sentence punctuation, a trailing apostrophe and closing brackets without an
-			opening bracket in the URL are kept. A scheme must start the text or follow a character other than a letter,
-			digit, underscore, plus, hyphen, period, or colon, so <code>git+https://</code> and
-			<code>see:http://</code> are not HTTP URLs. URLs with other schemes are kept, and no
-			email address is matched inside them. The normalizer is stateless and safe for
-			concurrent use.
+			The <code>url-normalizer</code> add-on, package <code>opennlp.tools.normalizer.url</code>,
+			provides <code>BoundedUrlCharSequenceNormalizer</code>, a
+			<code>CharSequenceNormalizer</code> that replaces each HTTP or HTTPS URL and each email
+			address with one space. A URL is replaced together with its port, user information,
+			path, query and fragment, as it is bounded in running text. The module depends on
+			OpenNLP core only:
 		</para>
-		<programlisting language="java"><![CDATA[CharSequenceNormalizer normalizer = BoundedUrlCharSequenceNormalizer.getInstance();
-normalizer.normalize("See https://example.org:8080/a%20b, or mail me@example.org today.");
-// "See  , or mail   today."]]>
-		</programlisting>
+		<programlisting language="xml"><![CDATA[<dependency>
+  <groupId>org.apache.opennlp.addons</groupId>
+  <artifactId>url-normalizer</artifactId>
+  <version>${opennlp-addons.version}</version>
+</dependency>]]></programlisting>
+		<para>
+			<code>getInstance()</code> returns the shared instance:
+			<programlisting language="java"><![CDATA[
+CharSequenceNormalizer normalizer =
+    BoundedUrlCharSequenceNormalizer.getInstance();
+
+CharSequence text = normalizer.normalize(
+    "See https://example.org:8080/a%20b, or mail me@example.org today.");
+
+assertEquals("See  , or mail   today.", text.toString());]]>
+			</programlisting>
+			This example runs as <code>UrlNormalizerManualExampleTest.testRemovingWholeUrls</code>.
+			<code>normalize</code> returns a text without a URL or address as the same object,
+			without a copy.
+		</para>
+		<para>
+			Core's <code>UrlCharSequenceNormalizer</code> produces the same output by default
+			since 3.0.0, and <code>CoreParityTest</code> compares them. The add-on adds the
+			replaced spans, the alignment to the input, and internationalized addresses, which
+			the next sections describe. A normalizer has no state between calls, so the shared
+			instances are safe for concurrent use, and deserialization returns the shared
+			instance with the same settings.
+		</para>
+	</section>
+	<section xml:id="tools.normalizer.url.bounds">
+		<title>Where a URL starts and ends</title>
+		<para>
+			A URL is a scheme, <code>://</code>, and a body. The scheme is <code>http</code> or
+			<code>https</code> in any letter case. It starts the text or follows a character that
+			is not a letter, a digit, or one of <code>_ + - . :</code>, so the <code>https</code>
+			in <code>git+https://</code> does not start a URL, and a URL attached to the word
+			before it, as in <code>xhttp://</code>, is not replaced.
+		</para>
+		<para>
+			The body runs to the end of the text or to the first Unicode whitespace, control
+			character, unpaired surrogate, initial or final quotation mark (general category Pi
+			or Pf, such as “ ” ‘ ’ « »), or one of <code>&lt; &gt; "</code>. It therefore
+			includes a port, user information, percent escapes, a bracketed IPv6 host, and
+			non-ASCII host names and paths. The punctuation <code>. , ; : ! ?</code> and an
+			apostrophe at the end of the body are left in the text, and so is a closing bracket
+			<code>) ] }</code> while the body has more closing than opening brackets of that
+			kind, so a URL with the path <code>/wiki/Foo_(bar)</code> includes the closing
+			parenthesis.
+		</para>
+		<para>
+			A URL with another scheme, such as <code>git+https://</code> or <code>ftp://</code>,
+			is kept as it is, and no email address in it is replaced. A scheme after a colon, as
+			in <code>blob:https://</code> or <code>view-source:http://</code>, starts no URL, so
+			the text after it is searched for addresses like running text:
+			<programlisting language="java"><![CDATA[
+BoundedUrlCharSequenceNormalizer normalizer =
+    BoundedUrlCharSequenceNormalizer.getInstance();
+
+assertEquals("Open  , then  !", normalizer.normalize(
+    "Open http://example.com/a, then https://example.com/b!").toString());
+assertEquals("(see  ).", normalizer.normalize(
+    "(see http://en.wikipedia.org/wiki/Foo_(bar)).").toString());
+assertEquals("„ “", normalizer.normalize("„http://[::1]:8080/x“").toString());
+assertEquals("git+https://user@github.com/x", normalizer.normalize(
+    "git+https://user@github.com/x").toString());
+assertEquals("blob:https://user: /", normalizer.normalize(
+    "blob:https://user:pass@example.com/").toString());]]>
+			</programlisting>
+			This example runs as <code>UrlNormalizerManualExampleTest.testWhereAUrlStartsAndEnds</code>.
+		</para>
+		<para>
+			In text without spaces between words, such as Chinese, a URL directly after a
+			Chinese character is not replaced, because the character is a letter, and a body
+			continues through CJK punctuation such as U+FF0C FULLWIDTH COMMA and U+3002
+			IDEOGRAPHIC FULL STOP up to the next whitespace. Core behaves the same way. The
+			normalizer finds URL boundaries in running text; it does not validate URLs by the
+			rules of the <link xlink:href="https://url.spec.whatwg.org/">WHATWG URL Standard</link>.
+		</para>
+	</section>
+	<section xml:id="tools.normalizer.url.email">
+		<title>Email addresses</title>
+		<para>
+			An email address is a maximal run of <code>[-+_.0-9A-Za-z]</code> with a left
+			neighbor outside that set, an <code>@</code>, and a domain run of
+			<code>[-.0-9A-Za-z]</code> that does not start with a dot and spans at least 2
+			chars. This is the address pattern of core's <code>UrlCharSequenceNormalizer</code>,
+			so a local part may start or end with a dot, and the domain takes a final dot or
+			hyphen with it: a period right after an address is replaced together with the
+			address. A domain of 1 char, as in <code>a@b</code>, makes no address. URLs and
+			addresses are found in one pass, so an address inside a URL is part of that URL,
+			and <code>mailto:</code> is not a URL scheme here, so only the address after it is
+			replaced:
+			<programlisting language="java"><![CDATA[
+BoundedUrlCharSequenceNormalizer normalizer =
+    BoundedUrlCharSequenceNormalizer.getInstance();
+
+assertEquals("mailto: ",
+    normalizer.normalize("mailto:me@example.com").toString());
+assertEquals("write to  ",
+    normalizer.normalize("write to me@example.com.").toString());
+assertEquals("a@b", normalizer.normalize("a@b").toString());
+assertEquals(List.of(new Span(0, 31, "url")),
+    normalizer.find("https://user:pass@example.com/x"));]]>
+			</programlisting>
+			This example runs as <code>UrlNormalizerManualExampleTest.testEmailAddresses</code>.
+		</para>
 	</section>
 	<section xml:id="tools.normalizer.url.spans">
 		<title>Finding and mapping the replacements</title>
 		<para>
-			<code>find</code> reports each URL and email address that
-			<code>normalize</code> replaces as a <code>Span</code> typed
-			<code>TYPE_URL</code> (<code>url</code>) or <code>TYPE_EMAIL</code>
-			(<code>email</code>), in text order. URLs with another scheme are not reported.
-			The normalizer is an <code>OffsetAwareNormalizer</code>:
-			<code>normalizeAligned</code> maps each replacement space back to the whole URL or
-			address it replaced, so it can run in an aligned <code>TextNormalizer</code>
-			pipeline and spans found in the output map to the original text.
-		</para>
-		<programlisting language="java"><![CDATA[BoundedUrlCharSequenceNormalizer normalizer = BoundedUrlCharSequenceNormalizer.getInstance();
+			<code>find</code> returns each URL and email address that <code>normalize</code>
+			replaces as a <code>Span</code> typed <code>TYPE_URL</code> (<code>url</code>) or
+			<code>TYPE_EMAIL</code> (<code>email</code>), in text order, as an unmodifiable list.
+			URLs with another scheme are not reported. The offsets are UTF-16 offsets of the
+			input. The normalizer is an <code>OffsetAwareNormalizer</code>:
+			<code>normalizeAligned</code> returns the output of <code>normalize</code> with an
+			<code>Alignment</code> that maps each replacement space back to the URL or address it
+			replaced, and each kept character to its position in the input:
+			<programlisting language="java"><![CDATA[
+BoundedUrlCharSequenceNormalizer normalizer =
+    BoundedUrlCharSequenceNormalizer.getInstance();
 String text = "See https://example.org/a, mail me@example.org today.";
-for (Span span : normalizer.find(text)) {
-  System.out.println(span.getType() + " " + span.getCoveredText(text));
-}
-// url https://example.org/a
-// email me@example.org
 
+List<String> found = new ArrayList<>();
+for (Span span : normalizer.find(text)) {
+  found.add(span.getType() + " " + span.getCoveredText(text));
+}
 AlignedText aligned = normalizer.normalizeAligned(text);
-aligned.normalizedString();   // "See  , mail   today."
-aligned.toOriginalSpan(4, 5); // [4..25), the URL]]>
-		</programlisting>
+
+assertEquals(
+    List.of("url https://example.org/a", "email me@example.org"), found);
+assertEquals("See  , mail   today.", aligned.normalizedString());
+assertEquals(new Span(4, 25), aligned.toOriginalSpan(4, 5));]]>
+			</programlisting>
+			This example runs as
+			<code>UrlNormalizerManualExampleTest.testFindingAndMappingTheReplacements</code>.
+		</para>
+	</section>
+	<section xml:id="tools.normalizer.url.pipeline">
+		<title>Running in an aligned pipeline</title>
+		<para>
+			Since it reports its edits, the normalizer can be a stage of an aligned
+			<code>TextNormalizer</code> pipeline, and a span of the final output maps back to the
+			original text through all stages:
+			<programlisting language="java"><![CDATA[
+OffsetAwareNormalizer pipeline = TextNormalizer.builder()
+    .with(BoundedUrlCharSequenceNormalizer.getInstance())
+    .fullCaseFold()
+    .buildAligned();
+
+AlignedText aligned =
+    pipeline.normalizeAligned("Visit HTTP://Example.ORG/X Now");
+
+assertEquals("visit   now", aligned.normalizedString());
+assertEquals(new Span(6, 26), aligned.toOriginalSpan(6, 7));]]>
+			</programlisting>
+			This example runs as
+			<code>UrlNormalizerManualExampleTest.testRunningInAnAlignedPipeline</code>.
+		</para>
 	</section>
 	<section xml:id="tools.normalizer.url.international">
 		<title>Internationalized email addresses</title>
 		<para>
-			The default address scan is ASCII only, as in core, so it leaves
-			<code>José@example.com</code> unchanged and replaces only the ASCII tail of
-			<code>éa@b.co</code>. <code>withInternationalizedAddresses()</code> returns a
-			normalizer that adds every non-ASCII letter, digit, and combining mark to the local
-			part and to the domain, as addresses of RFC 6531 with U-label domains use them, and
-			counts the two-character minimum of the domain in code points. URLs are matched
-			as before.
+			The default address scan is ASCII only, as in core, so it does not replace
+			<code>José@example.com</code> and replaces only the ASCII tail of
+			<code>éa@b.co</code>. <code>withInternationalizedAddresses()</code> returns a shared
+			normalizer that adds all non-ASCII letters, digits, and combining marks to the local
+			part and to the domain, as addresses of
+			<link xlink:href="https://www.rfc-editor.org/rfc/rfc6531">RFC 6531</link> with U-label
+			domains use them, and requires the domain to span at least 2 code points. The full
+			stop characters U+3002 IDEOGRAPHIC FULL STOP, U+FF0E FULLWIDTH FULL STOP and U+FF61
+			HALFWIDTH IDEOGRAPHIC FULL STOP, which
+			<link xlink:href="https://www.rfc-editor.org/rfc/rfc3490#section-3.1">RFC 3490</link>
+			defines as label separators and which CJK input methods type for a dot, separate
+			domain labels like U+002E. After the last label they are left in the text as
+			punctuation. URLs are found as before, and <code>internationalizedAddresses()</code>
+			returns whether an instance uses this scan.
 		</para>
 		<para>
 			In text written without spaces between words, such as Chinese or Japanese, the local
-			part and the domain continue through the neighboring letters, so an address takes the
-			adjacent words with it. The default scan leaves such an address in place.
+			part and the domain continue through the neighboring letters, and the domain also
+			through a full stop that is directly followed by more letters, so an address takes
+			the adjacent words with it. The default scan matches ASCII characters only, so
+			there it replaces an ASCII address without the neighboring words.
+			<programlisting language="java"><![CDATA[
+BoundedUrlCharSequenceNormalizer ascii =
+    BoundedUrlCharSequenceNormalizer.getInstance();
+BoundedUrlCharSequenceNormalizer normalizer =
+    ascii.withInternationalizedAddresses();
+
+assertEquals("write to   or  ", normalizer.normalize(
+    "write to José@example.com or 用户@例子.广告").toString());
+assertEquals("mail   now",
+    normalizer.normalize("mail user@example。com now").toString());
+assertEquals(" 。", normalizer.normalize("用户@例子。广告。").toString());
+assertEquals("write to José@example.com",
+    ascii.normalize("write to José@example.com").toString());]]>
+			</programlisting>
+			This example runs as
+			<code>UrlNormalizerManualExampleTest.testInternationalizedEmailAddresses</code>.
 		</para>
-		<programlisting language="java"><![CDATA[BoundedUrlCharSequenceNormalizer normalizer =
-    BoundedUrlCharSequenceNormalizer.getInstance().withInternationalizedAddresses();
-normalizer.normalize("write to José@example.com or 用户@例子.广告");
-// "write to   or  "]]>
-		</programlisting>
 	</section>
 	<section xml:id="tools.normalizer.url.langdetect">
 		<title>Using it for language detection</title>
 		<para>
-			Since 3.0.0 core's <code>UrlCharSequenceNormalizer</code> removes whole URLs the
-			same way, and under <code>CompatibilityMode.LEGACY</code> it produces the
-			ASCII-bounded output the language detector models before 3.0.0 were trained with.
-			This normalizer has no compatibility mode. To use it, supply a custom
-			<code>LanguageDetectorFactory</code> whose <code>getContextGenerator()</code> uses it,
-			and use that factory for both training and inference. A model trained with one URL
-			normalizer must be decoded with the same one, and changing it requires evaluation.
-		</para>
-		<para>
-			The normalizer finds URL boundaries in running text. It does not validate URLs
-			against the WHATWG URL Standard.
+			Core's <code>LanguageDetectorFactory</code> removes URLs with
+			<code>UrlCharSequenceNormalizer</code>, and the default instance produces the same
+			output, so in its place it changes no n-gram. Under
+			<code>CompatibilityMode.LEGACY</code> core produces the ASCII-bounded output the
+			language detector models before 3.0.0 were trained with; this normalizer has no
+			compatibility mode and does not produce that output. The internationalized instance changes the n-grams of text with
+			non-ASCII addresses. To use it, build the context generator with it in
+			<code>getContextGenerator()</code> of a <code>LanguageDetectorFactory</code> subclass,
+			and use that factory for both training and inference:
+			<programlisting language="java"><![CDATA[
+LanguageDetectorContextGenerator generator =
+    new DefaultLanguageDetectorContextGenerator(1, 3,
+        BoundedUrlCharSequenceNormalizer.getInstance()
+            .withInternationalizedAddresses(),
+        ShrinkCharSequenceNormalizer.getInstance());
+
+CharSequence[] context =
+    generator.getContext("write to José@example.com today");
+
+assertArrayEquals(generator.getContext("write to today"), context);]]>
+			</programlisting>
+			This example runs as
+			<code>UrlNormalizerManualExampleTest.testUsingItForLanguageDetection</code>. A model
+			trained with one URL normalizer must be decoded with the same one, and a change of
+			normalizer calls for a new evaluation.
 		</para>
 	</section>
 </chapter>
