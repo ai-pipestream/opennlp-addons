@@ -19,11 +19,14 @@ package opennlp.morfologik.fsa;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 
 /** Tests lemmatizing through a Morfologik automaton without expanding it. */
 class MorfologikLemmatizerTest {
@@ -56,6 +59,43 @@ class MorfologikLemmatizerTest {
       throws IOException {
     Assertions.assertArrayEquals(new String[] {lemma},
         lemmatizer().lemmatize(new String[] {token}, new String[] {tag}));
+  }
+
+  /**
+   * A token whose accents are decomposed finds the composed form the dictionary stores, in
+   * UTF-8 and in single-byte charsets that cannot encode a combining mark at all.
+   *
+   * @param base64 The automaton fixture.
+   * @param info The {@code .info} metadata.
+   * @param token The token with combining marks.
+   * @param tag The tag.
+   * @param lemma The expected lemma.
+   * @throws IOException Thrown if the fixture cannot be read.
+   */
+  @ParameterizedTest
+  @MethodSource("decomposedTokens")
+  void testFindsComposedFormsOfDecomposedTokens(String base64, String info, String token,
+      String tag, String lemma) throws IOException {
+    final MorfologikLemmatizer lemmatizer =
+        new MorfologikLemmatizer(FsaTestData.dictionary(base64, info));
+    Assertions.assertArrayEquals(new String[] {lemma},
+        lemmatizer.lemmatize(new String[] {token}, new String[] {tag}));
+    Assertions.assertEquals(List.of(lemma), lemmatizer.lemmas(token));
+  }
+
+  /** {@return decomposed tokens with the dictionary that holds their composed form} */
+  private static Stream<Arguments> decomposedTokens() {
+    return Stream.of(
+        Arguments.of(FsaTestData.UTF8_DICTIONARY_BASE64, FsaTestData.UTF8_INFO,
+            "Häuser", "NN", "Haus"),
+        Arguments.of(FsaTestData.UTF8_DICTIONARY_BASE64, FsaTestData.UTF8_INFO,
+            "HÄUSER", "NN", "Haus"),
+        Arguments.of(FsaTestData.LATIN2_DICTIONARY_BASE64, FsaTestData.LATIN2_INFO,
+            "Kraków", "subst:sg:nom:m3", "Kraków"),
+        Arguments.of(FsaTestData.LATIN2_DICTIONARY_BASE64, FsaTestData.LATIN2_INFO,
+            "ŻÓŁWIA", "subst:sg:gen:m2", "żółw"),
+        Arguments.of(FsaTestData.CP1251_DICTIONARY_BASE64, FsaTestData.CP1251_INFO,
+            "ёж", "NN", "ёж"));
   }
 
   @Test

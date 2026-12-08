@@ -18,6 +18,7 @@
 package opennlp.morfologik.fsa;
 
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
@@ -52,6 +53,38 @@ final class FsaTestData {
           + "cghlighOAwBO0ggr6ghlAglzGgl1MglvSglEYgkregllkgljqglpwglBAwAr8gl6Cgp5IgpIaAFX"
           + "cAVh8AZsuAht2Al4Ogo=";
 
+  /**
+   * An FSA5 trie (SUFFIX encoder, '+' separator, ISO-8859-2) of Polish entries:
+   * Kraków+A+subst:sg:nom:m3, Krakowa+Dów+subst:sg:gen:m3, Łódź+A+subst:sg:nom:f,
+   * Łodzi+Eódź+subst:sg:gen:f, żółw+A+subst:sg:nom:m2 and żółwia+C+subst:sg:gen:m2.
+   */
+  static final String LATIN2_DICTIONARY_BASE64 =
+      "XGZzYQVfKwIAAgBeegwzAwBtMgA6SgBuYgBlegBnkgA6qgBnwgBz2gA68gB0CgFzIgFiOgF1UgFzagEr"
+          + "ggF3mgHzsgFEygEr4gFh+gF3EgIzAwBtQgI6WgJtcgJvigJuogI6ugJn0gJz6gI6AgN0GgNzMgNiSgN1"
+          + "YgNzegMrkgNBqgMrwgN32gNvKALz8gNrCgRhOgRyUgRmAwA6ggRumgRlsgRnygQ64gRn+gRzEgU6KgV0"
+          + "QgVzWgVicgV1igVzogUrugW80gVk6gXzAgZFGgYrMgZpSgZ6YgZkegZmAwA6qgZtwgZv2gZu8gY6Cgdn"
+          + "IgdzOgc6Ugd0agdzggdimgd1sgdzygcr4gdB+gcrEgi8KghkQghvkAbzWggyAwBtogg6ught0ghv6ghu"
+          + "Agk6GglnMglzSgk6Ygl0eglzkgliqgl1wglz2gkr8glBCgoyAwBtOgo6Ugpuagplggpnmgo6sgpnygpz"
+          + "4go6+gp0EgtzKgtiQgt1WgtzcgsrigtDogsrugth0gsrIApp6gt3AgyzMgzzSgxLaASjcAi/Ygw=";
+
+  /**
+   * An FSA5 trie (SUFFIX encoder, '+' separator, windows-1251) of Russian entries:
+   * Москва+A+subst:sg:nom:f, Москвы+Bа+subst:sg:gen:f, ёж+A+NN and ежи+Dёж+NNS.
+   */
+  static final String CP1251_DICTIONARY_BASE64 =
+      "XGZzYQVfKwIAAgBeigVOAwBOMgArSgBBYgAregDmkgBmAwA6wgBt2gBv8gBuCgE6IgFnOgFzUgE6agF0"
+          + "ggFzmgFisgF1ygFz4gEr+gFBEgIrKgJmAwA6WgJucgJligJnogI6ugJn0gJz6gI6AgN0GgNzMgNiSgN1"
+          + "YgNzegMrkgPgqgNCwgMr2gPgQAL78gPiCgTqOgTxUgTuagRTAwBOmgROsgQrygTm4gS4+gREEgUrKgXo"
+          + "QgXmWgW4qADMgATlcgU=";
+
+  /** The {@code .info} metadata of {@link #LATIN2_DICTIONARY_BASE64}. */
+  static final String LATIN2_INFO =
+      "fsa.dict.separator=+\nfsa.dict.encoding=ISO-8859-2\nfsa.dict.encoder=SUFFIX\n";
+
+  /** The {@code .info} metadata of {@link #CP1251_DICTIONARY_BASE64}. */
+  static final String CP1251_INFO =
+      "fsa.dict.separator=+\nfsa.dict.encoding=windows-1251\nfsa.dict.encoder=SUFFIX\n";
+
   /** The {@code .info} metadata of {@link #DICTIONARY_BASE64}. */
   static final String ISO_INFO =
       "fsa.dict.separator=+\nfsa.dict.encoding=ISO-8859-1\nfsa.dict.encoder=SUFFIX\n";
@@ -76,6 +109,18 @@ final class FsaTestData {
    */
   static InputStream stream(String base64) {
     return new ByteArrayInputStream(Base64.getDecoder().decode(base64));
+  }
+
+  /**
+   * Reads a dictionary fixture for lookup.
+   *
+   * @param base64 The automaton fixture.
+   * @param info The {@code .info} metadata text.
+   * @return The dictionary.
+   * @throws IOException Thrown if the fixture cannot be read.
+   */
+  static MorfologikDictionary dictionary(String base64, String info) throws IOException {
+    return MorfologikDictionary.read(stream(base64), info(info));
   }
 
   /**
