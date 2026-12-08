@@ -58,7 +58,7 @@ import opennlp.tools.util.StringUtil;
  * @see BilstmPOSTagger
  * @since 3.0.0
  */
-public class BilstmPOSModel {
+public final class BilstmPOSModel {
 
   static final String MAGIC = "ONLP-BLPT-1";
   static final String MAGIC_CRF = "ONLP-BLPT-2";

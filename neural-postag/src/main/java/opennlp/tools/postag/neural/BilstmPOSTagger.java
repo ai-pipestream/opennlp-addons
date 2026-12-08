@@ -33,14 +33,15 @@ import opennlp.tools.util.Sequence;
  * <p>The {@code additionalContext} of the interface carries no information this model
  * was trained on, so both overloads that take it ignore it.</p>
  *
- * <p>The tagger holds an immutable model and no per-call state, so one instance can
- * be shared between threads.</p>
+ * <p>Per-call state is local and the model's parameters never change, so one tagger,
+ * and one model, can be shared between threads. The representation cache the tagger
+ * enables on its model is safe for concurrent use.</p>
  *
  * @see BilstmPOSTrainer
  * @see BilstmPOSModel
  * @since 3.0.0
  */
-public class BilstmPOSTagger implements POSTagger {
+public final class BilstmPOSTagger implements POSTagger {
 
   private final BilstmPOSModel model;
   private final String[] tags;
