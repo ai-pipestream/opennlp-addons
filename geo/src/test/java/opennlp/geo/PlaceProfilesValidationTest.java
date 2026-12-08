@@ -94,7 +94,21 @@ class PlaceProfilesValidationTest {
         Arguments.of("id\tv\na\t1.0f\n", "line 2: malformed value in column 2 (v): 1.0f"),
         Arguments.of("id\tv\na\t1.0F\n", "line 2: malformed value in column 2 (v): 1.0F"),
         Arguments.of("id\tv\na\t1.0d\n", "line 2: malformed value in column 2 (v): 1.0d"),
-        Arguments.of("id\tv\na\t1.0D\n", "line 2: malformed value in column 2 (v): 1.0D"));
+        Arguments.of("id\tv\na\t1.0D\n", "line 2: malformed value in column 2 (v): 1.0D"),
+        Arguments.of("id\tv\na\t\u0661\u0662\n",
+            "line 2: malformed value in column 2 (v): \u0661\u0662"),
+        Arguments.of("id\tv\na\t\u0967\u0968\n",
+            "line 2: malformed value in column 2 (v): \u0967\u0968"),
+        Arguments.of("id\tv\na\t\uFF11\uFF12\n",
+            "line 2: malformed value in column 2 (v): \uFF11\uFF12"),
+        Arguments.of("id\tv\na\t\uD835\uDFCF\n",
+            "line 2: malformed value in column 2 (v): \uD835\uDFCF"),
+        Arguments.of("id\tv\na\t\u22121\n", "line 2: malformed value in column 2 (v): \u22121"),
+        Arguments.of("id\tv\na\t1\u200B\n", "line 2: malformed value in column 2 (v): 1\u200B"),
+        Arguments.of("id\t\u4EBA\u53E3\na\tx\n",
+            "line 2: malformed value in column 2 (\u4EBA\u53E3): x"),
+        Arguments.of("id\tv\n\u0915\u0940\t1\n\u0915\u0940\t2\n",
+            "line 3: duplicate id: \u0915\u0940"));
   }
 
   /**
@@ -126,12 +140,13 @@ class PlaceProfilesValidationTest {
   }
 
   /**
-   * Rejects repeated identifiers after surrounding whitespace is removed.
+   * Rejects repeated identifiers after surrounding Unicode whitespace is removed.
    *
    * @param duplicate The repeated identifier.
    */
   @ParameterizedTest
-  @ValueSource(strings = {"a", " a ", " a "})
+  @ValueSource(strings = {"a", " a ", "\u00A0a\u00A0", "\u3000a\u3000", "\u2003a\u202F",
+      "\u1680a\u205F", "\u2028a\u2029"})
   void testDuplicatePlaceIds(String duplicate) {
     final InvalidFormatException error = assertThrows(InvalidFormatException.class,
         () -> load("id\tvalue\na\t1\n" + duplicate + "\t2\n"));
@@ -144,7 +159,7 @@ class PlaceProfilesValidationTest {
    * @param duplicate The repeated metric name.
    */
   @ParameterizedTest
-  @ValueSource(strings = {"value", " value ", " value "})
+  @ValueSource(strings = {"value", " value ", "\u00A0value\u00A0"})
   void testDuplicateMetricNames(String duplicate) {
     final InvalidFormatException error = assertThrows(InvalidFormatException.class,
         () -> load("id\tvalue\t" + duplicate + "\na\t1\t2\n"));
@@ -157,7 +172,7 @@ class PlaceProfilesValidationTest {
    * @param cell The empty or whitespace-only cell.
    */
   @ParameterizedTest
-  @ValueSource(strings = {"", " ", " "})
+  @ValueSource(strings = {"", " ", "\u00A0", "\u3000", "\u2009\u200A"})
   void testEmptyMetricCells(String cell) {
     final InvalidFormatException error = assertThrows(InvalidFormatException.class,
         () -> load("id\tdensity\tincome\na\t1\t" + cell + "\n"));
@@ -272,7 +287,7 @@ class PlaceProfilesValidationTest {
    * @throws IOException Thrown if the table cannot be loaded.
    */
   @ParameterizedTest
-  @ValueSource(strings = {"", "   ", "\t", "　", " "})
+  @ValueSource(strings = {"", "   ", "\t", "\u3000", "\u2003"})
   void testIndentedComments(String indent) throws IOException {
     final PlaceProfiles profiles = load(indent + "# compass fixture\n\nid\tx\ty\nnorth\t1\t0\n"
         + indent + "# a note between data lines\nsouth\t-1\t0\n");
@@ -283,6 +298,38 @@ class PlaceProfilesValidationTest {
   }
 
   /**
+   * Keeps identifiers and metric names in any script exactly as written, including
+   * supplementary characters and combining marks, so composed and decomposed spellings
+   * are two places, and strips Unicode whitespace around values.
+   *
+   * @throws IOException Thrown if the table cannot be loaded.
+   */
+  @Test
+  void testIdentifiersAndMetricNamesInAnyScript() throws IOException {
+    final String tokyo = "\u6771\u4EAC";
+    final String athens = "\u0391\u03B8\u03AE\u03BD\u03B1";
+    final String cairo = "\u0627\u0644\u0642\u0627\u0647\u0631\u0629";
+    final String yoshino = "\uD842\uDFB7\u91CE";
+    final String saoPauloComposed = "S\u00E3o Paulo";
+    final String saoPauloDecomposed = "Sa\u0303o Paulo";
+    final PlaceProfiles profiles = load("id\t\u4EBA\u53E3\u5BC6\u5EA6\t\u062F\u062E\u0644\n"
+        + tokyo + "\t\u300038000\u3000\t95000\n"
+        + athens + "\t36000\t110000\n"
+        + cairo + "\t2000\t85000\n"
+        + yoshino + "\t150\t45000\n"
+        + saoPauloComposed + "\t12000\t60000\n"
+        + saoPauloDecomposed + "\t12000\t60000\n");
+    assertEquals(List.of("\u4EBA\u53E3\u5BC6\u5EA6", "\u062F\u062E\u0644"), profiles.metrics());
+    for (final String id : List.of(tokyo, athens, cairo, yoshino, saoPauloComposed,
+        saoPauloDecomposed)) {
+      assertTrue(profiles.contains(id), id);
+    }
+    assertEquals(1.0, profiles.similarity(saoPauloComposed, saoPauloDecomposed));
+    assertEquals(saoPauloDecomposed, profiles.mostSimilar(saoPauloComposed, 1).getFirst().id());
+    assertEquals(athens, profiles.mostSimilar(tokyo, 1).getFirst().id());
+  }
+
+  /**
    * Strips surrounding whitespace from metric names, identifiers and values.
    *
    * @throws IOException Thrown if the table cannot be loaded.
@@ -290,7 +337,7 @@ class PlaceProfilesValidationTest {
   @Test
   void testCellsAreStripped() throws IOException {
     final PlaceProfiles profiles = load("id\t population \tarea \n"
-        + " north \t 1\t0\nsouth\t-1\t0\n");
+        + "\u00A0north\u00A0\t\u00A01\t0\nsouth\t-1\t0\n");
     assertEquals(List.of("population", "area"), profiles.metrics());
     assertTrue(profiles.contains("north"));
     assertEquals(-1.0, profiles.similarity("north", "south"));
@@ -306,7 +353,7 @@ class PlaceProfilesValidationTest {
   @ParameterizedTest
   @ValueSource(strings = {"# note\nid\tv", "id\tv"})
   void testLeadingByteOrderMarkIsIgnored(String firstLine) throws IOException {
-    final PlaceProfiles profiles = load("﻿" + firstLine + "\na\t1\nb\t2\n");
+    final PlaceProfiles profiles = load("\uFEFF" + firstLine + "\na\t1\nb\t2\n");
     assertEquals(List.of("v"), profiles.metrics());
     assertEquals(-1.0, profiles.similarity("a", "b"));
   }

@@ -106,7 +106,7 @@ public class PlaceProfilesTest {
    * @param query A spelling that differs from a listed identifier.
    */
   @ParameterizedTest
-  @ValueSource(strings = {" north", "north ", "North", "NORTH", "ｎｏｒｔｈ"})
+  @ValueSource(strings = {" north", "north ", "North", "NORTH", "\uFF4E\uFF4F\uFF52\uFF54\uFF48"})
   void testQueriesAreExact(String query) {
     assertTrue(profiles.contains("north"));
     assertFalse(profiles.contains(query));
