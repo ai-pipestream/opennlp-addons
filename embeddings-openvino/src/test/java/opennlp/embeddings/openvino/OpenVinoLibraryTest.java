@@ -21,6 +21,7 @@ import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -182,5 +183,47 @@ class OpenVinoLibraryTest {
     assertEquals("ov_tensor_create failed with status -1 (GENERAL_ERROR): out of memory",
         e.getMessage());
     assertEquals(0, e.getSuppressed().length);
+  }
+
+  @Test
+  void aLibraryThatNumbersElementTypesAsOpenVino2025Point0IsRefused() {
+    final FakeOpenVino legacy =
+        new FakeOpenVino(List.of(), List.of(), FakeOpenVino.LEGACY_ELEMENT_SIZES);
+    try {
+      final IOException e = assertThrows(IOException.class, legacy::library);
+      assertEquals("The OpenVINO C library fake-openvino does not number its element types as "
+          + "OpenVINO 2025.1 and later do, which this add-on needs: I64 (code 10) has 4 bytes "
+          + "instead of 8", e.getMessage());
+    } finally {
+      legacy.verifyAndClose();
+    }
+  }
+
+  @Test
+  void anUnknownElementTypeIsRefused() {
+    final Map<Integer, Integer> sizes = new HashMap<>(FakeOpenVino.ELEMENT_SIZES);
+    sizes.remove(FakeOpenVino.BF16);
+    final FakeOpenVino partial = new FakeOpenVino(List.of(), List.of(), sizes);
+    try {
+      final IOException e = assertThrows(IOException.class, partial::library);
+      assertEquals("The OpenVINO C library fake-openvino does not number its element types as "
+          + "OpenVINO 2025.1 and later do, which this add-on needs: BF16 (code 2) is unknown: "
+          + "ov_tensor_create failed with status -14 (INVALID_C_PARAM)", e.getMessage());
+    } finally {
+      partial.verifyAndClose();
+    }
+  }
+
+  @Test
+  void tensorDataIsNeverLargerThanTheTensor() throws IOException {
+    final OpenVinoLibrary library = fake.library();
+    final MemorySegment tensor = library.createTensor(FakeOpenVino.I32, 2, 3);
+    try {
+      final IllegalStateException e = assertThrows(IllegalStateException.class,
+          () -> library.tensorData(tensor, 6 * Long.BYTES));
+      assertEquals("The tensor holds 24 bytes, but 48 are needed", e.getMessage());
+    } finally {
+      library.freeTensor(tensor);
+    }
   }
 }
