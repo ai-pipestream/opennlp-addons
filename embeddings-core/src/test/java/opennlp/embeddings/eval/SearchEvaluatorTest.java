@@ -234,6 +234,22 @@ class SearchEvaluatorTest {
         () -> SearchEvaluator.run(model, PASSAGES, dictionary, 4, 42, 1));
   }
 
+  /**
+   * A passage id becomes an index id, which cannot hold a line break. The evaluator names the
+   * passage before it embeds anything, instead of failing in the index build.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"p\nline", "p\rreturn"})
+  void testPassageIdsWithLineBreaksAreRejectedBeforeEmbedding(String id) {
+    final List<CasePassage> passages = List.of(PASSAGES.get(0),
+        new CasePassage(id, "Line v. Break", "", "", "1", "king queen"));
+
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> SearchEvaluator.run(model, passages, DICTIONARY, 4, 42, 1));
+    assertEquals("passage id must not contain a carriage return or line feed at index 1",
+        e.getMessage());
+  }
+
   @Test
   void testAnAllZeroPassageCorpusIsRejected() {
     final List<CasePassage> passages = List.of(
