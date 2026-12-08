@@ -249,10 +249,12 @@ final class TeacherTokenizer {
 
   /**
    * {@return whether a token starts with a BERT-style unused placeholder, {@code [unused}
-   * followed by at least one ASCII digit and {@code ]}}
+   * followed by at least one decimal digit and {@code ]}}
    *
-   * <p>Model2Vec's cleaning drops these tokens by a prefix match, so a longer token starting
-   * with the placeholder form is dropped the same way.</p>
+   * <p>Model2Vec's cleaning drops these tokens by a prefix match of the Python pattern
+   * {@code \[unused\d+\]}, so a longer token starting with the placeholder form is dropped the
+   * same way, and a digit is any Unicode decimal digit (general category Nd), as Python's
+   * {@code \d} is.</p>
    *
    * @param token The vocabulary token.
    */
@@ -262,8 +264,8 @@ final class TeacherTokenizer {
     }
     int i = UNUSED_TOKEN_PREFIX.length();
     final int digitsStart = i;
-    while (i < token.length() && token.charAt(i) >= '0' && token.charAt(i) <= '9') {
-      i++;
+    while (i < token.length() && Character.isDigit(token.codePointAt(i))) {
+      i += Character.charCount(token.codePointAt(i));
     }
     return i > digitsStart && i < token.length() && token.charAt(i) == ']';
   }
