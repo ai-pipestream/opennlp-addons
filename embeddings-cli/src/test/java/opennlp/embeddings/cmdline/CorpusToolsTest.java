@@ -17,14 +17,22 @@
 package opennlp.embeddings.cmdline;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
+import opennlp.embeddings.EmbeddingTestFixtures;
+import opennlp.embeddings.corpus.CasePassage;
+import opennlp.embeddings.corpus.DictionaryEntry;
+import opennlp.embeddings.corpus.TermCount;
 import opennlp.tools.cmdline.BasicCmdLineTool;
 import opennlp.tools.cmdline.TerminateToolException;
 
@@ -124,5 +132,70 @@ class CorpusToolsTest {
         .getCode());
     assertEquals(-1, terminate(new NormalizeReporterTool(), "-rawDir", missing, "-out", out)
         .getCode());
+  }
+
+  /**
+   * Runs the three corpus tools in the order the legal corpus scripts use them: the
+   * dictionary and the volume are normalized, then the vocabulary is learned from both files.
+   */
+  @Test
+  void testCorpusToolsNormalizeAndLearn() throws IOException {
+    final Path bouvier = Files.createDirectories(directory.resolve("raw/bouvier"));
+    Files.writeString(bouvier.resolve("BOUVIER_H.HTM"),
+        "<p><b>HABEAS CORPUS</b>, a writ to bring a person before a court.</p>");
+    final Path us = Files.createDirectories(directory.resolve("raw/us"));
+    final Path volume = us.resolve("200.zip");
+    try (ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(volume))) {
+      out.putNextEntry(new ZipEntry("json/0001-01.json"));
+      out.write(("{\"id\": 11, \"name_abbreviation\": \"Alder v. Birch\", "
+          + "\"casebody\": {\"opinions\": [{\"text\": "
+          + "\"The writ of habeas corpus issued and habeas corpus was denied.\"}]}}")
+          .getBytes(StandardCharsets.UTF_8));
+      out.closeEntry();
+    }
+    final Path dictionary = directory.resolve("dictionary.tsv");
+    final Path passages = directory.resolve("passages.jsonl");
+    final Path vocabulary = directory.resolve("vocabulary.tsv");
+
+    new NormalizeDictionaryTool().run(new String[] {
+        "-rawDir", bouvier.toString(), "-out", dictionary.toString()});
+    new NormalizeReporterTool().run(new String[] {
+        "-rawDir", us.toString(), "-out", passages.toString()});
+    new LearnVocabularyTool().run(new String[] {"-dictionary", dictionary.toString(),
+        "-passages", passages.toString(), "-out", vocabulary.toString(), "-minFrequency", "1",
+        "-maxTerms", "2"});
+
+    assertEquals(List.of(new DictionaryEntry("HABEAS CORPUS",
+        "a writ to bring a person before a court.")), DictionaryEntry.readTsv(dictionary));
+    assertEquals("11-0-0", CasePassage.readJsonl(passages).get(0).id());
+    // The dictionary term counts toward the size limit of two; of the corpus words, all seen
+    // once, the first one seen fills the second place.
+    assertEquals(List.of(new TermCount("habeas corpus", 2, true),
+        new TermCount("the", 1, false)), TermCount.readTsv(vocabulary));
+  }
+
+  /** Malformed passages and rejected inputs end with 1, a missing passage file with -1. */
+  @Test
+  void testEvalVectorSearchReportsInputErrors() throws IOException {
+    final Path model = Files.createDirectory(directory.resolve("model"));
+    EmbeddingTestFixtures.writeAnalogyDirectory(model);
+    final Path dictionary = directory.resolve("dictionary.tsv");
+    DictionaryEntry.writeTsv(List.of(new DictionaryEntry("KING", "king")), dictionary);
+    final Path passages = directory.resolve("passages.jsonl");
+    final String[] args = {"-model", model.toString(), "-passages", passages.toString(),
+        "-dictionary", dictionary.toString(), "-out", directory.resolve("report.md").toString()};
+
+    assertEquals(-1, terminate(new EvalVectorSearchTool(), args).getCode());
+
+    Files.writeString(passages, "[]\n");
+    final TerminateToolException malformed = terminate(new EvalVectorSearchTool(), args);
+    assertEquals(1, malformed.getCode());
+    assertEquals("Expected a JSON object in " + passages + " line 1", malformed.getMessage());
+
+    final CasePassage passage = new CasePassage("p", "", "", "", "1", "king queen");
+    CasePassage.writeJsonl(List.of(passage, passage), passages);
+    final TerminateToolException repeated = terminate(new EvalVectorSearchTool(), args);
+    assertEquals(1, repeated.getCode());
+    assertEquals("passage id must be unique: p", repeated.getMessage());
   }
 }

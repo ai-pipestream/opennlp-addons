@@ -22,6 +22,7 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -123,13 +124,25 @@ public class VocabularyLearnerTest {
 
   @Test
   void testValidation() {
-    assertThrows(IllegalArgumentException.class, () -> new VocabularyLearner(0, 10));
-    assertThrows(IllegalArgumentException.class, () -> new VocabularyLearner(1, 0));
-    assertThrows(IllegalArgumentException.class, () -> ANY.learn(null, List.of()));
-    assertThrows(IllegalArgumentException.class, () -> ANY.learn(List.of(), null));
     final List<String> nullText = new java.util.ArrayList<>();
     nullText.add(null);
-    assertThrows(IllegalArgumentException.class, () -> ANY.learn(nullText, List.of()));
-    assertThrows(IllegalArgumentException.class, () -> ANY.learn(List.of(), nullText));
+
+    assertMessage("minFrequency must be at least one: 0", () -> new VocabularyLearner(0, 10));
+    assertMessage("maxTerms must be at least one: 0", () -> new VocabularyLearner(1, 0));
+    assertMessage("texts must not be null", () -> ANY.learn(null, List.of()));
+    assertMessage("dictionaryHeadwords must not be null", () -> ANY.learn(List.of(), null));
+    assertMessage("texts must not contain null", () -> ANY.learn(nullText, List.of()));
+    assertMessage("dictionaryHeadwords must not contain null",
+        () -> ANY.learn(List.of(), nullText));
+  }
+
+  /**
+   * Asserts that an action throws {@link IllegalArgumentException} with a message.
+   *
+   * @param message The expected message.
+   * @param action  The action.
+   */
+  private static void assertMessage(String message, Executable action) {
+    assertEquals(message, assertThrows(IllegalArgumentException.class, action).getMessage());
   }
 }

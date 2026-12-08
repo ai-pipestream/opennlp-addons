@@ -30,6 +30,8 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import opennlp.tools.util.InvalidFormatException;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -201,13 +203,15 @@ public class BouvierDictionaryParserTest {
 
   @Test
   void testEmptyDirectoryIsRejected(@TempDir Path dir) {
-    assertThrows(IOException.class, () -> BouvierDictionaryParser.parseDirectory(dir));
+    assertEquals("No .htm files in " + dir, assertThrows(InvalidFormatException.class,
+        () -> BouvierDictionaryParser.parseDirectory(dir)).getMessage());
   }
 
   @Test
   void testNullArgumentsAreRejected() {
-    assertThrows(IllegalArgumentException.class, () -> BouvierDictionaryParser.parse(null));
-    assertThrows(IllegalArgumentException.class,
-        () -> BouvierDictionaryParser.parseDirectory(null));
+    assertEquals("html must not be null", assertThrows(IllegalArgumentException.class,
+        () -> BouvierDictionaryParser.parse(null)).getMessage());
+    assertEquals("directory must not be null", assertThrows(IllegalArgumentException.class,
+        () -> BouvierDictionaryParser.parseDirectory(null)).getMessage());
   }
 }

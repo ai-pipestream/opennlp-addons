@@ -400,8 +400,9 @@ List<Neighbor> related = model.mostSimilar("coffee espresso", 3);]]></programlis
 				<screen>
 <![CDATA[$ bin/opennlp-embeddings LearnVocabulary -dictionary file -passages file -out file [-minFrequency n] [-maxTerms n]]]>
 				</screen>
-				<code>-minFrequency</code> defaults to 2 and <code>-maxTerms</code> to 50000; every
-				dictionary term is kept whatever its count. Both limits must be at least 1 and are
+				<code>-minFrequency</code> defaults to 2 and <code>-maxTerms</code> to 50000. The
+				size limit counts the dictionary terms, but every dictionary term is kept whatever its
+				count, even when they alone exceed the limit. Both limits must be at least 1 and are
 				checked before any file is read. An invalid limit or malformed input ends the tool
 				with exit code 1, and a file that cannot be read with -1.
 			</para>
@@ -511,8 +512,9 @@ TermCount.writeTsv(vocabulary, Path.of("vocabulary.tsv"));]]></programlisting>
 				them into words exactly as a model's term table does. Multi-word headwords count by
 				greedy longest match, so "habeas corpus" counts once as a term and not as two words.
 				The result lists every dictionary term first, then the corpus words seen at least the
-				minimum number of times, each group by descending count, up to the maximum size;
-				dictionary terms are never cut.
+				minimum number of times, each group by descending count with ties in first-seen
+				order. Corpus words fill the result up to the maximum size, which counts the
+				dictionary terms; dictionary terms are never cut.
 			</para>
 		</section>
 		<section xml:id="tools.embeddings.eval.metrics">

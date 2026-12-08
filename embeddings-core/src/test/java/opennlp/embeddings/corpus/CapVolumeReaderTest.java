@@ -191,7 +191,7 @@ public class CapVolumeReaderTest {
   @Test
   void testMalformedCaseJsonIsRejected(@TempDir Path dir) throws IOException {
     final Path volume = zip(dir, "7.zip", "{\"id\": 1}");
-    assertThrows(InvalidFormatException.class, () -> CapVolumeReader.read(volume));
+    assertMalformed("Missing casebody.opinions in " + volume + "!json/0001-01.json", volume);
   }
 
   @Test
@@ -208,7 +208,7 @@ public class CapVolumeReaderTest {
       out.closeEntry();
     }
 
-    assertThrows(InvalidFormatException.class, () -> CapVolumeReader.read(volume));
+    assertMalformed("Invalid UTF-8 in " + volume + "!json/0001-01.json", volume);
   }
 
   @Test
@@ -220,7 +220,7 @@ public class CapVolumeReaderTest {
       out.closeEntry();
     }
 
-    assertThrows(InvalidFormatException.class, () -> CapVolumeReader.read(volume));
+    assertMalformed("No json/*.json case entries in " + volume, volume);
   }
 
   @Test
@@ -229,12 +229,14 @@ public class CapVolumeReaderTest {
         .replace("\"id\": 1", "\"id\": true");
     final Path volume = zip(dir, "10.zip", json);
 
-    assertThrows(InvalidFormatException.class, () -> CapVolumeReader.read(volume));
+    assertMalformed("Missing or invalid case id in " + volume + "!json/0001-01.json", volume);
   }
 
   @Test
   void testNullZipIsRejected() {
-    assertThrows(IllegalArgumentException.class, () -> CapVolumeReader.read(null));
+    assertEquals("zip must not be null",
+        assertThrows(IllegalArgumentException.class, () -> CapVolumeReader.read(null))
+            .getMessage());
   }
 
   @Test
@@ -259,5 +261,16 @@ public class CapVolumeReaderTest {
   @ValueSource(strings = {"201", "201.json", "201.zip.txt", ".zip"})
   void testOtherNamesAreNotVolumeZips(String fileName) {
     assertFalse(CapVolumeReader.isVolumeZip(fileName));
+  }
+
+  /**
+   * Asserts that reading a volume fails with an {@link InvalidFormatException} and a message.
+   *
+   * @param message The expected message.
+   * @param volume  The volume zip.
+   */
+  private static void assertMalformed(String message, Path volume) {
+    assertEquals(message, assertThrows(InvalidFormatException.class,
+        () -> CapVolumeReader.read(volume)).getMessage());
   }
 }
