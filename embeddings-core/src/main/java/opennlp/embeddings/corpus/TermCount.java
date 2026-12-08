@@ -117,7 +117,7 @@ public record TermCount(String term, long count, boolean fromDictionary) {
    * @return The terms in file order. Never {@code null}.
    * @throws IOException Thrown if reading fails.
    * @throws InvalidFormatException Thrown if a line does not hold term, count, and
-   *         source separated by tabs, with a non-negative count and a known source.
+   *         source separated by tabs, with a count in ASCII digits and a known source.
    * @throws IllegalArgumentException Thrown if {@code file} is {@code null}.
    */
   public static List<TermCount> readTsv(Path file)
@@ -136,23 +136,13 @@ public record TermCount(String term, long count, boolean fromDictionary) {
       final String term = line.substring(0, firstTab);
       final String countText = line.substring(firstTab + 1, secondTab);
       final String source = line.substring(secondTab + 1);
-      final long count;
-      try {
-        count = Long.parseLong(countText);
-      } catch (NumberFormatException e) {
-        throw new InvalidFormatException(
-            "Invalid count '" + countText + "' on line " + lineNumber + " of " + file);
-      }
+      final long count = parseCount(countText, lineNumber, file);
       final boolean fromDictionary = switch (source) {
         case SOURCE_DICTIONARY -> true;
         case SOURCE_CORPUS -> false;
         default -> throw new InvalidFormatException(
             "Unknown source '" + source + "' on line " + lineNumber + " of " + file);
       };
-      if (count < 0) {
-        throw new InvalidFormatException(
-            "Negative count on line " + lineNumber + " of " + file);
-      }
       try {
         terms.add(new TermCount(term, count, fromDictionary));
       } catch (IllegalArgumentException e) {
@@ -161,5 +151,40 @@ public record TermCount(String term, long count, boolean fromDictionary) {
       }
     });
     return terms;
+  }
+
+  /**
+   * Parses one count cell: a whole number in ASCII digits, as {@link #writeTsv} writes it.
+   *
+   * @param text       The cell.
+   * @param lineNumber The line number, for the error message.
+   * @param file       The file, for the error message.
+   * @return The count.
+   * @throws InvalidFormatException Thrown if the cell is not ASCII digits only or the value
+   *     exceeds a {@code long}.
+   */
+  private static long parseCount(String text, int lineNumber, Path file)
+      throws InvalidFormatException {
+    // The interchange format writes counts with Long.toString, which uses ASCII digits.
+    if (text.isEmpty() || StringUtil.endOfAsciiDigits(text, 0) != text.length()) {
+      throw invalidCount(text, lineNumber, file);
+    }
+    try {
+      return Long.parseLong(text);
+    } catch (NumberFormatException e) {
+      throw invalidCount(text, lineNumber, file);
+    }
+  }
+
+  /**
+   * {@return the exception for a malformed count cell}
+   *
+   * @param text       The cell.
+   * @param lineNumber The line number.
+   * @param file       The file.
+   */
+  private static InvalidFormatException invalidCount(String text, int lineNumber, Path file) {
+    return new InvalidFormatException(
+        "Invalid count '" + text + "' on line " + lineNumber + " of " + file);
   }
 }
