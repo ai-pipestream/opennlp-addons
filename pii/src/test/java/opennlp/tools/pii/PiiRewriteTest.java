@@ -49,7 +49,9 @@ class PiiRewriteTest {
   }
 
   /**
-   * Enumerates zero, one and two non-overlapping replacements for each source text.
+   * Enumerates zero, one and two non-overlapping replacements for each source text. A
+   * span that cuts a supplementary character is replaced with the complete character, so
+   * 2 spans are only paired when they stay apart after that extension.
    *
    * @return The text, ordered replacement spans and rewriting method.
    */
@@ -58,18 +60,15 @@ class PiiRewriteTest {
     for (final String text : List.of("", "abcdefgh", "\uD83D\uDE00abc\uD835\uDD52")) {
       final List<List<Span>> plans = new ArrayList<>();
       plans.add(List.of());
-      // Replacements on code point boundaries; cut characters have their own test.
       for (int start = 0; start < text.length(); start++) {
         for (int end = start + 1; end <= text.length(); end++) {
-          if (cutsCharacter(text, start) || cutsCharacter(text, end)) {
-            continue;
-          }
           final Span first = new Span(start, end);
           plans.add(List.of(first));
           for (int nextStart = end; nextStart < text.length(); nextStart++) {
             for (int nextEnd = nextStart + 1; nextEnd <= text.length(); nextEnd++) {
-              if (!cutsCharacter(text, nextStart) && !cutsCharacter(text, nextEnd)) {
-                plans.add(List.of(first, new Span(nextStart, nextEnd)));
+              final Span next = new Span(nextStart, nextEnd);
+              if (replaced(text, first).getEnd() <= replaced(text, next).getStart()) {
+                plans.add(List.of(first, next));
               }
             }
           }
@@ -82,6 +81,19 @@ class PiiRewriteTest {
       }
     }
     return cases.stream();
+  }
+
+  /**
+   * Extends a span that cuts a supplementary character to the complete character, as
+   * {@link PiiRewrite} replaces it.
+   *
+   * @param text The text.
+   * @param span The mention span.
+   * @return The replaced range.
+   */
+  private static Span replaced(String text, Span span) {
+    return new Span(cutsCharacter(text, span.getStart()) ? span.getStart() - 1 : span.getStart(),
+        cutsCharacter(text, span.getEnd()) ? span.getEnd() + 1 : span.getEnd());
   }
 
   /**
@@ -99,14 +111,16 @@ class PiiRewriteTest {
    * Checks all source offsets and spans, including empty spans inside replacements.
    *
    * @param text The original text.
-   * @param spans The replacement locations.
+   * @param mentionSpans The mention spans; one that cuts a supplementary character is
+   *                     replaced with the complete character.
    * @param mode The rewriting method.
    */
   @ParameterizedTest
   @MethodSource("replacements")
-  void testEverySourceSpan(String text, List<Span> spans, Mode mode) {
-    final List<PiiMention> mentions = spans.stream()
+  void testEverySourceSpan(String text, List<Span> mentionSpans, Mode mode) {
+    final List<PiiMention> mentions = mentionSpans.stream()
         .map(span -> new PiiMention(span, TYPE, "value" + span.getStart())).toList();
+    final List<Span> spans = mentionSpans.stream().map(span -> replaced(text, span)).toList();
     final PiiRewrite rewrite = rewrite(text, mentions, mode);
     final PiiRewrite reversed = rewrite(text, mentions.reversed(), mode);
     Assertions.assertEquals(rewrite.text(), reversed.text());
