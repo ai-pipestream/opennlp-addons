@@ -29,7 +29,7 @@
 
 	<artifactId>morfologik-fsa</artifactId>
 	<name>Apache OpenNLP morfologik-fsa</name>
-	<description>morfologik-fsa components for OpenNLP documents.</description>
+	<description>OpenNLP lemmatizers that read Morfologik FSA5 and CFSA2 dictionaries and PoliMorf tables without a third-party dependency.</description>
 	<packaging>jar</packaging>
 
 	<dependencies>

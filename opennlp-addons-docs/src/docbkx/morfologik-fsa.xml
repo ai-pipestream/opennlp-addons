@@ -1,168 +1,378 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE chapter PUBLIC "-//OASIS//DTD DocBook XML 5.0//EN"
-"http://docbook.org/xml/5.0/dtd/docbook.dtd"[
-]>
-<!-- Licensed to the Apache Software Foundation (ASF) under one or more contributor
-	license agreements. See the NOTICE file distributed with this work for additional
-	information regarding copyright ownership. The ASF licenses this file to
-	you under the Apache License, Version 2.0 (the "License"); you may not use
-	this file except in compliance with the License. You may obtain a copy of
-	the License at http://www.apache.org/licenses/LICENSE-2.0 Unless required
-	by applicable law or agreed to in writing, software distributed under the
-	License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS
-	OF ANY KIND, either express or implied. See the License for the specific
-	language governing permissions and limitations under the License. -->
+"http://docbook.org/xml/5.0/dtd/docbook.dtd">
+<!--
+   Licensed to the Apache Software Foundation (ASF) under one
+   or more contributor license agreements. See the NOTICE file
+   distributed with this work for additional information regarding
+   copyright ownership. The ASF licenses this file to You under the
+   Apache License, Version 2.0 (the "License"); you may not use this
+   file except in compliance with the License. You may obtain a copy of
+   the License at
 
-<chapter xml:id="addons.morfologik-fsa" xmlns:xlink="http://www.w3.org/1999/xlink">
-<title>Morphological dictionary readers</title>
-<para>Stored forms and query tokens use <code>StringUtil.toLowerCase</code>
-code-point conversion. This maps dotted capital I to i and capital sigma to
-small sigma without contextual casing. Input-conversion replacements are
-lower-cased again before lookup; tags and lemmas keep their original case.</para>
-		<section xml:id="tools.lemmatizer.polimorf">
-			<title>Dictionary lemmatization from PoliMorf tables</title>
-			<para>
-				<code>DictionaryLemmatizer</code> reads a <code>word</code>, <code>postag</code>,
-				<code>lemma</code> table. Many published morphological dictionaries use the opposite
-				column order, one <code>surfaceForm</code>, <code>lemma</code>, <code>tag</code> row
-				per entry. This is the layout of PoliMorf, the successor grammatical dictionary of
-				Polish, which is released under a permissive BSD 2-Clause license, and it is also
-				what exporting a morfologik dictionary to text produces.
-				<code>PoliMorfDictionaryReader</code> adapts such a table into a
-				<code>DictionaryLemmatizer</code>: it re-orders the columns, lower-cases each surface
-				form to match the case-insensitive lookup, and merges every lemma listed for the same
-				form and tag into one entry. The dictionary data is supplied by the caller and never
-				bundled. <code>PoliMorfDictionaryReaderUsageExampleTest</code> asserts the behavior
-				shown here over a small in-repo table in this format:
-				<programlisting language="java"><![CDATA[
-// surfaceForm<TAB>lemma<TAB>tag, one row per entry
+     http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing,
+   software distributed under the License is distributed on an
+   "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+   KIND, either express or implied. See the License for the
+   specific language governing permissions and limitations
+   under the License.
+-->
+<chapter xml:id="addons.morfologik-fsa" xmlns="http://docbook.org/ns/docbook"
+    xmlns:xlink="http://www.w3.org/1999/xlink">
+  <title>Morphological dictionary readers</title>
+  <para>The <code>morfologik-fsa</code> add-on lemmatizes text with morphological dictionaries
+        compiled by <link xlink:href="https://github.com/morfologik/morfologik-stemming">Morfologik</link>,
+        stored as FSA5 or CFSA2 automata in a <code>.dict</code> file with <code>.info</code>
+        metadata, and with tab-separated PoliMorf tables. It reads these files itself and adds no
+        third-party dependency; OpenNLP's <code>opennlp-morfologik</code> extension uses the
+        Morfologik library instead. The classes are in the package
+        <code>opennlp.morfologik.fsa</code>. No dictionary data is bundled: dictionaries are
+        supplied by the caller under their own licenses.</para>
+  <programlisting language="xml"><![CDATA[<dependency>
+  <groupId>org.apache.opennlp.addons</groupId>
+  <artifactId>morfologik-fsa</artifactId>
+  <version>${opennlp-addons.version}</version>
+</dependency>]]></programlisting>
+  <para>Choose the class by how the dictionary should be held:</para>
+  <itemizedlist>
+    <listitem>
+      <para><code>MorfologikDictionary</code> and <code>MorfologikLemmatizer</code> look words up
+            in the automaton itself, so the heap holds the automaton bytes and nothing per entry
+            (<xref linkend="tools.lemmatizer.morfologik.lookup"/>).</para>
+    </listitem>
+    <listitem>
+      <para><code>MorfologikDictionaryReader</code> expands every entry into a core
+            <code>DictionaryLemmatizer</code> (<xref linkend="tools.lemmatizer.morfologik"/>).</para>
+    </listitem>
+    <listitem>
+      <para><code>PoliMorfDictionaryReader</code> reads a tab-separated table into a
+            <code>DictionaryLemmatizer</code> (<xref linkend="tools.lemmatizer.polimorf"/>).</para>
+    </listitem>
+    <listitem>
+      <para><code>FsaSequenceReader</code> lists the byte sequences of any FSA5 or CFSA2 automaton
+            (<xref linkend="tools.lemmatizer.morfologik.automaton"/>).</para>
+    </listitem>
+  </itemizedlist>
+
+  <section xml:id="tools.lemmatizer.morfologik.lookup">
+    <title>Looking words up in the automaton</title>
+    <para><code>MorfologikDictionary.read</code> takes the <code>.dict</code> automaton and its
+          <code>.info</code> metadata and keeps only the automaton bytes. A lookup walks the form
+          and the field separator arc by arc and decodes only that form's entries, so the heap does
+          not grow with the number of entries. This suits large dictionaries such as PoliMorf.
+          <code>lookup</code> returns every lemma and tag of a form as
+          <code>MorfologikWordData</code>, in the stored order; an entry stored without a tag has an
+          empty tag. Forms are compared as written, after any
+          <code>fsa.dict.input-conversion</code> rules. A form holding the separator, or one the
+          dictionary charset cannot encode, has no entries. An entry that does not decode, because
+          its encoded base removes bytes the form does not have or its lemma or tag is not valid in
+          the charset, causes <code>UncheckedIOException</code> whose cause is an
+          <code>InvalidFormatException</code> naming the form.</para>
+    <para><code>MorfologikLemmatizer</code> implements <code>Lemmatizer</code> over a
+          <code>MorfologikDictionary</code>. It looks a token up as written, then lower-cased, then
+          lower-cased with the first code point in title case, and then the same three forms of the
+          token composed to Unicode normalization form NFC
+          (<xref linkend="tools.lemmatizer.morfologik.unicode"/>). The first form with an entry for
+          the tag gives the lemmas. A token without a lemma for its tag gets <code>O</code>, as
+          <code>DictionaryLemmatizer</code> gives it. The array method returns the first lemma of
+          each token, the list method all of them, and <code>lemmas(String)</code> lists the lemmas
+          of a word under every tag, for pipelines without part-of-speech tags. Both classes are
+          immutable and may be shared by threads.</para>
+    <para>The example dictionary holds <code>mice</code> (lemma <code>mouse</code>, tag
+          <code>NN</code>), <code>axes</code> (lemmas <code>axe</code> and <code>axis</code>, tag
+          <code>NNS</code>), <code>led</code> (lemma <code>lead</code>, tag <code>VBD</code>) and
+          <code>Warszawy</code> (lemma <code>Warszawa</code>, tag <code>subst:sg:gen:f</code>),
+          among others:</para>
+    <programlisting language="java"><![CDATA[// dict is a .dict automaton stream, info is its .info metadata stream
+MorfologikDictionary dictionary = MorfologikDictionary.read(dict, info);
+dictionary.lookup("axes");
+// [MorfologikWordData[lemma=axe, tag=NNS], MorfologikWordData[lemma=axis, tag=NNS]]
+dictionary.lookup("Mice");  // [], forms are compared as written
+
+MorfologikLemmatizer lemmatizer = new MorfologikLemmatizer(dictionary);
+lemmatizer.lemmatize(new String[] {"Mice", "warszawy", "birds"},
+    new String[] {"NN", "subst:sg:gen:f", "NNS"});      // ["mouse", "Warszawa", "O"]
+lemmatizer.lemmatize(List.of("axes"), List.of("NNS"));  // [["axe", "axis"]]
+lemmatizer.lemmas("Led");                               // ["lead"]]]></programlisting>
+    <para>The example is checked by <code>MorfologikLemmatizerUsageExampleTest</code>.</para>
+  </section>
+
+  <section xml:id="tools.lemmatizer.morfologik">
+    <title>Expanding a dictionary into a DictionaryLemmatizer</title>
+    <para><code>MorfologikDictionaryReader</code> reads the same FSA5 and CFSA2
+          <code>.dict</code> files into a core <code>DictionaryLemmatizer</code>. Supply the
+          <code>.info</code> metadata, or name the separator byte, the base-form encoder and the
+          charset. Only the metadata form applies <code>fsa.dict.input-conversion</code>. Neither
+          stream is closed.</para>
+    <para>Loading expands every entry into an in-memory lookup map, and lookups use that map, not
+          the automaton. Allow heap for the decoded forms, tags and lemmas, plus temporary
+          collections during loading; the size of the <code>.dict</code> file does not indicate the
+          heap required. Use <code>MorfologikDictionary</code> to look words up in the automaton
+          instead.</para>
+    <para>Stored forms and query tokens are composed to NFC and lower-cased, so lookup ignores
+          case and normalization. Tags and lemmas keep their decoded contents, including
+          <code>#</code>, tabs and line breaks, and empty fields are kept. Reachable nodes and arcs
+          are checked on load: bytes that are not an FSA5 or CFSA2 automaton, truncated data,
+          invalid addresses, unsupported format flags and cycles cause
+          <code>InvalidFormatException</code>, and so does an entry that does not decode; its
+          message names the entry by its position in stored order, counted from 1, for example
+          <code>malformed morfologik entry 1: has no separator</code>. Traversal keeps a stack per
+          call instead of recursing, so paths longer than 8192 bytes and nodes whose arcs are
+          shared by several forms are read.</para>
+    <programlisting language="java"><![CDATA[// dict is a .dict automaton stream, info is its .info metadata stream
+DictionaryLemmatizer lemmatizer = MorfologikDictionaryReader.read(dict, info);
+lemmatizer.lemmatize(new String[] {"Mice", "WARSZAWY"},
+    new String[] {"NN", "subst:sg:gen:f"});             // ["mouse", "Warszawa"]
+lemmatizer.lemmatize(List.of("axes"), List.of("NNS"));  // [["axe", "axis"]]
+
+// plain is a .dict stream without metadata: '+' separator, SUFFIX encoder, ISO-8859-1
+DictionaryLemmatizer english = MorfologikDictionaryReader.read(
+    plain, (byte) '+', BaseFormEncoding.SUFFIX, StandardCharsets.ISO_8859_1);
+english.lemmatize(new String[] {"cats", "dogs"}, new String[] {"NNS", "NNS"});  // ["cat", "dog"]]]></programlisting>
+    <para>The example is checked by <code>MorfologikDictionaryReaderUsageExampleTest</code>.</para>
+  </section>
+
+  <section xml:id="tools.lemmatizer.morfologik.metadata">
+    <title>The .info metadata</title>
+    <para>The <code>.info</code> file is a Java properties file in UTF-8, whatever the
+          dictionary's charset; a byte order mark at its start is skipped, and Java escapes such
+          as <code>\uFB03</code> are allowed. <code>MorfologikDictionary</code> and
+          <code>MorfologikDictionaryReader</code> read these keys:</para>
+    <itemizedlist>
+      <listitem>
+        <para><code>fsa.dict.separator</code>: the field separator, one character that encodes as
+              one byte in the dictionary charset. For example, <code>€</code> is byte
+              <code>0x80</code> in windows-1252 but cannot separate fields in a UTF-8
+              dictionary.</para>
+      </listitem>
+      <listitem>
+        <para><code>fsa.dict.encoding</code>: the charset of the dictionary bytes, any name Java
+              supports.</para>
+      </listitem>
+      <listitem>
+        <para><code>fsa.dict.encoder</code>: <code>NONE</code>, <code>SUFFIX</code>,
+              <code>PREFIX</code> or <code>INFIX</code>, in any case and with surrounding spaces
+              ignored, as Morfologik reads it
+              (<xref linkend="tools.lemmatizer.morfologik.encoders"/>).</para>
+      </listitem>
+      <listitem>
+        <para><code>fsa.dict.input-conversion</code>, optional: substitutions applied to query
+              tokens before lookup.</para>
+      </listitem>
+    </itemizedlist>
+    <para>Other keys, such as the speller settings and <code>fsa.dict.output-conversion</code>,
+          which changes only the surface form Morfologik reports, do not change lemmatizer
+          results. Metadata that is not valid UTF-8, misses a required key or has an invalid value
+          causes <code>InvalidFormatException</code> before the dictionary is read. A message
+          about a key names it, for example
+          <code>fsa.dict.separator must be a single character: '++'</code>.</para>
+    <para>The input conversion is a comma-separated list of pairs, each an input string and its
+          replacement separated by one space. The pairs apply in order, each to every
+          non-overlapping occurrence from left to right, so text inserted by a pair is seen only by
+          later pairs; either string may have any length. <code>MorfologikDictionary</code> applies
+          them to the form as written, and <code>MorfologikLemmatizer</code> passes each case
+          variant through them. <code>MorfologikDictionaryReader</code> lower-cases the token
+          first, then applies the pairs, then composes the result to NFC and lower-cases it again.
+          Tags, stored forms and lemmas are not converted. A pair without exactly one space, or an
+          input string listed twice, causes <code>InvalidFormatException</code>. This metadata
+          expands the ligature U+FB03 to <code>ffi</code> and turns the apostrophe U+2019 into an
+          ASCII apostrophe:</para>
+    <screen><![CDATA[fsa.dict.separator=+
+fsa.dict.encoding=UTF-8
+fsa.dict.encoder=SUFFIX
+fsa.dict.input-conversion=\uFB03 ffi, \u2019 ']]></screen>
+    <programlisting language="java"><![CDATA[// dict holds can't+A+MD and office+A+NN, info is the metadata above
+String[] tokens = {"can\u2019t", "O\uFB03ce"};
+String[] tags = {"MD", "NN"};
+MorfologikDictionaryReader.read(dict, info).lemmatize(tokens, tags);  // ["can't", "office"]
+
+// the same files, opened again
+new MorfologikLemmatizer(MorfologikDictionary.read(dict, info))
+    .lemmatize(tokens, tags);                                          // ["can't", "office"]]]></programlisting>
+    <para>The example is checked by <code>MorfologikDictionaryReaderUsageExampleTest</code>.</para>
+  </section>
+
+  <section xml:id="tools.lemmatizer.morfologik.encoders">
+    <title>Base-form encoders</title>
+    <para>An entry of a Morfologik dictionary is <code>form SEP encodedBase SEP tag</code>, and the
+          tag with its separator may be missing. The encoded base stores the lemma relative to the
+          form: it starts with control bytes, each a count or position plus <code>'A'</code> modulo
+          256, followed by bytes to append.</para>
+    <itemizedlist>
+      <listitem>
+        <para><code>NONE</code>: no control bytes; the encoded base is the lemma.</para>
+      </listitem>
+      <listitem>
+        <para><code>SUFFIX</code> (<code>K</code>): drop <code>K</code> bytes from the end of the
+              form, then append.</para>
+      </listitem>
+      <listitem>
+        <para><code>PREFIX</code> (<code>P</code>, <code>K</code>): drop <code>P</code> bytes from
+              the start and <code>K</code> from the end of the form, then append.</para>
+      </listitem>
+      <listitem>
+        <para><code>INFIX</code> (<code>I</code>, <code>L</code>, <code>K</code>): drop
+              <code>L</code> bytes at offset <code>I</code> and <code>K</code> from the end of the
+              form, then append.</para>
+      </listitem>
+    </itemizedlist>
+    <informaltable frame="all">
+      <tgroup cols="4" align="left" colsep="1" rowsep="1">
+        <thead>
+          <row>
+            <entry>Encoder</entry>
+            <entry>Form</entry>
+            <entry>Encoded base</entry>
+            <entry>Lemma</entry>
+          </row>
+        </thead>
+        <tbody>
+          <row>
+            <entry><code>NONE</code></entry>
+            <entry><code>cats</code></entry>
+            <entry><code>cat</code></entry>
+            <entry><code>cat</code></entry>
+          </row>
+          <row>
+            <entry><code>SUFFIX</code></entry>
+            <entry><code>mice</code></entry>
+            <entry><code>Douse</code></entry>
+            <entry><code>mouse</code></entry>
+          </row>
+          <row>
+            <entry><code>SUFFIX</code></entry>
+            <entry><code>Häuser</code></entry>
+            <entry><code>Gaus</code></entry>
+            <entry><code>Haus</code></entry>
+          </row>
+          <row>
+            <entry><code>PREFIX</code></entry>
+            <entry><code>gemacht</code></entry>
+            <entry><code>CBen</code></entry>
+            <entry><code>machen</code></entry>
+          </row>
+          <row>
+            <entry><code>INFIX</code></entry>
+            <entry><code>aufgemacht</code></entry>
+            <entry><code>DCBen</code></entry>
+            <entry><code>aufmachen</code></entry>
+          </row>
+        </tbody>
+      </tgroup>
+    </informaltable>
+    <para>Counts and offsets are bytes in the dictionary charset, not characters: in UTF-8,
+          <code>Häuser</code> loses six bytes after <code>H</code>, because <code>ä</code> takes
+          two. A removal count of 255 replaces the complete form with the appended bytes; an infix
+          offset of 255 is an ordinary offset. A control byte may equal the separator: the
+          separator before the tag is searched after the control bytes, as Morfologik searches it.
+          The appended bytes and the form cannot hold the separator, so in a multi-byte charset
+          whose characters may contain the separator byte, such as Shift_JIS or GBK with an ASCII
+          separator, entries with such characters cannot be decoded. Missing control bytes and
+          removals that overlap or exceed the form cause <code>InvalidFormatException</code> when
+          a dictionary is expanded, and <code>UncheckedIOException</code> when the form is looked
+          up in the automaton.</para>
+    <para>The rows of the table are checked by
+          <code>MorfologikDictionaryReaderUsageExampleTest</code>.</para>
+  </section>
+
+  <section xml:id="tools.lemmatizer.morfologik.unicode">
+    <title>Case, normalization and charsets</title>
+    <para>A dictionary may use any charset Java supports in which its separator is one byte, for
+          example ISO-8859-2 for Polish, windows-1251 for Russian or UTF-8. Lookups encode the token
+          in that charset; a token with a character the charset cannot encode has no entries.</para>
+    <para><code>MorfologikLemmatizer</code> maps case by code point with
+          <code>StringUtil.toLowerCase</code> and <code>Character.toTitleCase</code>, independent of
+          the default locale, so <code>MICE</code> finds <code>mice</code> under a Turkish default
+          locale too, and letters outside the Basic Multilingual Plane, such as Deseret, are mapped
+          like any other. The title case of a first code point is not always its upper case: the
+          Croatian digraph U+01C4 has the title case U+01C5. Tokens are also tried composed to NFC,
+          so a token spelled with combining marks finds the precomposed dictionary form.
+          <code>MorfologikDictionaryReader</code> and <code>PoliMorfDictionaryReader</code> compose
+          and lower-case both the stored forms and the query tokens, so they ignore case and
+          canonical equivalence altogether, for example between U+212B ANGSTROM SIGN and U+00C5,
+          or between Hangul syllables and conjoining jamo.</para>
+    <para>In the example the first Polish token is written in capitals and the second in capitals
+          with the combining marks U+0307 and U+0301 after Z and O; both find their lower-case
+          entries.</para>
+    <programlisting language="java"><![CDATA[// polish reads a dictionary whose .info declares fsa.dict.encoding=ISO-8859-2
+polish.lemmatize(new String[] {"\u0141ODZI", "Z\u0307O\u0301\u0141WIA"},
+    new String[] {"subst:sg:gen:f", "subst:sg:gen:m2"});
+// ["\u0141\u00f3d\u017a", "\u017c\u00f3\u0142w"]
+polish.lemmas("\u0434\u043e\u043c");    // [], ISO-8859-2 has no Cyrillic letters
+
+// russian reads a windows-1251 dictionary
+russian.lemmas("\u0415\u0416\u0418");   // ["\u0451\u0436"]
+
+// names reads a UTF-8 dictionary holding the form \u01c5akarta
+names.lemmas("\u01c4AKARTA");          // ["\u01c5akarta"]]]></programlisting>
+    <para>The example is checked by <code>MorfologikLemmatizerUsageExampleTest</code>.</para>
+  </section>
+
+  <section xml:id="tools.lemmatizer.polimorf">
+    <title>Dictionary lemmatization from PoliMorf tables</title>
+    <para><code>DictionaryLemmatizer</code> reads a <code>word</code>, <code>postag</code>,
+          <code>lemma</code> table. Many published morphological dictionaries use another column
+          order, one <code>surfaceForm</code>, <code>lemma</code>, <code>tag</code> row per entry.
+          This is the layout of PoliMorf, the successor grammatical dictionary of Polish, which is
+          released under the BSD 2-Clause license. <code>PoliMorfDictionaryReader</code> adapts
+          such a table into a <code>DictionaryLemmatizer</code>: it reorders the columns, composes
+          each surface form to NFC and lower-cases it to match the case-insensitive lookup, and
+          merges every lemma listed for the same form and tag into one entry, in first-seen order.
+          A compiled Morfologik <code>.dict</code> file is read with
+          <code>MorfologikDictionaryReader</code> or <code>MorfologikDictionary</code>
+          instead.</para>
+    <programlisting language="java"><![CDATA[// surfaceForm<TAB>lemma<TAB>tag, one row per entry
 String table = "psa\tpies\tsubst:sg:gen:m2\n"
     + "psy\tpies\tsubst:pl:nom:m2\n"
     + "kota\tkot\tsubst:sg:gen:m2\n";
 
-Lemmatizer lemmatizer = PoliMorfDictionaryReader.read(
+DictionaryLemmatizer lemmatizer = PoliMorfDictionaryReader.read(
     new ByteArrayInputStream(table.getBytes(StandardCharsets.UTF_8)));
 
-lemmatizer.lemmatize(new String[] {"psa"}, new String[] {"subst:sg:gen:m2"});   // ["pies"]
-lemmatizer.lemmatize(new String[] {"Psa"}, new String[] {"subst:sg:gen:m2"});   // ["pies"], case-insensitive
-lemmatizer.lemmatize(new String[] {"psa"}, new String[] {"adj:sg:nom:m2:pos"}); // ["O"], tag miss]]>
-				</programlisting>
-			</para>
-			<para>
-				Distinct lemmas for a form and tag retain their first-seen order. A
-				<code>#</code> is part of a lemma, not a separator: an entry
-				<code>csharp&#x9;C#&#x9;NNP</code> returns <code>C#</code>, not <code>C</code>.
-				Empty lemma and tag fields are retained; columns after the tag are ignored.
-				Malformed entries and invalid character data cause <code>IOException</code>.
-			</para>
-		</section>
-		<section xml:id="tools.lemmatizer.morfologik">
-			<title>Reading morfologik dictionaries</title>
-			<para>
-				<code>MorfologikDictionaryReader</code> loads FSA5 and CFSA2
-				<code>.dict</code> files into a <code>DictionaryLemmatizer</code>, without a
-				third-party dependency. Supply a dictionary and <code>.info</code> metadata
-				file, or specify the separator, character encoding and base-form encoder
-				explicitly. Dictionary data is not bundled with OpenNLP.
-			</para>
-			<para>
-				Loading expands every entry into an in-memory lookup map. Subsequent
-				lookups use that map, not the compressed automaton. Allow heap for decoded
-				forms, tags and lemmas, plus temporary collections during loading.
-				Compressed file size alone does not indicate the heap required. To look
-				words up in the automaton instead, use <code>MorfologikDictionary</code>.
-			</para>
-			<para>
-				The metadata file is UTF-8, regardless of the dictionary's encoding.
-				It must declare <code>fsa.dict.separator</code>, <code>fsa.dict.encoding</code>
-				and <code>fsa.dict.encoder</code>. The separator character must encode as
-				a single byte in the dictionary's charset. For example, <code>€</code>
-				is byte <code>0x80</code> in Windows-1252 but cannot be a UTF-8 dictionary
-				separator. Invalid separator definitions cause <code>IllegalArgumentException</code>.
-				Surrounding spaces in encoder names are ignored.
-			</para>
-			<para>
-				Optional <code>fsa.dict.input-conversion</code> metadata supplies ordered
-				string substitutions for query tokens. Each comma-separated entry uses a single
-				space between the input and replacement strings. For example:
-				<screen>fsa.dict.input-conversion=\uFB03 ffi, \u2019 '</screen>
-				This expands the U+FB03 ligature to <code>ffi</code> and converts a
-				typographic apostrophe to an ASCII apostrophe, allowing <code>can’t</code>
-				to match <code>can't</code>.
-			</para>
-			<para>
-				Query tokens are lower-cased before substitution. Rules apply in order to
-				non-overlapping matches; text inserted by a rule is considered only by later rules.
-				Lookup remains case-insensitive after substitution. Tags, stored forms and lemmas
-				are not substituted. Invalid pairs and duplicate input strings cause
-				<code>IllegalArgumentException</code> before the dictionary is read.
-				Spelling options and output-display conversions do not change lemmatizer results.
-			</para>
-			<para>
-				Decoded tags and lemmas retain characters such as
-				<code>#</code>, tabs and line breaks. Forms are lower-cased to match
-				lookup. Empty fields are retained. Invalid character data in a decoded
-				field, or invalid UTF-8 metadata, causes <code>IOException</code>.
-			</para>
-			<para>
-				Reachable nodes and arcs are checked on load. Truncated data, invalid
-				addresses, unsupported format flags and cycles cause <code>IOException</code>.
-				Traversal uses a per-call stack without recursive calls. Paths exceeding
-				8192 bytes and nodes with shared outgoing arcs are supported.
-			</para>
-			<para>
-				The supported encoders are <code>NONE</code>, <code>SUFFIX</code>,
-				<code>PREFIX</code> and <code>INFIX</code>. Removal counts use bytes, not
-				characters. Encoded control values wrap modulo 256; a removal count of 255
-				replaces the complete surface form. Control bytes equal to the separator are
-				part of the encoded base, not field boundaries. Incomplete controls and
-				overlapping or out-of-range removals cause <code>IOException</code> on load.
-			</para>
-			<para>
-				For a dictionary containing <code>mice</code> with tag <code>NN</code> and
-				lemma <code>mouse</code>:
-				<programlisting language="java"><![CDATA[
-// dict is a .dict automaton stream, info is its .info metadata stream
-Lemmatizer lemmatizer = MorfologikDictionaryReader.read(dict, info);
+lemmatizer.lemmatize(new String[] {"psa", "Psa", "psa"},
+    new String[] {"subst:sg:gen:m2", "subst:sg:gen:m2", "adj:sg:nom:m2:pos"});
+// ["pies", "pies", "O"]: lookup ignores case, and a tag miss gives O]]></programlisting>
+    <para>The example is checked by <code>PoliMorfDictionaryReaderUsageExampleTest</code>.</para>
+    <para>The table is UTF-8 unless a charset is passed to
+          <code>read(InputStream, Charset)</code>. A byte order mark at its start is skipped, blank
+          lines are skipped, and the stream is read to its end and not closed. A <code>#</code> is
+          part of a lemma, not a separator: an entry <code>csharp&#x9;C#&#x9;NNP</code> returns
+          <code>C#</code>, not <code>C</code>. Empty lemma and tag fields are kept; columns after
+          the tag are ignored. A line with fewer than three fields, or bytes the charset cannot
+          decode, cause <code>InvalidFormatException</code> naming the line, for example
+          <code>PoliMorf line 3 has fewer than 3 tab-separated fields: Token</code>.</para>
+  </section>
 
-lemmatizer.lemmatize(new String[] {"mice"}, new String[] {"NN"});  // ["mouse"]]]>
-				</programlisting>
-			</para>
-			<para>
-				Use <code>PoliMorfDictionaryReader</code> to load a tab-separated
-				PoliMorf table into a <code>DictionaryLemmatizer</code>.
-			</para>
-		</section>
-		<section xml:id="tools.lemmatizer.morfologik.lookup">
-			<title>Looking words up in the automaton</title>
-			<para>
-				<code>MorfologikDictionary</code> reads the same <code>.dict</code> and
-				<code>.info</code> files but keeps only the automaton bytes. A lookup walks the
-				form and the separator arc by arc and decodes only that form's entries, so the
-				heap does not grow with the number of entries. This suits large dictionaries
-				such as PoliMorf. <code>lookup</code> returns every lemma and tag of a form as
-				<code>MorfologikWordData</code>, in the stored order; an entry stored without a
-				tag has an empty tag. Forms are compared as written, after any
-				<code>fsa.dict.input-conversion</code> rules. A form holding the separator, or
-				one the dictionary charset cannot encode, has no entries.
-			</para>
-			<para>
-				<code>MorfologikLemmatizer</code> implements <code>Lemmatizer</code> over a
-				<code>MorfologikDictionary</code>. It looks a token up as written, then
-				lower-cased, then lower-cased with a title-case first letter, so
-				<code>MICE</code> finds <code>mice</code> and <code>warszawy</code> finds the
-				proper noun form <code>Warszawy</code>. A token without a lemma for its tag gets
-				<code>O</code>. <code>lemmas(String)</code> lists the lemmas of a word under
-				every tag, for pipelines without part-of-speech tags. Both classes are
-				immutable and may be shared by threads.
-				<programlisting language="java"><![CDATA[
-// dict is a .dict automaton stream, info is its .info metadata stream
-MorfologikLemmatizer lemmatizer =
-    new MorfologikLemmatizer(MorfologikDictionary.read(dict, info));
+  <section xml:id="tools.lemmatizer.morfologik.automaton">
+    <title>Reading the automaton</title>
+    <para><code>FsaSequenceReader.read</code> reads an FSA5 or CFSA2 automaton, choosing the format
+          by its version byte; <code>FSA5Reader.read</code> and <code>CFSA2Reader.read</code> read
+          one format. CFSA2 automata are read with or without the <code>NUMBERS</code> flag. The
+          stream is read to its end and not closed. <code>forEachSequence</code> passes every
+          accepted byte sequence to an action in the stored order, and <code>forEachSuffix</code>
+          passes the rest of every sequence that starts with a prefix; it walks the prefix arc by
+          arc, so its cost depends on the prefix and the matching sequences, not on the size of the
+          automaton. Each sequence is a fresh array. Readers are immutable and may be traversed by
+          several threads at once.</para>
+    <para>Bytes without the <code>\fsa</code> signature cause <code>InvalidFormatException</code>
+          with the message <code>not an FSA automaton: bad magic header</code>; other versions,
+          unrecognized CFSA2 flags and malformed reachable nodes cause it too, with a message
+          naming the problem.</para>
+    <programlisting language="java"><![CDATA[// dict holds cat+A+NN, cats+B+NNS, dogs+B+NNS and mice+Douse+NN in ISO-8859-1
+FsaSequenceReader automaton = FsaSequenceReader.read(dict);
 
-lemmatizer.lemmatize(new String[] {"Mice"}, new String[] {"NN"});  // ["mouse"]
-lemmatizer.lemmas("axes");                                         // ["axe", "axis"]]]>
-				</programlisting>
-			</para>
-		</section>
+List<String> sequences = new ArrayList<>();
+automaton.forEachSequence(
+    bytes -> sequences.add(new String(bytes, StandardCharsets.ISO_8859_1)));
+// [cat+A+NN, cats+B+NNS, dogs+B+NNS, mice+Douse+NN]
+
+List<String> suffixes = new ArrayList<>();
+automaton.forEachSuffix("cat".getBytes(StandardCharsets.ISO_8859_1),
+    bytes -> suffixes.add(new String(bytes, StandardCharsets.ISO_8859_1)));
+// [+A+NN, s+B+NNS]]]></programlisting>
+    <para>The example is checked by <code>FsaSequenceReaderUsageExampleTest</code>, over the same
+          dictionary in both formats.</para>
+  </section>
 </chapter>

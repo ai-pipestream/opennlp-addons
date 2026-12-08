@@ -17,28 +17,57 @@ limitations under the License.
 
 # morfologik-fsa
 
-Optional OpenNLP components, published as `org.apache.opennlp.addons:morfologik-fsa`.
+OpenNLP lemmatizers backed by morphological dictionaries compiled by
+[Morfologik](https://github.com/morfologik/morfologik-stemming) and by
+tab-separated PoliMorf tables. The module reads the FSA5 and CFSA2 automaton
+formats itself and adds no third-party dependency. It is published as
+`org.apache.opennlp.addons:morfologik-fsa`, in the package
+`opennlp.morfologik.fsa`.
 
-Build and run the module tests from the repository root:
+## What it does
+
+- `MorfologikDictionary` looks forms up in a `.dict` automaton with its `.info`
+  metadata, so the heap holds the automaton bytes and nothing per entry, and
+  `MorfologikLemmatizer` lemmatizes through it, with or without part-of-speech
+  tags. Tokens are tried as written, lower-cased, with a title-case first code
+  point, and composed to NFC.
+- `MorfologikDictionaryReader` expands a `.dict` file, with its `.info`
+  metadata or with an explicit separator, encoder and charset, into a core
+  `DictionaryLemmatizer`.
+- `PoliMorfDictionaryReader` reads a `surfaceForm<TAB>lemma<TAB>tag` table into
+  a `DictionaryLemmatizer`.
+- `FsaSequenceReader`, `FSA5Reader` and `CFSA2Reader` list the byte sequences
+  of an automaton, all of them or those after a prefix.
+
+The readers decode the `NONE`, `SUFFIX`, `PREFIX` and `INFIX` base-form
+encoders, apply `fsa.dict.input-conversion`, and read dictionaries in any
+charset in which the separator is one byte. Malformed automata, metadata,
+entries and tables cause `InvalidFormatException`. No dictionary data is
+bundled.
+
+```java
+// dict is a .dict automaton stream, info is its .info metadata stream
+MorfologikLemmatizer lemmatizer =
+    new MorfologikLemmatizer(MorfologikDictionary.read(dict, info));
+
+lemmatizer.lemmatize(new String[] {"Mice"}, new String[] {"NN"});  // ["mouse"]
+lemmatizer.lemmas("axes");                                         // ["axe", "axis"]
+```
+
+## Documentation
+
+The chapter "Morphological dictionary readers" of the add-ons manual,
+[`opennlp-addons-docs/src/docbkx/morfologik-fsa.xml`](../opennlp-addons-docs/src/docbkx/morfologik-fsa.xml),
+covers each class with an example. The `*UsageExampleTest` classes in
+`src/test/java` check every example of the chapter.
+
+## Build
+
+From the repository root, build and test the module:
 
 ```sh
 mvn -pl morfologik-fsa -am verify -Dopennlp.forkCount=1
 ```
 
-The add-on builds against the OpenNLP core version set in the root pom.
-
-## What it does
-
-The module reads Morfologik FSA5 and CFSA2 automata without a third-party
-dependency:
-
-- `MorfologikDictionaryReader` expands a `.dict` and `.info` pair into a
-  core `DictionaryLemmatizer`, and `PoliMorfDictionaryReader` does the same for
-  tab-separated PoliMorf tables.
-- `MorfologikDictionary` looks forms up in the automaton itself, so the heap
-  does not grow with the number of entries, and `MorfologikLemmatizer`
-  lemmatizes through it, with or without part-of-speech tags. Both are
-  immutable and thread-safe.
-
-The manual chapter "Morphological dictionary readers" in `opennlp-addons-docs`
-covers each of them. No dictionary data is bundled.
+Add `opennlp-addons-docs` to `-pl` to build the manual as well. The module
+builds against the OpenNLP core version set in the root `pom.xml`.
