@@ -29,6 +29,7 @@ import java.util.Map;
 import java.util.Set;
 
 import opennlp.tools.util.InvalidFormatException;
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.wordnet.LexicalKnowledgeBase;
 import opennlp.tools.wordnet.Synset;
 import opennlp.tools.wordnet.WordNetPOS;
@@ -103,9 +104,7 @@ public final class WndbReader {
    * @throws IOException Thrown if reading a file fails.
    */
   public static LexicalKnowledgeBase read(Path directory) throws IOException {
-    if (directory == null) {
-      throw new IllegalArgumentException("directory must not be null");
-    }
+    ParamChecks.requireNonNullArg(directory, "directory");
     if (!Files.isDirectory(directory)) {
       throw new IllegalArgumentException(
           "directory does not exist or is not a directory: " + directory);

@@ -17,6 +17,7 @@
 package opennlp.wordnet;
 
 import opennlp.tools.commons.ThreadSafe;
+import opennlp.tools.util.ParamChecks;
 
 /**
  * One WN-LMF {@code Requires} declaration. It identifies another lexicon and the required
@@ -35,11 +36,7 @@ public record WnLmfDependency(String ref, String version) {
    * @throws IllegalArgumentException Thrown if a component is {@code null} or empty.
    */
   public WnLmfDependency {
-    if (ref == null || ref.isEmpty()) {
-      throw new IllegalArgumentException("ref must not be null or empty");
-    }
-    if (version == null || version.isEmpty()) {
-      throw new IllegalArgumentException("version must not be null or empty");
-    }
+    ParamChecks.requireNonEmpty(ref, "ref");
+    ParamChecks.requireNonEmpty(version, "version");
   }
 }

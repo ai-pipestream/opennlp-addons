@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import opennlp.tools.lemmatizer.Lemmatizer;
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.StringUtil;
 import opennlp.tools.wordnet.LexicalKnowledgeBase;
 import opennlp.tools.wordnet.WordNetPOS;
@@ -67,8 +68,8 @@ public final class MorphyLemmatizer implements Lemmatizer {
    */
   public static final String UNKNOWN_LEMMA = "O";
 
-  private static final String TOKENS_NULL = "toks must not be null";
-  private static final String TAGS_NULL = "tags must not be null";
+  private static final String TOKS = "toks";
+  private static final String TAGS = "tags";
   private static final String TOKEN_ELEMENT_NULL = "toks must not contain a null element";
   private static final String TAG_ELEMENT_NULL = "tags must not contain a null element";
 
@@ -97,10 +98,10 @@ public final class MorphyLemmatizer implements Lemmatizer {
   /** The length in code points up to which a noun is too short for a rule to apply. */
   private static final int SHORT_NOUN_LENGTH = 2;
 
-  /** Separates the words of a folded collocation. */
+  /** Separates the words of a folded collocation; folding turns every whitespace run into it. */
   private static final char SPACE = ' ';
 
-  /** Separates the words of a hyphenated collocation. */
+  /** Separates the words of a hyphenated collocation, U+002D as WordNet writes it. */
   private static final char HYPHEN = '-';
 
   private final LexicalKnowledgeBase lexicon;
@@ -116,14 +117,8 @@ public final class MorphyLemmatizer implements Lemmatizer {
    *     {@code null}.
    */
   public MorphyLemmatizer(LexicalKnowledgeBase lexicon, MorphyExceptions exceptions) {
-    if (lexicon == null) {
-      throw new IllegalArgumentException("lexicon must not be null");
-    }
-    if (exceptions == null) {
-      throw new IllegalArgumentException("exceptions must not be null");
-    }
-    this.lexicon = lexicon;
-    this.exceptions = exceptions;
+    this.lexicon = ParamChecks.requireNonNullArg(lexicon, "lexicon");
+    this.exceptions = ParamChecks.requireNonNullArg(exceptions, "exceptions");
   }
 
   /**
@@ -134,24 +129,14 @@ public final class MorphyLemmatizer implements Lemmatizer {
    */
   @Override
   public String[] lemmatize(String[] toks, String[] tags) {
-    if (toks == null) {
-      throw new IllegalArgumentException(TOKENS_NULL);
-    }
-    if (tags == null) {
-      throw new IllegalArgumentException(TAGS_NULL);
-    }
+    ParamChecks.requireNonNullArg(toks, TOKS);
+    ParamChecks.requireNonNullArg(tags, TAGS);
     if (toks.length != tags.length) {
       throw new IllegalArgumentException("toks and tags must have the same length, got "
           + toks.length + " and " + tags.length);
     }
     final String[] lemmas = new String[toks.length];
     for (int i = 0; i < toks.length; i++) {
-      if (toks[i] == null) {
-        throw new IllegalArgumentException(TOKEN_ELEMENT_NULL);
-      }
-      if (tags[i] == null) {
-        throw new IllegalArgumentException(TAG_ELEMENT_NULL);
-      }
       final List<String> candidates = lemmasOf(toks[i], tags[i]);
       lemmas[i] = candidates.isEmpty() ? UNKNOWN_LEMMA : candidates.get(0);
     }
@@ -166,24 +151,14 @@ public final class MorphyLemmatizer implements Lemmatizer {
    */
   @Override
   public List<List<String>> lemmatize(List<String> toks, List<String> tags) {
-    if (toks == null) {
-      throw new IllegalArgumentException(TOKENS_NULL);
-    }
-    if (tags == null) {
-      throw new IllegalArgumentException(TAGS_NULL);
-    }
+    ParamChecks.requireNonNullArg(toks, TOKS);
+    ParamChecks.requireNonNullArg(tags, TAGS);
     if (toks.size() != tags.size()) {
       throw new IllegalArgumentException("toks and tags must have the same size, got "
           + toks.size() + " and " + tags.size());
     }
     final List<List<String>> lemmas = new ArrayList<>(toks.size());
     for (int i = 0; i < toks.size(); i++) {
-      if (toks.get(i) == null) {
-        throw new IllegalArgumentException(TOKEN_ELEMENT_NULL);
-      }
-      if (tags.get(i) == null) {
-        throw new IllegalArgumentException(TAG_ELEMENT_NULL);
-      }
       final List<String> candidates = lemmasOf(toks.get(i), tags.get(i));
       lemmas.add(candidates.isEmpty() ? List.of(UNKNOWN_LEMMA) : candidates);
     }
@@ -195,12 +170,19 @@ public final class MorphyLemmatizer implements Lemmatizer {
    * by the token itself when it is in the lexicon, or, for a token on no exception list, the
    * token itself, the rule results and the collocation results.
    *
-   * @param token The token to lemmatize. Validated at the public boundary.
-   * @param tag   The part-of-speech tag. Validated at the public boundary.
+   * @param token The token to lemmatize. Must not be {@code null}.
+   * @param tag   The part-of-speech tag. Must not be {@code null}.
    * @return The candidate lemmas, empty when the word is unknown or the tag maps to no part of
    *     speech.
+   * @throws IllegalArgumentException Thrown if {@code token} or {@code tag} is {@code null}.
    */
   private List<String> lemmasOf(String token, String tag) {
+    if (token == null) {
+      throw new IllegalArgumentException(TOKEN_ELEMENT_NULL);
+    }
+    if (tag == null) {
+      throw new IllegalArgumentException(TAG_ELEMENT_NULL);
+    }
     final WordNetPOS pos = posFromTag(tag);
     if (pos == null) {
       return List.of();
@@ -322,7 +304,7 @@ public final class MorphyLemmatizer implements Lemmatizer {
    * @param candidates The candidates.
    * @param candidate The candidate to add.
    */
-  private static void addDistinct(List<String> candidates, String candidate) {
+  private void addDistinct(List<String> candidates, String candidate) {
     if (!candidates.contains(candidate)) {
       candidates.add(candidate);
     }
@@ -344,22 +326,15 @@ public final class MorphyLemmatizer implements Lemmatizer {
   }
 
   /**
-   * Maps a part-of-speech tag to a {@link WordNetPOS}. Package-private so tests can pin the
-   * mapping directly.
+   * Maps a part-of-speech tag to a {@link WordNetPOS}.
    *
-   * @param tag The tag to map. Must not be {@code null}.
+   * @param tag The tag to map.
    * @return The part of speech, or {@code null} when the tag names none.
-   * @throws IllegalArgumentException Thrown if {@code tag} is {@code null}.
    */
-  static WordNetPOS posFromTag(String tag) {
-    if (tag == null) {
-      throw new IllegalArgumentException("tag must not be null");
-    }
-    if (tag.isEmpty()) {
-      return null;
-    }
-    final char first = tag.charAt(0);
-    if ((first < 'A' || first > 'Z') && (first < 'a' || first > 'z')) {
+  private WordNetPOS posFromTag(String tag) {
+    // The Penn Treebank, Universal Dependencies and WordNet tag sets are ASCII; testing the
+    // first letter keeps a non-ASCII letter whose capital is ASCII, such as U+017F, unmapped.
+    if (tag.isEmpty() || !StringUtil.isAsciiLetter(tag.codePointAt(0))) {
       return null;
     }
     final String upper = StringUtil.toUpperCase(tag);

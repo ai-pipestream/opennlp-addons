@@ -175,9 +175,12 @@ public class WndbReaderTest {
 
   @Test
   void testRejectsNullAndMissingDirectory(@TempDir Path tempDir) {
-    assertThrows(IllegalArgumentException.class, () -> WndbReader.read(null));
-    assertThrows(IllegalArgumentException.class,
-        () -> WndbReader.read(tempDir.resolve("absent")));
+    assertEquals("directory must not be null", assertThrows(IllegalArgumentException.class,
+        () -> WndbReader.read(null)).getMessage());
+    final Path absent = tempDir.resolve("absent");
+    assertEquals("directory does not exist or is not a directory: " + absent,
+        assertThrows(IllegalArgumentException.class, () -> WndbReader.read(absent))
+            .getMessage());
   }
 
   @Test

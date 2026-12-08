@@ -88,16 +88,20 @@ public class MorphyExceptionsTest {
   @Test
   void testLookupRejectsNulls() {
     final MorphyExceptions exceptions = fixture();
-    assertThrows(IllegalArgumentException.class,
-        () -> exceptions.lookup(null, WordNetPOS.NOUN));
-    assertThrows(IllegalArgumentException.class, () -> exceptions.lookup("mice", null));
+    assertEquals("word must not be null", assertThrows(IllegalArgumentException.class,
+        () -> exceptions.lookup(null, WordNetPOS.NOUN)).getMessage());
+    assertEquals("pos must not be null", assertThrows(IllegalArgumentException.class,
+        () -> exceptions.lookup("mice", null)).getMessage());
   }
 
   @Test
   void testLoadRejectsNullAndMissingDirectory(@TempDir Path tempDir) {
-    assertThrows(IllegalArgumentException.class, () -> MorphyExceptions.load(null));
-    assertThrows(IllegalArgumentException.class,
-        () -> MorphyExceptions.load(tempDir.resolve("absent")));
+    assertEquals("directory must not be null", assertThrows(IllegalArgumentException.class,
+        () -> MorphyExceptions.load(null)).getMessage());
+    final Path absent = tempDir.resolve("absent");
+    assertEquals("directory does not exist or is not a directory: " + absent,
+        assertThrows(IllegalArgumentException.class,
+            () -> MorphyExceptions.load(absent)).getMessage());
   }
 
   @Test
@@ -106,7 +110,7 @@ public class MorphyExceptionsTest {
     Files.delete(tempDir.resolve("adv.exc"));
     final InvalidFormatException e = assertThrows(InvalidFormatException.class,
         () -> MorphyExceptions.load(tempDir));
-    assertTrue(e.getMessage().contains("adv.exc"));
+    assertEquals("Missing exception list file: " + tempDir.resolve("adv.exc"), e.getMessage());
   }
 
   @Test
@@ -115,8 +119,8 @@ public class MorphyExceptionsTest {
     Files.writeString(tempDir.resolve("noun.exc"), "mice mouse\nlonely\n");
     final InvalidFormatException e = assertThrows(InvalidFormatException.class,
         () -> MorphyExceptions.load(tempDir));
-    assertTrue(e.getMessage().contains("noun.exc"));
-    assertTrue(e.getMessage().contains("line 2"));
+    assertEquals("Malformed exception list noun.exc at line 2: expected an inflected form and"
+        + " at least one base form, got: lonely", e.getMessage());
   }
 
   /**

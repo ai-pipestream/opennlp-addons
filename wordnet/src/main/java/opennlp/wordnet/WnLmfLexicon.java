@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 import javax.xml.namespace.QName;
 
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.wordnet.LexicalKnowledgeBase;
 
 /**
@@ -60,37 +61,23 @@ public record WnLmfLexicon(
    * @throws IllegalArgumentException Thrown if a component violates its documented constraint.
    */
   public WnLmfLexicon {
-    if (id == null || id.isEmpty()) {
-      throw new IllegalArgumentException("id must not be null or empty");
-    }
-    if (label == null || label.isEmpty()) {
-      throw new IllegalArgumentException("label must not be null or empty");
-    }
-    if (language == null || language.isEmpty()) {
-      throw new IllegalArgumentException("language must not be null or empty");
-    }
-    if (version == null || version.isEmpty()) {
-      throw new IllegalArgumentException("version must not be null or empty");
-    }
-    if (metadata == null) {
-      throw new IllegalArgumentException("metadata must not be null");
-    }
+    ParamChecks.requireNonEmpty(id, "id");
+    ParamChecks.requireNonEmpty(label, "label");
+    ParamChecks.requireNonEmpty(language, "language");
+    ParamChecks.requireNonEmpty(version, "version");
+    ParamChecks.requireNonNullArg(metadata, "metadata");
     for (final Map.Entry<QName, String> entry : metadata.entrySet()) {
       if (entry.getKey() == null || entry.getValue() == null) {
         throw new IllegalArgumentException("metadata must not contain null keys or values");
       }
     }
-    if (dependencies == null) {
-      throw new IllegalArgumentException("dependencies must not be null");
-    }
+    ParamChecks.requireNonNullArg(dependencies, "dependencies");
     for (final WnLmfDependency dependency : dependencies) {
       if (dependency == null) {
         throw new IllegalArgumentException("dependencies must not contain null");
       }
     }
-    if (knowledgeBase == null) {
-      throw new IllegalArgumentException("knowledgeBase must not be null");
-    }
+    ParamChecks.requireNonNullArg(knowledgeBase, "knowledgeBase");
     metadata = Map.copyOf(metadata);
     dependencies = List.copyOf(dependencies);
   }

@@ -27,6 +27,7 @@ import java.util.Optional;
 import java.util.Set;
 
 import opennlp.tools.commons.ThreadSafe;
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.wordnet.LexicalKnowledgeBase;
 import opennlp.tools.wordnet.Synset;
 import opennlp.tools.wordnet.WordNetPOS;
@@ -44,8 +45,8 @@ import opennlp.tools.wordnet.WordNetRelation;
 @ThreadSafe
 final class InMemoryWordNetLexicon implements LexicalKnowledgeBase {
 
-  private static final String LEMMA_NULL = "lemma must not be null";
-  private static final String POS_NULL = "pos must not be null";
+  private static final String LEMMA = "lemma";
+  private static final String POS = "pos";
   private static final String SENSE_INDEX_PREFIX = "Sense index entry ";
 
   private final Map<String, Synset> synsetsById;
@@ -64,12 +65,8 @@ final class InMemoryWordNetLexicon implements LexicalKnowledgeBase {
    *     resolve, or a key disagrees with its synset id.
    */
   InMemoryWordNetLexicon(Map<String, Synset> synsetsById, Map<LemmaKey, List<String>> senseOrder) {
-    if (synsetsById == null) {
-      throw new IllegalArgumentException("synsetsById must not be null");
-    }
-    if (senseOrder == null) {
-      throw new IllegalArgumentException("senseOrder must not be null");
-    }
+    ParamChecks.requireNonNullArg(synsetsById, "synsetsById");
+    ParamChecks.requireNonNullArg(senseOrder, "senseOrder");
     final Map<String, Synset> byId = HashMap.newHashMap(synsetsById.size());
     for (final Map.Entry<String, Synset> entry : synsetsById.entrySet()) {
       if (entry.getValue() == null || !entry.getValue().id().equals(entry.getKey())) {
@@ -134,12 +131,8 @@ final class InMemoryWordNetLexicon implements LexicalKnowledgeBase {
   /** {@inheritDoc} */
   @Override
   public List<Synset> lookup(String lemma, WordNetPOS pos) {
-    if (lemma == null) {
-      throw new IllegalArgumentException(LEMMA_NULL);
-    }
-    if (pos == null) {
-      throw new IllegalArgumentException(POS_NULL);
-    }
+    ParamChecks.requireNonNullArg(lemma, LEMMA);
+    ParamChecks.requireNonNullArg(pos, POS);
     final List<Synset> senses = senseIndex.get(LemmaKey.of(lemma, pos));
     return senses == null ? List.of() : senses;
   }
@@ -147,9 +140,7 @@ final class InMemoryWordNetLexicon implements LexicalKnowledgeBase {
   /** {@inheritDoc} */
   @Override
   public Optional<Synset> synset(String synsetId) {
-    if (synsetId == null) {
-      throw new IllegalArgumentException("synsetId must not be null");
-    }
+    ParamChecks.requireNonNullArg(synsetId, "synsetId");
     return Optional.ofNullable(synsetsById.get(synsetId));
   }
 
@@ -173,12 +164,8 @@ final class InMemoryWordNetLexicon implements LexicalKnowledgeBase {
   record LemmaKey(String lemma, WordNetPOS pos) {
 
     LemmaKey {
-      if (lemma == null) {
-        throw new IllegalArgumentException(LEMMA_NULL);
-      }
-      if (pos == null) {
-        throw new IllegalArgumentException(POS_NULL);
-      }
+      ParamChecks.requireNonNullArg(lemma, LEMMA);
+      ParamChecks.requireNonNullArg(pos, POS);
     }
 
     /**

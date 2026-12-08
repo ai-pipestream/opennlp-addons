@@ -21,6 +21,8 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
+import opennlp.tools.util.ParamChecks;
+
 /**
  * An ordered WN-LMF lexical resource containing one or more independently queryable lexicons.
  * Each lexicon has an independent lookup index.
@@ -38,9 +40,7 @@ public record WnLmfResource(List<WnLmfLexicon> lexicons) {
    *                                  constraint.
    */
   public WnLmfResource {
-    if (lexicons == null || lexicons.isEmpty()) {
-      throw new IllegalArgumentException("lexicons must not be null or empty");
-    }
+    ParamChecks.requireNonEmpty(lexicons, "lexicons");
     final Set<String> ids = HashSet.newHashSet(lexicons.size());
     for (final WnLmfLexicon lexicon : lexicons) {
       if (lexicon == null) {
@@ -61,9 +61,7 @@ public record WnLmfResource(List<WnLmfLexicon> lexicons) {
    * @throws IllegalArgumentException Thrown if {@code id} is {@code null}.
    */
   public Optional<WnLmfLexicon> lexicon(String id) {
-    if (id == null) {
-      throw new IllegalArgumentException("id must not be null");
-    }
+    ParamChecks.requireNonNullArg(id, "id");
     for (final WnLmfLexicon lexicon : lexicons) {
       if (lexicon.id().equals(id)) {
         return Optional.of(lexicon);

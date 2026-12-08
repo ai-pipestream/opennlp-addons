@@ -20,12 +20,17 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Collections;
 import java.util.List;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 
+import opennlp.tools.wordnet.LexicalKnowledgeBase;
 import opennlp.tools.wordnet.WordNetPOS;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -184,15 +189,26 @@ public class MorphyLemmatizerTest {
             new String[] {"NNS", "NNS", "VBG", "JJR", "VBD"}));
   }
 
+  /**
+   * Maps each tag to at most one part of speech: lemmatizing a word that the fixture has only
+   * as a noun, a verb, an adjective and an adverb leaves the word of that part of speech and
+   * the unknown marker for the other three.
+   *
+   * @param tag The tag.
+   * @param pos The part of speech the tag maps to, or {@code null} for none.
+   */
   @ParameterizedTest
   @CsvSource(nullValues = "none", value = {
       "NNP, NOUN",
+      "n, NOUN",
       "VBZ, VERB",
+      "v, VERB",
       "JJ, ADJECTIVE",
-      "RBR, ADVERB",
+      "jj, ADJECTIVE",
       "a, ADJECTIVE",
       "s, ADJECTIVE",
       "ADJ, ADJECTIVE",
+      "RBR, ADVERB",
       "ADV, ADVERB",
       "r, ADVERB",
       "DT, none",
@@ -203,46 +219,72 @@ public class MorphyLemmatizerTest {
       "ADP, none",
       "SCONJ, none",
       "SYM, none",
-      "ß, none",
-      "ſ, none",
+      // Tag sets are ASCII: the long s is not the satellite code although its capital is S.
+      "\u017f, none",
+      "\u00df, none",
   })
-  void testPosFromTagMapping(String tag, WordNetPOS pos) {
-    assertEquals(pos, MorphyLemmatizer.posFromTag(tag));
-  }
-
-  @Test
-  void testPosFromTagRejectsNull() {
-    assertThrows(IllegalArgumentException.class, () -> MorphyLemmatizer.posFromTag(null));
+  void testMapsTagToPartOfSpeech(String tag, WordNetPOS pos) {
+    final String[] words = {"dog", "walk", "tall", "quickly"};
+    final String[] expected = new String[words.length];
+    for (final WordNetPOS candidate : WordNetPOS.values()) {
+      expected[candidate.ordinal()] =
+          candidate == pos ? words[candidate.ordinal()] : MorphyLemmatizer.UNKNOWN_LEMMA;
+    }
+    assertArrayEquals(expected,
+        morphy().lemmatize(words, new String[] {tag, tag, tag, tag}));
   }
 
   @Test
   void testConstructorRejectsMissingInputs() {
     final MorphyExceptions exceptions = MorphyExceptionsTest.fixture();
-    assertThrows(IllegalArgumentException.class,
-        () -> new MorphyLemmatizer(null, exceptions));
-    assertThrows(IllegalArgumentException.class,
-        () -> new MorphyLemmatizer(WndbReaderTest.fixture(), null));
+    final LexicalKnowledgeBase lexicon = WndbReaderTest.fixture();
+    assertEquals("lexicon must not be null", assertThrows(IllegalArgumentException.class,
+        () -> new MorphyLemmatizer(null, exceptions)).getMessage());
+    assertEquals("exceptions must not be null", assertThrows(IllegalArgumentException.class,
+        () -> new MorphyLemmatizer(lexicon, null)).getMessage());
   }
 
-  @Test
-  void testRejectsNullOrMismatchedSequences() {
+  /**
+   * Rejects a missing, mismatched or {@code null}-holding sequence with the parameter name in
+   * the message.
+   *
+   * @param call    The rejected call.
+   * @param message The exception message.
+   */
+  @ParameterizedTest(name = "{1}")
+  @MethodSource("invalidSequences")
+  void testRejectsInvalidSequences(Executable call, String message) {
+    assertEquals(message, assertThrows(IllegalArgumentException.class, call).getMessage());
+  }
+
+  /**
+   * Supplies the invalid sequence arguments of both lemmatize forms.
+   *
+   * @return The calls and their messages.
+   */
+  static Stream<Arguments> invalidSequences() {
     final MorphyLemmatizer morphy = morphy();
-    assertThrows(IllegalArgumentException.class,
-        () -> morphy.lemmatize((String[]) null, new String[0]));
-    assertThrows(IllegalArgumentException.class,
-        () -> morphy.lemmatize(new String[0], (String[]) null));
-    assertThrows(IllegalArgumentException.class,
-        () -> morphy.lemmatize(new String[] {"a", "b"}, new String[] {"NN"}));
-    assertThrows(IllegalArgumentException.class,
-        () -> morphy.lemmatize(List.of("a"), List.of("NN", "NN")));
-    assertThrows(IllegalArgumentException.class,
-        () -> morphy.lemmatize(new String[] {null}, new String[] {"NN"}));
-    assertThrows(IllegalArgumentException.class,
-        () -> morphy.lemmatize(new String[] {"dog"}, new String[] {null}));
     final List<String> withNull = Collections.singletonList(null);
-    assertThrows(IllegalArgumentException.class,
-        () -> morphy.lemmatize(withNull, List.of("NN")));
-    assertThrows(IllegalArgumentException.class,
-        () -> morphy.lemmatize(List.of("dog"), withNull));
+    return Stream.of(
+        Arguments.of((Executable) () -> morphy.lemmatize((String[]) null, new String[0]),
+            "toks must not be null"),
+        Arguments.of((Executable) () -> morphy.lemmatize(new String[0], (String[]) null),
+            "tags must not be null"),
+        Arguments.of((Executable) () -> morphy.lemmatize(new String[] {"a", "b"},
+            new String[] {"NN"}), "toks and tags must have the same length, got 2 and 1"),
+        Arguments.of((Executable) () -> morphy.lemmatize(new String[] {null},
+            new String[] {"NN"}), "toks must not contain a null element"),
+        Arguments.of((Executable) () -> morphy.lemmatize(new String[] {"dog"},
+            new String[] {null}), "tags must not contain a null element"),
+        Arguments.of((Executable) () -> morphy.lemmatize((List<String>) null, List.of()),
+            "toks must not be null"),
+        Arguments.of((Executable) () -> morphy.lemmatize(List.of(), (List<String>) null),
+            "tags must not be null"),
+        Arguments.of((Executable) () -> morphy.lemmatize(List.of("a"), List.of("NN", "NN")),
+            "toks and tags must have the same size, got 1 and 2"),
+        Arguments.of((Executable) () -> morphy.lemmatize(withNull, List.of("NN")),
+            "toks must not contain a null element"),
+        Arguments.of((Executable) () -> morphy.lemmatize(List.of("dog"), withNull),
+            "tags must not contain a null element"));
   }
 }

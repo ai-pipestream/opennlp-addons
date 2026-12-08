@@ -28,6 +28,7 @@ import java.util.Map;
 
 import opennlp.tools.commons.ThreadSafe;
 import opennlp.tools.util.InvalidFormatException;
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.wordnet.WordNetPOS;
 
 /**
@@ -75,9 +76,7 @@ public final class MorphyExceptions {
    * @throws IOException Thrown if reading a file fails.
    */
   public static MorphyExceptions load(Path directory) throws IOException {
-    if (directory == null) {
-      throw new IllegalArgumentException("directory must not be null");
-    }
+    ParamChecks.requireNonNullArg(directory, "directory");
     if (!Files.isDirectory(directory)) {
       throw new IllegalArgumentException(
           "directory does not exist or is not a directory: " + directory);
@@ -99,12 +98,8 @@ public final class MorphyExceptions {
    * @throws IllegalArgumentException Thrown if {@code word} or {@code pos} is {@code null}.
    */
   public List<String> lookup(String word, WordNetPOS pos) {
-    if (word == null) {
-      throw new IllegalArgumentException("word must not be null");
-    }
-    if (pos == null) {
-      throw new IllegalArgumentException("pos must not be null");
-    }
+    ParamChecks.requireNonNullArg(word, "word");
+    ParamChecks.requireNonNullArg(pos, "pos");
     final List<String> lemmas = byPos.get(pos).get(LemmaFolding.fold(word));
     return lemmas == null ? List.of() : lemmas;
   }

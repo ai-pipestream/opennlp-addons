@@ -40,6 +40,7 @@ import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.XMLStreamReader;
 
 import opennlp.tools.util.InvalidFormatException;
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.model.UncloseableInputStream;
 import opennlp.tools.wordnet.LexicalKnowledgeBase;
 import opennlp.tools.wordnet.Synset;
@@ -196,9 +197,7 @@ public final class WnLmfReader {
    * @throws IOException Thrown if reading the file fails.
    */
   public static WnLmfResource readResource(Path file) throws IOException {
-    if (file == null) {
-      throw new IllegalArgumentException("file must not be null");
-    }
+    ParamChecks.requireNonNullArg(file, "file");
     if (!Files.isRegularFile(file)) {
       throw new IllegalArgumentException("file does not exist or is not a regular file: " + file);
     }
@@ -237,12 +236,8 @@ public final class WnLmfReader {
    * @throws IOException Thrown if reading the stream fails.
    */
   public static WnLmfResource readResource(InputStream in, String resourceName) throws IOException {
-    if (in == null) {
-      throw new IllegalArgumentException("in must not be null");
-    }
-    if (resourceName == null) {
-      throw new IllegalArgumentException("resourceName must not be null");
-    }
+    ParamChecks.requireNonNullArg(in, "in");
+    ParamChecks.requireNonNullArg(resourceName, "resourceName");
     final Parser parser = new Parser(resourceName);
     try {
       final XMLStreamReader reader =

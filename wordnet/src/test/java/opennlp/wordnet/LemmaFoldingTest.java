@@ -112,11 +112,13 @@ public class LemmaFoldingTest {
 
   @Test
   void testFoldRejectsNull() {
-    assertThrows(IllegalArgumentException.class, () -> LemmaFolding.fold(null));
+    assertEquals("writtenForm must not be null", assertThrows(IllegalArgumentException.class,
+        () -> LemmaFolding.fold(null)).getMessage());
   }
 
   @Test
   void testSplitOnSpacesRejectsNull() {
-    assertThrows(IllegalArgumentException.class, () -> LemmaFolding.splitOnSpaces(null));
+    assertEquals("value must not be null", assertThrows(IllegalArgumentException.class,
+        () -> LemmaFolding.splitOnSpaces(null)).getMessage());
   }
 }

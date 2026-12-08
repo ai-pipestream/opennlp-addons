@@ -268,16 +268,20 @@ public class WnLmfReaderTest {
 
   @Test
   void testReadPathRejectsNullAndMissing(@TempDir Path tempDir) {
-    assertThrows(IllegalArgumentException.class, () -> WnLmfReader.read((Path) null));
-    assertThrows(IllegalArgumentException.class,
-        () -> WnLmfReader.read(tempDir.resolve("absent.xml")));
+    assertEquals("file must not be null", assertThrows(IllegalArgumentException.class,
+        () -> WnLmfReader.read((Path) null)).getMessage());
+    final Path absent = tempDir.resolve("absent.xml");
+    assertEquals("file does not exist or is not a regular file: " + absent,
+        assertThrows(IllegalArgumentException.class, () -> WnLmfReader.read(absent))
+            .getMessage());
   }
 
   @Test
   void testReadStreamRejectsNulls() {
-    assertThrows(IllegalArgumentException.class, () -> WnLmfReader.read(null, "x"));
-    assertThrows(IllegalArgumentException.class,
-        () -> WnLmfReader.read(new ByteArrayInputStream(new byte[0]), null));
+    assertEquals("in must not be null", assertThrows(IllegalArgumentException.class,
+        () -> WnLmfReader.read(null, "x")).getMessage());
+    assertEquals("resourceName must not be null", assertThrows(IllegalArgumentException.class,
+        () -> WnLmfReader.read(new ByteArrayInputStream(new byte[0]), null)).getMessage());
   }
 
   @Test
