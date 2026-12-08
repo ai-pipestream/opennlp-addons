@@ -408,6 +408,36 @@ public class StructuralNoiseScorerTest {
     }
   }
 
+  /**
+   * Internationalized addresses are addresses too: RFC 6531 allows non-ASCII characters in
+   * the local part, and internationalized domain names have labels in any script.
+   *
+   * @param text Text with an internationalized address.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {
+      "write to x9k2m4p7q3@münchen.de today",
+      "ä1b2c3d4e5@example.com",
+      "(mailto:ä1b2c3d4e5@bücher.de)",
+      "aB3dE5fG7hJ9kL1@пример.рф",
+      "<x9k2m4p7q3@例子.公司>",
+      "δ1ο2κ3ι4μ5@παράδειγμα.δοκιμή"})
+  void testInternationalizedAddressesAreNotNoise(String text) {
+    assertEquals(List.of(), scorer.score(text, List.of()), text);
+  }
+
+  /**
+   * Tokens outside ASCII that only resemble an address are scored.
+   *
+   * @param text A token with letter-digit damage and a malformed address shape.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"ä1b2c3d4e5@@bücher.de", "ä1b2c3d4e5@bücher", "ä1b2c3d4e5@bü😀cher.de",
+      "ä1b2c3d4e5@bücher..de", "ä1b2c3d4e5@.bücher.de", "ä1b2c3d4e5.@bücher.de"})
+  void testInternationalizedNonAddressesAreScored(String text) {
+    assertEquals(1, scorer.score(text, List.of()).size(), text);
+  }
+
   @Test
   void testSupplementaryPunctuationIsTrimmed() {
     final String text = "\uD804\uDC47bcdfghjklm\uD804\uDC47";

@@ -29,8 +29,9 @@ import opennlp.tools.util.StringUtil;
  *   <li>an RFC 3986 scheme, {@code ://} and at least one more character;</li>
  *   <li>{@code www.}, in any case, and at least one more character; or</li>
  *   <li>an RFC 5322 dot-atom local part, optionally after {@code mailto:}, a single
- *       {@code @} and a domain of two or more labels of ASCII letters, digits and
- *       hyphens.</li>
+ *       {@code @} and a domain of two or more labels of letters, digits, combining marks
+ *       and hyphens. As RFC 6531 allows, any non-ASCII character may appear in the local
+ *       part, and as internationalized domain names allow, labels may use any script.</li>
  * </ul>
  */
 final class Addresses {
@@ -111,7 +112,8 @@ final class Addresses {
   }
 
   /**
-   * Tests for {@code atext} runs separated by single dots.
+   * Tests for {@code atext} runs separated by single dots, where {@code atext} includes
+   * all non-ASCII characters.
    *
    * @param text The text.
    * @param from The local part start.
@@ -127,7 +129,7 @@ final class Addresses {
           return false;
         }
         afterDot = true;
-      } else if (isAsciiLetterOrDigit(c) || ATEXT_SYMBOLS.indexOf(c) >= 0) {
+      } else if (c > 0x7F || isAsciiLetterOrDigit(c) || ATEXT_SYMBOLS.indexOf(c) >= 0) {
         afterDot = false;
       } else {
         return false;
@@ -137,7 +139,8 @@ final class Addresses {
   }
 
   /**
-   * Tests for two or more non-empty labels of ASCII letters, digits and hyphens.
+   * Tests for two or more non-empty labels of letters, digits, combining marks and
+   * hyphens.
    *
    * @param text The text.
    * @param from The domain start.
@@ -147,21 +150,38 @@ final class Addresses {
   private static boolean isDomain(CharSequence text, int from, int to) {
     int labels = 0;
     int labelLength = 0;
-    for (int i = from; i < to; i++) {
-      final char c = text.charAt(i);
-      if (c == '.') {
+    int i = from;
+    while (i < to) {
+      final int codePoint = Character.codePointAt(text, i);
+      if (codePoint == '.') {
         if (labelLength == 0) {
           return false;
         }
         labels++;
         labelLength = 0;
-      } else if (isAsciiLetterOrDigit(c) || c == '-') {
+      } else if (isLabelCodePoint(codePoint)) {
         labelLength++;
       } else {
         return false;
       }
+      i += Character.charCount(codePoint);
     }
     return labelLength > 0 && labels >= 1;
+  }
+
+  /**
+   * Tests for a domain label code point.
+   *
+   * @param codePoint The code point.
+   * @return {@code true} for a hyphen, a letter, a digit or a combining mark.
+   */
+  private static boolean isLabelCodePoint(int codePoint) {
+    if (codePoint <= 0x7F) {
+      return isAsciiLetterOrDigit((char) codePoint) || codePoint == '-';
+    }
+    final int type = Character.getType(codePoint);
+    return Character.isLetterOrDigit(codePoint) || type == Character.NON_SPACING_MARK
+        || type == Character.COMBINING_SPACING_MARK || type == Character.ENCLOSING_MARK;
   }
 
   /**
