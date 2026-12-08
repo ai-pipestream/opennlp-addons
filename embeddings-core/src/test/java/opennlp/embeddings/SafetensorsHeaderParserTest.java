@@ -20,6 +20,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import opennlp.tools.util.InvalidFormatException;
@@ -183,6 +184,25 @@ class SafetensorsHeaderParserTest {
         () -> SafetensorsHeaderParser.parse(header));
     assertTrue(e.getMessage().contains("Malformed safetensors header at offset"),
         () -> "Message should carry the offset, got: " + e.getMessage());
+  }
+
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', quoteCharacter = '`', value = {
+      "{\"w\":{\"dtype\":\"F32\",\"shape\":[1],\"data_offsets\":[-1,4]}}|Malformed safetensors"
+          + " header at offset 53: Tensor 'w' data_offsets must not be negative, got [-1, 4]",
+      "{\"w\":{\"dtype\":\"F32\",\"shape\":[1],\"data_offsets\":[0,-4]}}|Malformed safetensors"
+          + " header at offset 53: Tensor 'w' data_offsets must not be negative, got [0, -4]",
+      "{\"w\":{\"dtype\":\"F32\",\"shape\":[-1],\"data_offsets\":[0,4]}}|Malformed safetensors"
+          + " header at offset 32: Tensor 'w' shape dimension -1 is outside 0 to 2147483647",
+      "{\"w\":{\"dtype\":\"F32\",\"shape\":[2,4294967296],\"data_offsets\":[0,4]}}|Malformed"
+          + " safetensors header at offset 42: Tensor 'w' shape dimension 4294967296 is outside"
+          + " 0 to 2147483647"
+  })
+  void testNamesTheTensorAndValueOfANegativeOffsetOrDimension(String header, String message) {
+    final InvalidFormatException e = assertThrows(InvalidFormatException.class,
+        () -> SafetensorsHeaderParser.parse(header));
+
+    assertEquals(message, e.getMessage());
   }
 
   @Test
