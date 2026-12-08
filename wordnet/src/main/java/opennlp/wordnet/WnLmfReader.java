@@ -54,7 +54,8 @@ import opennlp.tools.wordnet.WordNetRelation;
  *
  * <p>It reads lexical entries, synsets with their definitions, every typed synset relation in
  * WN-LMF 1.4, and sense relations, which are represented at the synset level as documented on
- * {@link WordNetRelation}. Elements outside that subset are skipped. Relations of type
+ * {@link WordNetRelation}: a sense relation to another sense links the two senses' synsets, and
+ * a sense relation to a synset links the source sense's synset to it. Elements outside that subset are skipped. Relations of type
  * {@code other} are also skipped because the format supplies no relation type to retain. Unknown
  * typed relations cause an
  * {@link InvalidFormatException}. Multiple definitions are joined with {@code "; "} in document
@@ -689,7 +690,8 @@ public final class WnLmfReader {
 
     /**
      * Resolves the parsed state into an immutable lexicon, validates sense targets, represents
-     * sense relations at the synset level, and builds the public synset values.
+     * sense relations at the synset level (a relation to a sense targets that sense's synset, a
+     * relation to a synset targets it directly), and builds the public synset values.
      *
      * @return The loaded lexicon.
      * @throws InvalidFormatException If a reference, member or part of speech is invalid.
@@ -715,15 +717,20 @@ public final class WnLmfReader {
           continue;
         }
         final RawSense sourceSense = sensesById.get(relation.sourceSenseId);
-        final RawSense targetSense = sensesById.get(relation.targetSenseId);
-        if (targetSense == null) {
+        final RawSense targetSense = sensesById.get(relation.target);
+        final String targetSynsetId;
+        if (targetSense != null) {
+          targetSynsetId = targetSense.synsetId;
+        } else if (rawSynsets.containsKey(relation.target)) {
+          targetSynsetId = relation.target;
+        } else {
           throw malformed(null, "SenseRelation at line " + relation.line + " from sense "
-              + relation.sourceSenseId + " references undeclared sense " + relation.targetSenseId,
-              null);
+              + relation.sourceSenseId + " references undeclared sense or synset "
+              + relation.target, null);
         }
         final RawSynset source = rawSynsets.get(sourceSense.synsetId);
         source.relations.add(
-            new RawRelation(relation.relType, targetSense.synsetId, relation.line, true));
+            new RawRelation(relation.relType, targetSynsetId, relation.line, true));
       }
       // Resolve raw synsets into contract synsets.
       final Map<String, Synset> synsetsById =
@@ -966,8 +973,16 @@ public final class WnLmfReader {
   private record RawRelation(String relType, String target, int line, boolean senseRelation) {
   }
 
-  /** A parsed sense relation, kept until both sense ids are known. */
-  private record RawSenseRelation(String sourceSenseId, String relType, String targetSenseId,
+  /**
+   * A parsed sense relation, kept until its source sense and its target, a sense or a synset,
+   * are known.
+   *
+   * @param sourceSenseId The id of the sense holding the relation.
+   * @param relType       The relation name.
+   * @param target        The id of the target sense or synset.
+   * @param line          The source line.
+   */
+  private record RawSenseRelation(String sourceSenseId, String relType, String target,
                                   int line) {
   }
 
