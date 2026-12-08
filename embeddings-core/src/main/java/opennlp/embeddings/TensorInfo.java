@@ -79,8 +79,9 @@ public record TensorInfo(String name, String dtype, int[] shape, long dataOffset
   /**
    * {@return the number of elements the tensor holds, the product of {@link #shape()}}
    *
-   * @throws IllegalArgumentException Thrown if the product overflows a {@code long}, which only
-   *     a crafted header can produce.
+   * @throws IllegalArgumentException Thrown if the product overflows a {@code long}.
+   *     {@link SafetensorsFile#read(java.nio.file.Path)} rejects such a header, so only a record
+   *     built directly can hold such a shape.
    */
   public long elementCount() {
     long count = 1;

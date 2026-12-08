@@ -183,8 +183,8 @@ class SafetensorsFileTest {
 
   @Test
   void testReadFloat32RejectsWrongDtype(@TempDir Path dir) throws IOException {
-    final byte[] data = new byte[] {1, 2};
-    final String header = singleTensorHeader("ids", "I64", "[1]", 0, 2);
+    final byte[] data = new byte[Long.BYTES];
+    final String header = singleTensorHeader("ids", "I64", "[1]", 0, data.length);
     final Path file = writeFile(dir, MODEL_FILE_NAME, header, data);
 
     final SafetensorsFile parsed = SafetensorsFile.read(file);
@@ -323,17 +323,15 @@ class SafetensorsFileTest {
   }
 
   @Test
-  void testRejectsTensorLargerThanAJavaArray(@TempDir Path dir) throws IOException {
-    // 2_000_000 * 2_000 = 4 billion elements, over the float[] ceiling. The bogus small data
-    // range keeps the file tiny; the array-ceiling check fires before the range-mismatch check
-    // because it subsumes it for tensors this large.
-    final String header = singleTensorHeader("w", "F32", "[2000000,2000]", 0, 4);
-    final Path file = writeFile(dir, MODEL_FILE_NAME, header, new byte[] {1, 2, 3, 4});
-
-    final SafetensorsFile parsed = SafetensorsFile.read(file);
+  void testArrayLengthRejectsATensorLargerThanAJavaArray() {
+    // 2_000_000 * 2_000 = 4 billion elements, over the float[] ceiling. A file holding them
+    // would take 16 GB, so the check is called on the tensor's metadata directly.
+    final TensorInfo huge = new TensorInfo("w", "F32", new int[] {2_000_000, 2_000}, 0,
+        16_000_000_000L);
 
     final InvalidFormatException e =
-        assertThrows(InvalidFormatException.class, () -> parsed.readFloat32("w"));
+        assertThrows(InvalidFormatException.class, () -> SafetensorsFile.arrayLength(huge));
+
     assertEquals("Tensor 'w' declares 4000000000 elements, more than a Java array can hold "
         + "(2147483639); decoding to an array is capped there", e.getMessage());
   }
@@ -352,20 +350,6 @@ class SafetensorsFileTest {
     final EOFException e = assertThrows(EOFException.class, () -> parsed.readFloat32("w"));
     assertEquals("File " + file + " ended at byte " + Files.size(file)
         + "; it has been truncated since its header was read", e.getMessage());
-  }
-
-  @Test
-  void testReadFloat32RejectsElementCountByteRangeMismatch(@TempDir Path dir) throws IOException {
-    // Shape [2] declares two F32 elements (8 bytes) but the data range holds only one.
-    final byte[] data = floatsToLittleEndianBytes(1f);
-    final String header = singleTensorHeader("w", "F32", "[2]", 0, data.length);
-    final Path file = writeFile(dir, MODEL_FILE_NAME, header, data);
-
-    final SafetensorsFile parsed = SafetensorsFile.read(file);
-    final InvalidFormatException e =
-        assertThrows(InvalidFormatException.class, () -> parsed.readFloat32("w"));
-    assertEquals("Tensor 'w' declares 2 F32 elements but its data range is 4 bytes",
-        e.getMessage());
   }
 
   // The reference reader checks every tensor's byte count against its dtype and shape when it
@@ -432,6 +416,24 @@ class SafetensorsFileTest {
         + "2147483647] whose size overflows a long", e.getMessage());
   }
 
+  // Packed sub-byte types and dtypes newer than this reader are listed; only the dtypes the
+  // reader knows the width of get the byte count check.
+  @ParameterizedTest
+  @CsvSource(delimiter = ';', value = {"F4;[4];2", "F6_E3M2;[4];3", "X9;[2];5"})
+  void testReadListsTensorsItDoesNotDecode(String dtype, String shape, int dataBytes,
+                                           @TempDir Path dir) throws IOException {
+    final Path file = writeFile(dir, MODEL_FILE_NAME,
+        singleTensorHeader("w", dtype, shape, 0, dataBytes), new byte[dataBytes]);
+
+    final SafetensorsFile parsed = SafetensorsFile.read(file);
+
+    assertEquals(dtype, parsed.tensorInfo("w").dtype());
+    final InvalidFormatException e =
+        assertThrows(InvalidFormatException.class, () -> parsed.readFloats("w"));
+    assertEquals("Tensor 'w' has dtype " + dtype + ", not a type that decodes to float "
+        + "(F32, F16, BF16, F64, I8)", e.getMessage());
+  }
+
   @Test
   void testTensorInfoShapeIsDefensivelyCopied() {
     final int[] shape = {2, 3};
@@ -473,21 +475,6 @@ class SafetensorsFileTest {
         assertThrows(IllegalArgumentException.class, crafted::elementCount);
     assertEquals("Tensor 't' declares a shape [2147483647, 2147483647, 2147483647] whose element "
         + "count overflows a long", e.getMessage());
-  }
-
-  @Test
-  void testReadFloatsReportsElementCountOverflowAsInvalidFormat(@TempDir Path dir)
-      throws IOException {
-    final String header = singleTensorHeader("huge", "F32",
-        "[2147483647,2147483647,2147483647]", 0, 0);
-    final Path file = writeFile(dir, MODEL_FILE_NAME, header, new byte[0]);
-    final SafetensorsFile parsed = SafetensorsFile.read(file);
-
-    final InvalidFormatException error = assertThrows(InvalidFormatException.class,
-        () -> parsed.readFloats("huge"));
-
-    assertEquals("Tensor 'huge' declares a shape [2147483647, 2147483647, 2147483647] whose "
-        + "element count overflows a long", error.getMessage());
   }
 
   // F16 is Model2Vec's default output dtype, so widening is the common downloaded-model case;
