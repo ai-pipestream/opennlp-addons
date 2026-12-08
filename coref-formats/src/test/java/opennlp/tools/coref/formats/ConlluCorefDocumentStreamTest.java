@@ -184,6 +184,41 @@ public class ConlluCorefDocumentStreamTest {
     }
   }
 
+  /**
+   * CorefUD puts entity brackets on empty nodes as well as on words. A bracket that
+   * opens on an empty node starts its mention at the next word, one that closes there
+   * ends it at the previous word, and a mention without a word of its own, such as a
+   * dropped subject, has no text and stays out of the gold layer.
+   */
+  @Test
+  void testEntityBracketsOnEmptyNodesBoundTheMentionsTheyCover() throws IOException {
+    final String conllu = """
+        1\tAnn\tAnn\tPROPN\tNNP\t_\t2\tnsubj\t_\tEntity=(e1)
+        2\tsaw\tsee\tVERB\tVBD\t_\t0\troot\t_\t_
+        2.1\t_\t_\t_\t_\t_\t_\t_\t_\tEntity=(e2
+        3\tthe\tthe\tDET\tDT\t_\t4\tdet\t_\t_
+        4\tdog\tdog\tNOUN\tNN\t_\t2\tobj\t_\tEntity=e2)|SpaceAfter=No
+        5\t.\t.\tPUNCT\t.\t_\t2\tpunct\t_\t_
+
+        1\tIt\tit\tPRON\tPRP\t_\t2\tnsubj\t_\tEntity=(e2
+        1.1\t_\t_\t_\t_\t_\t_\t_\t_\tEntity=e2)
+        2\tbarked\tbark\tVERB\tVBD\t_\t0\troot\t_\tSpaceAfter=No
+        2.1\t_\t_\t_\t_\t_\t_\t_\t_\tEntity=(e1)
+        2.2\t_\t_\t_\t_\t_\t_\t_\t_\tEntity=(e4
+        2.3\t_\t_\t_\t_\t_\t_\t_\t_\tEntity=e4)
+        3\t.\t.\tPUNCT\t.\t_\t2\tpunct\t_\t_
+        """;
+    try (ConlluCorefDocumentStream stream = stream(conllu, ConlluTagset.X)) {
+      final Document document = stream.read();
+      Assertions.assertEquals("Ann saw the dog.\nIt barked.", document.text());
+      final List<Annotation<CorefMention>> chains = document.get(CorefAnnotator.GOLD_CHAINS);
+      Assertions.assertEquals(List.of(new Span(0, 3), new Span(8, 15), new Span(17, 19)),
+          chains.stream().map(Annotation::span).toList());
+      Assertions.assertEquals(List.of(0, 1, 1),
+          chains.stream().map(a -> a.value().chain()).toList());
+    }
+  }
+
   @Test
   void testDiscontinuousMentionPartsJoinTheirEntity() throws IOException {
     final String parts = "1\tKim\tKim\tPROPN\tNNP\t_\t0\troot\t_\tEntity=(e5[1/2]-person-1)\n"
