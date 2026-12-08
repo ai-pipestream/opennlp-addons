@@ -80,8 +80,8 @@ class SentencePieceCharsMapTest {
 
   /**
    * A rule may write bytes that are not UTF-8; the reference loads such a map and writes the bytes
-   * as they are. A Java string cannot hold them, so each maximal malformed run becomes one U+FFFD,
-   * as {@code new String(bytes, UTF_8)} decodes it, and the alignment covers the same text.
+   * as they are. A Java string cannot hold them, so each maximal subpart of a malformed sequence
+   * becomes one U+FFFD, and the alignment covers the same text.
    */
   @Test
   void testReplacementThatIsNotUtf8BecomesReplacementCharacter() throws IOException {

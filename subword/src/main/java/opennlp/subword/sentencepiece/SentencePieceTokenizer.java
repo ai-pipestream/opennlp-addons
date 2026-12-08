@@ -87,6 +87,9 @@ public final class SentencePieceTokenizer implements SubwordTokenizer, OffsetAwa
   // The reference refuses a piece of this many UTF-8 bytes or more.
   private static final int MAX_PIECE_BYTES = 8000;
 
+  // U+FFFD REPLACEMENT CHARACTER, which stands for normalized bytes that are not UTF-8.
+  private static final int REPLACEMENT_CHARACTER = 0xFFFD;
+
   private final Algorithm algorithm;
   private final String[] pieces;
   private final float[] scores;
@@ -540,17 +543,23 @@ public final class SentencePieceTokenizer implements SubwordTokenizer, OffsetAwa
     return normalizeAligned(text).normalized();
   }
 
-  /** {@inheritDoc} */
+  /**
+   * {@inheritDoc}
+   *
+   * <p>The normalized text decodes the normalizer's UTF-8 output. A model's character map can
+   * write bytes that are not UTF-8; each maximal subpart of a malformed sequence becomes one
+   * U+FFFD, as the Unicode Standard recommends.</p>
+   */
   @Override
   public AlignedText normalizeAligned(CharSequence text) {
     ParamChecks.requireNonNullArg(text, "text");
     final Utf8Text input = Utf8Text.of(text);
     final SentencePieceNormalizer.Normalized result =
         normalizer.normalize(input.bytes(), input.byteLength());
-    final String normalized = new String(result.bytes(), 0, result.length(),
-        StandardCharsets.UTF_8);
     final int[] normToOrig = result.normToOrig();
     final byte[] norm = result.bytes();
+    final int normLength = result.length();
+    final StringBuilder normalized = new StringBuilder(normLength);
 
     // Walks the normalized code points, grouping neighbors that came from the same original
     // block into one replace run; gaps between blocks are deletions.
@@ -560,13 +569,15 @@ public final class SentencePieceTokenizer implements SubwordTokenizer, OffsetAwa
     int groupOrigEnd = -1;
     int groupChars = 0;
     int b = 0;
-    final int normLength = result.length();
     while (b < normLength) {
-      final int byteLength = Math.min(SentencePieceNormalizer.utf8Length(norm[b]),
-          normLength - b);
+      final int sequence = SentencePieceNormalizer.sequenceLength(norm, b, normLength);
+      final int byteLength = Math.abs(sequence);
+      final int codePoint = sequence > 0
+          ? SentencePieceNormalizer.codePointAt(norm, b, sequence) : REPLACEMENT_CHARACTER;
+      normalized.appendCodePoint(codePoint);
       final int origStart = input.charOffset(normToOrig[b]);
       final int origEnd = input.charOffset(normToOrig[b + byteLength]);
-      final int chars = byteLength == 4 ? 2 : 1;
+      final int chars = Character.charCount(codePoint);
       if (groupChars > 0 && origStart == groupOrigStart && origEnd == groupOrigEnd) {
         groupChars += chars;
       } else {
@@ -581,7 +592,7 @@ public final class SentencePieceTokenizer implements SubwordTokenizer, OffsetAwa
     if (cursor < input.charLength()) {
       builder.replace(input.charLength() - cursor, 0);
     }
-    return new AlignedText(text, normalized, builder.build(input.charLength()));
+    return new AlignedText(text, normalized.toString(), builder.build(input.charLength()));
   }
 
   /**
