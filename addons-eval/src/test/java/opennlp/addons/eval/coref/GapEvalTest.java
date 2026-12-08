@@ -20,10 +20,13 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import opennlp.addons.eval.EvalReport;
 import opennlp.addons.eval.EvalRuns;
@@ -31,20 +34,25 @@ import opennlp.tools.coref.CorefAnnotator;
 import opennlp.tools.coref.CorefMention;
 import opennlp.tools.document.Annotation;
 import opennlp.tools.document.Document;
+import opennlp.tools.document.DocumentAnalyzer;
 import opennlp.tools.document.DocumentAnnotator;
+import opennlp.tools.document.LayerKey;
 import opennlp.tools.postag.POSModel;
 import opennlp.tools.postag.POSTagFormat;
 import opennlp.tools.postag.POSTaggerAnnotator;
 import opennlp.tools.postag.POSTaggerME;
+import opennlp.tools.sentdetect.NewlineSentenceDetector;
 import opennlp.tools.sentdetect.SentenceDetectorAnnotator;
 import opennlp.tools.sentdetect.SentenceDetectorME;
 import opennlp.tools.sentdetect.SentenceModel;
+import opennlp.tools.tokenize.SimpleTokenizer;
 import opennlp.tools.tokenize.TokenizerAnnotator;
 import opennlp.tools.tokenize.TokenizerME;
 import opennlp.tools.tokenize.TokenizerModel;
 import opennlp.tools.util.Span;
 import opennlp.tools.util.StringUtil;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -110,6 +118,27 @@ class GapEvalTest {
     }
   }
 
+  /**
+   * One GAP snippet: the text, the pronoun and the two candidate names with their labels.
+   *
+   * @param id The snippet identifier.
+   * @param text The snippet text.
+   * @param pronoun The pronoun as it appears in the text.
+   * @param pronounSpan The pronoun's character span in the text.
+   * @param a The span of name A.
+   * @param aCoref Whether name A is coreferent with the pronoun.
+   * @param b The span of name B.
+   * @param bCoref Whether name B is coreferent with the pronoun.
+   */
+  record Snippet(String id, String text, String pronoun, Span pronounSpan, Span a,
+      boolean aCoref, Span b, boolean bCoref) {
+
+    /** {@return whether the pronoun is masculine} */
+    boolean masculine() {
+      return MASCULINE.contains(StringUtil.toLowerCase(pronoun));
+    }
+  }
+
   @Test
   void testRuleBasedPronounResolution() throws IOException {
     final Path file = EvalRuns.assumeFile(
@@ -118,57 +147,154 @@ class GapEvalTest {
     EvalRuns.assumeModels(CorefEvalModels.NER_MODELS);
     EvalRuns.assumeModels(CorefEvalModels.CHUNKER_MODEL);
 
-    final DocumentAnnotator sentences = new SentenceDetectorAnnotator(new SentenceDetectorME(
-        new SentenceModel(EvalRuns.DATA.model(SENTENCE_MODEL))));
-    final DocumentAnnotator tokens = new TokenizerAnnotator(new TokenizerME(
-        new TokenizerModel(EvalRuns.DATA.model(TOKEN_MODEL))));
-    // The chunker and the mention detector read Penn tags; the tagger converts to UD by default.
-    final DocumentAnnotator tags = new POSTaggerAnnotator(new POSTaggerME(
-        new POSModel(EvalRuns.DATA.model(POS_MODEL)), POSTagFormat.PENN));
-    final DocumentAnnotator entities = CorefEvalModels.entityAnnotator();
-    final DocumentAnnotator chunker = CorefEvalModels.chunkerAnnotator();
-    final CorefAnnotator annotator = new CorefAnnotator();
+    final DocumentAnalyzer analyzer = DocumentAnalyzer.builder()
+        .add(new SentenceDetectorAnnotator(new SentenceDetectorME(
+            new SentenceModel(EvalRuns.DATA.model(SENTENCE_MODEL)))))
+        .add(new TokenizerAnnotator(new TokenizerME(
+            new TokenizerModel(EvalRuns.DATA.model(TOKEN_MODEL)))))
+        // The chunker and the mention detector read Penn tags; the tagger converts to UD by
+        // default.
+        .add(new POSTaggerAnnotator(new POSTaggerME(
+            new POSModel(EvalRuns.DATA.model(POS_MODEL)), POSTagFormat.PENN)))
+        .add(CorefEvalModels.entityAnnotator())
+        .add(CorefEvalModels.chunkerAnnotator())
+        .add(new CorefAnnotator())
+        .build();
+    EvalRuns.finish(DATASET, score(readSnippets(file), analyzer,
+        "rules + en-ud-ewt + en-pos-maxent + en-ner + en-chunker"));
+  }
 
-    final Counts all = new Counts();
-    final Counts masculine = new Counts();
-    final Counts feminine = new Counts();
-    int snippets = 0;
+  @Test
+  void testFixtureSnippetsWithStandInModels(@TempDir Path root) throws IOException {
+    final Path file = EvalRuns.fixtures(root).dataset(DIRECTORY).resolve(DATASET).resolve(FILE);
+    final DocumentAnalyzer analyzer = DocumentAnalyzer.builder()
+        .add(new SentenceDetectorAnnotator(new NewlineSentenceDetector()))
+        .add(new TokenizerAnnotator(SimpleTokenizer.INSTANCE))
+        .add(new POSTaggerAnnotator(new CorefStandIns.LexiconTagger()))
+        .add(CorefStandIns.entityAnnotator(Map.of(
+            "person", List.of(new String[] {"Mary", "Brown"}, new String[] {"John", "Smith"}),
+            "location", List.<String[]>of(new String[] {"Paris"}))))
+        .add(new CorefAnnotator())
+        .build();
+    final String model = "rules + stand-ins";
+    // Every pronoun of the fixture has one name of its gender among the candidates.
+    assertEquals(List.of(
+        EvalReport.atLeast("f1", DATASET, model, 1.0, MIN_F1),
+        EvalReport.atLeast("f1.masculine", DATASET, model, 1.0, EvalRuns.RECORDED),
+        EvalReport.atLeast("f1.feminine", DATASET, model, 1.0, EvalRuns.RECORDED),
+        EvalReport.atLeast("bias.feminine.over.masculine", DATASET, model, 1.0,
+            EvalRuns.RECORDED),
+        EvalReport.atLeast("snippets", DATASET, model, 3, 1.0)),
+        score(readSnippets(file), analyzer, model));
+  }
+
+  @Test
+  void testScoreCountsBothLabelsOfEverySnippet(@TempDir Path root) throws IOException {
+    final List<Snippet> snippets = readSnippets(
+        EvalRuns.fixtures(root).dataset(DIRECTORY).resolve(DATASET).resolve(FILE));
+    // Snippet 1 (She): Mary Brown and the pronoun share a chain, so A is a true positive and
+    // B a true negative. Snippet 2 (he): both names share the pronoun's chain, a true
+    // positive for A and a false positive for B. Snippet 3 (his): the pronoun is in no chain,
+    // so B is a false negative. Overall 2 true positives, 1 false positive and 1 false
+    // negative give F1 2/3; masculine 1, 1, 1 give 0.5; feminine 1, 0, 0 give 1.
+    final Map<String, List<Annotation<CorefMention>>> chains = Map.of(
+        snippets.get(0).text(), List.of(
+            mention(snippets.get(0).a(), 0, CorefMention.KIND_ENTITY),
+            mention(snippets.get(0).b(), 1, CorefMention.KIND_ENTITY),
+            mention(snippets.get(0).pronounSpan(), 0, CorefMention.KIND_PRONOUN)),
+        snippets.get(1).text(), List.of(
+            mention(snippets.get(1).a(), 0, CorefMention.KIND_ENTITY),
+            mention(snippets.get(1).b(), 0, CorefMention.KIND_ENTITY),
+            mention(snippets.get(1).pronounSpan(), 0, CorefMention.KIND_PRONOUN)),
+        snippets.get(2).text(), List.of(
+            mention(snippets.get(2).a(), 0, CorefMention.KIND_ENTITY),
+            mention(snippets.get(2).b(), 0, CorefMention.KIND_ENTITY)));
+    final DocumentAnalyzer analyzer = DocumentAnalyzer.builder()
+        .add(new DocumentAnnotator() {
+          @Override
+          public Document annotate(Document document) {
+            return document.with(CorefAnnotator.CHAINS, chains.get(document.text().toString()));
+          }
+
+          @Override
+          public Set<LayerKey<?>> provides() {
+            return Set.of(CorefAnnotator.CHAINS);
+          }
+        })
+        .build();
+    final List<EvalReport> reports = score(snippets, analyzer, "chains");
+    assertEquals(2.0 / 3, reports.get(0).value(), 1e-12);
+    assertEquals(0.5, reports.get(1).value(), 1e-12);
+    assertEquals(1.0, reports.get(2).value(), 1e-12);
+    assertEquals(2.0, reports.get(3).value(), 1e-12);
+    assertEquals(3.0, reports.get(4).value());
+  }
+
+  /** {@return a chains annotation} */
+  private static Annotation<CorefMention> mention(Span span, int chain, String kind) {
+    return new Annotation<>(span, new CorefMention(chain, kind, CorefMention.NO_ENTITY));
+  }
+
+  /**
+   * Reads the snippets of a GAP file.
+   *
+   * @param file The GAP TSV file.
+   * @return The snippets in file order.
+   * @throws IOException Thrown if the file cannot be read.
+   */
+  static List<Snippet> readSnippets(Path file) throws IOException {
+    final List<Snippet> snippets = new ArrayList<>();
     for (final String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
       final String[] fields = StringUtil.split(line, '\t');
       if (fields.length < REQUIRED_COLUMNS || "ID".equals(fields[0])) {
         continue;
       }
-      final String text = fields[1];
-      final Span pronoun = span(fields[2], fields[3]);
-      final Span a = span(fields[4], fields[5]);
-      final Span b = span(fields[7], fields[8]);
-      final Document resolved = annotator.annotate(chunker.annotate(entities.annotate(
-          tags.annotate(tokens.annotate(sentences.annotate(Document.of(text)))))));
-      final List<Annotation<CorefMention>> chains = resolved.get(CorefAnnotator.CHAINS);
+      snippets.add(new Snippet(fields[0], fields[1], fields[2], span(fields[2], fields[3]),
+          span(fields[4], fields[5]), Boolean.parseBoolean(fields[6]),
+          span(fields[7], fields[8]), Boolean.parseBoolean(fields[9])));
+    }
+    return snippets;
+  }
+
+  /**
+   * Resolves every snippet and scores both labels of each against the pronoun's chain.
+   *
+   * @param snippets The snippets.
+   * @param analyzer The pipeline that turns a snippet text into a document with the
+   *                 {@link CorefAnnotator#CHAINS} layer.
+   * @param model The model name for the reports.
+   * @return The reports: overall F1, F1 by gender, their ratio and the snippet count.
+   */
+  static List<EvalReport> score(List<Snippet> snippets, DocumentAnalyzer analyzer,
+      String model) {
+    assertTrue(!snippets.isEmpty(), "no GAP snippets to score");
+    final Counts all = new Counts();
+    final Counts masculine = new Counts();
+    final Counts feminine = new Counts();
+    for (final Snippet snippet : snippets) {
+      final List<Annotation<CorefMention>> chains =
+          analyzer.analyze(snippet.text()).get(CorefAnnotator.CHAINS);
       int chain = -1;
       for (final Annotation<CorefMention> mention : chains) {
-        if (mention.span().getStart() == pronoun.getStart()
-            && mention.span().getEnd() == pronoun.getEnd()) {
+        if (mention.span().getStart() == snippet.pronounSpan().getStart()
+            && mention.span().getEnd() == snippet.pronounSpan().getEnd()) {
           chain = mention.value().chain();
         }
       }
-      final Counts gender = MASCULINE.contains(StringUtil.toLowerCase(fields[2]))
-          ? masculine : feminine;
+      final Counts gender = snippet.masculine() ? masculine : feminine;
       for (final Counts counts : new Counts[] {all, gender}) {
-        counts.add(Boolean.parseBoolean(fields[6]), linked(chains, chain, a));
-        counts.add(Boolean.parseBoolean(fields[9]), linked(chains, chain, b));
+        counts.add(snippet.aCoref(), linked(chains, chain, snippet.a()));
+        counts.add(snippet.bCoref(), linked(chains, chain, snippet.b()));
       }
-      snippets++;
     }
-    assertTrue(snippets > 0, "no GAP rows in " + file);
     final double bias = masculine.f1() == 0 ? 0 : feminine.f1() / masculine.f1();
-    final String model = "rules + en-ud-ewt + en-pos-maxent + en-ner + en-chunker";
-    EvalRuns.finish(DATASET, List.of(
+    return List.of(
         EvalReport.atLeast("f1", DATASET, model, all.f1(), MIN_F1),
         EvalReport.atLeast("f1.masculine", DATASET, model, masculine.f1(), EvalRuns.RECORDED),
         EvalReport.atLeast("f1.feminine", DATASET, model, feminine.f1(), EvalRuns.RECORDED),
-        EvalReport.atLeast("bias.feminine.over.masculine", DATASET, model, bias, EvalRuns.RECORDED),
-        EvalReport.atLeast("snippets", DATASET, model, snippets, 1.0)));
+        EvalReport.atLeast("bias.feminine.over.masculine", DATASET, model, bias,
+            EvalRuns.RECORDED),
+        EvalReport.atLeast("snippets", DATASET, model, snippets.size(), 1.0));
   }
 
   /** {@return the character span of a GAP field from its text and offset columns} */

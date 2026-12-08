@@ -62,22 +62,22 @@ final class CorefEvalModels {
    */
   private static final class CompositeNameFinder implements TokenNameFinder {
 
-    private final List<NameFinderME> finders;
+    private final List<TokenNameFinder> finders;
 
     /**
      * Initializes the composite.
      *
      * @param finders The finders to run, in precedence order.
      */
-    CompositeNameFinder(List<NameFinderME> finders) {
-      this.finders = finders;
+    CompositeNameFinder(List<TokenNameFinder> finders) {
+      this.finders = List.copyOf(finders);
     }
 
     /** {@inheritDoc} Spans of a later finder that overlap an earlier one's are dropped. */
     @Override
     public Span[] find(String[] tokens) {
       final List<Span> found = new ArrayList<>();
-      for (final NameFinderME finder : finders) {
+      for (final TokenNameFinder finder : finders) {
         for (final Span span : finder.find(tokens)) {
           if (found.stream().noneMatch(span::intersects)) {
             found.add(span);
@@ -91,7 +91,7 @@ final class CorefEvalModels {
     /** {@inheritDoc} */
     @Override
     public void clearAdaptiveData() {
-      for (final NameFinderME finder : finders) {
+      for (final TokenNameFinder finder : finders) {
         finder.clearAdaptiveData();
       }
     }
@@ -104,10 +104,21 @@ final class CorefEvalModels {
    * @throws IOException Thrown if a model cannot be read.
    */
   static DocumentAnnotator entityAnnotator() throws IOException {
-    final List<NameFinderME> finders = new ArrayList<>();
+    final List<TokenNameFinder> finders = new ArrayList<>();
     for (final String model : NER_MODELS) {
       finders.add(new NameFinderME(new TokenNameFinderModel(EvalRuns.DATA.model(model))));
     }
+    return entityAnnotator(finders);
+  }
+
+  /**
+   * Runs name finders as one entity annotator, keeping the first-found span wherever two
+   * overlap.
+   *
+   * @param finders The finders, in precedence order.
+   * @return The annotator adding {@code Layers.ENTITIES}.
+   */
+  static DocumentAnnotator entityAnnotator(List<TokenNameFinder> finders) {
     return new NameFinderAnnotator(new CompositeNameFinder(finders));
   }
 
