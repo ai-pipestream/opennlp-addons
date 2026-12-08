@@ -80,8 +80,9 @@
 #     {alt_repaired} alternate names, {name_corrected} canonical name); the audited repair
 #     tables are in NaturalEarthGenerator;
 #   - an alternate name that is a one-character corruption of the derived name at an
-#     accented position is dropped ({alt_dropped_damaged} values, upstream forms like
-#     'Zarich' for Zurich).
+#     accented position, or the derived name cut inside a word at an accented position or
+#     after its first letter, is dropped ({alt_dropped_damaged} values, upstream forms like
+#     'Zarich' for Zurich and 'S' for Sao Paulo).
 # The generator hard-fails on anomalies it does not recognize, so a refresh forces
 # a reviewed decision instead of importing new corruption.
 #

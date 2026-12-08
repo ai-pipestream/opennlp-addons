@@ -50,9 +50,9 @@ mvn -f geo/pom.xml org.codehaus.mojo:exec-maven-plugin:3.6.3:exec \
 The generator emits the eleven-field, pure-ASCII, LF-terminated table consumed by
 `BundledGazetteer`. Review the output before replacing
 `geo/src/main/resources/opennlp/geo/naturalearth-populated-places.txt`.
-Its source records the mirror commit and extraction date. The header the
-generator emits also lists repair counts, which the checked-in header leaves out;
-the 7,342 data rows match the checked-in table exactly.
+Its source records the mirror commit and extraction date. The generator writes
+the whole file, header and repair counts included, so the checked-in table is its
+unedited output.
 
 Upstream names sometimes contain encoding damage. The explicit repair tables
 in the generator list the verified replacements. Unknown anomalies,
