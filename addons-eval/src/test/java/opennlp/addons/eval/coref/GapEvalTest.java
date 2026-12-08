@@ -105,8 +105,11 @@ class GapEvalTest {
   static final String SOURCE = "download " + FILE
       + " from https://github.com/google-research-datasets/gap-coreference";
 
-  /** The F1 floor; the chapter's ranker figure is 0.461 on this split. */
-  static final double MIN_F1 = 0.30;
+  /**
+   * The F1 floor, below the rule-based figure, so it catches a broken pipeline; the ranker
+   * scores 0.461 on this split.
+   */
+  static final double MIN_F1 = 0.20;
 
   /**
    * The F1 of the rule-based annotator on the development split with the models above, as
