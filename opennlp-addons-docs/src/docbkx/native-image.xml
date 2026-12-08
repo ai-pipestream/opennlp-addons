@@ -65,8 +65,8 @@
 					The constructors looked up by their parameter types: the model readers
 					(<code>DataReader</code>) and writers (<code>AbstractModel</code>,
 					<code>DataOutputStream</code>) the algorithm of a model names, the model classes
-					(<code>InputStream</code>, and <code>Path</code> where a model class has one,
-					for the model resolver and <code>DownloadUtil</code>), and the compute tasks of
+					(<code>InputStream</code> for the model resolver, and <code>Path</code> for
+					<code>DownloadUtil</code> where a model class has one), and the compute tasks of
 					the parallel quasi-Newton trainer.
 				</para>
 			</listitem>
