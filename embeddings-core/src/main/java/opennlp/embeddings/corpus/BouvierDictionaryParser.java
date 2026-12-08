@@ -23,6 +23,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Set;
 
@@ -345,8 +346,9 @@ public final class BouvierDictionaryParser {
 
   /**
    * Decodes one entity reference: the named entities the transcription uses, then the
-   * decimal and hexadecimal numeric forms. Unknown references decode to {@code null}
-   * and pass through literally.
+   * decimal and hexadecimal numeric forms, written in ASCII digits without a sign. Unknown
+   * references, and numeric references to zero, a surrogate or a value beyond Unicode,
+   * decode to {@code null} and pass through literally.
    *
    * @param name The reference without {@code &} and {@code ;}.
    * @return The decoded text, or {@code null} for an unsupported reference.
@@ -406,16 +408,24 @@ public final class BouvierDictionaryParser {
     if (name.isEmpty() || name.charAt(0) != '#') {
       return null;
     }
-    final int code;
-    try {
-      code = name.length() > 1 && (name.charAt(1) == 'x' || name.charAt(1) == 'X')
-          ? Integer.parseInt(name.substring(2), 16)
-          : Integer.parseInt(name.substring(1));
-    } catch (NumberFormatException e) {
+    final boolean hex = name.length() > 1 && (name.charAt(1) == 'x' || name.charAt(1) == 'X');
+    final int start = hex ? 2 : 1;
+    if (start == name.length()) {
       return null;
     }
-    if (code <= 0 || code > Character.MAX_CODE_POINT
-        || code >= Character.MIN_SURROGATE && code <= Character.MAX_SURROGATE) {
+    int code = 0;
+    for (int i = start; i < name.length(); i++) {
+      final char c = name.charAt(i);
+      // HTML numeric references use ASCII digits only.
+      if (hex ? !HexFormat.isHexDigit(c) : !StringUtil.isAsciiDigit(c)) {
+        return null;
+      }
+      code = code * (hex ? 16 : 10) + (hex ? HexFormat.fromHexDigit(c) : c - '0');
+      if (code > Character.MAX_CODE_POINT) {
+        return null;
+      }
+    }
+    if (code == 0 || code >= Character.MIN_SURROGATE && code <= Character.MAX_SURROGATE) {
       return null;
     }
     return new String(Character.toChars(windows1252Remap(code)));
