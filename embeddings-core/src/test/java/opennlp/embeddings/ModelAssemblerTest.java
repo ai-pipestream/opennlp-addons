@@ -24,6 +24,8 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import opennlp.subword.sentencepiece.SentencePieceTokenizer;
 import opennlp.tools.util.InvalidFormatException;
@@ -115,7 +117,99 @@ class ModelAssemblerTest {
     // no model.safetensors, no config.json
     final IllegalArgumentException e =
         assertThrows(IllegalArgumentException.class, () -> ModelAssembler.assemble(dir));
-    assertTrue(e.getMessage().contains("model.safetensors"), e.getMessage());
+    assertEquals("Model directory " + dir + " has no model.safetensors; it does not look like a "
+        + "distilled model directory", e.getMessage());
+  }
+
+  @Test
+  void testRejectsANullDirectory() {
+    final IllegalArgumentException e =
+        assertThrows(IllegalArgumentException.class, () -> ModelAssembler.assemble(null));
+    assertEquals("modelDirectory must not be null", e.getMessage());
+  }
+
+  @Test
+  void testRejectsAPathThatIsNotADirectory(@TempDir Path dir) throws IOException {
+    final Path file = Files.writeString(dir.resolve("model.safetensors"), "");
+    final Path missing = dir.resolve("missing");
+
+    for (final Path path : List.of(file, missing)) {
+      final IllegalArgumentException e =
+          assertThrows(IllegalArgumentException.class, () -> ModelAssembler.assemble(path));
+      assertEquals("Model directory does not exist or is not a directory: " + path,
+          e.getMessage());
+    }
+  }
+
+  @Test
+  void testRejectsATokenizerFamilyItCannotLoad(@TempDir Path dir) throws IOException {
+    writeWordpieceDistillation(dir);
+    final Path tokenizerJson = dir.resolve("tokenizer.json");
+    Files.writeString(tokenizerJson,
+        "{\"model\":{\"type\":\"BPE\",\"vocab\":{\"a\":0},\"merges\":[]}}");
+
+    final InvalidFormatException e =
+        assertThrows(InvalidFormatException.class, () -> ModelAssembler.assemble(dir));
+    assertEquals(tokenizerJson + " has a 'BPE' tokenizer model; only WordPiece and Unigram "
+        + "(SentencePiece) distillations are supported", e.getMessage());
+    assertFalse(Files.exists(dir.resolve("vocab.txt")));
+  }
+
+  @Test
+  void testRejectsATokenizerWithoutAModelType(@TempDir Path dir) throws IOException {
+    writeWordpieceDistillation(dir);
+    final Path tokenizerJson = dir.resolve("tokenizer.json");
+    Files.writeString(tokenizerJson, "{\"model\":{\"vocab\":{\"a\":0}}}");
+
+    final InvalidFormatException e =
+        assertThrows(InvalidFormatException.class, () -> ModelAssembler.assemble(dir));
+    assertEquals(tokenizerJson + " has no model.type", e.getMessage());
+  }
+
+  @Test
+  void testRejectsAWordpieceVocabularyThatIsNotADictionary(@TempDir Path dir) throws IOException {
+    writeWordpieceDistillation(dir);
+    Files.writeString(dir.resolve("tokenizer.json"),
+        "{\"model\":{\"type\":\"WordPiece\",\"vocab\":[\"[PAD]\",\"[UNK]\"]}}");
+
+    final InvalidFormatException e =
+        assertThrows(InvalidFormatException.class, () -> ModelAssembler.assemble(dir));
+    assertEquals("tokenizer.json in " + dir + " has no model.vocab dictionary; cannot derive "
+        + "vocab.txt", e.getMessage());
+    assertFalse(Files.exists(dir.resolve("tokenizer_config.json")));
+  }
+
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', value = {
+      "{\"type\":\"BertNormalizer\",\"lowercase\":true}|true",
+      "{\"type\":\"BertNormalizer\",\"lowercase\":false}|false",
+      // The tokenizers library lower-cases when a BERT normalizer omits the flag.
+      "{\"type\":\"BertNormalizer\"}|true",
+  })
+  void testWritesTheCasingOfTheBertNormalizer(String normalizer,
+      boolean lowerCase, @TempDir Path dir) throws IOException {
+    writeWordpieceDistillation(dir);
+    Files.writeString(dir.resolve("tokenizer.json"), WORDPIECE_TOKENIZER_JSON.replace(
+        "{\"type\":\"BertNormalizer\",\"strip_accents\":null,\"lowercase\":true}", normalizer));
+
+    ModelAssembler.assemble(dir);
+
+    assertEquals("{\n  \"do_lower_case\": " + lowerCase + "\n}\n",
+        Files.readString(dir.resolve("tokenizer_config.json")));
+  }
+
+  @Test
+  void testReportsADirectoryThatDoesNotLoadAfterAssembly(@TempDir Path dir) throws IOException {
+    writeWordpieceDistillation(dir);
+    // Four rows for a five-token vocabulary: the files are well formed, but they do not fit.
+    SafetensorsTestFiles.write(dir.resolve("model.safetensors"),
+        SafetensorsTestFiles.matrix("embeddings", new float[][] {{0f}, {1f}, {2f}, {3f}}));
+
+    final Exception e = assertThrows(Exception.class, () -> ModelAssembler.assemble(dir));
+    final Throwable cause = e.getCause();
+    assertEquals(cause.getClass(), e.getClass());
+    assertEquals("Assembled directory " + dir + " does not load: " + cause.getMessage(),
+        e.getMessage());
   }
 
   @Test

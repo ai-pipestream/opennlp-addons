@@ -36,8 +36,9 @@ final class UnigramEncoder implements Serializable {
 
   private static final float UNK_PENALTY = 10.0f;
   // The score of a user-defined symbol is this bonus per matched byte beyond the first instead
-  // of a trained log-probability, so longer user-defined matches always win the best path.
-  private static final float USER_DEFINED_LENGTH_BONUS = 0.1f;
+  // of a trained log-probability, so longer user-defined matches always win the best path. It is
+  // a double, as in the reference, which rounds the product to float only at the end.
+  private static final double USER_DEFINED_LENGTH_BONUS = 0.1;
   private static final float SCORE_RESET_THRESHOLD = 100000.0f;
 
   private final PieceTrie trie;
@@ -129,7 +130,7 @@ final class UnigramEncoder implements Serializable {
         final int length = keyPos - startsAt;
         // User-defined symbols receive a length bonus instead of a trained score.
         final float score = userDefined[id]
-            ? USER_DEFINED_LENGTH_BONUS * (length - 1) : scores[id];
+            ? (float) (USER_DEFINED_LENGTH_BONUS * (length - 1)) : scores[id];
         final float candidate = score + bestScoreTillHere;
         final int slot = 3 * keyPos;
         if (best[slot] == -1 || candidate > Float.intBitsToFloat(best[slot + 1])) {

@@ -98,7 +98,6 @@ class TeacherTokenizerTest {
     assertEquals(TeacherTokenizer.WORDPIECE, tokenizer.modelType());
     assertEquals(4, tokenizer.vocabularySize());
     assertArrayEquals(new int[] {0, 1, 5, 7}, tokenizer.keptOriginalIds());
-    assertEquals(0, tokenizer.padTokenId());
     assertEquals("[UNK]", tokenizer.unkToken());
     assertEquals("[PAD]", tokenizer.padToken());
     // Each row is fed to the teacher as [CLS, token, SEP].
@@ -148,7 +147,7 @@ class TeacherTokenizerTest {
     assertEquals(TeacherTokenizer.UNIGRAM, tokenizer.modelType());
     assertEquals(4, tokenizer.vocabularySize());
     assertArrayEquals(new int[] {1, 3, 4, 5}, tokenizer.keptOriginalIds());
-    assertEquals(1, tokenizer.padTokenId());
+    assertEquals("<pad>", tokenizer.padToken());
     assertEquals("<unk>", tokenizer.unkToken());
     // No post-processor, so the input sequence is the bare token.
     assertArrayEquals(new long[] {4}, tokenizer.inputSequence(2));
@@ -326,6 +325,10 @@ class TeacherTokenizerTest {
           + "\"single\":\"[CLS] $A\",\"special_tokens\":{\"[CLS]\":{"
           + "\"ids\":[4294967296]}}},\"model\":{\"type\":\"WordPiece\","
           + "\"unk_token\":\"[UNK]\",\"vocab\":{\"[UNK]\":0}}};outside the supported integer range",
+      "an empty special token id array;{\"post_processor\":{\"type\":\"TemplateProcessing\","
+          + "\"single\":\"[CLS] $A\",\"special_tokens\":{\"[CLS]\":{\"ids\":[]}}},"
+          + "\"model\":{\"type\":\"WordPiece\",\"unk_token\":\"a\",\"vocab\":{\"a\":0}}};"
+          + "Field 'post_processor.special_tokens.[CLS].ids' is empty",
       "a structured special token without an id;{\"post_processor\":{"
           + "\"type\":\"TemplateProcessing\",\"single\":[{\"SpecialToken\":{}}]},"
           + "\"model\":{\"type\":\"WordPiece\",\"unk_token\":\"[UNK]\","
@@ -415,7 +418,7 @@ class TeacherTokenizerTest {
 
   /**
    * A pad token the teacher's {@code tokenizer_config.json} names but the vocabulary does not have
-   * is not a row; it must not be kept, and the pad id falls back to 0.
+   * is not a row; it is neither kept nor written to the added-token overlay.
    */
   @Test
   void testAPadTokenOutsideTheVocabularyIsIgnored(@TempDir Path dir) throws IOException {
@@ -425,8 +428,10 @@ class TeacherTokenizerTest {
     final TeacherTokenizer tokenizer =
         TeacherTokenizer.read(tokenizerJson, dir.resolve("tokenizer_config.json"));
 
-    assertEquals(0, tokenizer.padTokenId());
     assertArrayEquals(new int[] {3, 4, 5}, tokenizer.keptOriginalIds());
+    final Path cleaned = dir.resolve("cleaned.json");
+    tokenizer.writeCleaned(cleaned);
+    assertFalse(Files.readString(cleaned).contains("not-in-vocab"));
   }
 
   /**
@@ -461,6 +466,32 @@ class TeacherTokenizerTest {
     final InvalidFormatException e = assertThrows(InvalidFormatException.class,
         () -> TeacherTokenizer.read(tokenizerJson, null));
     assertTrue(e.getMessage().contains("[BOS]"), e.getMessage());
+  }
+
+  /**
+   * The {@code ids} array of a special token must be closed by {@code ]}. Each case is a valid
+   * teacher whose array end is replaced by another character; the structure still balances, so
+   * only the array check can tell.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', value = {"[2]|[2}|}", "[2]|[2x|x", "[2]|[2,3}|}"})
+  void testRejectsASpecialTokenIdArrayThatIsNotClosed(String valid, String malformed,
+                                                     String found, @TempDir Path dir)
+      throws IOException {
+    final String teacher = "{\"post_processor\":{\"type\":\"TemplateProcessing\","
+        + "\"single\":\"[CLS] $A\",\"special_tokens\":{\"[CLS]\":{\"id\":\"[CLS]\","
+        + "\"ids\":" + valid + "}}},\"model\":{\"type\":\"WordPiece\",\"unk_token\":\"[UNK]\","
+        + "\"vocab\":{\"[UNK]\":0,\"a\":1,\"[CLS]\":2}}}";
+    assertArrayEquals(new long[] {2, 1}, TeacherTokenizer.read(
+        write(dir, "valid.json", teacher), null).inputSequence(1));
+    final String json = teacher.replace(valid, malformed);
+    final Path tokenizerJson = write(dir, "tokenizer.json", json);
+
+    final InvalidFormatException e = assertThrows(InvalidFormatException.class,
+        () -> TeacherTokenizer.read(tokenizerJson, null));
+    final int offset = json.indexOf(malformed) + malformed.length();
+    assertEquals("Malformed tokenizer.json at offset " + offset + ": Expected ',' or ']' after "
+        + "a special token id, got '" + found + "'", e.getMessage());
   }
 
   @Test
@@ -498,15 +529,20 @@ class TeacherTokenizerTest {
   /**
    * The removal pattern is matched from the start of the token, so it drops a token that begins
    * with an {@code [unusedN]} marker and keeps everything else, including a marker without digits
-   * and one that is not at the start.
+   * and one that is not at the start. A digit is any Unicode decimal digit, as {@code \d} is in
+   * Model2Vec's Python pattern: an Arabic-Indic digit and a supplementary mathematical digit
+   * count, a superscript two (a digit, but not a decimal one) does not.
    */
   @ParameterizedTest
   @CsvSource(delimiter = ';', value = {
       "[unused0];1",
       "[unused12];1",
       "[unused7]tail;1",
+      "[unused\u0663];1",
+      "[unused\uD835\uDFCE9];1",
       "[unused];2",
       "[unusedx];2",
+      "[unused\u00B2];2",
       "x[unused1];2",
       "[UNUSED1];2"})
   void testUnusedTokenRemovalMatchesFromTheStartOnly(String token, int expectedSize,

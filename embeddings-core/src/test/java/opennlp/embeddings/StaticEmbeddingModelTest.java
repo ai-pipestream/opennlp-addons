@@ -150,7 +150,8 @@ class StaticEmbeddingModelTest {
 
     final InvalidFormatException e = assertThrows(InvalidFormatException.class,
         () -> StaticEmbeddingModel.load(vocab, tensors, Casing.UNCASED, Normalization.NONE));
-    assertTrue(e.getMessage().contains("[UNK]"), e.getMessage());
+    assertEquals("Vocabulary " + vocab + " has no [UNK] token; a WordPiece embedding model needs "
+        + "an unknown token as the fallback for out-of-vocabulary text", e.getMessage());
   }
 
   @Test
@@ -240,6 +241,21 @@ class StaticEmbeddingModelTest {
   }
 
   @Test
+  void testL2NormalizationGivesATinyVectorUnitLength(@TempDir Path dir) throws IOException {
+    final Path vocabulary = dir.resolve("tiny-vocab.txt");
+    Files.write(vocabulary, List.of("[CLS]", "[SEP]", "[UNK]", "tiny"));
+    final Path tensors = dir.resolve("tiny-model.safetensors");
+    SafetensorsTestFiles.write(tensors, SafetensorsTestFiles.matrix("embeddings", new float[][] {
+        {0f, 0f}, {0f, 0f}, {0f, 0f}, {3e-14f, 4e-14f}
+    }));
+    final StaticEmbeddingModel model = StaticEmbeddingModel.load(vocabulary, tensors,
+        Casing.UNCASED, Normalization.L2);
+
+    // The row has the length 5e-14 and a direction; normalizing keeps the direction.
+    assertArrayEquals(new float[] {0.6f, 0.8f}, model.embed("tiny"), 1e-6f);
+  }
+
+  @Test
   void testEmbedNormalizesToUnitLength(@TempDir Path dir) throws IOException {
     final StaticEmbeddingModel model =
         StaticEmbeddingModel.load(writeVocab(dir), writeSafetensors(dir, false),
@@ -326,7 +342,8 @@ class StaticEmbeddingModelTest {
         StaticEmbeddingModel.load(writeVocab(dir), writeSafetensors(dir, false),
             Casing.UNCASED, Normalization.NONE);
 
-    assertThrows(IllegalArgumentException.class, () -> model.embed(null));
+    assertEquals("text must not be null",
+        assertThrows(IllegalArgumentException.class, () -> model.embed(null)).getMessage());
   }
 
   @Test
@@ -334,10 +351,28 @@ class StaticEmbeddingModelTest {
     final Path vocab = writeVocab(dir);
     final Path tensors = writeSafetensors(dir, false);
 
-    assertThrows(IllegalArgumentException.class,
-        () -> StaticEmbeddingModel.load(null, tensors, Casing.UNCASED, Normalization.NONE));
-    assertThrows(IllegalArgumentException.class,
-        () -> StaticEmbeddingModel.load(vocab, null, Casing.UNCASED, Normalization.NONE));
+    assertEquals("vocabularyFile must not be null", assertThrows(IllegalArgumentException.class,
+        () -> StaticEmbeddingModel.load(null, tensors, Casing.UNCASED, Normalization.NONE))
+        .getMessage());
+    assertEquals("safetensorsFile must not be null", assertThrows(IllegalArgumentException.class,
+        () -> StaticEmbeddingModel.load(vocab, null, Casing.UNCASED, Normalization.NONE))
+        .getMessage());
+    assertEquals("casing must not be null", assertThrows(IllegalArgumentException.class,
+        () -> StaticEmbeddingModel.load(vocab, tensors, null, Normalization.NONE))
+        .getMessage());
+    assertEquals("normalization must not be null", assertThrows(IllegalArgumentException.class,
+        () -> StaticEmbeddingModel.load(vocab, tensors, Casing.UNCASED, null))
+        .getMessage());
+  }
+
+  @Test
+  void testLoadRejectsAMissingVocabularyFile(@TempDir Path dir) throws IOException {
+    final Path tensors = writeSafetensors(dir, false);
+    final Path absent = dir.resolve("absent.txt");
+
+    assertEquals("File does not exist or is not a regular file: " + absent,
+        assertThrows(IllegalArgumentException.class, () -> StaticEmbeddingModel.load(absent,
+            tensors, Casing.UNCASED, Normalization.NONE)).getMessage());
   }
 
   @Test
@@ -347,10 +382,11 @@ class StaticEmbeddingModelTest {
 
     // Malformed model content (files that disagree) is a checked InvalidFormatException, not
     // an IllegalArgumentException; the latter is reserved for caller argument errors.
+    final Path tensors = writeSafetensors(dir, false);
     final InvalidFormatException e = assertThrows(InvalidFormatException.class,
-        () -> StaticEmbeddingModel.load(shortVocab, writeSafetensors(dir, false),
-            Casing.UNCASED, Normalization.NONE));
-    assertTrue(e.getMessage().contains("rows"));
+        () -> StaticEmbeddingModel.load(shortVocab, tensors, Casing.UNCASED, Normalization.NONE));
+    assertEquals("Vocabulary " + shortVocab + " has 3 tokens but embedding matrix 'embeddings' in "
+        + tensors + " has 6 rows; these files do not belong to the same model", e.getMessage());
   }
 
   @Test
@@ -364,65 +400,46 @@ class StaticEmbeddingModelTest {
         () -> StaticEmbeddingModel.load(writeVocab(dir), tensors,
             Casing.UNCASED, Normalization.NONE));
 
-    assertTrue(error.getMessage().contains("dimension"), error.getMessage());
+    assertEquals("Embedding matrix 'embeddings' in " + tensors + " has dimension 0",
+        error.getMessage());
   }
 
-  @Test
-  void testLoadRejectsANonFiniteMatrixValue(@TempDir Path dir) throws IOException {
-    // The distiller replaces non-finite teacher values with zero before writing, so a NaN in a
-    // loaded matrix marks a corrupt or foreign file. Loading must reject it because a NaN row
-    // defeats both the zero-norm guard and every similarity comparison downstream.
+  /**
+   * The distiller replaces non-finite teacher values with zero before writing, so a non-finite
+   * value in a loaded matrix marks a corrupt or foreign file. It would defeat both the zero-norm
+   * guard and every similarity comparison downstream, so loading rejects it.
+   */
+  @ParameterizedTest
+  @ValueSource(floats = {Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY})
+  void testLoadRejectsANonFiniteMatrixValue(float value, @TempDir Path dir) throws IOException {
     final float[][] rows = new float[ROWS.length][];
     for (int r = 0; r < ROWS.length; r++) {
       rows[r] = ROWS[r].clone();
     }
-    rows[4][1] = Float.NaN;
+    rows[4][1] = value;
     final Path vocab = writeVocab(dir);
-    final Path nanTensors = dir.resolve("nan.safetensors");
-    SafetensorsTestFiles.write(nanTensors, SafetensorsTestFiles.matrix("embeddings", rows));
+    final Path tensors = dir.resolve("non-finite.safetensors");
+    SafetensorsTestFiles.write(tensors, SafetensorsTestFiles.matrix("embeddings", rows));
 
-    final InvalidFormatException nan = assertThrows(InvalidFormatException.class,
-        () -> StaticEmbeddingModel.load(vocab, nanTensors, Casing.UNCASED, Normalization.NONE));
-    assertTrue(nan.getMessage().contains("row 4"), nan.getMessage());
-
-    // An infinity is just as corrupting and must be rejected the same way.
-    rows[4][1] = Float.POSITIVE_INFINITY;
-    final Path infiniteTensors = dir.resolve("infinite.safetensors");
-    SafetensorsTestFiles.write(infiniteTensors,
-        SafetensorsTestFiles.matrix("embeddings", rows));
-
-    final InvalidFormatException infinite = assertThrows(InvalidFormatException.class,
-        () -> StaticEmbeddingModel.load(vocab, infiniteTensors,
-            Casing.UNCASED, Normalization.NONE));
-    assertTrue(infinite.getMessage().contains("row 4"), infinite.getMessage());
+    final InvalidFormatException e = assertThrows(InvalidFormatException.class,
+        () -> StaticEmbeddingModel.load(vocab, tensors, Casing.UNCASED, Normalization.NONE));
+    assertEquals("Embedding matrix 'embeddings' in " + tensors + " holds the non-finite value "
+        + value + " in row 4; the matrix is corrupt", e.getMessage());
   }
 
-  @Test
-  void testLoadRejectsANonFiniteWeight(@TempDir Path dir) throws IOException {
+  @ParameterizedTest
+  @ValueSource(floats = {Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY})
+  void testLoadRejectsANonFiniteWeight(float value, @TempDir Path dir) throws IOException {
     final Path vocab = writeVocab(dir);
-    final float[] weights = {1f, 1f, 1f, 1f, Float.NaN, 1f};
-    final Path nanTensors = dir.resolve("nan-weight.safetensors");
-    SafetensorsTestFiles.write(nanTensors,
+    final Path tensors = dir.resolve("non-finite-weight.safetensors");
+    SafetensorsTestFiles.write(tensors,
         SafetensorsTestFiles.matrix("embeddings", ROWS),
-        SafetensorsTestFiles.vector("weights", weights));
+        SafetensorsTestFiles.vector("weights", new float[] {1f, 1f, 1f, 1f, value, 1f}));
 
-    final InvalidFormatException nan = assertThrows(InvalidFormatException.class,
-        () -> StaticEmbeddingModel.load(vocab, nanTensors,
-            Casing.UNCASED, Normalization.NONE));
-    assertTrue(nan.getMessage().contains("weights"), nan.getMessage());
-    assertTrue(nan.getMessage().contains("row 4"), nan.getMessage());
-
-    weights[4] = Float.NEGATIVE_INFINITY;
-    final Path infiniteTensors = dir.resolve("infinite-weight.safetensors");
-    SafetensorsTestFiles.write(infiniteTensors,
-        SafetensorsTestFiles.matrix("embeddings", ROWS),
-        SafetensorsTestFiles.vector("weights", weights));
-
-    final InvalidFormatException infinite = assertThrows(InvalidFormatException.class,
-        () -> StaticEmbeddingModel.load(vocab, infiniteTensors,
-            Casing.UNCASED, Normalization.NONE));
-    assertTrue(infinite.getMessage().contains("weights"), infinite.getMessage());
-    assertTrue(infinite.getMessage().contains("row 4"), infinite.getMessage());
+    final InvalidFormatException e = assertThrows(InvalidFormatException.class,
+        () -> StaticEmbeddingModel.load(vocab, tensors, Casing.UNCASED, Normalization.NONE));
+    assertEquals("Tensor 'weights' in " + tensors + " holds the non-finite value " + value
+        + " in row 4; the tensor is corrupt", e.getMessage());
   }
 
   @Test
@@ -435,7 +452,8 @@ class StaticEmbeddingModelTest {
 
     final InvalidFormatException e = assertThrows(InvalidFormatException.class,
         () -> StaticEmbeddingModel.load(writeVocab(dir), file, Casing.UNCASED, Normalization.NONE));
-    assertTrue(e.getMessage().contains("weights"));
+    assertEquals("Tensor 'weights' in " + file + " has 1 elements but the model has 6 rows",
+        e.getMessage());
   }
 
   @Test
@@ -451,8 +469,8 @@ class StaticEmbeddingModelTest {
         () -> StaticEmbeddingModel.load(vocabulary, tensors,
             Casing.UNCASED, Normalization.NONE));
 
-    assertTrue(exception.getMessage().contains("weights"), exception.getMessage());
-    assertTrue(exception.getMessage().contains("1-D"), exception.getMessage());
+    assertEquals("Tensor 'weights' in " + tensors + " must be 1-D, but its shape is []",
+        exception.getMessage());
   }
 
   // Writes the two JSON configuration files of a published model directory alongside the
@@ -513,10 +531,41 @@ class StaticEmbeddingModelTest {
   }
 
   @Test
-  void testDirectoryLoadRejectsNullAndNonDirectory(@TempDir Path dir) {
-    assertThrows(IllegalArgumentException.class, () -> StaticEmbeddingModel.load(null));
-    assertThrows(IllegalArgumentException.class,
-        () -> StaticEmbeddingModel.load(dir.resolve("absent")));
+  void testDirectoryLoadRejectsNullAndNonDirectory(@TempDir Path dir) throws IOException {
+    assertEquals("modelDirectory must not be null",
+        assertThrows(IllegalArgumentException.class, () -> StaticEmbeddingModel.load(null))
+            .getMessage());
+    final Path absent = dir.resolve("absent");
+    assertEquals("Model directory does not exist or is not a directory: " + absent,
+        assertThrows(IllegalArgumentException.class, () -> StaticEmbeddingModel.load(absent))
+            .getMessage());
+    final Path file = writeVocab(dir);
+    assertEquals("Model directory does not exist or is not a directory: " + file,
+        assertThrows(IllegalArgumentException.class, () -> StaticEmbeddingModel.load(file))
+            .getMessage());
+  }
+
+  @Test
+  void testDirectoryLoadRejectsADirectoryWithoutEitherLayout(@TempDir Path dir) {
+    assertEquals("Model directory " + dir + " has neither a vocab.txt (WordPiece layout) nor a "
+            + "tokenizer.json (Unigram layout)",
+        assertThrows(InvalidFormatException.class, () -> StaticEmbeddingModel.load(dir))
+            .getMessage());
+  }
+
+  @Test
+  void testDirectoryLoadRejectsATokenizerConfigWithoutDoLowerCase(@TempDir Path dir)
+      throws IOException {
+    writeVocab(dir);
+    writeSafetensors(dir, false);
+    writeConfigs(dir, "false", "true");
+    Files.writeString(dir.resolve("tokenizer_config.json"), "{\"strip_accents\":null}");
+
+    assertEquals(dir.resolve("tokenizer_config.json") + " has no boolean 'do_lower_case' "
+            + "field; use load(vocabularyFile, safetensorsFile, casing, normalization) and choose "
+            + "explicitly",
+        assertThrows(InvalidFormatException.class, () -> StaticEmbeddingModel.load(dir))
+            .getMessage());
   }
 
   @Test
@@ -527,8 +576,8 @@ class StaticEmbeddingModelTest {
 
     final InvalidFormatException e =
         assertThrows(InvalidFormatException.class, () -> StaticEmbeddingModel.load(dir));
-    assertTrue(e.getMessage().contains("config.json"));
-    assertTrue(e.getMessage().contains("explicit load overloads"));
+    assertEquals("Model directory " + dir + " has no tokenizer_config.json; for a different "
+        + "layout, use the explicit load overloads", e.getMessage());
   }
 
   @Test
@@ -540,7 +589,8 @@ class StaticEmbeddingModelTest {
 
     final InvalidFormatException e =
         assertThrows(InvalidFormatException.class, () -> StaticEmbeddingModel.load(dir));
-    assertTrue(e.getMessage().contains("normalize"));
+    assertEquals(dir.resolve("config.json") + " has no boolean 'normalize' field; use the "
+        + "explicit load overloads and specify the normalization", e.getMessage());
   }
 
   @Test
@@ -555,8 +605,8 @@ class StaticEmbeddingModelTest {
 
     final InvalidFormatException e =
         assertThrows(InvalidFormatException.class, () -> StaticEmbeddingModel.load(dir));
-    assertTrue(e.getMessage().contains("max"), e.getMessage());
-    assertTrue(e.getMessage().contains("mean"), e.getMessage());
+    assertEquals(dir.resolve("config.json") + " declares pooling 'max' but only 'mean' pooling "
+        + "is implemented", e.getMessage());
   }
 
   @Test
@@ -582,7 +632,11 @@ class StaticEmbeddingModelTest {
 
     final InvalidFormatException e =
         assertThrows(InvalidFormatException.class, () -> StaticEmbeddingModel.load(dir));
-    assertTrue(e.getMessage().contains("strip_accents"));
+    assertEquals(dir.resolve("tokenizer_config.json") + " sets strip_accents=false against "
+        + "do_lower_case=true; the single lower-case switch strips accents exactly when "
+        + "lower-casing, so this model must be loaded with load(vocabularyFile, "
+        + "safetensorsFile, casing, normalization) after making that choice explicitly",
+        e.getMessage());
   }
 
   @Test
@@ -603,8 +657,25 @@ class StaticEmbeddingModelTest {
     assertArrayEquals(new float[] {3.5f, 35f, 350f}, vectors[0], 1e-5f);
     assertArrayEquals(new float[] {5f, 50f, 500f}, vectors[1], 1e-5f);
 
-    assertThrows(IllegalArgumentException.class, () -> embedder.embed(null));
+    assertEquals("text must not be null",
+        assertThrows(IllegalArgumentException.class, () -> embedder.embed(null)).getMessage());
     assertThrows(IllegalArgumentException.class, () -> embedder.embedAll(null));
+  }
+
+  @Test
+  void testEachTextOfABatchGetsTheVectorItGetsAlone(@TempDir Path dir) throws IOException {
+    final StaticEmbeddingModel model = loadWithMaxLength(dir, "4");
+    final List<String> texts =
+        List.of("", "cat", "hello world", "xyzzy", "cat ".repeat(50) + "hello");
+
+    final float[][] batch = model.embedAll(texts);
+
+    // An empty text and a long one change nothing for the other texts of the batch.
+    for (int i = 0; i < texts.size(); i++) {
+      assertArrayEquals(model.embed(texts.get(i)), batch[i], texts.get(i));
+    }
+    assertArrayEquals(new float[] {0f, 0f, 0f}, batch[0]);
+    assertArrayEquals(new float[] {5f, 50f, 500f}, batch[4]);
   }
 
   // Model2Vec's vocabulary quantization keeps fewer matrix rows than tokens and stores a
@@ -629,6 +700,29 @@ class StaticEmbeddingModelTest {
   }
 
   @Test
+  void testTokensThatShareAMappedRowAreEqualNeighbors(@TempDir Path dir) throws IOException {
+    // hello and cat share row 1, world uses row 0; the special rows never appear.
+    final StaticEmbeddingModel model = StaticEmbeddingModel.load(writeVocab(dir),
+        writeMappedSafetensors(dir, 0, 0, 0, 1, 0, 1), Casing.UNCASED, Normalization.NONE);
+
+    assertEquals(List.of(new Neighbor("hello", 1.0), new Neighbor("cat", 1.0),
+        new Neighbor("world", 0.0)), model.mostSimilar("cat", 3));
+  }
+
+  @Test
+  void testAMappedTableWeighsEachTokenByItsOwnWeight(@TempDir Path dir) throws IOException {
+    // hello and cat share row 1 but carry the weights 2 and 3.
+    final Path file = dir.resolve("mapped-weighted.safetensors");
+    SafetensorsTestFiles.writeWithMapping(file, new float[][] {{1f, 0f, 0f}, {0f, 1f, 0f}},
+        new float[] {1f, 1f, 1f, 2f, 1f, 3f}, new long[] {0, 0, 0, 1, 0, 1});
+    final StaticEmbeddingModel model = StaticEmbeddingModel.load(writeVocab(dir), file,
+        Casing.UNCASED, Normalization.NONE);
+
+    // (2 * [0,1,0] + 3 * [0,1,0]) / 2
+    assertArrayEquals(new float[] {0f, 2.5f, 0f}, model.embed("hello cat"), 1e-6f);
+  }
+
+  @Test
   void testLoadRejectsAMappingThatPointsOutsideTheTable(@TempDir Path dir) throws IOException {
     final Path file = writeMappedSafetensors(dir, 0, 0, 0, 1, 0, 2);
 
@@ -650,11 +744,10 @@ class StaticEmbeddingModelTest {
         e.getMessage());
   }
 
-  // Model2Vec reads max_length from config.json (512 when absent, no limit when null), cuts
-  // the text to max_length times the median vocabulary token length in code points before
-  // tokenizing, and keeps the first max_length tokens, unknown tokens included, before it
-  // drops the unknown ones. Every fixture token is 5 code points long except "cat", so the
-  // median is 5.
+  // max_length comes from config.json (512 when absent, no limit when null). The text is cut
+  // to max_length times the median vocabulary token length in code points before tokenizing,
+  // and the first max_length tokens are kept, unknown tokens included, before the unknown ones
+  // are dropped. Every fixture token is 5 code points long except "cat", so the median is 5.
   private StaticEmbeddingModel loadWithMaxLength(Path dir, String maxLength) throws IOException {
     writeVocab(dir);
     writeSafetensors(dir, false);
@@ -701,6 +794,44 @@ class StaticEmbeddingModelTest {
     final float first = (600f * 5f + 3f) / 601f;
     assertArrayEquals(new float[] {first, first * 10f, first * 100f},
         model.embed("cat ".repeat(600) + "hello"), 1e-3f);
+  }
+
+  @Test
+  void testWithMaxTokensSetsTheLimitOfAnExplicitlyLoadedModel(@TempDir Path dir)
+      throws IOException {
+    final StaticEmbeddingModel model = StaticEmbeddingModel.load(writeVocab(dir),
+        writeSafetensors(dir, false), Casing.UNCASED, Normalization.NONE);
+
+    final StaticEmbeddingModel limited = model.withMaxTokens(3);
+
+    assertEquals(512, model.maxTokens());
+    assertEquals(3, limited.maxTokens());
+    // As with max_length 3: the three cats are pooled and hello is cut.
+    assertArrayEquals(new float[] {5f, 50f, 500f}, limited.embed("cat cat cat hello"), 1e-5f);
+    // The model it came from keeps its own limit and pools all four tokens.
+    assertArrayEquals(new float[] {4.5f, 45f, 450f}, model.embed("cat cat cat hello"), 1e-5f);
+  }
+
+  @Test
+  void testWithMaxTokensOverridesTheConfiguredLimit(@TempDir Path dir) throws IOException {
+    final StaticEmbeddingModel model = loadWithMaxLength(dir, "2").withMaxTokens(Integer.MAX_VALUE);
+
+    assertEquals(Integer.MAX_VALUE, model.maxTokens());
+    final float first = (600f * 5f + 3f) / 601f;
+    assertArrayEquals(new float[] {first, first * 10f, first * 100f},
+        model.embed("cat ".repeat(600) + "hello"), 1e-3f);
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {0, -1, Integer.MIN_VALUE})
+  void testWithMaxTokensRejectsALimitThatIsNotPositive(int maxTokens, @TempDir Path dir)
+      throws IOException {
+    final StaticEmbeddingModel model = StaticEmbeddingModel.load(writeVocab(dir),
+        writeSafetensors(dir, false), Casing.UNCASED, Normalization.NONE);
+
+    final IllegalArgumentException e =
+        assertThrows(IllegalArgumentException.class, () -> model.withMaxTokens(maxTokens));
+    assertEquals("maxTokens must be positive", e.getMessage());
   }
 
   @ParameterizedTest

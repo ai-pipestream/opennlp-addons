@@ -74,7 +74,8 @@ mvn -pl subword test \
 ```
 
 `SentencePieceRealModelEvalTest` is skipped unless
-`opennlp.subword.eval.dir` is set.
+`opennlp.subword.eval.dir` is set. It checks every model in the directory that
+has a `<name>.fixtures.tsv` file, and fails when no model has one.
 
 ## Real-model fixtures (optional, not bundled)
 

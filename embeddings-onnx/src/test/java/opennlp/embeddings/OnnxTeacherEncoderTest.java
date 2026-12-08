@@ -92,6 +92,13 @@ class OnnxTeacherEncoderTest {
           () -> encoder.encodeBatch(new long[][] {{1}, null})).getMessage());
       assertEquals("batch[0] must not be empty", assertThrows(IllegalArgumentException.class,
           () -> encoder.encodeBatch(new long[][] {new long[0]})).getMessage());
+      assertEquals("batch must not be null or empty", assertThrows(
+          IllegalArgumentException.class, () -> encoder.encodeBatch(null)).getMessage());
+      assertEquals("batch must not be null or empty", assertThrows(
+          IllegalArgumentException.class, () -> encoder.encodeBatch(new long[0][])).getMessage());
+      assertEquals("batch is ragged: sequence lengths differ", assertThrows(
+          IllegalArgumentException.class,
+          () -> encoder.encodeBatch(new long[][] {{1, 2}, {1}})).getMessage());
     }
   }
 

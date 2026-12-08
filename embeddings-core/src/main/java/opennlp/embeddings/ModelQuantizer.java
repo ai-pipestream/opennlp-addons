@@ -111,15 +111,18 @@ public final class ModelQuantizer {
     final float[] storedMatrix = tensors.readFloats(matrixName);
     // A Model2Vec token mapping shares stored rows between tokens; the quantized file holds one
     // row per token, as the loader expects.
-    final boolean mapped =
-        tensors.tensorNames().contains(StaticEmbeddingModel.MAPPING_TENSOR_NAME);
-    final int[] mapping =
-        mapped ? StaticEmbeddingModel.readMapping(tensors, safetensorsFile) : null;
-    final int rowCount = mapped ? mapping.length : matrixInfo.shape()[0];
-    final float[] matrix = mapped
-        ? StaticEmbeddingModel.expandMappedRows(mapping, storedMatrix, matrixName,
-            matrixInfo.shape()[0], dimension, safetensorsFile)
-        : storedMatrix;
+    final int rowCount;
+    final float[] matrix;
+    if (tensors.tensorNames().contains(StaticEmbeddingModel.MAPPING_TENSOR_NAME)) {
+      final int[] mapping = StaticEmbeddingModel.readMapping(tensors, safetensorsFile);
+      StaticEmbeddingModel.requireMappedRowsInRange(mapping, matrixName, matrixInfo.shape()[0],
+          safetensorsFile);
+      rowCount = mapping.length;
+      matrix = expandMappedRows(mapping, storedMatrix, dimension, safetensorsFile);
+    } else {
+      rowCount = matrixInfo.shape()[0];
+      matrix = storedMatrix;
+    }
     float[] weights = null;
     if (hasWeights) {
       weights = tensors.readFloats(StaticEmbeddingModel.WEIGHTS_TENSOR_NAME);
@@ -152,6 +155,30 @@ public final class ModelQuantizer {
     return new Result(rowCount, dimension, bits, weights != null,
         Files.size(safetensorsFile), Files.size(quantizedFile), sampled,
         nonZero == 0 ? Double.NaN : cosineSum / nonZero);
+  }
+
+  /**
+   * Expands a matrix through a token mapping into one row per token.
+   *
+   * @param mapping         The matrix row of every token, each inside the matrix.
+   * @param matrix          The stored matrix, row-major.
+   * @param dimension       The matrix's column count.
+   * @param safetensorsFile The file, for error messages.
+   * @return The expanded matrix, row-major, {@code mapping.length} by {@code dimension}.
+   * @throws InvalidFormatException Thrown if the expanded matrix does not fit a Java array.
+   */
+  private static float[] expandMappedRows(int[] mapping, float[] matrix, int dimension,
+                                          Path safetensorsFile) throws InvalidFormatException {
+    if ((long) mapping.length * dimension > Integer.MAX_VALUE - 8) {
+      throw new InvalidFormatException("Tensor '" + StaticEmbeddingModel.MAPPING_TENSOR_NAME
+          + "' in " + safetensorsFile + " expands to " + mapping.length + " rows of dimension "
+          + dimension + ", more than a Java array can hold");
+    }
+    final float[] rows = new float[mapping.length * dimension];
+    for (int token = 0; token < mapping.length; token++) {
+      System.arraycopy(matrix, mapping[token] * dimension, rows, token * dimension, dimension);
+    }
+    return rows;
   }
 
   /**
