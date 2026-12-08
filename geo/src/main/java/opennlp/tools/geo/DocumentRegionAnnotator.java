@@ -79,6 +79,13 @@ public final class DocumentRegionAnnotator implements DocumentAnnotator {
    */
   private static final double COUNTRY_NAME_WEIGHT = 0.95;
 
+  /**
+   * The rounding tolerance of the margin comparison. Shares are binary doubles, so a lead
+   * that equals the margin in decimal, such as {@code 0.6 - 0.4} against {@code 0.2}, can
+   * compute a few units in the last place short of it.
+   */
+  private static final double MARGIN_TOLERANCE = 1e-9;
+
   /** The entity type label treated as a location unless the caller names others. */
   private static final String DEFAULT_LOCATION_TYPE = "location";
 
@@ -208,10 +215,12 @@ public final class DocumentRegionAnnotator implements DocumentAnnotator {
 
   /**
    * Elects a ballot's winner only when the election is decisive: the top row wins when
-   * its share exceeds the runner-up's share by at least {@code minMargin}. A one-row
-   * ballot has a runner-up share of zero. An empty ballot, or a lead below the margin,
-   * yields no winner, so a caller can fall back instead of acting on what is
-   * effectively a coin flip between near-tied countries.
+   * its share exceeds the runner-up's share by at least {@code minMargin}. A lead short
+   * of the margin by less than {@code 1e-9} counts as reaching it, so rows of
+   * {@code 0.6} and {@code 0.4} lead by {@code 0.2} although their binary difference is
+   * a little smaller. A one-row ballot has a runner-up share of zero. An empty ballot,
+   * or a lead below the margin, yields no winner, so a caller can fall back instead of
+   * acting on what is effectively a coin flip between near-tied countries.
    *
    * @param ballot The ballot rows ordered by descending share, as provided under
    *               {@link #REGIONS}. Must not be {@code null}.
@@ -234,7 +243,8 @@ public final class DocumentRegionAnnotator implements DocumentAnnotator {
     }
     final RegionVote top = ballot.get(0).value();
     final double runnerUp = ballot.size() > 1 ? ballot.get(1).value().share() : 0.0;
-    return top.share() - runnerUp >= minMargin ? Optional.of(top) : Optional.empty();
+    return top.share() - runnerUp >= minMargin - MARGIN_TOLERANCE
+        ? Optional.of(top) : Optional.empty();
   }
 
   /** {@inheritDoc} */
