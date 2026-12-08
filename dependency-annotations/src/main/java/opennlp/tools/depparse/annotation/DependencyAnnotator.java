@@ -41,7 +41,9 @@ import opennlp.tools.document.Layers;
  * dependent token's original-text span.</p>
  *
  * <p>The adapter holds no per-call state; it is as thread-safe as the parser it
- * wraps.</p>
+ * wraps. The core parsers {@code DependencyParserME} and
+ * {@code FeedforwardDependencyParser} are thread-safe, so one adapter over either can
+ * annotate documents on many threads at once.</p>
  *
  * @since 3.0.0
  */

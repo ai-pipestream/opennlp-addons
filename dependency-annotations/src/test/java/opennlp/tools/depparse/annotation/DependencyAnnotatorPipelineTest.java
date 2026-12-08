@@ -18,8 +18,12 @@
 package opennlp.tools.depparse.annotation;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -47,6 +51,19 @@ public class DependencyAnnotatorPipelineTest {
   private static final Map<String, String> LEXICON = Map.of(
       "the", "DT", "dog", "NN", "barks", "VBZ",
       "she", "PRP", "eats", "VBZ", "fish", "NN");
+
+  /** The arcs of {@link #TEXT}, with heads and dependents in document coordinates. */
+  private static final List<Annotation<DependencyArc>> TEXT_ARCS = List.of(
+      new Annotation<>(new Span(0, 3), new DependencyArc(1, 0, "det")),
+      new Annotation<>(new Span(4, 7), new DependencyArc(2, 1, "nsubj")),
+      new Annotation<>(new Span(8, 13), new DependencyArc(DependencyArc.ROOT_HEAD, 2, "root")),
+      new Annotation<>(new Span(15, 18), new DependencyArc(4, 3, "nsubj")),
+      new Annotation<>(new Span(19, 23), new DependencyArc(DependencyArc.ROOT_HEAD, 4, "root")),
+      new Annotation<>(new Span(24, 28), new DependencyArc(4, 5, "obj")));
+
+  private static final int THREADS = 8;
+
+  private static final int DOCUMENTS = 200;
 
   private static DependencyParserME parser;
 
@@ -76,6 +93,15 @@ public class DependencyAnnotatorPipelineTest {
         .build();
   }
 
+  private static Document tagged(String text) {
+    return DocumentAnalyzer.builder()
+        .add(new SentenceDetectorAnnotator(TestPipelineComponents.PERIOD_SPLITTER))
+        .add(new TokenizerAnnotator(TestPipelineComponents.WORD_TOKENIZER))
+        .add(new POSTaggerAnnotator(TestPipelineComponents.lexiconTagger(LEXICON)))
+        .build()
+        .analyze(text);
+  }
+
   @Test
   void testTwoSentenceTextYieldsOneExactArcPerTokenInDocumentCoordinates() {
     final Document document = pipeline().analyze(TEXT);
@@ -83,20 +109,28 @@ public class DependencyAnnotatorPipelineTest {
     assertEquals(2, document.get(Layers.SENTENCES).size());
     assertEquals(6, document.get(Layers.TOKENS).size());
 
-    final List<Annotation<DependencyArc>> arcs =
-        document.get(DependencyAnnotator.DEPENDENCIES);
-    assertEquals(6, arcs.size());
+    assertEquals(TEXT_ARCS, document.get(DependencyAnnotator.DEPENDENCIES));
+  }
 
-    final int[] heads = {1, 2, DependencyArc.ROOT_HEAD, 4, DependencyArc.ROOT_HEAD, 4};
-    final String[] relations = {"det", "nsubj", "root", "nsubj", "root", "obj"};
-    final Span[] spans = {new Span(0, 3), new Span(4, 7), new Span(8, 13),
-        new Span(15, 18), new Span(19, 23), new Span(24, 28)};
-    for (int i = 0; i < arcs.size(); i++) {
-      final Annotation<DependencyArc> arc = arcs.get(i);
-      assertEquals(spans[i], arc.span(), "span of arc " + i);
-      assertEquals(heads[i], arc.value().head(), "head of arc " + i);
-      assertEquals(i, arc.value().dependent(), "dependent of arc " + i);
-      assertEquals(relations[i], arc.value().relation(), "relation of arc " + i);
+  @Test
+  void testOneAnnotatorServesConcurrentDocuments() throws Exception {
+    final DependencyAnnotator annotator = new DependencyAnnotator(parser);
+    final Document[] inputs = {tagged(TEXT), tagged("barks.")};
+    final List<Annotation<DependencyArc>> barks = List.of(new Annotation<>(new Span(0, 5),
+        new DependencyArc(DependencyArc.ROOT_HEAD, 0, "root")));
+
+    final List<Future<List<Annotation<DependencyArc>>>> results = new ArrayList<>(DOCUMENTS);
+    try (ExecutorService executor = Executors.newFixedThreadPool(THREADS)) {
+      for (int i = 0; i < DOCUMENTS; i++) {
+        final Document input = inputs[i % inputs.length];
+        results.add(executor.submit(
+            () -> annotator.annotate(input).get(DependencyAnnotator.DEPENDENCIES)));
+      }
+    }
+
+    for (int i = 0; i < DOCUMENTS; i++) {
+      assertEquals(i % inputs.length == 0 ? TEXT_ARCS : barks, results.get(i).get(),
+          "document " + i);
     }
   }
 
