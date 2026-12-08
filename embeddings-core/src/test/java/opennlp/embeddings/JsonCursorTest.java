@@ -28,6 +28,7 @@ import opennlp.tools.util.InvalidFormatException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -75,6 +76,18 @@ class JsonCursorTest {
 
     assertEquals(List.of(1L, 2L, 3L), values);
     cursor.requireEnd(TRAILING_CONTENT);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"99999999999999999999", "-9223372036854775809"})
+  void testReportsAnIntegerOutsideTheLongRangeWithItsCause(String json) {
+    final JsonCursor cursor = new JsonCursor(json, INPUT);
+
+    final InvalidFormatException e = assertThrows(InvalidFormatException.class, cursor::parseLong);
+
+    assertEquals("Malformed test input at offset " + json.length()
+        + ": Integer out of the long range: " + json, e.getMessage());
+    assertInstanceOf(NumberFormatException.class, e.getCause());
   }
 
   @ParameterizedTest
