@@ -32,6 +32,7 @@ import java.util.concurrent.Future;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import opennlp.tools.tokenize.SubwordPiece;
@@ -268,6 +269,25 @@ class SentencePieceModelValidationTest {
         () -> SentencePieceTokenizer.load(new ByteArrayInputStream(byteFallbackModel(piece))));
 
     assertEquals("The byte piece '" + piece + "' is invalid.", error.getMessage());
+  }
+
+  /**
+   * Verifies that the longest pieces the reference loads, 7999 bytes of ASCII and 7998 bytes of
+   * three-byte characters, load.
+   *
+   * @param codePoint The code point the piece repeats.
+   * @param count     How often it repeats.
+   */
+  @ParameterizedTest
+  @CsvSource({"120, 7999", "20013, 2666"})
+  void testLoadsPieceOfFewerThan8000Bytes(int codePoint, int count) throws IOException {
+    final String piece = Character.toString(codePoint).repeat(count);
+    final SentencePieceTokenizer tokenizer = new ModelProtoBuilder()
+        .piece("<unk>", 0, ModelProtoBuilder.UNKNOWN)
+        .normal(piece, -1)
+        .load();
+
+    assertEquals(1, tokenizer.pieceToId(piece));
   }
 
   /**
