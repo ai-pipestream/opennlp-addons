@@ -27,7 +27,7 @@ The `geo` module reads plain text tables instead of parsing upstream distributio
 | `opennlp.geo.GeoNamesGazetteer` | GeoNames main-table extracts, downloaded by the user | CC-BY 4.0 (see the `readme.txt` alongside the downloads) | No. The user downloads the file; the CC-BY license terms, including attribution, stay with the downloaded files. |
 | `opennlp.geo.OvertureGazetteer` | Overture Maps, divisions theme, flattened by `OvertureGenerator` | ODbL 1.0. Attribution and database share-alike terms apply and follow the derived table, which the user builds. | No. Nothing ODbL-licensed is distributed by the project in any form. |
 
-No gazetteer data beyond the bundled public-domain table is added to the project; every other dataset is downloaded by the user and is not redistributed by the project. The license classifications behind this split are on record in LEGAL-732: CDLA-Permissive-2.0 was judged Category A, ODbL Category X, and public-domain/CC0 data needs only a LICENSE section. Note the theme distinction inside Overture: the Places theme is CDLA-Permissive-2.0, but the divisions theme this module consumes is ODbL, and the two must not be conflated.
+No gazetteer data beyond the bundled public-domain table is added to the project; every other dataset is downloaded by the user and is not redistributed by the project. The split follows the ASF third-party license policy (https://www.apache.org/legal/resolved.html) as applied by the ASF legal team: CDLA-Permissive-2.0 is Category A, ODbL is Category X, and public-domain or CC0 data needs only a LICENSE section. Note the theme distinction inside Overture: the Places theme is CDLA-Permissive-2.0, but the divisions theme this module consumes is ODbL, and the two must not be conflated.
 
 ## Natural Earth regeneration
 
@@ -50,12 +50,12 @@ mvn -f geo/pom.xml org.codehaus.mojo:exec-maven-plugin:3.6.3:exec \
 The generator emits the eleven-field, pure-ASCII, LF-terminated table consumed by
 `BundledGazetteer`. Review the output before replacing
 `geo/src/main/resources/opennlp/geo/naturalearth-populated-places.txt`.
-Its source records the mirror commit and extraction date. The checked-in table
-retains its historical derivation header; the Java tool emits an updated header
-with repair counts. The 7,342 data rows reproduce the frozen table exactly.
+Its source records the mirror commit and extraction date. The header the
+generator emits also lists repair counts, which the checked-in header leaves out;
+the 7,342 data rows match the checked-in table exactly.
 
 Upstream names sometimes contain encoding damage. The explicit repair tables
-retain the verified replacements from the original generator. Unknown anomalies,
+in the generator list the verified replacements. Unknown anomalies,
 duplicate IDs, nonintegral identifiers, invalid coordinates, and stale repair
 entries fail generation before it replaces the output. Coordinate rounding uses
 five decimal places with ties to even on the source's binary floating-point value.

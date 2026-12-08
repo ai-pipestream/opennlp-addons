@@ -119,7 +119,7 @@ public class OverlayGazetteerTest {
 
   /**
    * A replacement that renames the record hides the base copy from the old name too, so no
-   * query answers with the stale record that {@code byId} no longer returns.
+   * query answers with the base record that {@code byId} hides.
    */
   @Test
   void testARenamedReplacementHidesTheBaseRecordUnderItsOldName() throws IOException {
@@ -133,7 +133,7 @@ public class OverlayGazetteerTest {
     assertEquals("Mobile City", overlay.byId("test", "mobile-city").orElseThrow().name());
   }
 
-  /** A replacement moved to another country no longer represents its old country. */
+  /** A replacement moved to another country does not represent its old country. */
   @Test
   void testAReplacementMovedToAnotherCountryLeavesTheOldRegion() throws IOException {
     final String moved = "mobile-city\tMobile\t\t30.69\t-88.04\tCA\tCITY\t187000\n";

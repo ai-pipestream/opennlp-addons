@@ -1,6 +1,6 @@
 # Bundled gazetteer table, authored by the Apache OpenNLP project as a derivation of the
 # Natural Earth "Populated Places" dataset (loaded by opennlp.geo.BundledGazetteer).
-# 7342 rows. Regenerated with dev/derive-populated-places.py in the project source tree; the
+# 7342 rows. Regenerated with NaturalEarthGenerator.java in the project source tree; the
 # underlying data is in the public domain (see the derivation record below), so this file
 # records the derivation details instead of a source license header. See the Natural Earth
 # section of the LICENSE file.
@@ -35,7 +35,7 @@
 #   lat, lon      WGS84 decimal degrees from the feature's point geometry, 5 decimals.
 #   iso2          ISO 3166-1 alpha-2 country code (upstream field ISO_A2); empty where the
 #                 source assigns no code (its -99 sentinel, e.g. disputed territories).
-#   containment   Pipe separated admin containment chain, outermost first. In v1 a single
+#   containment   Pipe separated admin containment chain, outermost first. Here a single
 #                 element, the admin-1 name (upstream field ADM1NAME), possibly empty.
 #   population    Peak population estimate (upstream field POP_MAX); 0 when unknown
 #                 (its -99 sentinel).
@@ -53,7 +53,7 @@
 # Mojibake note: the upstream distribution has encoding damage in some fields (an accented
 # letter replaced by '?' or by a wrong ASCII letter). This derivation never emits a value it knows
 # to be damaged: such values are omitted, or repaired against an accent-bearing upstream sibling
-# using the audited tables in the generation script, which hard-fails on unrecognized anomalies.
+# using the audited tables in NaturalEarthGenerator, which fails on unrecognized anomalies.
 #
 # A line starting with '#' is a comment; data rows carry no inline comments.
 naturalearth;1159112629;Colonia del Sacramento;;-34.46979;-57.83612;UY;Colonia;21714;CITY;wikidata=Q56064|geonames=3443013|whosonfirst=421199749
