@@ -33,6 +33,7 @@ import opennlp.subword.sentencepiece.SentencePieceTokenizer;
 import opennlp.tools.tokenize.SubwordPiece;
 import opennlp.tools.util.StringUtil;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -77,6 +78,18 @@ class SentencePieceParityEvalTest {
         EvalReport.atLeast("piece.parity", DATASET, model, 1.0, 1.0),
         EvalReport.atLeast("normalized.parity", DATASET, model, 1.0, 1.0)),
         evaluate(EvalRuns.fixtures(root).dataset(DATASET)));
+  }
+
+  @Test
+  void testModelWithoutFixturesIsLeftOut(@TempDir Path root) throws IOException {
+    final Path dataset = EvalRuns.fixtures(root).dataset(DATASET);
+    final String model = "tiny-unigram-identity.model";
+    Files.copy(dataset.resolve(model), dataset.resolve("a-without-fixtures.model"));
+    final List<EvalReport> reports = assertDoesNotThrow(() -> evaluate(dataset));
+    assertEquals(List.of(
+        EvalReport.atLeast("fixtures", DATASET, model, 40, MIN_FIXTURES),
+        EvalReport.atLeast("piece.parity", DATASET, model, 1.0, 1.0),
+        EvalReport.atLeast("normalized.parity", DATASET, model, 1.0, 1.0)), reports);
   }
 
   /**
