@@ -161,6 +161,20 @@ class MorfologikMetadataTest {
         () -> PoliMorfDictionaryReader.read(new ByteArrayInputStream(row)));
   }
 
+  /**
+   * A byte order mark at the start of the metadata is not part of the first key.
+   *
+   * @throws IOException If loading fails.
+   */
+  @Test
+  void testMetadataWithByteOrderMark() throws IOException {
+    final MorfologikDictionary dictionary = MorfologikDictionary.read(
+        FsaTestData.stream(FsaTestData.UTF8_DICTIONARY_BASE64),
+        FsaTestData.info("﻿" + FsaTestData.UTF8_INFO));
+    Assertions.assertEquals(List.of(new MorfologikWordData("mouse", "NN")),
+        dictionary.lookup("mice"));
+  }
+
   /** Invalid metadata bytes are reported even when they occur in a comment. */
   @Test
   void testInvalidMetadataUtf8() {
