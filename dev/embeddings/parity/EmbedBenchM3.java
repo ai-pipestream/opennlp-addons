@@ -20,8 +20,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Locale;
 
 import opennlp.embeddings.StaticEmbeddingModel;
+import opennlp.tools.util.StringUtil;
 
 /**
  * The JVM half of the parity and speed comparison (see run.sh). Loads the static table, writes
@@ -43,9 +45,14 @@ public final class EmbedBenchM3 {
    * @throws Exception Thrown if a file cannot be read or written.
    */
   public static void main(String[] args) throws Exception {
+    if (args.length != 5) {
+      System.err.println("Usage: EmbedBenchM3 modelDir sentencesFile vectorsOut warmupSeconds "
+          + "measureSeconds");
+      System.exit(1);
+    }
     final Path modelDir = Path.of(args[0]);
     final List<String> sentences = Files.readAllLines(Path.of(args[1]), StandardCharsets.UTF_8)
-        .stream().map(String::strip).filter(s -> !s.isEmpty()).toList();
+        .stream().map(StringUtil::trimUnicodeWhitespace).filter(s -> !s.isEmpty()).toList();
     final Path vectorsOut = Path.of(args[2]);
     final int warmupSeconds = Integer.parseInt(args[3]);
     final int measureSeconds = Integer.parseInt(args[4]);
@@ -86,7 +93,8 @@ public final class EmbedBenchM3 {
     }
     final double seconds = (System.nanoTime() - measureStart) / 1e9;
 
-    System.out.printf("JVM     load %.0f ms  |  %,.0f texts/s single-thread  (%d embeds in %.1fs)%n",
+    System.out.printf(Locale.ROOT,
+        "JVM     load %.0f ms  |  %,.0f texts/s single-thread  (%d embeds in %.1fs)%n",
         loadMs, embedded / seconds, embedded, seconds);
   }
 }
