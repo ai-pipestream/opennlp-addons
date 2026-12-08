@@ -92,6 +92,36 @@ public final class FeedforwardPOSTrainer {
       double learningRate, double l2, double dropout, int wordCutoff, int suffixCutoff,
       long seed) {
 
+    /** The default embedding dimensionality of {@link #defaults()}. */
+    public static final int DEFAULT_EMBEDDING_SIZE = 50;
+
+    /** The default hidden layer width of {@link #defaults()}. */
+    public static final int DEFAULT_HIDDEN_SIZE = 200;
+
+    /** The default number of passes over the examples of {@link #defaults()}. */
+    public static final int DEFAULT_EPOCHS = 10;
+
+    /** The default minibatch size of {@link #defaults()}. */
+    public static final int DEFAULT_BATCH_SIZE = 256;
+
+    /** The default AdaGrad step size of {@link #defaults()}. */
+    public static final double DEFAULT_LEARNING_RATE = 0.02;
+
+    /** The default L2 penalty on the dense weights of {@link #defaults()}. */
+    public static final double DEFAULT_L2 = 1e-8;
+
+    /** The default hidden dropout probability of {@link #defaults()}. */
+    public static final double DEFAULT_DROPOUT = 0.5;
+
+    /** The default minimum word frequency for an own embedding of {@link #defaults()}. */
+    public static final int DEFAULT_WORD_CUTOFF = 2;
+
+    /** The default minimum suffix frequency for an own embedding of {@link #defaults()}. */
+    public static final int DEFAULT_SUFFIX_CUTOFF = 2;
+
+    /** The default random seed of {@link #defaults()}. */
+    public static final long DEFAULT_SEED = 17L;
+
     /**
      * Validates the hyperparameters.
      *
@@ -129,10 +159,13 @@ public final class FeedforwardPOSTrainer {
     }
 
     /**
-     * @return The default hyperparameters. Never {@code null}.
+     * {@return the default hyperparameters} Each value is the matching
+     * {@code DEFAULT_} constant of this record.
      */
     public static Settings defaults() {
-      return new Settings(50, 200, 10, 256, 0.02, 1e-8, 0.5, 2, 2, 17L);
+      return new Settings(DEFAULT_EMBEDDING_SIZE, DEFAULT_HIDDEN_SIZE, DEFAULT_EPOCHS,
+          DEFAULT_BATCH_SIZE, DEFAULT_LEARNING_RATE, DEFAULT_L2, DEFAULT_DROPOUT,
+          DEFAULT_WORD_CUTOFF, DEFAULT_SUFFIX_CUTOFF, DEFAULT_SEED);
     }
   }
 

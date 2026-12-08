@@ -23,6 +23,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -30,9 +31,10 @@ import opennlp.tools.postag.POSSample;
 import opennlp.tools.util.ObjectStreamUtils;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 
-/** Pins the reproducibility of feedforward POS training. */
+/** Pins the default settings and the reproducibility of feedforward POS training. */
 class FeedforwardPOSTrainerTest {
 
   /**
@@ -90,5 +92,25 @@ class FeedforwardPOSTrainerTest {
     assertArrayEquals(first, train(17L, vectors));
     assertFalse(Arrays.equals(first, train(18L, vectors)),
         "another seed must initialize and shuffle differently");
+  }
+
+  /**
+   * Pins the default hyperparameters the user manual lists, both through
+   * {@link FeedforwardPOSTrainer.Settings#defaults()} and the named constants.
+   */
+  @Test
+  void testDefaultSettings() {
+    assertEquals(new FeedforwardPOSTrainer.Settings(50, 200, 10, 256, 0.02, 1e-8, 0.5, 2, 2, 17L),
+        FeedforwardPOSTrainer.Settings.defaults());
+    assertEquals(50, FeedforwardPOSTrainer.Settings.DEFAULT_EMBEDDING_SIZE);
+    assertEquals(200, FeedforwardPOSTrainer.Settings.DEFAULT_HIDDEN_SIZE);
+    assertEquals(10, FeedforwardPOSTrainer.Settings.DEFAULT_EPOCHS);
+    assertEquals(256, FeedforwardPOSTrainer.Settings.DEFAULT_BATCH_SIZE);
+    assertEquals(0.02, FeedforwardPOSTrainer.Settings.DEFAULT_LEARNING_RATE);
+    assertEquals(1e-8, FeedforwardPOSTrainer.Settings.DEFAULT_L2);
+    assertEquals(0.5, FeedforwardPOSTrainer.Settings.DEFAULT_DROPOUT);
+    assertEquals(2, FeedforwardPOSTrainer.Settings.DEFAULT_WORD_CUTOFF);
+    assertEquals(2, FeedforwardPOSTrainer.Settings.DEFAULT_SUFFIX_CUTOFF);
+    assertEquals(17L, FeedforwardPOSTrainer.Settings.DEFAULT_SEED);
   }
 }
