@@ -18,10 +18,13 @@
 package opennlp.geo;
 
 import java.util.List;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import opennlp.tools.geo.GeoPoint;
 import opennlp.tools.util.Span;
@@ -110,21 +113,45 @@ class LinkerScoringTest {
   }
 
   /**
-   * Verifies country evidence: names of one to several words, possessives and quotes,
-   * names across a line break, and assigned flag emoji.
+   * {@return texts with the codes of their country signals, left to right: names of one to
+   * several words, longest first, with any case, width, accents and apostrophe, before a
+   * possessive or a hyphen, across a line break, and flags of assigned codes; subdivision
+   * flags, lone regional indicators and aliases name no country}
    */
-  @Test
-  void testCountrySignals() {
-    final CountryProximity country = new CountryProximity(250);
-    assertEquals(List.of("US"), codes(country, "the United States' position"));
-    assertEquals(List.of("PH"), codes(country, "the Philippines' coast"));
-    assertEquals(List.of("FR"), codes(country, "they said 'France' was"));
-    assertEquals(List.of("US"), codes(country, "Springfield in the United\nStates."));
-    assertEquals(List.of("CI"), codes(country, "Abidjan, Côte d’Ivoire"));
-    assertEquals(List.of("BA"), codes(country, "Sarajevo, Bosnia & Herzegovina"));
-    assertEquals(List.of("FR"), codes(country, "🇫🇷 Lyon"));
-    assertEquals(List.of(), codes(country, "🇽🇽 unassigned"));
-    assertEquals(List.of(), codes(country, "Springfield, Illinois"));
+  static Stream<Arguments> countrySignals() {
+    return Stream.of(
+        Arguments.of("the United States' position", List.of("US")),
+        Arguments.of("the Philippines' coast", List.of("PH")),
+        Arguments.of("they said 'France' was", List.of("FR")),
+        Arguments.of("France's coast and Spain\u2019s king", List.of("FR", "ES")),
+        Arguments.of("the France-based firm", List.of("FR")),
+        Arguments.of("\uFF26\uFF32\uFF21\uFF2E\uFF23\uFF25 in fullwidth letters", List.of("FR")),
+        Arguments.of("Springfield in the United\nStates.", List.of("US")),
+        Arguments.of("Abidjan, C\u00f4te d\u2019Ivoire's capital", List.of("CI")),
+        Arguments.of("Sarajevo, Bosnia & Herzegovina", List.of("BA")),
+        Arguments.of("Bissau, Guinea-Bissau", List.of("GW")),
+        Arguments.of("Port Moresby, Papua New Guinea", List.of("PG")),
+        Arguments.of("\uD83C\uDDEB\uD83C\uDDF7 Lyon", List.of("FR")),
+        Arguments.of("Lyon\uD83C\uDDEB\uD83C\uDDF7\uD83C\uDDE9\uD83C\uDDEA",
+            List.of("FR", "DE")),
+        Arguments.of("\uD83C\uDDFD\uD83C\uDDFD unassigned", List.of()),
+        Arguments.of("\uD83C\uDFF4\uDB40\uDC67\uDB40\uDC62\uDB40\uDC73\uDB40\uDC63\uDB40\uDC74"
+            + "\uDB40\uDC7F Glasgow", List.of()),
+        Arguments.of("\uD83C\uDDEB alone", List.of()),
+        Arguments.of("Springfield, Illinois", List.of()),
+        Arguments.of("the USA and the UK", List.of()));
+  }
+
+  /**
+   * Verifies the country names and flags found in a text.
+   *
+   * @param text     The text.
+   * @param expected The codes of its signals, left to right.
+   */
+  @ParameterizedTest
+  @MethodSource("countrySignals")
+  void testCountrySignals(String text, List<String> expected) {
+    assertEquals(expected, codes(new CountryProximity(250), text));
   }
 
   /**
@@ -134,7 +161,7 @@ class LinkerScoringTest {
    * @param text The text.
    */
   private static List<String> codes(CountryProximity country, String text) {
-    return country.textSignals(text).stream().map(CountryProximity.Signal::country).toList();
+    return country.textSignals(new DocumentWords(text)).stream().map(CountryProximity.Signal::country).toList();
   }
 
   /**
@@ -147,13 +174,13 @@ class LinkerScoringTest {
     final CountryProximity country = new CountryProximity(250);
     final String text = "We drove from Paris, Texas in the United States.";
     final Span paris = new Span(14, 19);
-    final List<CountryProximity.Signal> signals = country.textSignals(text);
+    final List<CountryProximity.Signal> signals = country.textSignals(new DocumentWords(text));
     assertTrue(country.score(paris, "US", signals) > 0.9);
     assertTrue(country.score(paris, "FR", signals) < 0.1);
     assertEquals(0.5, country.score(paris, null, signals));
 
     final String panama = "Panama City, Florida";
-    final List<CountryProximity.Signal> overlapping = country.textSignals(panama);
+    final List<CountryProximity.Signal> overlapping = country.textSignals(new DocumentWords(panama));
     assertEquals(List.of("PA"), codes(country, panama));
     assertEquals(0.5, country.score(new Span(0, 11), "US", overlapping));
     assertEquals(0.5, country.score(new Span(0, 11), "PA", overlapping));

@@ -25,6 +25,7 @@ import java.util.Map;
 import java.util.Set;
 
 import opennlp.tools.util.Span;
+import opennlp.tools.util.normalizer.EmojiFlags;
 
 /**
  * Scores a candidate by how much country evidence near the mention names its country:
@@ -32,7 +33,8 @@ import opennlp.tools.util.Span;
  * candidates. Evidence is weighed and combined as {@link ProvinceProximity} does.
  *
  * <p>Country names are the English display names of the JDK for every ISO 3166-1 code,
- * folded as gazetteer names are, so case, accents, and the apostrophe style do not
+ * matched over the {@link DocumentWords} of the text as region names are, so case,
+ * accents, punctuation, the apostrophe style and a following possessive {@code 's} do not
  * matter. Aliases such as {@code USA} do not match.</p>
  */
 final class CountryProximity {
@@ -40,34 +42,27 @@ final class CountryProximity {
   /** The score without country evidence. */
   static final double NEUTRAL = 0.5;
 
-  /** The regional indicator symbol letter A, the first letter of flag emoji. */
-  private static final int REGIONAL_INDICATOR_A = 0x1F1E6;
-
-  /** The regional indicator symbol letter Z. */
-  private static final int REGIONAL_INDICATOR_Z = 0x1F1FF;
-
-  /** The right single quotation mark, folded to the ASCII apostrophe. */
-  private static final char RIGHT_SINGLE_QUOTATION_MARK = '’';
-
   /** The assigned ISO 3166-1 alpha-2 codes. */
   private static final Set<String> ISO_COUNTRIES = Set.of(Locale.getISOCountries());
 
   /** Folded English country names mapped to their codes. */
-  private static final Map<String, String> NAMES = new HashMap<>();
+  private static final Map<String, String> NAMES;
 
-  /** The most words any country name has. */
+  /** The most words any folded country name has. */
   private static final int MAX_WORDS;
 
   static {
+    final Map<String, String> names = new HashMap<>();
     int maxWords = 1;
     for (final String code : Locale.getISOCountries()) {
       final String name = Locale.of("", code).getDisplayCountry(Locale.ENGLISH);
-      final String key = fold(name);
+      final String key = GazetteerIndex.foldKey(name);
       if (!key.isEmpty() && !name.equals(code)) {
-        NAMES.putIfAbsent(key, code);
-        maxWords = Math.max(maxWords, words(name).size());
+        names.putIfAbsent(key, code);
+        maxWords = Math.max(maxWords, (int) key.chars().filter(c -> c == ' ').count() + 1);
       }
     }
+    NAMES = Map.copyOf(names);
     MAX_WORDS = maxWords;
   }
 
@@ -98,45 +93,31 @@ final class CountryProximity {
   }
 
   /**
-   * Finds the country names and flags of a text. Names are matched longest first over runs
-   * of words, where a word is a run of letters, digits, combining marks, and the characters
-   * {@code &}, {@code '}, U+2019, and {@code -}.
+   * Finds the country names and flags of a text. Names are matched longest first, so
+   * {@code Guinea-Bissau} names Guinea-Bissau and not Guinea. A flag is a regional indicator
+   * pair of an assigned ISO 3166-1 code.
    *
-   * @param text The document text. Must not be {@code null}.
-   * @return The signals, each of weight 1: flags first, then names, each left to right.
+   * @param words The words of the document text. Must not be {@code null}.
+   * @return The signals, each of weight 1, left to right.
    */
-  List<Signal> textSignals(CharSequence text) {
+  List<Signal> textSignals(DocumentWords words) {
     final List<Signal> signals = new ArrayList<>();
-    for (int i = 0; i < text.length(); ) {
-      final int first = Character.codePointAt(text, i);
-      final int next = i + Character.charCount(first);
-      if (isRegionalIndicator(first) && next < text.length()) {
-        final int second = Character.codePointAt(text, next);
-        if (isRegionalIndicator(second)) {
-          final String code = new String(new char[] {
-              (char) ('A' + first - REGIONAL_INDICATOR_A),
-              (char) ('A' + second - REGIONAL_INDICATOR_A)});
-          final int end = next + Character.charCount(second);
-          if (ISO_COUNTRIES.contains(code)) {
-            signals.add(new Signal(new Span(i, end), code, 1.0));
-          }
-          i = end;
-          continue;
-        }
-      }
-      i = next;
-    }
-    final List<Span> words = words(text);
     int i = 0;
     while (i < words.size()) {
+      final String word = words.phrase(i, 1);
       int matched = 0;
-      for (int n = Math.min(MAX_WORDS, words.size() - i); n >= 1 && matched == 0; n--) {
-        final int start = words.get(i).getStart();
-        final int end = words.get(i + n - 1).getEnd();
-        final String code = NAMES.get(fold(text.subSequence(start, end)));
-        if (code != null) {
-          signals.add(new Signal(new Span(start, end), code, 1.0));
-          matched = n;
+      if (EmojiFlags.isFlag(word)) {
+        final String code = EmojiFlags.isoRegion(word).orElse(null);
+        if (ISO_COUNTRIES.contains(code)) {
+          signals.add(new Signal(words.span(i, i), code, 1.0));
+        }
+      } else {
+        for (int n = Math.min(MAX_WORDS, words.size() - i); n >= 1 && matched == 0; n--) {
+          final String code = countryOf(words, words.phrase(i, n));
+          if (code != null) {
+            signals.add(new Signal(words.span(i, i + n - 1), code, 1.0));
+            matched = n;
+          }
         }
       }
       i += Math.max(1, matched);
@@ -174,49 +155,19 @@ final class CountryProximity {
   }
 
   /**
-   * Splits a text into the words country names are matched over.
+   * Finds the country a phrase of the text names, also when its last word carries the
+   * English possessive.
    *
-   * @param text The text.
-   * @return The word spans, left to right.
+   * @param words  The words the phrase comes from.
+   * @param phrase The folded phrase.
+   * @return The ISO 3166-1 alpha-2 code, or {@code null} when the phrase names no country.
    */
-  private static List<Span> words(CharSequence text) {
-    final List<Span> words = new ArrayList<>();
-    int start = -1;
-    int i = 0;
-    while (i <= text.length()) {
-      final int cp = i < text.length() ? Character.codePointAt(text, i) : -1;
-      final boolean inWord = cp >= 0 && (Character.isLetterOrDigit(cp) || cp == '&'
-          || cp == '\'' || cp == RIGHT_SINGLE_QUOTATION_MARK || cp == '-'
-          || (start >= 0 && DocumentWords.isMark(cp)));
-      if (inWord && start < 0) {
-        start = i;
-      } else if (!inWord && start >= 0) {
-        words.add(new Span(start, i));
-        start = -1;
-      }
-      i += cp >= 0 ? Character.charCount(cp) : 1;
+  private String countryOf(DocumentWords words, String phrase) {
+    final String code = NAMES.get(phrase);
+    if (code != null) {
+      return code;
     }
-    return words;
-  }
-
-  /**
-   * Folds a country name or phrase: the right single quotation mark becomes the ASCII
-   * apostrophe, then the gazetteer folding applies.
-   *
-   * @param name The name.
-   * @return The folded key, possibly empty.
-   */
-  private static String fold(CharSequence name) {
-    return GazetteerIndex.foldKey(name.toString().replace(RIGHT_SINGLE_QUOTATION_MARK, '\''));
-  }
-
-  /**
-   * Tells whether a code point is a regional indicator symbol letter.
-   *
-   * @param cp The code point.
-   * @return {@code true} for U+1F1E6 to U+1F1FF.
-   */
-  private static boolean isRegionalIndicator(int cp) {
-    return cp >= REGIONAL_INDICATOR_A && cp <= REGIONAL_INDICATOR_Z;
+    final String bare = words.withoutPossessive(phrase);
+    return bare == null ? null : NAMES.get(bare);
   }
 }

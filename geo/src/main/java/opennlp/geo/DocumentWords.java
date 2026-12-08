@@ -48,16 +48,48 @@ final class DocumentWords {
     this.words = GazetteerIndex.foldWords(text);
   }
 
+  /** {@return the number of words} */
+  int size() {
+    return words.size();
+  }
+
   /**
-   * Tells whether a code point is a combining mark, which continues a word.
+   * Joins the keys of consecutive words.
    *
-   * @param cp The code point.
-   * @return {@code true} for a non-spacing, enclosing, or spacing combining mark.
+   * @param first The index of the first word.
+   * @param count The number of words, at least 1 and at most {@link #size()} less
+   *              {@code first}.
+   * @return The keys joined by one space.
    */
-  static boolean isMark(int cp) {
-    final int type = Character.getType(cp);
-    return type == Character.NON_SPACING_MARK || type == Character.ENCLOSING_MARK
-        || type == Character.COMBINING_SPACING_MARK;
+  String phrase(int first, int count) {
+    final StringBuilder phrase = new StringBuilder(words.get(first).key());
+    for (int k = first + 1; k < first + count; k++) {
+      phrase.append(' ').append(words.get(k).key());
+    }
+    return phrase.toString();
+  }
+
+  /**
+   * Spans a run of words.
+   *
+   * @param first The index of the first word.
+   * @param last  The index of the last word, at least {@code first}.
+   * @return The span from the start of the first word to the end of the last.
+   */
+  Span span(int first, int last) {
+    return new Span(words.get(first).span().getStart(), words.get(last).span().getEnd());
+  }
+
+  /**
+   * Removes the English possessive from the last word of a phrase.
+   *
+   * @param phrase A folded phrase.
+   * @return The phrase without the trailing {@code 's}, or {@code null} when the phrase
+   *     does not end with one or is nothing else.
+   */
+  String withoutPossessive(String phrase) {
+    return phrase.length() > POSSESSIVE.length() && phrase.endsWith(POSSESSIVE)
+        ? phrase.substring(0, phrase.length() - POSSESSIVE.length()) : null;
   }
 
   /**
@@ -74,7 +106,7 @@ final class DocumentWords {
     for (int i = 0; i < words.size(); i++) {
       final int last = joinsTo(i, phrase);
       if (last >= 0) {
-        found.add(new Span(words.get(i).span().getStart(), words.get(last).span().getEnd()));
+        found.add(span(i, last));
       }
     }
     return found;
@@ -98,9 +130,9 @@ final class DocumentWords {
         offset++;
       }
       final String word = words.get(k).key();
-      final int rest = phrase.length() - offset;
-      if (word.length() == rest + POSSESSIVE.length() && word.endsWith(POSSESSIVE)
-          && word.regionMatches(0, phrase, offset, rest)) {
+      final String bare = withoutPossessive(word);
+      if (bare != null && bare.length() == phrase.length() - offset
+          && phrase.startsWith(bare, offset)) {
         return k;
       }
       if (!phrase.startsWith(word, offset)) {
