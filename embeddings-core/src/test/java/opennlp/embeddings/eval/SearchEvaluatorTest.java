@@ -23,6 +23,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -154,18 +155,30 @@ class SearchEvaluatorTest {
 
   @Test
   void testInvalidArgumentsAreRejected() {
-    assertThrows(IllegalArgumentException.class,
+    assertMessage("model must not be null",
         () -> SearchEvaluator.run(null, PASSAGES, DICTIONARY, 4, 42, 2));
-    assertThrows(IllegalArgumentException.class,
+    assertMessage("passages must not be null or empty",
         () -> SearchEvaluator.run(model, null, DICTIONARY, 4, 42, 2));
-    assertThrows(IllegalArgumentException.class,
+    assertMessage("passages must not be null or empty",
         () -> SearchEvaluator.run(model, List.of(), DICTIONARY, 4, 42, 2));
-    assertThrows(IllegalArgumentException.class,
+    assertMessage("dictionary must not be null",
         () -> SearchEvaluator.run(model, PASSAGES, null, 4, 42, 2));
-    assertThrows(IllegalArgumentException.class,
+    assertMessage("topK must be at least 1: 0",
         () -> SearchEvaluator.run(model, PASSAGES, DICTIONARY, 4, 42, 0));
-    assertThrows(IllegalArgumentException.class,
+    assertMessage("bits must be between 2 and 4: 9",
         () -> SearchEvaluator.run(model, PASSAGES, DICTIONARY, 9, 42, 2));
+    assertMessage("bits must be between 2 and 4: 1",
+        () -> SearchEvaluator.run(model, PASSAGES, DICTIONARY, 1, 42, 2));
+  }
+
+  /**
+   * Asserts that an action throws {@link IllegalArgumentException} with a message.
+   *
+   * @param message The expected message.
+   * @param action  The action.
+   */
+  private static void assertMessage(String message, Executable action) {
+    assertEquals(message, assertThrows(IllegalArgumentException.class, action).getMessage());
   }
 
   @Test
@@ -212,14 +225,14 @@ class SearchEvaluatorTest {
 
   @Test
   void testNullCollectionElementsAreRejectedAtTheApiBoundary() {
-    final List<CasePassage> passages = new ArrayList<>();
+    final List<CasePassage> passages = new ArrayList<>(PASSAGES);
     passages.add(null);
-    final List<DictionaryEntry> dictionary = new ArrayList<>();
+    final List<DictionaryEntry> dictionary = new ArrayList<>(DICTIONARY);
     dictionary.add(null);
 
-    assertThrows(IllegalArgumentException.class,
+    assertMessage("passages must not contain null at index 3",
         () -> SearchEvaluator.run(model, passages, DICTIONARY, 4, 42, 1));
-    assertThrows(IllegalArgumentException.class,
+    assertMessage("dictionary must not contain null at index 2",
         () -> SearchEvaluator.run(model, PASSAGES, dictionary, 4, 42, 1));
   }
 
@@ -228,9 +241,9 @@ class SearchEvaluatorTest {
     final List<CasePassage> passages = List.of(PASSAGES.get(0), PASSAGES.get(0));
     final List<DictionaryEntry> dictionary = List.of(DICTIONARY.get(0), DICTIONARY.get(0));
 
-    assertThrows(IllegalArgumentException.class,
+    assertMessage("passage id must be unique: p-king",
         () -> SearchEvaluator.run(model, passages, DICTIONARY, 4, 42, 1));
-    assertThrows(IllegalArgumentException.class,
+    assertMessage("dictionary headword must be unique: KING",
         () -> SearchEvaluator.run(model, PASSAGES, dictionary, 4, 42, 1));
   }
 
@@ -255,7 +268,7 @@ class SearchEvaluatorTest {
     final List<CasePassage> passages = List.of(
         new CasePassage("p-zero", "Unknown", "", "", "", "zzzzzzzz"));
 
-    assertThrows(IllegalArgumentException.class,
+    assertMessage("passages must contain at least one text with a usable embedding",
         () -> SearchEvaluator.run(model, passages, List.of(), 4, 42, 1));
   }
 
@@ -278,20 +291,24 @@ class SearchEvaluatorTest {
 
   @Test
   void testPublicMetricRecordsRejectInvalidValues() {
-    assertThrows(IllegalArgumentException.class,
+    assertMessage("name must not be null or blank",
         () -> new SearchEvaluator.IndexMetrics(" ", 1, 8.0, 0, 1.0));
-    assertThrows(IllegalArgumentException.class,
-        () -> new SearchEvaluator.IndexMetrics("exact", -1, 8.0, 0, 1.0));
-    assertThrows(IllegalArgumentException.class,
+    assertMessage("storageBytesPerVector must be finite and nonnegative: NaN",
         () -> new SearchEvaluator.IndexMetrics("exact", 1, Double.NaN, 0, 1.0));
-    assertThrows(IllegalArgumentException.class,
+    assertMessage("queriesPerSecond must be finite and nonnegative: Infinity",
+        () -> new SearchEvaluator.IndexMetrics("exact", 1, 8.0, 0, Double.POSITIVE_INFINITY));
+    assertMessage("mrr must be between 0 and 1: 1.1",
         () -> new SearchEvaluator.RetrievalMetrics("exact", 1, 1.1, 1.0, 1.0));
-    assertThrows(IllegalArgumentException.class,
+    assertMessage("name must not contain a tab, carriage return, line feed, or pipe",
         () -> new SearchEvaluator.RetrievalMetrics("bad\tname", 1, 1.0, 1.0, 1.0));
-    assertThrows(IllegalArgumentException.class,
+    assertMessage("name must not contain a tab, carriage return, line feed, or pipe",
+        () -> new SearchEvaluator.RetrievalMetrics("bad|name", 1, 1.0, 1.0, 1.0));
+    assertMessage("metrics must be zero when queries is zero",
         () -> new SearchEvaluator.RetrievalMetrics("exact", 0, 1.0, 1.0, 1.0));
-    assertThrows(IllegalArgumentException.class,
+    assertMessage("metrics must satisfy recallAt1 <= mrr <= recallAtK",
         () -> new SearchEvaluator.RetrievalMetrics("exact", 1, 0.4, 0.5, 0.8));
+    assertMessage("metrics must satisfy recallAt1 <= mrr <= recallAtK",
+        () -> new SearchEvaluator.RetrievalMetrics("exact", 1, 0.9, 0.5, 0.8));
   }
 
   @Test
@@ -339,14 +356,20 @@ class SearchEvaluatorTest {
     final List<SearchEvaluator.RetrievalMetrics> metricsWithNull = new ArrayList<>();
     metricsWithNull.add(null);
 
-    assertThrows(IllegalArgumentException.class, () -> new SearchEvaluator.Report(
-        1, 2, 0, 0, 2, 8, 0, 4, 1, 0,
-        flat, quantized, 1.0, 1.0, List.of(), List.of()));
-    assertThrows(IllegalArgumentException.class, () -> new SearchEvaluator.Report(
-        1, 1, 0, 0, 2, 8, 0, 4, 1, 0,
-        flat, quantized, 1.0, 1.0, null, List.of()));
-    assertThrows(IllegalArgumentException.class, () -> new SearchEvaluator.Report(
-        1, 1, 0, 0, 2, 8, 0, 4, 1, 0,
-        flat, quantized, 1.0, 1.0, metricsWithNull, List.of()));
+    assertMessage("indexedPassageCount must not exceed passageCount: 2 > 1",
+        () -> new SearchEvaluator.Report(1, 2, 0, 0, 2, 8, 0, 4, 1, 0,
+            flat, quantized, 1.0, 1.0, List.of(), List.of()));
+    assertMessage("index row counts must equal indexedPassageCount: 2",
+        () -> new SearchEvaluator.Report(2, 2, 0, 0, 2, 8, 0, 4, 1, 0,
+            flat, quantized, 1.0, 1.0, List.of(), List.of()));
+    assertMessage("definitionToHeadword must not be null",
+        () -> new SearchEvaluator.Report(1, 1, 0, 0, 2, 8, 0, 4, 1, 0,
+            flat, quantized, 1.0, 1.0, null, List.of()));
+    assertMessage("definitionToHeadword must not contain null at index 0",
+        () -> new SearchEvaluator.Report(1, 1, 0, 0, 2, 8, 0, 4, 1, 0,
+            flat, quantized, 1.0, 1.0, metricsWithNull, List.of()));
+    assertMessage("fidelityRecallAtK must be between 0 and 1: NaN",
+        () -> new SearchEvaluator.Report(1, 1, 0, 0, 2, 8, 0, 4, 1, 0,
+            flat, quantized, Double.NaN, 1.0, List.of(), List.of()));
   }
 }
