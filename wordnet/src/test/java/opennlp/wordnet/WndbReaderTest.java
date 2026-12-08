@@ -166,6 +166,23 @@ public class WndbReaderTest {
         lexicon.related("wndb-" + off2 + "-v", WordNetRelation.VERB_GROUP));
   }
 
+  /**
+   * WNDB files are ISO-8859-1, so a Latin-1 lemma is read from its single byte and found from
+   * a capitalized or decomposed query.
+   */
+  @Test
+  void testReadsLatin1Lemma(@TempDir Path tempDir) throws IOException {
+    writeEmptyDb(tempDir, "verb", "adj", "adv");
+    Files.writeString(tempDir.resolve("data.noun"),
+        "00000000 06 n 01 caf\u00e9 0 000 | a small restaurant\n", StandardCharsets.ISO_8859_1);
+    Files.writeString(tempDir.resolve("index.noun"), "caf\u00e9 n 1 0 1 0 00000000\n",
+        StandardCharsets.ISO_8859_1);
+    final LexicalKnowledgeBase lexicon = WndbReader.read(tempDir);
+    for (final String query : List.of("CAF\u00c9", "cafe\u0301")) {
+      assertEquals(List.of("caf\u00e9"), lexicon.lookup(query, WordNetPOS.NOUN).get(0).lemmas());
+    }
+  }
+
   @Test
   void testUnknownLemmaOrSynsetIsEmpty() {
     final LexicalKnowledgeBase lexicon = fixture();
