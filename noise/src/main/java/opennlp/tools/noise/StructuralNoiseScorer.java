@@ -41,6 +41,8 @@ import opennlp.tools.util.StringUtil;
  *   <li>4 or more changes between a letter and a digit in a core of at least 8 code
  *       points, unless the core holds a letter of a script written without spaces between
  *       words: Han, Hiragana, Katakana, Thai, Lao, Khmer, Myanmar or Tibetan;</li>
+ *   <li>a Latin letter directly next to a Cyrillic letter, as when a look-alike letter of
+ *       the other alphabet replaces one in a word;</li>
  *   <li>no vowel among 5 or more letters, a vowel share of at most 0.10 among 8 or more
  *       letters, or 7 consonants in a row. These vowel signals apply only to cores whose
  *       letters are Latin, Greek or Cyrillic.</li>
@@ -325,8 +327,10 @@ public final class StructuralNoiseScorer implements NoiseScorer {
     int repeatRun = 1;
     int maxRepeatRun = 1;
     int interleave = 0;
+    boolean mixedScripts = false;
     boolean lastDigit = false;
     boolean lastLetter = false;
+    Character.UnicodeScript lastScript = null;
     int lastFrom = 0;
     int lastTo = 0;
     int from = 0;
@@ -364,6 +368,8 @@ public final class StructuralNoiseScorer implements NoiseScorer {
             unspaced |= UNSPACED_SCRIPTS.contains(script);
           }
         }
+        mixedScripts |= lastLetter && isLatinAndCyrillic(lastScript, script);
+        lastScript = script;
       } else {
         consonantRun = 0;
       }
@@ -394,6 +400,9 @@ public final class StructuralNoiseScorer implements NoiseScorer {
       }
     }
     if (maxRepeatRun >= REPEAT_RUN_SIGNAL) {
+      signals++;
+    }
+    if (mixedScripts) {
       signals++;
     }
     if (!unspaced && length >= INTERLEAVE_MIN_LENGTH && interleave >= INTERLEAVE_SIGNAL) {
@@ -476,6 +485,20 @@ public final class StructuralNoiseScorer implements NoiseScorer {
       i += Character.charCount(core.codePointAt(i));
     }
     return i;
+  }
+
+  /**
+   * Whether two adjacent letters pair Latin with Cyrillic. Latin next to Greek is not
+   * counted, as scientific names such as TGF&beta;1 write it.
+   *
+   * @param previous The script of the first letter.
+   * @param next The script of the second letter.
+   * @return {@code true} for a Latin and a Cyrillic letter in either order.
+   */
+  private boolean isLatinAndCyrillic(Character.UnicodeScript previous,
+                                     Character.UnicodeScript next) {
+    return previous == Character.UnicodeScript.LATIN && next == Character.UnicodeScript.CYRILLIC
+        || previous == Character.UnicodeScript.CYRILLIC && next == Character.UnicodeScript.LATIN;
   }
 
   /**

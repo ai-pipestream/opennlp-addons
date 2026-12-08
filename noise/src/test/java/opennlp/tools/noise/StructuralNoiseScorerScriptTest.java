@@ -291,6 +291,44 @@ public class StructuralNoiseScorerScriptTest {
         scorer.score("bcdfg😀", List.of()));
   }
 
+  /**
+   * A Latin letter next to a Cyrillic letter is damage: OCR and keyboard mistakes put
+   * look-alike letters from the other alphabet into a word.
+   *
+   * @param word A word mixing Latin and Cyrillic letters.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {
+      // Latin P before Cyrillic.
+      "P\u043E\u0441\u0441\u0438\u044F",
+      // Latin M and o before Cyrillic.
+      "Mo\u0441\u043A\u0432\u0430",
+      // Latin K in Kyiv.
+      "K\u0438\u0457\u0432",
+      // Latin a inside Cyrillic.
+      "\u0441a\u043C\u043E\u043B\u0451\u0442",
+      // Latin capital M before Cyrillic capitals.
+      "M\u041E\u0421\u041A\u0412\u0410"})
+  void testLatinNextToCyrillicIsDamaged(String word) {
+    assertEquals(List.of(new NoiseSpan(new Span(0, word.length()), NoiseSpan.SEVERITY_DAMAGED,
+        0.5)), scorer.score(word, List.of()), word);
+  }
+
+  /**
+   * Scripts mixed across a separator, Latin with Greek, and Latin or Cyrillic with Han or
+   * kana are ordinary in product codes, abbreviations, transliterations and science.
+   *
+   * @param word A clean token mixing scripts.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"IT-компания", "SMS-сообщение", "USB-порт", "Wi-Fi-роутер",
+      "e-mail-адрес", "iPhone\u2019ом", "Т-34", "МиГ-29", "ВАЗ-2107", "COVID-19",
+      "Kyiv/Київ", "Moskva/Москва", "TGFβ1", "NFκB", "IL-1β", "αvβ3", "μmol", "T恤",
+      "卡拉OK", "iPhone手机", "Tシャツ"})
+  void testMixedScriptsInRealTextStayClean(String word) {
+    assertEquals(List.of(), scorer.score(word, List.of()), word);
+  }
+
   /** The OCR repair runs on cores outside ASCII too. */
   @Test
   void testRepairAppliesToCoresOutsideAscii() {
