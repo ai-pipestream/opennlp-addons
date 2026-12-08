@@ -76,14 +76,26 @@ public final class FakeTeacherEncoderProvider implements TeacherEncoderProvider 
    * @throws IOException Thrown if the service file cannot be written.
    */
   static Providers<TeacherEncoderProvider> providers(Path scratchDirectory) throws IOException {
+    try (URLClassLoader loader = serviceClassLoader(scratchDirectory)) {
+      return Providers.of(TeacherEncoderProvider.class, loader);
+    }
+  }
+
+  /**
+   * Builds a class loader that serves a service file naming this provider, the way an
+   * application's own class loader serves the service file of its provider's jar.
+   *
+   * @param scratchDirectory An empty directory for the service file.
+   * @return The class loader; the caller closes it.
+   * @throws IOException Thrown if the service file cannot be written.
+   */
+  static URLClassLoader serviceClassLoader(Path scratchDirectory) throws IOException {
     final Path services = scratchDirectory.resolve("META-INF").resolve("services")
         .resolve(TeacherEncoderProvider.class.getName());
     Files.createDirectories(services.getParent());
     Files.writeString(services, FakeTeacherEncoderProvider.class.getName() + "\n");
-    try (URLClassLoader loader = new URLClassLoader(new URL[] {scratchDirectory.toUri().toURL()},
-        FakeTeacherEncoderProvider.class.getClassLoader())) {
-      return Providers.of(TeacherEncoderProvider.class, loader);
-    }
+    return new URLClassLoader(new URL[] {scratchDirectory.toUri().toURL()},
+        FakeTeacherEncoderProvider.class.getClassLoader());
   }
 
   /** {@inheritDoc} */

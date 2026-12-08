@@ -199,12 +199,12 @@ results.sort(Comparator.comparingDouble(Scored::score).reversed());]]>
 		<title>Distilling a Static Model</title>
 		<para>
 			<code>ModelDistiller</code> compresses a sentence-transformer teacher into a static
-			embedding table in Java, following the Model2Vec recipe: it runs every cleaned
-			vocabulary token through the teacher, projects the vectors onto their top principal
-			components, scales each row by its Zipf weight, and writes a model directory that
-			<code>StaticEmbeddingModel.load</code> opens. The teacher is a Hugging Face model id or a
-			local directory holding the teacher's <code>tokenizer.json</code> and
-			<code>onnx/model.onnx</code>.
+			embedding table in Java, following the Model2Vec recipe, and writes a model directory
+			that <code>StaticEmbeddingModel.load</code> opens. No Python environment is needed.
+			The teacher is a local directory holding the teacher's <code>tokenizer.json</code> and
+			<code>onnx/model.onnx</code>, or a Hugging Face model id. Teachers with a WordPiece
+			tokenizer, such as BERT models, and teachers with a Unigram (SentencePiece)
+			tokenizer, such as XLM-RoBERTa models, are supported.
 		</para>
 		<para>
 			Java applications can distill a local teacher and load the saved table directly:
@@ -216,32 +216,154 @@ StaticEmbeddingModel model = StaticEmbeddingModel.load(output);
 float[] vector = model.embed("coffee espresso");
 List<Neighbor> related = model.mostSimilar("coffee espresso", 3);]]></programlisting>
 		<para>
-			This small example requests 2 PCA components. Select the dimension using
-			retrieval quality on application data. The executable
-			<code>ModelDistillerExampleTest</code> uses an original ONNX lookup table to
-			check inference, PCA, weighting, saved files and search. That test is not a
-			language-quality evaluation.
+			This small example requests 2 principal components; the Model2Vec default is 256.
+			Select the dimension using retrieval quality on application data. The executable
+			<code>ModelDistillerExampleTest</code> runs this listing and uses an original ONNX
+			lookup table to check inference, PCA, weighting, saved files and search. That test is
+			not a language-quality evaluation.
 		</para>
 		<para>
-			The teacher must return the same vector length for all batches, including
-			phrase batches with different sequence lengths. An inconsistent length causes
-			an <code>EmbeddingException</code> before output files are written.
+			The distillation runs these steps:
+		</para>
+		<orderedlist>
+			<listitem>
+				<para>
+					Vocabulary cleaning. Tokens of the form <code>[unusedN]</code> and the special
+					added tokens other than the unknown and pad tokens are dropped; the rest keep
+					their id order. The pad token is read from the teacher's
+					<code>tokenizer_config.json</code> when it has one.
+				</para>
+			</listitem>
+			<listitem>
+				<para>
+					Encoding. Each remaining token runs through the teacher between the start and
+					end tokens of the teacher's post-processor, <code>[CLS]</code> and
+					<code>[SEP]</code> for BERT, <code>&lt;s&gt;</code> and
+					<code>&lt;/s&gt;</code> for XLM-RoBERTa, in batches of 256. The token's vector
+					is the mean of the teacher's last hidden states over these positions, without
+					normalization. A value that is not finite becomes 0.
+				</para>
+			</listitem>
+			<listitem>
+				<para>
+					Principal components. The vectors are centered and projected onto their top
+					principal components by a randomized SVD with a fixed seed. The coordinate of
+					largest magnitude in each component is positive. A component count above the
+					teacher's dimension is lowered to that dimension. When the count would reach
+					the number of rows, the projection is skipped and the table keeps the teacher's
+					dimension.
+				</para>
+			</listitem>
+			<listitem>
+				<para>
+					Zipf weighting. Row <code>r</code>, counted from 0 over the vocabulary rows and
+					then the term rows, is multiplied by <code>sif / (sif + p(r))</code>, where
+					<code>sif</code> is 1e-4 and <code>p(r)</code> is the probability of rank
+					<code>r</code> under a Zipf distribution, proportional to
+					<code>1 / (r + 2)</code>. Early rows, the frequent tokens of most
+					vocabularies, weigh less.
+				</para>
+			</listitem>
+			<listitem>
+				<para>
+					Writing. The table is written as <code>model.safetensors</code>, one F32
+					matrix, next to the cleaned <code>tokenizer.json</code>, a
+					<code>config.json</code>, the teacher's trained SentencePiece
+					<code>.model</code> file when the teacher has one, and <code>terms.txt</code>
+					when terms were given. <code>ModelAssembler</code> then derives
+					<code>vocab.txt</code> and <code>tokenizer_config.json</code> for a WordPiece
+					teacher and loads the directory to verify it.
+				</para>
+			</listitem>
+		</orderedlist>
+		<para>
+			The <code>config.json</code> carries the fields Model2Vec writes, with
+			<code>"normalize": true</code> and, as in Model2Vec, no <code>max_length</code>. A
+			distilled model therefore pools at most 512 tokens, the default described in the
+			section on embedding text with the API. The field <code>tokenizer_name</code> holds
+			the name of the teacher directory, and a teacher downloaded from the hub adds
+			<code>teacher_revision</code>, the commit its files came from.
+		</para>
+		<para>
+			A distiller built with its own <code>Providers</code> lookup runs the teacher through
+			the providers that lookup finds, here those a plug-in class loader serves. The
+			listener receives progress lines as phases and batches complete, and the
+			<code>ModelDistiller.Result</code> holds the tokenizer family, the numbers of
+			vocabulary and term rows, the teacher's dimension, the table's dimension, and the
+			share of the variance the principal components keep:
+		</para>
+		<programlisting language="java"><![CDATA[Providers<TeacherEncoderProvider> encoders =
+    Providers.of(TeacherEncoderProvider.class, pluginLoader);
+List<String> messages = new ArrayList<>();
+ModelDistiller distiller = new ModelDistiller(256, messages::add, encoders);
+ModelDistiller.Result result = distiller.distill(teacher, output);
+int rows = result.vocabularySize() + result.termCount();
+double kept = result.explainedVarianceRatio();]]></programlisting>
+		<para>
+			<code>DistillationManualExamplesTest</code> runs this listing with a lookup teacher in
+			place of a transformer.
+		</para>
+		<para>
+			Given the same vectors from the teacher, two runs with the same terms and component
+			count write byte-identical files. The teacher must return one non-empty vector per
+			sequence, each as long as the first one it returned; otherwise the distillation fails
+			with an <code>EmbeddingException</code>, whichever provider made the teacher. The
+			table is one Java array, so its rows times the teacher's dimension may hold at most
+			2,147,483,639 values; a larger table fails with an
+			<code>IllegalArgumentException</code> after the first batch. Encoding and the
+			principal components finish before the first file is written, so a failing teacher
+			leaves the output directory unchanged. Writing replaces the files that a
+			distillation writes or derives, including those of an earlier run, and keeps
+			unrelated files.
+		</para>
+		<para>
+			A teacher given as a Hugging Face model id, <code>org/model</code>, or
+			<code>org/model@revision</code> to pin a branch, tag or commit, is downloaded on first
+			use into its own directory below <code>~/.cache/opennlp-embeddings</code>. The
+			reference is resolved to one commit, and every file must match the digest the hub
+			publishes for it. The download holds <code>tokenizer.json</code> and
+			<code>onnx/model.onnx</code>, and, when the repository has them,
+			<code>tokenizer_config.json</code>, the trained SentencePiece model and the external
+			weights of an ONNX export. A complete download is reused without contacting the hub,
+			also for a branch; delete its directory to fetch a newer commit. Concurrent runs for
+			one teacher wait for each other through a file lock.
 		</para>
 		<para>
 			The <code>distill</code> overloads that take a list of terms add domain terms to the
-			table.
-			Each term, a whole word or a multi-word phrase such as a domain vocabulary entry, is
-			segmented by the teacher's own tokenizer, encoded through the teacher as one
-			sequence, and appended to the table as an extra row, recorded in the model directory
-			as <code>terms.txt</code>. When such a model embeds text, it first matches the text
-			against its terms greedily longest-first, case-insensitively, and pools a matched
-			term's single row instead of the subword pieces of its words; text between matches
-			is tokenized as usual. A model without a term file uses subword pieces throughout.
-			Terms should arrive sorted by descending corpus frequency, because the Zipf
-			weighting treats the subword rows and the term rows as one frequency ranking. A
-			term that equals a vocabulary token is dropped as a duplicate row, and terms are
-			also returned by the similarity search of <code>mostSimilar</code> like any
-			vocabulary token.
+			table. Each term, a whole word or a multi-word phrase such as a domain vocabulary
+			entry, is normalized to lower-cased words joined by single spaces, segmented by the
+			teacher's own tokenizer, encoded through the teacher as one sequence, and appended to
+			the table as an extra row, recorded in the model directory as <code>terms.txt</code>.
+			Terms with the same normalized form are distilled once, and a term needs at least one
+			letter or digit. A term that the teacher's tokenizer segments into a single
+			vocabulary token other than the unknown token is dropped, because its row would
+			repeat that token's. Segmenting terms for a Unigram teacher needs the teacher's
+			trained SentencePiece <code>.model</code> file.
+		</para>
+		<para>
+			When such a model embeds text, it first matches the text against its terms greedily
+			longest-first, case-insensitively, and pools a matched term's single row instead of
+			the subword pieces of its words; text between matches is tokenized as usual. A model
+			without a term file uses subword pieces throughout. Terms should arrive sorted by
+			descending corpus frequency, because the Zipf weighting treats the subword rows and
+			the term rows as one frequency ranking. Terms are also returned by the similarity
+			search of <code>mostSimilar</code> like any vocabulary token.
+		</para>
+		<para>
+			<code>ModelAssembler</code> completes a directory that Model2Vec's
+			<code>save_pretrained</code> wrote, so that <code>StaticEmbeddingModel.load</code>
+			opens it. For a WordPiece model it derives <code>vocab.txt</code> from the vocabulary
+			of <code>tokenizer.json</code> in id order, and <code>tokenizer_config.json</code>
+			from the <code>lowercase</code> flag of its BERT normalizer, which lower-cases when
+			the flag is absent. A Unigram model loads from its <code>tokenizer.json</code> or from
+			a trained SentencePiece <code>.model</code> file beside it. Existing files are never
+			overwritten, and the assembler loads the directory to verify it:
+		</para>
+		<programlisting language="java"><![CDATA[Path directory = Path.of("model2vec-model");
+ModelAssembler.Result assembled = ModelAssembler.assemble(directory);
+StaticEmbeddingModel model = StaticEmbeddingModel.load(directory);]]></programlisting>
+		<para>
+			<code>DistillationManualExamplesTest</code> also runs this listing.
 		</para>
 	</section>
 
