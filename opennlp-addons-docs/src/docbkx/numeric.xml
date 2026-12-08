@@ -42,10 +42,12 @@
 			their original offsets while the conversion layer restates them in USD.
 			<code>NumericExtractionExampleTest</code> asserts the behavior shown here.
 			<programlisting language="java"><![CDATA[
-String text = "Berlin, 14 July 2026. The seller asked for €2.5 million, "
+String text = "Berlin, 14 July 2026. "
+    + "The seller asked for €2.5 million, "
     + "but the buyer paid $2,400,000 after a week of talks.";
 
-FxRates rates = EcbFxRates.load(ratesCsvStream); // e.g. 2026-07-13, 1.2000 USD per EUR
+// ratesCsvStream quotes 1.2000 USD per EUR on 2026-07-13
+FxRates rates = EcbFxRates.load(ratesCsvStream);
 
 Document document = DocumentAnalyzer.builder()
     .add(new TemporalAnnotator(new CursorTemporalExtractor()))
@@ -74,6 +76,22 @@ Document document = DocumentAnalyzer.builder()
 			boundaries are accepted. An empty result adds an empty output layer.
 		</para>
 		<para>
+			An extractor is a function from text to mentions, so a custom one may wrap a
+			built-in extractor. This one keeps the amounts of at least 1000.
+			<programlisting language="java"><![CDATA[
+BigDecimal minimum = new BigDecimal("1000");
+MoneyExtractor large = text -> new CursorMoneyExtractor()
+    .extract(text).stream()
+    .filter(amount -> amount.amount().compareTo(minimum) >= 0)
+    .toList();
+Document document = new MoneyAnnotator(large)
+    .annotate(Document.of("Paid a $20 tip on a $4,500 invoice."));
+
+// MONEY: $4,500 -> 4500 USD]]>
+			</programlisting>
+			The example is checked by <code>NumericManualExampleTest</code>.
+		</para>
+		<para>
 			<code>TemporalAnnotator</code> validates the complete absolute extraction
 			before selecting a reference date, then validates the resolved extraction.
 			With a fixed reference date, it performs and validates one extraction pass.
@@ -90,6 +108,8 @@ Document document = DocumentAnalyzer.builder()
 			use the requested currency and retain the source span's offsets and type.
 			Invalid provider results raise <code>IllegalArgumentException</code>.
 			Valid amounts are accepted without additional rounding.
+			<code>NumericAnnotatorContractTest</code> and <code>MoneyConversionContractTest</code>
+			check these contracts.
 		</para>
 	</section>
 
@@ -105,7 +125,8 @@ Document document = DocumentAnalyzer.builder()
 			before distributing data or results.
 		</para>
 		<para>
-			The UTF-8 CSV starts with <code>Date,</code> followed by unique currency codes
+			The UTF-8 CSV starts with <code>Date,</code>, after an optional byte order mark,
+			followed by unique currency codes
 			of 3 uppercase ASCII letters. Fields are unquoted and dates must be unique.
 			Unicode whitespace around fields is accepted. NUL and other control
 			characters are rejected, including in empty fields and missing-quote markers.
@@ -113,8 +134,10 @@ Document document = DocumentAnalyzer.builder()
 			quote. One additional empty field at the end of a header or record is accepted.
 			Quotes must be positive; an explicit <code>EUR</code> quote must equal 1.
 			Malformed tables raise <code>InvalidFormatException</code>, as every table
-			loader of the add-ons does; reading and UTF-8 decoding failures raise
-			<code>IOException</code>.
+			loader of the add-ons does, with a message that begins with the line number,
+			such as <code>line 2: not a reference history rate for USD: 1.08x in row: ...</code>.
+			Reading and UTF-8 decoding failures raise <code>IOException</code>.
+			<code>EcbFxRatesValidationTest</code> checks the format rules.
 		</para>
 		<para>
 			The most recent reference date on or before the requested date is used, up to
@@ -130,11 +153,13 @@ Document document = DocumentAnalyzer.builder()
 			<programlisting language="java"><![CDATA[
 String csv = "Date,USD,JPY,\n2026-07-10,1.25,150,\n";
 FxRates rates = EcbFxRates.load(
-    new ByteArrayInputStream(csv.getBytes(StandardCharsets.UTF_8)));
+    new ByteArrayInputStream(csv.getBytes(UTF_8)));
 
 String text = "The fare was $10.";
-MoneyAmount source = new CursorMoneyExtractor().extract(text).getFirst();
-MoneyAmount converted = rates.convert(source, "JPY", LocalDate.of(2026, 7, 12))
+MoneyAmount source =
+    new CursorMoneyExtractor().extract(text).getFirst();
+MoneyAmount converted = rates
+    .convert(source, "JPY", LocalDate.of(2026, 7, 12))
     .orElseThrow();
 
 // converted: 1200 JPY, with the original "$10" span
@@ -155,13 +180,15 @@ MoneyAmount converted = rates.convert(source, "JPY", LocalDate.of(2026, 7, 12))
 			<programlisting language="java"><![CDATA[
 String csv = "Date,USD,JPY\n2026-07-14,3,1\n";
 FxRates rates = EcbFxRates.load(
-    new ByteArrayInputStream(csv.getBytes(StandardCharsets.UTF_8)));
+    new ByteArrayInputStream(csv.getBytes(UTF_8)));
 String text = "The fee was USD 3.";
-MoneyAmount source = new CursorMoneyExtractor().extract(text).getFirst();
+MoneyAmount source =
+    new CursorMoneyExtractor().extract(text).getFirst();
 LocalDate date = LocalDate.of(2026, 7, 14);
 
 BigDecimal rate = rates.rate("USD", "JPY", date).orElseThrow();
-MoneyAmount converted = rates.convert(source, "JPY", date).orElseThrow();
+MoneyAmount converted =
+    rates.convert(source, "JPY", date).orElseThrow();
 
 // rate: 0.3333333333333333
 // converted: 1 JPY, retaining the original "USD 3" span
@@ -177,6 +204,7 @@ MoneyAmount converted = rates.convert(source, "JPY", date).orElseThrow();
 			rounded to zero. Zero amounts remain convertible when a quote is available.
 		</para>
 		<para>
+			<code>NumericManualExampleTest</code> checks the listings of this section.
 			In a document pipeline, conversions with no available rate are omitted from
 			the converted layer. The source amount layer is unchanged. Match converted
 			mentions to their source spans, not by list index. This example has no CHF
@@ -184,7 +212,7 @@ MoneyAmount converted = rates.convert(source, "JPY", date).orElseThrow();
 			<programlisting language="java"><![CDATA[
 String csv = "Date,USD,JPY,\n2026-07-10,1.25,150,\n";
 FxRates rates = EcbFxRates.load(
-    new ByteArrayInputStream(csv.getBytes(StandardCharsets.UTF_8)));
+    new ByteArrayInputStream(csv.getBytes(UTF_8)));
 String text = "2026-07-12: paid EUR 10, CHF 5, and JPY 150.";
 
 Document document = DocumentAnalyzer.builder()
@@ -229,8 +257,9 @@ List<Annotation<MoneyAmount>> converted =
 		</para>
 		<programlisting language="java"><![CDATA[String csv = "Date,USD\n2026-07-14,1.25\n";
 FxRates rates = EcbFxRates.load(
-    new ByteArrayInputStream(csv.getBytes(StandardCharsets.UTF_8)));
-List<DocumentAnnotator> annotators = NumericPacks.annotators(Locale.GERMANY);
+    new ByteArrayInputStream(csv.getBytes(UTF_8)));
+List<DocumentAnnotator> annotators =
+    NumericPacks.annotators(Locale.GERMANY);
 annotators.add(new MoneyConversionAnnotator(rates, "USD"));
 
 DocumentAnalyzer.Builder builder = DocumentAnalyzer.builder();
@@ -238,8 +267,10 @@ annotators.forEach(builder::add);
 Document document = builder.build()
     .analyze("2026-07-14: paid EUR 10 for 3 kg yesterday.");
 
-// MONEY: 10 EUR; CONVERTED_MONEY: 12.5 USD, both on the "EUR 10" span
-// QUANTITIES: 3 kg; yesterday: 2026-07-13; DOCUMENT_DATE: 2026-07-14]]></programlisting>
+// MONEY: 10 EUR; CONVERTED_MONEY: 12.5 USD,
+//   both on the "EUR 10" span
+// QUANTITIES: 3 kg; yesterday: 2026-07-13
+// DOCUMENT_DATE: 2026-07-14]]></programlisting>
 		<para>
 			<code>NumericManualExampleTest</code> tests this listing. Each returned list is
 			independent; editing it does not change a built analyzer. Additional annotators
@@ -256,7 +287,8 @@ Document document = builder.build()
 			day granularity. The span excludes the time and offset. The written calendar
 			date is used without conversion to UTC, including for relative-date resolution.
 			<programlisting language="java"><![CDATA[
-String text = "Received 2026-07-14T23:30:00.125-04:00. Reviewed yesterday.";
+String text = "Received 2026-07-14T23:30:00.125-04:00. "
+    + "Reviewed yesterday.";
 Document document = NumericPacks.temporal().analyze(text);
 
 // TEMPORALS: 2026-07-14 -> 2026-07-14; yesterday -> 2026-07-13
@@ -277,6 +309,8 @@ Document document = NumericPacks.temporal().analyze(text);
 			or supply a document reference date. Extraction continues with later mentions.
 			For example, <code>2026-07-14T99:99</code> has no result. These checks recognize
 			the supported suffix forms; they do not provide general timestamp validation.
+			The example is checked by <code>NumericManualExampleTest</code>, the suffix forms
+			by <code>CursorTemporalTimestampTest</code>.
 		</para>
 	</section>
 
@@ -300,7 +334,8 @@ Document document = NumericPacks.temporal()
 			Without an absolute day mention or a configured reference date, relative
 			expressions are omitted. Resolution does not depend on the system clock.
 			<programlisting language="java"><![CDATA[
-Document document = NumericPacks.temporal().analyze("The buyer paid yesterday.");
+Document document = NumericPacks.temporal()
+    .analyze("The buyer paid yesterday.");
 
 // TEMPORALS: empty]]>
 			</programlisting>
@@ -312,10 +347,13 @@ Document document = NumericPacks.temporal().analyze("The buyer paid yesterday.")
 			when resolving relative expressions. It is not added to the document-date
 			layer, which requires an absolute day mention with a text span.
 			<programlisting language="java"><![CDATA[
-Document document = NumericPacks.temporal(LocalDate.of(2021, 1, 1))
-    .analyze("Filed yesterday. Review this week; follow-up next month.");
+Document document = NumericPacks
+    .temporal(LocalDate.of(2021, 1, 1))
+    .analyze("Filed yesterday. Review this week; "
+        + "follow-up next month.");
 
-// TEMPORALS: yesterday -> 2020-12-31; this week -> 2020-W53; next month -> 2021-02
+// TEMPORALS: yesterday -> 2020-12-31; this week -> 2020-W53;
+//            next month -> 2021-02
 // DOCUMENT_DATE: empty, the reference came from metadata]]>
 			</programlisting>
 		</para>
@@ -332,7 +370,8 @@ Document document = NumericPacks.temporal(LocalDate.of(2021, 1, 1))
 			Normalized years have at least 4 digits. Negative years include a negative
 			sign, as in <code>-0001-01-04</code>; years after 9999 include a positive sign,
 			as in <code>+10000-01-04</code>. Digits and week numbering do not depend on
-			the default locale.
+			the default locale. <code>NumericManualExampleTest</code> checks the listings of
+			this section.
 		</para>
 	</section>
 
@@ -351,16 +390,22 @@ Document document = NumericPacks.temporal(LocalDate.of(2021, 1, 1))
 			reverse order to show selection by text position.
 			<programlisting language="java"><![CDATA[
 String text = "Filed 2026-07-14. Due 2026-08-01.";
-List<Annotation<TemporalExpression>> mentions = new CursorTemporalExtractor().extract(text)
-    .reversed().stream().map(value -> new Annotation<>(value.span(), value)).toList();
+List<Annotation<TemporalExpression>> mentions =
+    new CursorTemporalExtractor().extract(text).reversed()
+        .stream()
+        .map(value -> new Annotation<>(value.span(), value))
+        .toList();
 
-Document input = Document.of(text).with(TemporalAnnotator.TEMPORALS, mentions);
+Document input = Document.of(text)
+    .with(TemporalAnnotator.TEMPORALS, mentions);
 Document document = new DocumentDateAnnotator().annotate(input);
-Annotation<LocalDate> date = document.get(DocumentDateAnnotator.DOCUMENT_DATE).getFirst();
+Annotation<LocalDate> date =
+    document.get(DocumentDateAnnotator.DOCUMENT_DATE).getFirst();
 
 // TEMPORALS retains list order: 2026-08-01, 2026-07-14
 // DOCUMENT_DATE: 2026-07-14, with the original span [6, 16)]]>
 			</programlisting>
+			The example is checked by <code>NumericManualExampleTest</code>.
 		</para>
 	</section>
 
@@ -379,14 +424,17 @@ Annotation<LocalDate> date = document.get(DocumentDateAnnotator.DOCUMENT_DATE).g
 			the notation from the locale's own <code>DecimalFormatSymbols</code>, not from a
 			hard-coded country list, and resolve ambiguous currency symbols in the same step.
 			<programlisting language="java"><![CDATA[
-String text = "Der Kaufer zahlte 2.400.000 EUR fur 1.250,5 GB Speicher.";
+String text = "Der Kaufer zahlte 2.400.000 EUR "
+    + "fur 1.250,5 GB Speicher.";
 
-Document german = NumericPacks.fullPipeline(Locale.GERMANY).analyze(text);
+Document german =
+    NumericPacks.fullPipeline(Locale.GERMANY).analyze(text);
 // MONEY: 2.400.000 EUR -> 2400000 EUR
 // QUANTITIES: 1.250,5 GB -> 1250.5 GB
 
 Document american = NumericPacks.fullPipeline().analyze(text);
-// MONEY and QUANTITIES: empty, the text is not written in that notation]]>
+// MONEY and QUANTITIES: empty, the text is not written
+// in that notation]]>
 			</programlisting>
 		</para>
 		<para>
@@ -395,27 +443,45 @@ Document american = NumericPacks.fullPipeline().analyze(text);
 			same amount as ASCII digits. Three more groupings read in both notations, in any
 			digit script. <code>LATIN_US</code> reads the Indian lakh and crore groups: one or
 			two leading digits, groups of two, and a final group of three, as in
-			<code>12,34,567</code>. A no-break space (U+00A0), narrow no-break space (U+202F),
-			thin space (U+2009), apostrophe (U+0027), or right single quote (U+2019) may
-			separate groups of three, as in the Swiss <code>1'234'567</code>; such a number
-			may mark its fraction with a dot or a comma. The Arabic separators group digits
-			(U+066C) and mark the fraction (U+066B). One number uses one group separator, and
-			a malformed group rejects the whole amount rather than produce a partial value.
-			Ordinary spaces separate tokens and are not interpreted as grouping. Calendar dates
-			are read in ASCII digits only, as ISO 8601 writes them.
+			<code>12,34,567</code>. A grouping space, an apostrophe (U+0027), or a right single
+			quote (U+2019) may separate groups of three, as in the Swiss <code>1'234'567</code>;
+			such a number may mark its fraction with a dot or a comma. The grouping spaces are
+			the no-break spaces (U+00A0, the figure space U+2007, and the narrow U+202F) and the
+			spaces narrower than a word space: six-per-em (U+2006), punctuation (U+2008), thin
+			(U+2009), and hair (U+200A). The Arabic separators group digits (U+066C) and mark
+			the fraction (U+066B). One number uses one group separator, and a malformed group
+			rejects the whole amount rather than produce a partial value.
+		</para>
+		<para>
+			Word spaces, such as the ASCII, en, or ideographic space, separate tokens and do
+			not group digits. A number typed with word spaces between its groups, as in
+			<code>1 000 USD</code>, yields no mention: neither the leading <code>1</code> nor the
+			trailing <code>000</code> is read as an amount of its own. A run of four digits is
+			no leading group, so in <code>In 2026 100 USD were paid</code> the amount is 100 USD.
+			A tab or a line break is no word space; it separates table cells and lines.
+		</para>
+		<para>
+			The listing below shows the notation and the groupings.
 			<programlisting language="java"><![CDATA[
-MoneyAmount grouped = new CursorMoneyExtractor(NumberNotation.LATIN_US)
-    .extract("1,234 USD").getFirst(); // amount: 1234
-MoneyAmount decimal = new CursorMoneyExtractor(NumberNotation.LATIN_EU)
-    .extract("1,234 USD").getFirst(); // amount: 1.234
+MoneyAmount grouped =
+    new CursorMoneyExtractor(NumberNotation.LATIN_US)
+        .extract("1,234 USD").getFirst(); // amount: 1234
+MoneyAmount decimal =
+    new CursorMoneyExtractor(NumberNotation.LATIN_EU)
+        .extract("1,234 USD").getFirst(); // amount: 1.234
 MoneyAmount lakh = new CursorMoneyExtractor()
     .extract("\u20B91,00,000").getFirst(); // amount: 100000 INR
 MoneyAmount spaced = new CursorMoneyExtractor()
     .extract("$1\u202F234").getFirst(); // amount: 1234
 
-List<MoneyAmount> rejected = new CursorMoneyExtractor().extract("$1\u202F23");
+MoneyAmount scientific = new CursorMoneyExtractor()
+    .extract("$1e3").getFirst(); // amount: 1000
+
+List<MoneyAmount> rejected =
+    new CursorMoneyExtractor().extract("$1\u202F23");
 // empty: a group behind a space separator needs three digits]]>
 			</programlisting>
+			<code>NumericManualExampleTest</code> checks the listings of this section.
 		</para>
 		<para>
 			Scientific notation reads as one number: an <code>e</code> or <code>E</code>, an
@@ -430,14 +496,29 @@ List<MoneyAmount> rejected = new CursorMoneyExtractor().extract("$1\u202F23");
 		<title>Currency symbols and codes</title>
 		<para>
 			An amount names its currency with a symbol before or after the number, an ISO 4217
-			code before or after it, or a spelled-out word after it. A minus sign before a
+			code before or after it, or a spelled-out word after it. The symbol, code, or word
+			is attached to the number or separated from it by one whitespace character, such
+			as the no-break space that German or French writes before a symbol after the
+			amount: <code>CursorMoneyExtractor.forRegion(Locale.GERMANY)</code> reads
+			<code>1.234,56 €</code> as the JDK formats it for Germany. A symbol behind the gap
+			that is directly followed by a digit opens the next amount, so <code>2 $5</code> is
+			five dollars. A minus sign before a
 			symbol or a code negates the amount, so <code>-$5</code> and <code>-USD 5</code>
-			are both minus five dollars. A hyphen behind a digit or a letter is prose, as in
+			are both minus five dollars. The minus may be the ASCII hyphen-minus or the
+			Unicode minus sign U+2212, which Swedish and other locales write; quantities
+			and exponents accept both as well. A hyphen behind a digit or a letter is prose, as in
 			the range <code>USD 10-USD 20</code>.
 		</para>
 		<para>
 			Each symbol maps to the currency it most commonly denotes, <code>$</code> to USD by
-			default. The dollar-prefixed region symbols name their own currency whatever plain
+			default. The default table holds the dollar, euro, pound, yen, rupee, won, ruble,
+			lira, sheqel, baht, and dong signs, and the Unicode currency signs that name one
+			currency only: hryvnia (UAH), naira (NGN), peso (PHP), tenge (KZT), manat (AZN),
+			lari (GEL), kip (LAK), tugrik (MNT), colon (CRC), guarani (PYG), cedi (GHS), dram
+			(AMD), taka (BDT), riel (KHR), and afghani (AFN). Signs that several currencies
+			share, such as the rupee sign U+20A8 or the rial sign U+FDFC, and signs without
+			an ISO 4217 code, such as the bitcoin sign, name no amount; supply a custom table
+			to read them. The dollar-prefixed region symbols name their own currency whatever plain
 			<code>$</code> denotes: <code>HK$</code>, <code>US$</code>, <code>A$</code> and
 			<code>AU$</code>, <code>C$</code> and <code>CA$</code>, <code>NZ$</code>,
 			<code>S$</code> and <code>SG$</code>, <code>NT$</code> and <code>TW$</code>,
@@ -452,6 +533,72 @@ List<MoneyAmount> mentions = new CursorMoneyExtractor()
 // HK$50 -> 50 HKD
 // US$1.5M -> 1500000 USD
 // -USD 5 -> -5 USD]]>
+			</programlisting>
+			The example is checked by <code>NumericManualExampleTest</code>, the regional
+			formats by <code>CursorMoneyExtractorTest</code>.
+		</para>
+	</section>
+
+	<section xml:id="tools.numeric.regions">
+		<title>Currency signs from the region ballot</title>
+		<para>
+			<code>RegionAwareMoneyAnnotator</code> adds the <code>MoneyAnnotator.MONEY</code>
+			layer with an extractor chosen per document. It requires the region ballot
+			of <code>DocumentRegionAnnotator</code>, described in
+			<xref linkend="tools.geo.regions"/>, so the <code>numeric</code> module
+			depends on <code>geo</code>. The ballot's winner, elected by
+			<code>DocumentRegionAnnotator.winner</code> with the margin given to the
+			constructor, 0 by default, decides which currency an ambiguous sign denotes:
+			in a document that speaks from Mexico, <code>$8</code> is eight Mexican
+			pesos.
+		</para>
+		<para>
+			The extractor of a winning country is
+			<code>CursorMoneyExtractor.forRegion</code> for one of the locales the JDK
+			installs for the country, so that locale decides both the currency of the
+			sign and the notation numbers are read in: a document from France reads
+			<code>3,50 €</code> as three euros fifty, and a fullwidth or plain yen sign
+			in a document from China is renminbi. Only a locale that writes the
+			country's currency as a single currency sign qualifies. The English locale
+			of the country comes first, because the locales of a country's other
+			languages may write the currency with a prefix, such as <code>CA$</code>;
+			among the others the smallest language tag wins. An empty ballot, a lead
+			below the margin, a winning code outside the ISO 3166-1 list of the JDK, or
+			a country without a qualifying locale, such as Switzerland, whose franc is
+			written <code>CHF</code>, keeps the default extractor: the default symbol
+			table and the <code>LATIN_US</code> notation. The layer is added through a
+			<code>MoneyAnnotator</code> over the chosen extractor, with the contract of
+			<xref linkend="tools.numeric.annotators"/>. The extractor of each country is
+			built once and cached, and one annotator can be shared between threads.
+		</para>
+		<para>
+			The listings below are checked by
+			<code>RegionCurrencyResolutionExampleTest</code>.
+			<programlisting language="java"><![CDATA[
+Document withEntities = Document.of(
+    "Guadalajara outsells Boston this quarter, and lunch there costs $8.")
+    .with(Layers.ENTITIES, locationEntities);
+
+// the geocoder resolves Guadalajara to MX at 0.9 and Boston to US at 0.6
+Document document = new RegionAwareMoneyAnnotator().annotate(
+    new DocumentRegionAnnotator().annotate(
+        new GeocodeAnnotator(geocoder).annotate(withEntities)));
+
+List<Annotation<RegionVote>> ballot =
+    document.get(DocumentRegionAnnotator.REGIONS);
+for (Annotation<RegionVote> row : ballot) {
+  String country = row.value().countryCode(); // "MX", then "US"
+  double share = row.value().share();         // 0.6, then 0.4
+}
+
+List<Annotation<MoneyAmount>> money = document.get(MoneyAnnotator.MONEY);
+// $8 -> 8 MXN because Mexico wins the ballot
+
+Document french = new RegionAwareMoneyAnnotator().annotate(
+    Document.of("Le café coûte 3,50 € au comptoir.")
+        .with(DocumentRegionAnnotator.REGIONS,
+            List.of(Annotation.of(new RegionVote("FR", 1.0)))));
+// MONEY: 3,50 € -> 3.50 EUR, read with the French decimal comma]]>
 			</programlisting>
 		</para>
 	</section>
@@ -470,6 +617,7 @@ List<MoneyAmount> mentions = new CursorMoneyExtractor()
 // 1.2 million dollars -> 1200000 USD
 // 50 euros -> 50 EUR]]>
 			</programlisting>
+			The example is checked by <code>NumericManualExampleTest</code>.
 		</para>
 		<para>
 			Currency words use fixed defaults, including <code>dollar</code> for USD,
@@ -499,8 +647,8 @@ List<MoneyAmount> mentions = new CursorMoneyExtractor()
 			<code>QuantityAnnotator</code> adds a quantity layer over the raw text, so it
 			requires no other layer. A mention is a number with a percent marker or a unit
 			token; a bare number is never a quantity. Percentages are reported with the unit
-			<code>%</code>, whether
-			written as a sign or as the word <code>percent</code>. No unit conversion is
+			<code>%</code>, whether written as the percent sign, the Arabic percent sign
+			U+066A, or the word <code>percent</code>. No unit conversion is
 			performed: <code>2.5km</code> keeps the value <code>2.5</code> and the unit
 			<code>km</code>.
 		</para>
@@ -508,12 +656,18 @@ List<MoneyAmount> mentions = new CursorMoneyExtractor()
 			Unit matching is case-sensitive. The built-in set excludes ambiguous words
 			such as <code>in</code>. A set passed to <code>CursorQuantityExtractor(Set)</code>
 			replaces the built-in units; percentage recognition is independent of that set.
-			Custom tokens contain letters only and are rejected at construction
-			time if they are empty or exceed six UTF-16 code units. A supplementary Unicode
-			letter occupies 2 code units. A letter, number,
-			combining mark, or identifier connector following a unit prevents a partial
-			match. For example, <code>5m²</code> is not reported as 5 meters; area units
-			are not supported. Combining marks on preceding text are classified with the
+			A unit token is one or more Unicode letters, optionally followed by a superscript
+			exponent: an optional superscript minus (U+207B) or plus (U+207A) and superscript
+			digits, as in <code>m²</code> or <code>cm³</code>. The built-in
+			set includes the area units <code>mm²</code>, <code>cm²</code>, <code>m²</code>,
+			<code>km²</code>, and <code>ft²</code> and the volume units <code>cm³</code> and
+			<code>m³</code>. Exponents written in ASCII digits, as in <code>m2</code>, and
+			compound units with a slash, as in <code>km/h</code>, are not read. Custom tokens
+			are rejected at construction time if they are empty, exceed six UTF-16 code units,
+			or are no unit token. A supplementary Unicode letter occupies 2 code units. A
+			letter, number, combining mark, or identifier connector following a unit prevents
+			a partial match: with only <code>m</code> in the set, <code>5m²</code> is not
+			reported as 5 meters. Combining marks on preceding text are classified with the
 			base character, so a quantity after an emoji remains valid.
 			<programlisting language="java"><![CDATA[
 Document document = DocumentAnalyzer.builder()
@@ -528,8 +682,9 @@ Document document = DocumentAnalyzer.builder()
 			This custom set recognizes kilograms and percentages, but excludes the
 			built-in meter unit.
 			<programlisting language="java"><![CDATA[
-List<Quantity> mentions = new CursorQuantityExtractor(Set.of("kg"))
-    .extract("Load 5kg across 2m at 45% capacity.");
+List<Quantity> mentions =
+    new CursorQuantityExtractor(Set.of("kg"))
+        .extract("Load 5kg across 2m at 45% capacity.");
 
 // QUANTITIES: 5kg -> 5 kg; 45% -> 45 %
 // 2m is not included because m is not in the custom set.]]>
@@ -541,14 +696,110 @@ List<Quantity> mentions = new CursorQuantityExtractor(Set.of("kg"))
 			the default <code>CursorMoneyExtractor</code> currency-symbol table. This
 			avoids interpreting the scale suffix in <code>$3m</code> or <code>A$3m</code> as
 			meters, while
-			preserving separate measurements and their original offsets.
+			preserving separate measurements and their original offsets. A number attached
+			to any other Unicode currency sign, such as a regional symbol or the bitcoin sign
+			that has no ISO 4217 code, is no quantity either.
 			<programlisting language="java"><![CDATA[
-String text = "Paid $3m for 3m of pipe and 5kg of fittings; USD 2m remained.";
+String text = "Paid $3m for 3m of pipe and 5kg of fittings; "
+    + "USD 2m remained.";
 Document document = NumericPacks.fullPipeline().analyze(text);
 
 // MONEY: $3m -> 3000000 USD; USD 2m -> 2000000 USD
 // QUANTITIES: 3m -> 3 m; 5kg -> 5 kg]]>
 			</programlisting>
+			<code>NumericManualExampleTest</code> checks the listings of this section.
 		</para>
+	</section>
+
+	<section xml:id="tools.numeric.unicode">
+		<title>Text in other scripts</title>
+		<para>
+			The money and quantity extractors read digits, signs, and spaces of any script.
+			The listing writes the characters outside ASCII as Java escapes. The example is
+			checked by <code>NumericManualExampleTest</code>.
+			<programlisting language="java"><![CDATA[
+CursorMoneyExtractor money = new CursorMoneyExtractor();
+money.extract("Prix : 1\u202F234,50 \u20AC");
+// 1234.50 EUR: a narrow no-break space groups the digits
+money.extract(
+    "\u0627\u0644\u0633\u0639\u0631 \u0661\u0662\u0660 $");
+// 120 USD: Arabic-Indic digits
+money.extract("Rabatt \u2212USD 5");
+// -5 USD: the minus sign U+2212
+money.extract("\u0426\u0456\u043D\u0430 \u20B4200");
+// 200 UAH: the hryvnia sign
+money.extract("\u4FA1\u683C\uFF1A\uFFE5\uFF15\uFF10\uFF10");
+// 500 JPY: the fullwidth yen sign and fullwidth digits
+
+CursorQuantityExtractor quantity = new CursorQuantityExtractor();
+quantity.extract("Fl\u00E4che 120 m\u00B2");
+// 120 square meters: the superscript two U+00B2
+quantity.extract("\u0665\u0660\u066A");
+// 50 %: Arabic-Indic digits and the Arabic percent sign
+quantity.extract("\uFF13\uFF4B\uFF47");
+// 3 kg: fullwidth digits and letters]]>
+			</programlisting>
+		</para>
+		<itemizedlist>
+			<listitem>
+				<para>
+					Digits: amounts and quantities read the decimal digits of every script, the
+					Unicode category Nd, and normalize them to ASCII. Dates and relative counts
+					are read in ASCII digits, as ISO 8601 writes them, or in fullwidth digits;
+					digits of other scripts in a date are out of scope.
+				</para>
+			</listitem>
+			<listitem>
+				<para>
+					Spaces: any character with the Unicode <code>White_Space</code> property
+					separates the parts of a mention. The no-break and narrow spaces of
+					<link linkend="tools.numeric.notations">Regional number notations</link> group digits; word spaces do not.
+				</para>
+			</listitem>
+			<listitem>
+				<para>
+					Signs: a minus is the hyphen-minus or the minus sign U+2212, and a percentage
+					uses the percent sign or the Arabic percent sign U+066A.
+				</para>
+			</listitem>
+			<listitem>
+				<para>
+					Currency signs: the default symbol table of
+					<link linkend="tools.numeric.symbols">Currency symbols and codes</link> names the currency of an amount. A number
+					attached to any character of the Unicode category Sc is no quantity.
+				</para>
+			</listitem>
+			<listitem>
+				<para>
+					Superscripts: a unit token may end in a superscript exponent, as described in
+					<link linkend="tools.numeric.quantities">Quantities</link>. Exponents in ASCII digits and the
+					squared unit characters of the CJK Compatibility block, such as U+33A1 for square
+					meters, are out of scope.
+				</para>
+			</listitem>
+			<listitem>
+				<para>
+					Fullwidth forms, which East Asian text often uses, read like their ASCII and
+					narrow counterparts in all three extractors: the characters of the Unicode
+					Halfwidth and Fullwidth Forms block are folded to their compatibility form
+					(NFKC) before the scan, one character for one, so spans keep the offsets of the
+					original text. Fullwidth digits with a fullwidth comma, the Java string
+					<code>"\uFF11\uFF0C\uFF10\uFF10\uFF10 USD"</code>, are 1000 USD; the fullwidth
+					yen sign U+FFE5 reads as the yen sign U+00A5; a fullwidth unit is reported in
+					ASCII; and a fullwidth ISO date is a date. <code>FullwidthFormsTest</code> checks
+					the folding.
+				</para>
+			</listitem>
+			<listitem>
+				<para>
+					Words: currency words, scale words, units, and relative dates are English.
+					Currency words of other languages, such as the yen character U+5186 after a
+					number, and symbols written in letters, such as the Swedish <code>kr</code>, are
+					out of scope; the ISO code names those currencies. A bidirectional mark such as
+					U+200F between a number and its symbol, as Hebrew amounts are often formatted,
+					prevents the mention.
+				</para>
+			</listitem>
+		</itemizedlist>
 	</section>
 </chapter>

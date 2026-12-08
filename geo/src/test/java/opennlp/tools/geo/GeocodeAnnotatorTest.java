@@ -28,7 +28,7 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.ResourceLock;
 
-import opennlp.geo.BundledGazetteer;
+import opennlp.geo.InMemoryGazetteer;
 import opennlp.geo.PopulationPriorGeocoder;
 import opennlp.tools.document.Annotation;
 import opennlp.tools.document.Document;
@@ -81,6 +81,20 @@ public class GeocodeAnnotatorTest {
         return Set.of(Layers.ENTITIES);
       }
     };
+  }
+
+  /**
+   * Builds a city entry with alternate names, for a gazetteer behind a real geocoder.
+   *
+   * @param name The city name.
+   * @param alternateNames The alternate names of the city.
+   * @param countryCode The ISO 3166-1 alpha-2 country code.
+   * @return The entry. Never {@code null}.
+   */
+  private static GazetteerEntry city(String name, List<String> alternateNames,
+      String countryCode) {
+    return new GazetteerEntry("test", name, name, alternateNames, new GeoPoint(0.0, 0.0),
+        countryCode, List.of(), 1000, GazetteerEntry.FEATURE_CLASS_CITY, Map.of());
   }
 
   @Test
@@ -303,14 +317,17 @@ public class GeocodeAnnotatorTest {
   }
 
   /**
-   * The bundled gazetteer lists {@code C} for C\u00F3rdoba and {@code S} for S\u00E3o
-   * Paulo as alternate names, so a tagger's stray single-letter location turns into a
-   * large city. Excluding single ASCII letters keeps the real names and drops the
-   * letters before the geocoder sees them; by default every mention is still passed on.
+   * A gazetteer listing {@code C} for C\u00F3rdoba and {@code S} for S\u00E3o Paulo as
+   * alternate names turns a tagger's stray single-letter location into a large city.
+   * Excluding single ASCII letters keeps the real names and drops the letters before the
+   * geocoder sees them; by default every mention is still passed on.
    */
   @Test
   void testSingleAsciiLettersCanBeExcluded() {
-    final Geocoder geocoder = new PopulationPriorGeocoder(BundledGazetteer.getInstance());
+    final Geocoder geocoder = new PopulationPriorGeocoder(InMemoryGazetteer.fromEntries(List.of(
+        city("Dublin", List.of(), "IE"),
+        city("Sao Paulo", List.of("S"), "BR"),
+        city("Cordoba", List.of("C"), "AR"))));
     final String text = "Dublin c C S Sao Paulo Cordoba";
     final Document input = Document.of(text).with(Layers.ENTITIES, List.of(
         new Annotation<>(new Span(0, 6), "location"),

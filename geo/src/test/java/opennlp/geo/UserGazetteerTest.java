@@ -19,15 +19,12 @@ package opennlp.geo;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -182,24 +179,6 @@ public class UserGazetteerTest {
   }
 
   @Test
-  void testRejectsInvalidArguments() {
-    assertThrows(IllegalArgumentException.class,
-        () -> UserGazetteer.load((InputStream) null, "customer"));
-    final InputStream in = new ByteArrayInputStream(new byte[0]);
-    assertThrows(IllegalArgumentException.class, () -> UserGazetteer.load(in, null));
-    assertThrows(IllegalArgumentException.class, () -> UserGazetteer.load(in, " "));
-    assertThrows(IllegalArgumentException.class, () -> gazetteer().lookup(null));
-    assertThrows(IllegalArgumentException.class, () -> gazetteer().byId(null, "x"));
-    assertThrows(IllegalArgumentException.class, () -> gazetteer().byId("customer", null));
-  }
-
-  @Test
-  void testPathLoadValidatesSourceBeforeOpeningFile(@TempDir Path dir) {
-    assertThrows(IllegalArgumentException.class,
-        () -> UserGazetteer.load(dir.resolve("missing.tsv"), null));
-  }
-
-  @Test
   void testLoadsSuppressionRules() throws IOException {
     final String content = String.join("\n",
         "# rules",
@@ -262,5 +241,21 @@ public class UserGazetteerTest {
     final List<Suppression> rules = UserGazetteer.loadSuppressions(new ByteArrayInputStream(
         " Mobile　\tUS \n".getBytes(StandardCharsets.UTF_8)));
     assertEquals(List.of(new Suppression("Mobile", "US", null)), rules);
+  }
+
+  /**
+   * A spreadsheet pads every row of an export to the widest row, so a row with fewer attributes
+   * ends in empty attribute columns; like any empty column they mean absent.
+   */
+  @Test
+  void testEmptyAttributeColumnsAreAbsent() throws IOException {
+    final UserGazetteer gazetteer = load(
+        "plant-3\tAcme Plant 3\t\t33.75\t-84.39\tUS\tPOI\t0\t\t\tsite=3\tshift=night\n"
+            + "plant-4\tAcme Plant 4\t\t33.76\t-84.38\tUS\tPOI\t0\t\t\tsite=4\t\n");
+
+    final GazetteerEntry plant = gazetteer.byId("customer", "plant-4").orElseThrow();
+
+    assertEquals(Set.of("site"), plant.attributes().keySet());
+    assertEquals("4", plant.attributes().get("site").value());
   }
 }

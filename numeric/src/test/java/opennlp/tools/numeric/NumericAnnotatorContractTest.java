@@ -62,12 +62,21 @@ class NumericAnnotatorContractTest {
   /**
    * Supplies each invalid result for each adapter mode.
    *
-   * @return The adapter/result combinations.
+   * @return The adapter/result combinations and the expected messages.
    */
   private static Stream<Arguments> invalidResults() {
-    return Arrays.stream(Kind.values()).flatMap(kind -> Stream.of(Result.NULL_LIST,
-        Result.NULL_ELEMENT, Result.OUTSIDE_TEXT, Result.REVERSED, Result.OVERLAP)
-        .map(result -> Arguments.of(kind, result)));
+    final Stream<Arguments> results = Stream.of(
+        Arguments.of(Result.NULL_LIST, "extractor returned a null result"),
+        Arguments.of(Result.NULL_ELEMENT, "extractor returned a null mention"),
+        Arguments.of(Result.OUTSIDE_TEXT,
+            "extractor returned a span beyond the text: " + new Span(0, TEXT.length() + 1)),
+        Arguments.of(Result.REVERSED,
+            "extractor returned an unordered or overlapping span: " + new Span(0, 3)),
+        Arguments.of(Result.OVERLAP,
+            "extractor returned an unordered or overlapping span: " + new Span(3, 6)));
+    final List<Arguments> cases = results.toList();
+    return Arrays.stream(Kind.values()).flatMap(kind -> cases.stream()
+        .map(result -> Arguments.of(kind, result.get()[0], result.get()[1])));
   }
 
   /**
@@ -75,13 +84,16 @@ class NumericAnnotatorContractTest {
    *
    * @param kind The adapter mode.
    * @param result The invalid result.
+   * @param message The expected error message.
    */
   @ParameterizedTest
   @MethodSource("invalidResults")
-  void testInvalidResults(Kind kind, Result result) {
+  void testInvalidResults(Kind kind, Result result, String message) {
     final Fixture fixture = fixture(kind, result);
     final Document input = Document.of(TEXT);
-    Assertions.assertThrows(IllegalArgumentException.class, () -> fixture.annotator().annotate(input));
+    final IllegalArgumentException error = Assertions.assertThrows(IllegalArgumentException.class,
+        () -> fixture.annotator().annotate(input));
+    Assertions.assertEquals(message, error.getMessage());
     Assertions.assertTrue(input.layers().isEmpty());
   }
 
@@ -95,7 +107,9 @@ class NumericAnnotatorContractTest {
   void testDuplicateOutputBeforeExtraction(Kind kind) {
     final Fixture fixture = fixture(kind, Result.VALID);
     final Document input = Document.of(TEXT).with(fixture.layer(), List.of());
-    Assertions.assertThrows(IllegalArgumentException.class, () -> fixture.annotator().annotate(input));
+    final IllegalArgumentException error = Assertions.assertThrows(IllegalArgumentException.class,
+        () -> fixture.annotator().annotate(input));
+    Assertions.assertEquals("layer is already present: " + fixture.layer(), error.getMessage());
     Assertions.assertEquals(0, fixture.calls().get());
     Assertions.assertTrue(input.get(fixture.layer()).isEmpty());
   }
@@ -109,7 +123,9 @@ class NumericAnnotatorContractTest {
   @EnumSource(Kind.class)
   void testNullDocumentBeforeExtraction(Kind kind) {
     final Fixture fixture = fixture(kind, Result.VALID);
-    Assertions.assertThrows(IllegalArgumentException.class, () -> fixture.annotator().annotate(null));
+    final IllegalArgumentException error = Assertions.assertThrows(IllegalArgumentException.class,
+        () -> fixture.annotator().annotate(null));
+    Assertions.assertEquals("document must not be null", error.getMessage());
     Assertions.assertEquals(0, fixture.calls().get());
   }
 

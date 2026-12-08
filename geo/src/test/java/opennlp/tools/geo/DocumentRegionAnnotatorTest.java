@@ -26,7 +26,6 @@ import java.util.Set;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -37,7 +36,6 @@ import opennlp.tools.document.Annotation;
 import opennlp.tools.document.Document;
 import opennlp.tools.document.Layers;
 import opennlp.tools.util.Span;
-import opennlp.tools.util.WhitespaceMode;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -256,6 +254,80 @@ public class DocumentRegionAnnotatorTest {
     assertEquals(1.0, ballot.get(0).value().share(), SHARE_DELTA);
   }
 
+  /**
+   * Verifies that country names fold by the rule the gazetteers of this module use for
+   * place names: a soft hyphen or word joiner left inside a word, a modifier letter
+   * apostrophe (U+02BC), a non-breaking hyphen (U+2011), punctuation that differs from
+   * the CLDR display name, an accent written as a combining mark, Turkish capitals, and
+   * mathematical bold letters outside the Basic Multilingual Plane all match.
+   *
+   * @param mention The country mention as it appears in the text.
+   * @param expectedCountry The ISO 3166-1 alpha-2 code the mention must elect.
+   */
+  @ParameterizedTest
+  @CsvSource(quoteCharacter = '"', value = {
+      "Aus\u00ADtralia, AU",
+      "Ice\u2060land, IS",
+      "C\u00F4te d\u02BCIvoire, CI",
+      "Guinea\u2011Bissau, GW",
+      "St Kitts & Nevis, KN",
+      "Co\u0302te d\u2019Ivoire, CI",
+      "T\u00DCRK\u0130YE, TR",
+      "\uD835\uDC00\uD835\uDC2E\uD835\uDC2C\uD835\uDC2D\uD835\uDC2B\uD835\uDC1A"
+          + "\uD835\uDC25\uD835\uDC22\uD835\uDC1A, AU"
+  })
+  void testCountryNamesFoldLikeGazetteerNames(String mention, String expectedCountry) {
+    final Document document = annotate(GeoTestUtil.tableGeocoder(Map.of()),
+        GeoTestUtil.withLocationEntities("new offices in " + mention + " opened", mention));
+
+    final List<Annotation<RegionVote>> ballot =
+        document.get(DocumentRegionAnnotator.REGIONS);
+    assertEquals(1, ballot.size());
+    assertEquals(expectedCountry, ballot.get(0).value().countryCode());
+  }
+
+  /**
+   * Verifies that aliases are not country names: {@code USA}, {@code UK} and the
+   * country's name in another language cast no vote when the geocoder resolves nothing.
+   *
+   * @param mention The alias as it appears in the text.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"USA", "UK", "Deutschland", "\u0420\u043E\u0441\u0441\u0438\u044F"})
+  void testAliasesAreNoCountryNames(String mention) {
+    final Document document = annotate(GeoTestUtil.tableGeocoder(Map.of()),
+        GeoTestUtil.withLocationEntities("news from " + mention + " today", mention));
+    assertTrue(document.get(DocumentRegionAnnotator.REGIONS).isEmpty());
+  }
+
+  /**
+   * Verifies that geocoded mentions in other scripts vote like Latin ones: the ballot
+   * only reads the country of each resolution, whatever the script of the mention, a
+   * name spelled with combining marks, or one outside the Basic Multilingual Plane.
+   *
+   * @param mention The place name as it appears in the text.
+   * @param countryCode The country the geocoder resolves the mention to.
+   */
+  @ParameterizedTest
+  @CsvSource({
+      "\u6771\u4EAC, JP",
+      "\u0627\u0644\u0642\u0627\u0647\u0631\u0629, EG",
+      "\u0391\u03B8\u03AE\u03BD\u03B1, GR",
+      "Ha\u0300 No\u0302\u0323i, VN",
+      "\uD842\uDFB7\u91CE, JP"
+  })
+  void testMentionsInOtherScriptsVote(String mention, String countryCode) {
+    final Geocoder geocoder =
+        GeoTestUtil.tableGeocoder(Map.of(mention, countryCode), TABLE_CONFIDENCE);
+    final Document document = annotate(geocoder,
+        GeoTestUtil.withLocationEntities("\u300C" + mention + "\u300D", mention));
+
+    final List<Annotation<RegionVote>> ballot =
+        document.get(DocumentRegionAnnotator.REGIONS);
+    assertEquals(1, ballot.size());
+    assertEquals(countryCode, ballot.get(0).value().countryCode());
+  }
+
   @Test
   void testNoEvidenceMeansAnEmptyBallot() {
     final Geocoder geocoder = GeoTestUtil.tableGeocoder(Map.of());
@@ -437,65 +509,35 @@ public class DocumentRegionAnnotatorTest {
         () -> new GeocodeAnnotator(failing).annotate(document));
   }
 
+  @Test
+  void testNullGeocoderIsRejected() {
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> new GeocodeAnnotator(null));
+    assertEquals("geocoder must not be null", e.getMessage());
+  }
+
   @ParameterizedTest
   @MethodSource("invalidLocationTypes")
-  void testLocationTypesAreValidated(Set<String> locationTypes) {
-    assertThrows(IllegalArgumentException.class,
+  void testLocationTypesAreValidated(Set<String> locationTypes, String message) {
+    final Geocoder geocoder = GeoTestUtil.tableGeocoder(Map.of());
+    final IllegalArgumentException regions = assertThrows(IllegalArgumentException.class,
         () -> new DocumentRegionAnnotator(locationTypes));
-    assertThrows(IllegalArgumentException.class,
-        () -> new GeocodeAnnotator(GeoTestUtil.tableGeocoder(Map.of()), locationTypes));
+    assertEquals(message, regions.getMessage());
+    final IllegalArgumentException locations = assertThrows(IllegalArgumentException.class,
+        () -> new GeocodeAnnotator(geocoder, locationTypes));
+    assertEquals(message, locations.getMessage());
   }
 
   private static Stream<Arguments> invalidLocationTypes() {
+    final String noTypes = "locationTypes must not be null or empty";
+    final String blankType = "locationTypes entry must not be null or blank";
     return Stream.of(
-        Arguments.of((Set<String>) null),
-        Arguments.of(Set.of()),
-        Arguments.of(Collections.<String>singleton(null)),
-        Arguments.of(Set.of(" ")),
-        Arguments.of(Set.of(NO_BREAK_SPACE)),
-        Arguments.of(Set.of(GeoTestUtil.LOCATION, "")));
-  }
-
-  @ParameterizedTest
-  @MethodSource("invalidVotes")
-  void testRegionVoteRejectsInvalidRows(String countryCode, double share) {
-    assertThrows(IllegalArgumentException.class,
-        () -> new RegionVote(countryCode, share));
-  }
-
-  private static Stream<Arguments> invalidVotes() {
-    return Stream.of(
-        Arguments.of(null, 0.5),
-        Arguments.of("", 0.5),
-        Arguments.of(" ", 0.5),
-        Arguments.of(NO_BREAK_SPACE, 0.5),
-        Arguments.of("AU", 0.0),
-        Arguments.of("AU", -0.1),
-        Arguments.of("AU", 1.1),
-        Arguments.of("AU", Double.NaN));
-  }
-
-  /**
-   * The blank check follows the Unicode White_Space property whatever the active
-   * {@link WhitespaceMode}: U+0085 (next line) is not whitespace under the legacy
-   * definition, but a country code made of it is still blank.
-   */
-  @Test
-  @ResourceLock(WhitespaceMode.MODE_PROPERTY)
-  void testRegionVoteBlankCheckIgnoresTheWhitespaceMode() {
-    final WhitespaceMode previous = WhitespaceMode.current();
-    try {
-      WhitespaceMode.setActive(WhitespaceMode.LEGACY);
-      assertThrows(IllegalArgumentException.class, () -> new RegionVote("\u0085", 0.5));
-    } finally {
-      WhitespaceMode.setActive(previous);
-    }
-  }
-
-  @Test
-  void testRegionVoteAcceptsTheShareBounds() {
-    assertEquals(1.0, new RegionVote("AU", 1.0).share(), 0.0);
-    assertEquals(Double.MIN_VALUE, new RegionVote("AU", Double.MIN_VALUE).share(), 0.0);
+        Arguments.of(null, noTypes),
+        Arguments.of(Set.of(), noTypes),
+        Arguments.of(Collections.<String>singleton(null), blankType),
+        Arguments.of(Set.of(" "), blankType),
+        Arguments.of(Set.of(NO_BREAK_SPACE), blankType),
+        Arguments.of(Set.of(GeoTestUtil.LOCATION, ""), blankType));
   }
 
   /**

@@ -20,10 +20,15 @@ package opennlp.tools.money;
 import java.io.IOException;
 import java.io.InputStream;
 import java.math.BigDecimal;
+import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.Optional;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import opennlp.tools.util.InvalidFormatException;
 import opennlp.tools.util.Span;
@@ -153,13 +158,40 @@ public class EcbFxRatesTest {
     assertEquals("USD", converted.get().currency());
   }
 
-  /** Missing input, headers, dates, and records are rejected. */
+  /**
+   * Missing input, headers, dates, and records are rejected.
+   *
+   * @param csv The malformed content.
+   * @param message The expected error message.
+   */
+  @ParameterizedTest
+  @MethodSource("malformedContent")
+  void testMalformedContentFailsLoud(String csv, String message) {
+    final InvalidFormatException e = assertThrows(InvalidFormatException.class, () -> load(csv));
+    assertEquals(message, e.getMessage());
+  }
+
+  /**
+   * Supplies content that is no reference history.
+   *
+   * @return The malformed content and the expected messages.
+   */
+  private static Stream<Arguments> malformedContent() {
+    return Stream.of(
+        Arguments.of("", "the reference history is empty"),
+        Arguments.of("no header here", "line 1: not a reference history CSV: header is no header here"),
+        Arguments.of("Date,USD,\nyesterday,1.1,\n", "line 2: not a reference history row: yesterday,1.1,"),
+        Arguments.of("Date,USD,\n", "the reference history contains no rows"),
+        Arguments.of("Date,USD,\n\n \n", "the reference history contains no rows"));
+  }
+
+  /** A missing stream or path is an argument error. */
   @Test
-  void testMalformedContentFailsLoud() {
-    assertThrows(InvalidFormatException.class, () -> load("no header here"));
-    assertThrows(InvalidFormatException.class, () -> load("Date,USD,\nyesterday,1.1,\n"));
-    assertThrows(InvalidFormatException.class, () -> load("Date,USD,\n"));
-    assertThrows(IllegalArgumentException.class, () -> EcbFxRates.load((InputStream) null));
+  void testMissingSource() {
+    assertEquals("in must not be null", assertThrows(IllegalArgumentException.class,
+        () -> EcbFxRates.load((InputStream) null)).getMessage());
+    assertEquals("csv must not be null", assertThrows(IllegalArgumentException.class,
+        () -> EcbFxRates.load((Path) null)).getMessage());
   }
 
   /**
@@ -170,7 +202,7 @@ public class EcbFxRatesTest {
     final String csv = "Date,USD,JPY,\n2026-07-10,1.08x,160.00,\n";
     final InvalidFormatException e =
         assertThrows(InvalidFormatException.class, () -> load(csv));
-    assertEquals("not a reference history rate for USD: 1.08x in row: "
+    assertEquals("line 2: not a reference history rate for USD: 1.08x in row: "
         + "2026-07-10,1.08x,160.00,", e.getMessage());
   }
 

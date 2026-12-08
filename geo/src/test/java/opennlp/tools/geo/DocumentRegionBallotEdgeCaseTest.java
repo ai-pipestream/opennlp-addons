@@ -20,6 +20,7 @@ package opennlp.tools.geo;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -48,7 +49,7 @@ public class DocumentRegionBallotEdgeCaseTest {
    *
    * @param ballot The ballot rows to check. Must not be {@code null}.
    */
-  private static void assertSharesSumToOne(List<Annotation<RegionVote>> ballot) {
+  private void assertSharesSumToOne(List<Annotation<RegionVote>> ballot) {
     double sum = 0.0;
     for (final Annotation<RegionVote> row : ballot) {
       sum += row.value().share();
@@ -132,6 +133,22 @@ public class DocumentRegionBallotEdgeCaseTest {
         () -> annotator.annotate(Document.of("nothing to locate here")));
     assertEquals("document lacks the required layer opennlp:entities<String>",
         e.getMessage());
+  }
+
+  /**
+   * Verifies that a document already carrying a ballot is rejected with an exception
+   * naming the layer, so a misassembled pipeline fails before any vote is counted.
+   */
+  @Test
+  void testPresentRegionLayerIsRejected() {
+    final DocumentRegionAnnotator annotator = new DocumentRegionAnnotator();
+    final Document document =
+        GeoTestUtil.withLocationEntities("a dispatch from Bilbao", "Bilbao")
+            .with(GeocodeAnnotator.LOCATIONS, List.of())
+            .with(DocumentRegionAnnotator.REGIONS, List.of());
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> annotator.annotate(document));
+    assertEquals("layer is already present: opennlp:regions<RegionVote>", e.getMessage());
   }
 
   /**
@@ -348,13 +365,44 @@ public class DocumentRegionBallotEdgeCaseTest {
   }
 
   /**
+   * Verifies that a mention votes once however many entity annotations cover its span:
+   * an ensemble of name finders may label {@code Sydney} both {@code location} and
+   * {@code gpe}, and with both labels treated as locations the city still counts once,
+   * so it ties with {@code Auckland} instead of outvoting it two to one.
+   */
+  @Test
+  void testMentionLabeledTwiceVotesOnce() {
+    final Geocoder geocoder = GeoTestUtil.tableGeocoder(
+        Map.of("Sydney", "AU", "Auckland", "NZ"), 0.8);
+    final String text = "Sydney and Auckland";
+    final Span sydney = new Span(0, "Sydney".length());
+    final int auckland = text.indexOf("Auckland");
+    final Document document = Document.of(text).with(Layers.ENTITIES, List.of(
+        new Annotation<>(sydney, GeoTestUtil.LOCATION),
+        new Annotation<>(sydney, "gpe"),
+        new Annotation<>(new Span(auckland, text.length()), GeoTestUtil.LOCATION)));
+
+    final Set<String> locationTypes = Set.of(GeoTestUtil.LOCATION, "gpe");
+    final List<Annotation<RegionVote>> ballot = new DocumentRegionAnnotator(locationTypes)
+        .annotate(new GeocodeAnnotator(geocoder, locationTypes).annotate(document))
+        .get(DocumentRegionAnnotator.REGIONS);
+    assertEquals(2, ballot.size());
+    assertEquals("AU", ballot.get(0).value().countryCode());
+    assertEquals(0.5, ballot.get(0).value().share(), 0.0);
+    assertEquals("NZ", ballot.get(1).value().countryCode());
+    assertEquals(0.5, ballot.get(1).value().share(), 0.0);
+  }
+
+  /**
    * Verifies that a {@code null} document is rejected with a clear exception before any
    * layer is touched.
    */
   @Test
   void testNullDocumentIsRejected() {
     final DocumentRegionAnnotator annotator = new DocumentRegionAnnotator();
-    assertThrows(IllegalArgumentException.class, () -> annotator.annotate(null));
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> annotator.annotate(null));
+    assertEquals("document must not be null", e.getMessage());
   }
 
   /**

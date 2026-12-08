@@ -18,14 +18,18 @@
 package opennlp.tools.money;
 
 import java.math.BigDecimal;
+import java.text.NumberFormat;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import opennlp.tools.extraction.NumberNotation;
@@ -294,6 +298,90 @@ public class CursorMoneyExtractorTest {
   }
 
   /**
+   * Verifies the currency signs of the default table that name one currency only,
+   * before and after the amount.
+   *
+   * @param sign The currency sign.
+   * @param currency The ISO 4217 code it denotes.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = ';', value = {
+      "\u20B4; UAH", "\u20A6; NGN", "\u20B1; PHP", "\u20B8; KZT", "\u20BC; AZN",
+      "\u20BE; GEL", "\u20AD; LAK", "\u20AE; MNT", "\u20A1; CRC", "\u20B2; PYG",
+      "\u20B5; GHS", "\u058F; AMD", "\u09F3; BDT", "\u17DB; KHR", "\u060B; AFN"
+  })
+  void testSingleCurrencySigns(String sign, String currency) {
+    for (final String text : List.of(sign + "1,500", "1,500" + sign)) {
+      final MoneyAmount mention = single(text);
+      assertEquals(new Span(0, text.length()), mention.span(), text);
+      assertEquals(0, new BigDecimal("1500").compareTo(mention.amount()), text);
+      assertEquals(currency, mention.currency(), text);
+    }
+  }
+
+  /**
+   * Verifies that signs shared by several currencies and signs without an ISO 4217 code
+   * name no amount: the rupee sign U+20A8, the rial sign U+FDFC, and the bitcoin sign.
+   *
+   * @param sign The currency sign the default table does not know.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"\u20A8", "\uFDFC", "\u20BF"})
+  void testAmbiguousOrCodelessSignsYieldNoMention(String sign) {
+    assertTrue(extractor.extract(sign + "100").isEmpty(), sign);
+    assertTrue(extractor.extract("100" + sign).isEmpty(), sign);
+  }
+
+  /**
+   * Verifies that an amount grouped with word spaces, as French and other text typed on
+   * a keyboard often writes it, yields no mention instead of a partial value: neither the
+   * leading group nor the trailing {@code 000} is an amount of its own.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"1 000 USD", "$1 234", "\u20AC1 500 000", "USD 2 500",
+      "3 000 dollars", "1,000 000 USD"})
+  void testAmountGroupedWithWordSpacesYieldsNoMention(String text) {
+    assertTrue(extractor.extract(text).isEmpty(), text);
+  }
+
+  /**
+   * Verifies that the narrow and figure spaces group an amount like the no-break space,
+   * and that a year before an amount is no leading group.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = ';', value = {
+      "$1\u2007234; 1234; 0; 6",
+      "$1\u200A234\u200A567; 1234567; 0; 10",
+      "1\u2009500\u2009000 EUR; 1500000; 0; 13",
+      "In 2026 100 USD were paid; 100; 8; 15"
+  })
+  void testSpaceGroupedAmounts(String text, String amount, int start, int end) {
+    final MoneyAmount mention = single(text);
+    assertEquals(new Span(start, end), mention.span(), text);
+    assertEquals(0, new BigDecimal(amount).compareTo(mention.amount()), text);
+  }
+
+  /**
+   * Verifies that the Unicode minus sign U+2212, which Swedish and other locales write
+   * before a negative number, negates an amount and signs an exponent like the ASCII
+   * hyphen-minus, and that the mention covers it.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = ';', value = {
+      "\u2212$5; -5; USD",
+      "\u2212USD 5; -5; USD",
+      "\u22125 EUR; -5; EUR",
+      "\u22121.5 million dollars; -1500000; USD",
+      "$1e\u22123; 0.001; USD"
+  })
+  void testUnicodeMinusSign(String text, String amount, String currency) {
+    final MoneyAmount mention = single(text);
+    assertEquals(new Span(0, text.length()), mention.span(), text);
+    assertEquals(0, new BigDecimal(amount).compareTo(mention.amount()), text);
+    assertEquals(currency, mention.currency(), text);
+  }
+
+  /**
    * Verifies that a hyphen before an ISO code is a minus sign only at a sign boundary:
    * in the range {@code USD 10-USD 20} and the compound {@code pre-USD 5} it is prose
    * punctuation, and both amounts stay positive.
@@ -408,7 +496,8 @@ public class CursorMoneyExtractorTest {
   /**
    * Verifies that {@code pound} and {@code pounds} in a weight context name no currency:
    * a following container or ounce, {@code of} and a commodity, {@code in weight},
-   * {@code per square inch}, or a weighing or lifting verb before the number.
+   * {@code per square inch}, or a weighing or lifting verb before the number. The count
+   * of ounces is read in the digits of any script, like the count of pounds.
    */
   @ParameterizedTest
   @ValueSource(strings = {
@@ -425,6 +514,8 @@ public class CursorMoneyExtractorTest {
       "gained 5 pounds",
       "lifted 200 pounds",
       "3 pounds 8 ounces",
+      "3 pounds \u0668 ounces",           // Arabic-Indic eight
+      "\u0969 pounds \u096E oz",           // Devanagari three and eight
       "6 pounds in weight"
   })
   void testPoundsOfWeightAreNotSterling(String text) {
@@ -619,10 +710,10 @@ public class CursorMoneyExtractorTest {
 
   @Test
   void testNotationValidation() {
-    assertThrows(IllegalArgumentException.class,
-        () -> new CursorMoneyExtractor((NumberNotation) null));
-    assertThrows(IllegalArgumentException.class,
-        () -> new CursorMoneyExtractor(Map.of((int) '$', "USD"), null));
+    assertEquals("notation must not be null", assertThrows(IllegalArgumentException.class,
+        () -> new CursorMoneyExtractor((NumberNotation) null)).getMessage());
+    assertEquals("notation must not be null", assertThrows(IllegalArgumentException.class,
+        () -> new CursorMoneyExtractor(Map.of((int) '$', "USD"), null)).getMessage());
   }
 
   @Test
@@ -648,23 +739,38 @@ public class CursorMoneyExtractorTest {
         mentions.stream().map(MoneyAmount::currency).toList());
   }
 
-  @Test
-  void testCustomSymbolTableValidation() {
-    assertThrows(IllegalArgumentException.class,
-        () -> new CursorMoneyExtractor((Map<Integer, String>) null));
-    assertThrows(IllegalArgumentException.class, () -> new CursorMoneyExtractor(Map.of()));
-    assertThrows(IllegalArgumentException.class,
-        () -> new CursorMoneyExtractor(Map.of((int) '$', "DOLLARS")));
-    assertThrows(IllegalArgumentException.class,
-        () -> new CursorMoneyExtractor(Map.of(-1, "USD")));
-    assertThrows(IllegalArgumentException.class,
-        () -> new CursorMoneyExtractor(Map.of(Character.MAX_CODE_POINT + 1, "USD")));
-    assertThrows(IllegalArgumentException.class,
-        () -> new CursorMoneyExtractor(Map.of((int) 'A', "USD")));
+  /** {@return invalid symbol tables paired with the message each is rejected with} */
+  private static Stream<Arguments> invalidSymbolTables() {
     final Map<Integer, String> nullCodePoint = new HashMap<>();
     nullCodePoint.put(null, "USD");
-    assertThrows(IllegalArgumentException.class,
-        () -> new CursorMoneyExtractor(nullCodePoint));
+    final Map<Integer, String> nullCode = new HashMap<>();
+    nullCode.put((int) '$', null);
+    return Stream.of(
+        Arguments.of(null, "symbolCurrencies must not be null"),
+        Arguments.of(Map.of(), "symbolCurrencies must not be null or empty"),
+        Arguments.of(nullCodePoint, "symbolCurrencies must not map a null code point"),
+        Arguments.of(Map.of(-1, "USD"), "not a valid Unicode code point: -1"),
+        Arguments.of(Map.of(Character.MAX_CODE_POINT + 1, "USD"),
+            "not a valid Unicode code point: 1114112"),
+        Arguments.of(Map.of((int) 'A', "USD"), "not a currency symbol code point: 65"),
+        Arguments.of(Map.of((int) '$', "DOLLARS"), "not an ISO 4217 currency code: DOLLARS"),
+        Arguments.of(nullCode, "not an ISO 4217 currency code: null"),
+        Arguments.of(Map.of(0xFFE5, "CNY", 0x00A5, "JPY"), "symbolCurrencies maps the "
+            + "fullwidth and narrow forms of code point 165 to different currencies"));
+  }
+
+  /**
+   * Verifies that an invalid symbol table is rejected with a message naming the problem.
+   *
+   * @param symbols The invalid table.
+   * @param message The expected message.
+   */
+  @ParameterizedTest
+  @MethodSource("invalidSymbolTables")
+  void testCustomSymbolTableValidation(Map<Integer, String> symbols, String message) {
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> new CursorMoneyExtractor(symbols));
+    assertEquals(message, e.getMessage());
   }
 
   /** Verifies that malformed repeated-decimal amounts fail closed in every position. */
@@ -761,6 +867,49 @@ public class CursorMoneyExtractorTest {
   }
 
   /**
+   * The extractor for a region reads the currency format of that region, as the JDK
+   * writes it: in much of Europe the symbol follows the number behind a no-break space.
+   *
+   * @param tag The language tag of the region.
+   * @param amount The formatted amount, rounded to the minor unit of the currency.
+   * @param currency The currency of the region.
+   */
+  @ParameterizedTest
+  @CsvSource({
+      "de-DE, 1234.56, EUR", "fr-FR, 1234.56, EUR", "it-IT, 1234.56, EUR",
+      "es-ES, 1234.56, EUR", "pt-PT, 1234.56, EUR", "nl-NL, 1234.56, EUR",
+      "ru-RU, 1234.56, RUB", "uk-UA, 1234.56, UAH", "kk-KZ, 1234.56, KZT",
+      "vi-VN, 1235, VND", "pt-BR, 1234.56, BRL", "tr-TR, 1234.56, TRY",
+      "ja-JP, 1235, JPY", "ko-KR, 1235, KRW", "en-IN, 1234.56, INR",
+      "de-CH, 1234.56, CHF", "fr-CH, 1234.56, CHF"})
+  void testRegionalCurrencyFormat(String tag, String amount, String currency) {
+    final Locale region = Locale.forLanguageTag(tag);
+    final String formatted =
+        NumberFormat.getCurrencyInstance(region).format(new BigDecimal("1234.56"));
+    final String text = "Total: " + formatted + ".";
+    final List<MoneyAmount> mentions = CursorMoneyExtractor.forRegion(region).extract(text);
+    assertEquals(1, mentions.size(), formatted);
+    assertEquals(formatted, mentions.getFirst().span().getCoveredText(text).toString());
+    assertEquals(0, new BigDecimal(amount).compareTo(mentions.getFirst().amount()), formatted);
+    assertEquals(currency, mentions.getFirst().currency());
+  }
+
+  /**
+   * A symbol behind a space that opens the next number belongs to that number.
+   *
+   * @param text The text.
+   * @param covered The text of the only mention.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = ';', value = {
+      "Buy 2 $5 tickets; $5",
+      "from 50 \u20AC10 to; \u20AC10",
+      "Rows 3 \u00A31,200; \u00A31,200"})
+  void testSymbolBeforeTheNextNumberIsNotTheSymbolOfTheLastOne(String text, String covered) {
+    assertEquals(covered, single(text).span().getCoveredText(text).toString());
+  }
+
+  /**
    * Verifies that the single gap the shapes allow between their parts may be any Unicode
    * whitespace, such as a no-break, narrow no-break, thin, or ideographic space or a tab,
    * and yields the same mention as an ASCII space.
@@ -768,8 +917,8 @@ public class CursorMoneyExtractorTest {
   @ParameterizedTest
   @ValueSource(strings = {"\u00A0", "\u202F", "\u2009", "\u3000", "\t"})
   void testUnicodeWhitespaceGapMatchesLikeASpace(String gap) {
-    for (final String shape : List.of("$ 100", "USD 100", "100 USD", "USD 1.2 million",
-        "1.2 million dollars", "$3 billion")) {
+    for (final String shape : List.of("$ 100", "100 $", "USD 100", "100 USD", "USD 1.2 million",
+        "1.2 million dollars", "$3 billion", "1,234.56 \u20AC")) {
       final MoneyAmount expected = single(shape);
       final String text = shape.replace(" ", gap);
       final MoneyAmount mention = single(text);

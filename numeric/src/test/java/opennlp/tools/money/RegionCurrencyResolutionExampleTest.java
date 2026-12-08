@@ -62,7 +62,7 @@ public class RegionCurrencyResolutionExampleTest {
    *
    * @return A {@link Geocoder} for the example document. Never {@code null}.
    */
-  private static Geocoder exampleGeocoder() {
+  private Geocoder exampleGeocoder() {
     return (text, mentions) -> {
       final List<GeoResolution> resolutions = new ArrayList<>();
       for (final Span mention : mentions) {
@@ -87,7 +87,7 @@ public class RegionCurrencyResolutionExampleTest {
    * @return An {@link Annotation} typed {@code location} over the mention.
    * @throws IllegalArgumentException Thrown if the mention does not occur in the text.
    */
-  private static Annotation<String> locationEntity(String mention) {
+  private Annotation<String> locationEntity(String mention) {
     final int start = TEXT.indexOf(mention);
     if (start < 0) {
       throw new IllegalArgumentException("mention not in the example text: " + mention);
@@ -128,6 +128,26 @@ public class RegionCurrencyResolutionExampleTest {
     assertEquals(0, new BigDecimal("8").compareTo(money.get(0).value().amount()));
     assertEquals("$8",
         money.get(0).span().getCoveredText(document.text()).toString());
+  }
+
+  /**
+   * Mirrors the manual's listing of a document from France: the ballot elects
+   * {@code FR}, so the extractor of a French locale reads the decimal comma of
+   * {@code 3,50 €}.
+   */
+  @Test
+  void testFrenchDocumentReadsTheDecimalComma() {
+    final Document french = new RegionAwareMoneyAnnotator().annotate(
+        Document.of("Le caf\u00E9 co\u00FBte 3,50 \u20AC au comptoir.")
+            .with(DocumentRegionAnnotator.REGIONS,
+                List.of(Annotation.of(new RegionVote("FR", 1.0)))));
+
+    final List<Annotation<MoneyAmount>> money = french.get(MoneyAnnotator.MONEY);
+    assertEquals(1, money.size());
+    assertEquals("EUR", money.get(0).value().currency());
+    assertEquals(new BigDecimal("3.50"), money.get(0).value().amount());
+    assertEquals("3,50 \u20AC",
+        money.get(0).span().getCoveredText(french.text()).toString());
   }
 
   /**

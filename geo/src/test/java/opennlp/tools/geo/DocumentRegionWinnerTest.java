@@ -23,6 +23,7 @@ import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import opennlp.tools.document.Annotation;
@@ -46,7 +47,7 @@ public class DocumentRegionWinnerTest {
    * @param share The row's share, in {@code (0, 1]}.
    * @return A span-less ballot row. Never {@code null}.
    */
-  private static Annotation<RegionVote> row(String countryCode, double share) {
+  private Annotation<RegionVote> row(String countryCode, double share) {
     return Annotation.of(new RegionVote(countryCode, share));
   }
 
@@ -97,6 +98,24 @@ public class DocumentRegionWinnerTest {
   }
 
   /**
+   * Verifies that a lead equal to the margin in decimal wins although the shares are
+   * binary doubles: {@code 0.6 - 0.4} computes to {@code 0.19999999999999996}, which
+   * must still count as a lead of {@code 0.2}.
+   *
+   * @param top The top row's share.
+   * @param runnerUp The runner-up row's share.
+   * @param minMargin The margin, equal to {@code top - runnerUp} in decimal.
+   */
+  @ParameterizedTest
+  @CsvSource({"0.6, 0.4, 0.2", "0.7, 0.3, 0.4", "0.9, 0.1, 0.8"})
+  void testDecimalLeadEqualToTheMarginWins(double top, double runnerUp, double minMargin) {
+    final Optional<RegionVote> winner = DocumentRegionAnnotator.winner(
+        List.of(row("MX", top), row("US", runnerUp)), minMargin);
+    assertTrue(winner.isPresent());
+    assertEquals("MX", winner.get().countryCode());
+  }
+
+  /**
    * Verifies the helper against an annotator-produced ballot: a country name voting at
    * {@code 0.95} leads a geocoded city voting at {@code 0.8} by a share margin of
    * about {@code 0.086}, so a margin of {@code 0.05} elects New Zealand while a margin
@@ -128,7 +147,8 @@ public class DocumentRegionWinnerTest {
   @ParameterizedTest
   @ValueSource(doubles = {-0.1, 1.1, Double.NaN})
   void testMarginOutsideTheUnitIntervalIsRejected(double minMargin) {
-    assertThrows(IllegalArgumentException.class,
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
         () -> DocumentRegionAnnotator.winner(List.of(row("AU", 1.0)), minMargin));
+    assertEquals("minMargin must be in [0, 1]", e.getMessage());
   }
 }

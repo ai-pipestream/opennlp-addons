@@ -139,6 +139,22 @@ public class SpatialCoherenceGeocoderTest {
     assertEquals(0.5d, resolutions.get(0).confidence());
   }
 
+  /**
+   * Mentions of the same name are no evidence for each other: repeating {@code Paris} three
+   * times next to Dallas and Houston resolves every one of them like a single mention would.
+   */
+  @Test
+  void testRepeatingANameDoesNotOutvoteItsContext() throws IOException {
+    final String text = "Paris and Dallas, Paris and Houston, Paris again.";
+    final List<Span> mentions = List.of(new Span(0, 5), new Span(10, 16), new Span(18, 23),
+        new Span(28, 35), new Span(37, 42));
+
+    final List<GeoResolution> resolutions = geocoder.resolve(text, mentions);
+
+    assertEquals(List.of("paris-tx", "dallas", "paris-tx", "houston", "paris-tx"),
+        resolutions.stream().map(resolution -> resolution.entry().recordId()).toList());
+  }
+
   /** A document repeating one mention asks the gazetteer for that name once. */
   @Test
   void testRepeatedMentionsAreLookedUpOnce() throws IOException {

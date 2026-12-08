@@ -26,8 +26,8 @@ import opennlp.tools.util.StringUtil;
  * One rule hiding base entries from an {@link OverlayGazetteer}: a place name with optional
  * country and feature-class filters, so a rule can be as narrow as one place reading. A rule
  * matches an entry when the name equals the entry's canonical name or any of its alternate names
- * under the folding rule of this module's gazetteers (NFC, case fold, accent fold, UAX&#160;#29
- * word tokens joined by one space, so {@code Sao Paulo} hides {@code São Paulo}), the country
+ * under the {@linkplain opennlp.geo name matching rule of this package} (so {@code Sao Paulo} hides
+ * {@code São Paulo}), the country
  * filter, when present, equals the entry's country code, and the feature-class filter, when
  * present, equals the entry's feature class case-insensitively.
  *
