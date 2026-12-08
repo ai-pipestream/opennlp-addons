@@ -17,11 +17,17 @@
 
 package opennlp.geo;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
@@ -253,6 +259,52 @@ public class HierarchyAnnotatorTest {
         chains.get(0).value().ancestors().stream().map(PlaceAncestor::name).toList());
     Assertions.assertTrue(new HierarchyAnnotator(spine())
         .annotate(document).get(HierarchyAnnotator.CONTAINMENT).isEmpty());
+  }
+
+  /** The annotator reads the locations layer and adds the containment layer. */
+  @Test
+  void testRequiresLocationsAndProvidesContainment() {
+    final HierarchyAnnotator annotator = new HierarchyAnnotator(spine());
+    Assertions.assertEquals(Set.of(GeocodeAnnotator.LOCATIONS), annotator.requires());
+    Assertions.assertEquals(Set.of(HierarchyAnnotator.CONTAINMENT), annotator.provides());
+  }
+
+  /**
+   * A table in Japanese joins on identifiers in that script: fields padded with an
+   * ideographic space or a no-break space are trimmed when the table loads, the names
+   * reach the chain unchanged, and a mention after a supplementary character keeps its
+   * UTF-16 span.
+   *
+   * @param dir The directory the table is written to.
+   * @throws IOException Thrown if writing or reading the table fails.
+   */
+  @Test
+  void testJapaneseTableJoinsOnIdentifiersInThatScript(@TempDir Path dir) throws IOException {
+    final Path table = dir.resolve("wards.tsv");
+    Files.writeString(table, String.join("\n",
+        "# id\tparent_id\tname\ttype",
+        "\u3000新宿区\u3000\t東京都\t新宿区\tward",
+        "東京都\t日本\u00A0\t東京都\tprefecture",
+        "日本\t\t日本\tcountry",
+        ""), StandardCharsets.UTF_8);
+    final String key = "customer:ward";
+    final GazetteerEntry shinjuku = new GazetteerEntry("customer", "13104", "新宿区",
+        List.of(), new GeoPoint(35.6938, 139.7034), "JP", List.of(), 349000,
+        GazetteerEntry.FEATURE_CLASS_CITY,
+        Map.of(key, new AttributeValue("新宿区", "customer", "")));
+    final String text = "\uD83D\uDDFE 新宿区で会議。";
+    final Span mention = new Span(3, 6);
+    Assertions.assertEquals("新宿区", mention.getCoveredText(text).toString());
+    final Document document = Document.of(text)
+        .with(GeocodeAnnotator.LOCATIONS, List.of(location(mention, shinjuku, 0.9)));
+
+    final Document annotated = new HierarchyAnnotator(
+        ContainmentSpine.builder().addTable(table).build(), key).annotate(document);
+
+    Assertions.assertEquals(List.of(new Annotation<>(mention, new ContainmentChain(List.of(
+            new PlaceAncestor("東京都", "東京都", "prefecture"),
+            new PlaceAncestor("日本", "日本", "country"))))),
+        annotated.get(HierarchyAnnotator.CONTAINMENT));
   }
 
   /** The error names the missing input layer. */
