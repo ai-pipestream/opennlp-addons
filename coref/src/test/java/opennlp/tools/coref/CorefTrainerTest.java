@@ -28,9 +28,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import opennlp.tools.chunker.ChunkerAnnotator;
 import opennlp.tools.document.Annotation;
@@ -216,26 +220,80 @@ public class CorefTrainerTest {
         () -> CorefTrainer.pairs(duplicate, new CorefAnnotator()));
   }
 
-  /** Gold chain identifiers follow first-mention order without gaps. */
-  @Test
-  void testPairsRejectNoncanonicalGoldChainIds() {
-    final Document base = document("Acme", "organization", "expanded", "It", 0);
-    final List<Annotation<CorefMention>> original = base.get(CorefAnnotator.GOLD_CHAINS);
-    final Document sparse = Document.of(base.text())
-        .with(Layers.SENTENCES, base.get(Layers.SENTENCES))
-        .with(Layers.TOKENS, base.get(Layers.TOKENS))
-        .with(Layers.POS_TAGS, base.get(Layers.POS_TAGS))
-        .with(Layers.ENTITIES, base.get(Layers.ENTITIES))
-        .with(CorefAnnotator.GOLD_CHAINS, List.of(
-            new Annotation<>(original.get(0).span(),
-                new CorefMention(7, CorefMention.KIND_GOLD,
-                    CorefMention.NO_ENTITY)),
-            new Annotation<>(original.get(1).span(),
-                new CorefMention(7, CorefMention.KIND_GOLD,
-                    CorefMention.NO_ENTITY))));
+  /**
+   * Copies a document with its gold chain identifiers replaced, in the order of the gold
+   * layer, by the given labels.
+   */
+  private Document relabeled(Document document, int... chains) {
+    final List<Annotation<CorefMention>> gold = document.get(CorefAnnotator.GOLD_CHAINS);
+    Assertions.assertEquals(gold.size(), chains.length);
+    final List<Annotation<CorefMention>> renamed = new ArrayList<>(gold.size());
+    for (int m = 0; m < gold.size(); m++) {
+      renamed.add(new Annotation<>(gold.get(m).span(),
+          new CorefMention(chains[m], CorefMention.KIND_GOLD, CorefMention.NO_ENTITY)));
+    }
+    Document copy = Document.of(document.text());
+    for (final var layer : List.of(Layers.SENTENCES, Layers.TOKENS, Layers.POS_TAGS,
+        Layers.ENTITIES)) {
+      copy = copy.with(layer, document.get(layer));
+    }
+    if (document.layers().contains(ChunkerAnnotator.CHUNKS)) {
+      copy = copy.with(ChunkerAnnotator.CHUNKS, document.get(ChunkerAnnotator.CHUNKS));
+    }
+    return copy.with(CorefAnnotator.GOLD_CHAINS, renamed);
+  }
 
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> CorefTrainer.pairs(sparse, new CorefAnnotator()));
+  /** Renders training pairs as their outcomes and features for comparison. */
+  private List<String> rendered(List<Event> events) {
+    return events.stream().map(e -> e.getOutcome() + " " + List.of(e.getContext())).toList();
+  }
+
+  static Stream<Arguments> relabeledGoldChains() {
+    return Stream.of(
+        Arguments.of("gaps", new int[] {7, 7}),
+        Arguments.of("second chain first", new int[] {1, 0}),
+        Arguments.of("missing antecedent", new int[] {5, 2, 5}),
+        Arguments.of("large labels", new int[] {2_000_000_000, 4}));
+  }
+
+  /**
+   * Gold chain identifiers are labels: chains need not be numbered from zero in
+   * first-mention order, and any labeling of the same partition trains the same pairs.
+   */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("relabeledGoldChains")
+  void testGoldChainIdentifiersAreOnlyLabels(String name, int[] chains) {
+    final Document canonical = switch (name) {
+      case "gaps" -> document("Acme", "organization", "expanded", "It", 0);
+      case "second chain first" -> document("Acme", "organization", "expanded", "He", 1);
+      case "missing antecedent" -> missingGoldAntecedent();
+      default -> threeMentions(List.of(
+          new Annotation<>(new Span(0, 4), new CorefMention(0, CorefMention.KIND_GOLD, -1)),
+          new Annotation<>(new Span(15, 23),
+              new CorefMention(1, CorefMention.KIND_GOLD, -1))));
+    };
+    final List<String> expected =
+        rendered(CorefTrainer.pairs(canonical, new CorefAnnotator()));
+
+    Assertions.assertEquals(expected,
+        rendered(CorefTrainer.pairs(relabeled(canonical, chains), new CorefAnnotator())));
+  }
+
+  /** A ranker trained on relabeled chains scores every pair as one trained on the original. */
+  @Test
+  void testRankingTrainsOnRelabeledGoldChains() throws IOException {
+    final Document canonical = missingGoldAntecedent();
+    final CorefModel expected = CorefTrainer.trainRanking("eng",
+        ObjectStreamUtils.createObjectStream(List.of(firmDocument(), canonical)),
+        1, 0.1, 0.0, new CorefAnnotator());
+    final CorefModel actual = CorefTrainer.trainRanking("eng",
+        ObjectStreamUtils.createObjectStream(List.of(relabeled(firmDocument(), 3, 3),
+            relabeled(canonical, 9, 1, 9))),
+        1, 0.1, 0.0, new CorefAnnotator());
+    for (final Event event : CorefTrainer.pairs(firmDocument(), new CorefAnnotator())) {
+      Assertions.assertArrayEquals(expected.getPairModel().eval(event.getContext()),
+          actual.getPairModel().eval(event.getContext()), 0.0);
+    }
   }
 
   @Test
