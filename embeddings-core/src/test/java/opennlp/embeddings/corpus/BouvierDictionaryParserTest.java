@@ -128,6 +128,21 @@ public class BouvierDictionaryParserTest {
         entries.get(0).definition());
   }
 
+  /**
+   * A numeric character reference takes ASCII digits only: a sign, or digits of another script
+   * such as Arabic-Indic or fullwidth digits, leave the reference as literal text.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"&#+65;", "&#x+41;", "&#-65;", "&#\u0666\u0665;", "&#x\uFF14\uFF11;",
+      "&#;", "&#x;", "&#xG1;"})
+  void testNumericCharacterReferencesNeedAsciiDigits(String reference) {
+    final List<DictionaryEntry> entries = BouvierDictionaryParser.parse(
+        "<p><b>CODE</b>, a " + reference + " value in a fictional definition long enough.</p>");
+
+    assertEquals("a " + reference + " value in a fictional definition long enough.",
+        entries.get(0).definition());
+  }
+
   @Test
   void testParseDirectoryDeduplicatesByFirstOccurrence(@TempDir Path dir) throws IOException {
     Files.writeString(dir.resolve("a.htm"),
