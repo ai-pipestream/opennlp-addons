@@ -112,6 +112,20 @@ class PlaceProfilesValidationTest {
   }
 
   /**
+   * Rejects a value padded with control characters. They are not Unicode whitespace, so
+   * they stay in the cell, although {@link Double#parseDouble(String)} would drop them.
+   *
+   * @param cell The padded value.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"\u00001", "1\u0000", "\u001F2", "2\u001C", "\u00072.5", "2.5\u001B"})
+  void testControlCharactersAroundAValue(String cell) {
+    final InvalidFormatException error = assertThrows(InvalidFormatException.class,
+        () -> load("id\tv\na\t" + cell + "\nb\t3\n"));
+    assertEquals("line 2: malformed value in column 2 (v): " + cell, error.getMessage());
+  }
+
+  /**
    * Rejects repeated identifiers after surrounding whitespace is removed.
    *
    * @param duplicate The repeated identifier.
