@@ -31,6 +31,8 @@ import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
+import opennlp.embeddings.CommandLineFixtures;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -53,6 +55,49 @@ class DistributionIT {
     assertTrue(help.contains("-pcaDims"), help);
     final String error = run(home, temp, Map.of(), "opennlp-embeddings", 1, "UnknownCommand");
     assertTrue(error.contains("UnknownCommand"), error);
+  }
+
+  /**
+   * The exit codes the manual lists: 1 for an argument error, which prints the help of the
+   * tool, and -1, which a POSIX shell reports as 255, for a term file that cannot be read.
+   */
+  @Test
+  @EnabledOnOs({OS.LINUX, OS.MAC})
+  void exitsWithTheCodeOfTheError(@TempDir Path temp) throws Exception {
+    final Path home = install(temp);
+
+    final String usage = run(home, temp, Map.of(), "opennlp-embeddings", 1,
+        "DistillModel", "-teacher", "teacher");
+    final String unreadable = run(home, temp, Map.of(), "opennlp-embeddings", 255,
+        "DistillModel", "-teacher", "teacher", "-out", "model", "-terms", "terms.tsv");
+
+    assertTrue(usage.contains("Missing mandatory parameter: -out\nUsage: opennlp-embeddings "
+        + "DistillModel "), usage);
+    assertTrue(unreadable.contains("The term file does not exist! Path: "
+        + temp.resolve("terms.tsv")), unreadable);
+  }
+
+  /**
+   * Distills a local teacher and assembles a SentencePiece model with only the libraries of the
+   * archive, so ONNX Runtime and the SentencePiece runtime must both be shipped.
+   */
+  @Test
+  @EnabledOnOs({OS.LINUX, OS.MAC})
+  void distillsAndAssemblesWithTheArchiveLibraries(@TempDir Path temp) throws Exception {
+    final Path home = install(temp);
+    CommandLineFixtures.writeLookupTeacher(temp.resolve("teacher"));
+    CommandLineFixtures.writeSentencePieceDistillation(
+        Files.createDirectories(temp.resolve("multilingual")), List.of());
+
+    final String distilled = run(home, temp, Map.of(), "opennlp-embeddings", 0,
+        "DistillModel", "-teacher", "teacher", "-out", "static-model", "-pcaDims", "2");
+    final String assembled = run(home, temp, Map.of(), "opennlp-embeddings", 0,
+        "AssembleModel", "-modelDir", "multilingual");
+
+    assertTrue(distilled.contains("Distilled and verified a WordPiece model: 6 rows, "
+        + "4d -> 2d, PCA kept 100.0% of the variance"), distilled);
+    assertTrue(assembled.contains("Assembled and verified a SentencePiece model: 298 rows, "
+        + "dimension 4"), assembled);
   }
 
   /**
