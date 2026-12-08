@@ -106,7 +106,7 @@ final class CorefLexicon {
       "brother", "brothers", "husband", "husbands", "uncle", "uncles", "nephew",
       "nephews", "grandfather", "grandfathers", "grandson", "grandsons", "king",
       "kings", "prince", "princes", "lord", "lords", "gentleman", "gentlemen", "sir",
-      "mr", "mr.", "mister", "actor", "actors", "boyfriend", "boyfriends", "widower",
+      "mr", "mister", "actor", "actors", "boyfriend", "boyfriends", "widower",
       "monk", "monks", "priest", "priests", "duke", "dukes", "emperor", "emperors",
       "hero", "heroes", "guy", "guys", "lad", "lads", "waiter", "waiters", "steward",
       "stepfather", "godfather", "groom", "bridegroom", "male", "males", "fiance");
@@ -117,7 +117,7 @@ final class CorefLexicon {
       "daughter", "daughters", "sister", "sisters", "wife", "wives", "aunt", "aunts",
       "niece", "nieces", "grandmother", "grandmothers", "granddaughter",
       "granddaughters", "queen", "queens", "princess", "princesses", "lady", "ladies",
-      "madam", "ma'am", "mrs", "mrs.", "ms", "ms.", "miss", "actress", "actresses",
+      "madam", "ma'am", "mrs", "ms", "miss", "actress", "actresses",
       "girlfriend", "girlfriends", "widow", "widows", "nun", "nuns", "duchess",
       "empress", "heroine", "heroines", "gal", "waitress", "waitresses", "stewardess",
       "stepmother", "godmother", "bride", "brides", "female", "females", "fiancee",
@@ -131,7 +131,7 @@ final class CorefLexicon {
       "neighbors", "neighbour", "neighbours", "partner", "partners", "spouse",
       "spouses", "sibling", "siblings", "cousin", "cousins", "relative", "relatives",
       "student", "students", "teacher", "teachers", "professor", "professors",
-      "doctor", "doctors", "dr", "dr.", "nurse", "nurses", "patient", "patients",
+      "doctor", "doctors", "dr", "nurse", "nurses", "patient", "patients",
       "lawyer", "lawyers", "attorney", "attorneys", "judge", "judges", "officer",
       "officers", "police", "soldier", "soldiers", "general", "generals", "captain",
       "captains", "president", "presidents", "minister", "ministers", "senator",
@@ -187,25 +187,29 @@ final class CorefLexicon {
       "angels", "creature", "creatures", "animal", "animals", "dog", "dogs", "cat",
       "cats", "horse", "horses", "bird", "birds");
 
-  /** Titles that precede a person's name, mapped to the gender they imply. */
+  /**
+   * Titles that precede a person's name, mapped to the gender they imply. Each title is
+   * listed once without a period; the lookups ignore one trailing period, which a
+   * tokenizer may or may not keep on an abbreviation.
+   */
   private static final Map<String, Gender> TITLES = Map.ofEntries(
-      Map.entry("mr", Gender.MALE), Map.entry("mr.", Gender.MALE),
-      Map.entry("mister", Gender.MALE), Map.entry("sir", Gender.MALE),
-      Map.entry("lord", Gender.MALE), Map.entry("king", Gender.MALE),
-      Map.entry("prince", Gender.MALE), Map.entry("duke", Gender.MALE),
-      Map.entry("mrs", Gender.FEMALE), Map.entry("mrs.", Gender.FEMALE),
-      Map.entry("ms", Gender.FEMALE), Map.entry("ms.", Gender.FEMALE),
+      Map.entry("mr", Gender.MALE), Map.entry("mister", Gender.MALE),
+      Map.entry("sir", Gender.MALE), Map.entry("lord", Gender.MALE),
+      Map.entry("king", Gender.MALE), Map.entry("prince", Gender.MALE),
+      Map.entry("duke", Gender.MALE),
+      Map.entry("mrs", Gender.FEMALE), Map.entry("ms", Gender.FEMALE),
       Map.entry("miss", Gender.FEMALE), Map.entry("lady", Gender.FEMALE),
       Map.entry("madam", Gender.FEMALE), Map.entry("queen", Gender.FEMALE),
       Map.entry("princess", Gender.FEMALE), Map.entry("duchess", Gender.FEMALE),
-      Map.entry("dr", Gender.UNKNOWN), Map.entry("dr.", Gender.UNKNOWN),
-      Map.entry("doctor", Gender.UNKNOWN), Map.entry("professor", Gender.UNKNOWN),
-      Map.entry("prof", Gender.UNKNOWN), Map.entry("prof.", Gender.UNKNOWN),
+      Map.entry("dr", Gender.UNKNOWN), Map.entry("doctor", Gender.UNKNOWN),
+      Map.entry("professor", Gender.UNKNOWN), Map.entry("prof", Gender.UNKNOWN),
       Map.entry("president", Gender.UNKNOWN), Map.entry("senator", Gender.UNKNOWN),
       Map.entry("governor", Gender.UNKNOWN), Map.entry("general", Gender.UNKNOWN),
       Map.entry("captain", Gender.UNKNOWN), Map.entry("judge", Gender.UNKNOWN),
-      Map.entry("rev", Gender.UNKNOWN), Map.entry("rev.", Gender.UNKNOWN),
-      Map.entry("st", Gender.UNKNOWN), Map.entry("st.", Gender.UNKNOWN));
+      Map.entry("rev", Gender.UNKNOWN), Map.entry("st", Gender.UNKNOWN));
+
+  /** The period an abbreviated title or noun may end with. */
+  private static final char ABBREVIATION_PERIOD = '.';
 
   /**
    * Words carrying no name content, excluded from word inclusion and modifier checks so
@@ -371,40 +375,54 @@ final class CorefLexicon {
   }
 
   /**
-   * Looks up the gender a noun or title implies.
+   * Removes one trailing period from a word, so {@code mr.} is looked up as {@code mr}.
+   *
+   * @param word The lowercased word.
+   * @return The word without one trailing period; a lone period stays as it is.
+   */
+  private static String withoutPeriod(String word) {
+    return word.length() > 1 && word.charAt(word.length() - 1) == ABBREVIATION_PERIOD
+        ? word.substring(0, word.length() - 1) : word;
+  }
+
+  /**
+   * Looks up the gender a noun or title implies, ignoring one trailing period.
    *
    * @param word The lowercased word.
    * @return The gender, {@code UNKNOWN} for a word without one.
    */
   static Gender nounGender(String word) {
-    if (MALE_NOUNS.contains(word)) {
+    final String noun = withoutPeriod(word);
+    if (MALE_NOUNS.contains(noun)) {
       return Gender.MALE;
     }
-    if (FEMALE_NOUNS.contains(word)) {
+    if (FEMALE_NOUNS.contains(noun)) {
       return Gender.FEMALE;
     }
-    return TITLES.getOrDefault(word, Gender.UNKNOWN);
+    return TITLES.getOrDefault(noun, Gender.UNKNOWN);
   }
 
   /**
-   * Checks whether a noun names a person, group of people, or animal.
+   * Checks whether a noun names a person, group of people, or animal, ignoring one
+   * trailing period.
    *
    * @param word The lowercased word.
    * @return {@code true} if the noun is animate.
    */
   static boolean animateNoun(String word) {
-    return ANIMATE_NOUNS.contains(word) || MALE_NOUNS.contains(word)
-        || FEMALE_NOUNS.contains(word);
+    final String noun = withoutPeriod(word);
+    return ANIMATE_NOUNS.contains(noun) || MALE_NOUNS.contains(noun)
+        || FEMALE_NOUNS.contains(noun);
   }
 
   /**
-   * Checks whether a word is a title that precedes a name.
+   * Checks whether a word is a title that precedes a name, ignoring one trailing period.
    *
    * @param word The lowercased word.
    * @return {@code true} for a title.
    */
   static boolean title(String word) {
-    return TITLES.containsKey(word);
+    return TITLES.containsKey(withoutPeriod(word));
   }
 
   /**
