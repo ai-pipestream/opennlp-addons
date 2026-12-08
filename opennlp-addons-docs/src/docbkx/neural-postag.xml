@@ -422,4 +422,544 @@ String[] tags = reloaded.tag(new String[] {"the", "cat", "barks"});]]></programl
       </para>
     </section>
   </section>
+
+  <section xml:id="tools.postagger.bilstm">
+    <title>BiLSTM POS Tagger</title>
+    <para>
+      The BiLSTM tagger scores every token from the whole sentence. A character BiLSTM
+      reads the token one code point at a time; its two final states, the learned
+      embedding of the word and, optionally, a pretrained word vector form the word
+      representation. A word-level BiLSTM with one or two layers encodes the sentence,
+      and a linear layer scores each tag at each position. The tagger picks the best tag
+      at each position, or, with the optional linear-chain CRF output layer, the best tag
+      sequence with Viterbi decoding. Three classes make up the API:
+      <code>BilstmPOSTrainer</code> trains a <code>BilstmPOSModel</code>, and a
+      <code>BilstmPOSTagger</code> tags with it.
+    </para>
+
+    <section xml:id="tools.postagger.bilstm.usage">
+      <title>Training and tagging</title>
+      <para>
+        Train a model from an <code>ObjectStream</code> of <code>POSSample</code>s, wrap it in
+        a tagger, and call <code>tag</code>. The hyperparameters are passed as a
+        <code>BilstmPOSTrainer.Settings</code> record, imported as <code>Settings</code> in
+        the listings, in the order shown below.
+        <code>BilstmPOSTaggerUsageTest.testTrainThenTag</code> runs this example on a small
+        corpus.
+      </para>
+      <programlisting language="java"><![CDATA[// wordEmbeddingSize, charEmbeddingSize, charHiddenSize,
+// hiddenSize, epochs, batchSize, learningRate, clipNorm,
+// dropout, wordCutoff, maxWordLength, seed, threads,
+// wordDropout, learningRateHalfLife, crf, encoderLayers,
+// pretrainedDropout, encoderDropout, auxLossWeight,
+// pretrainedTuning, pretrainedAdapter
+Settings settings = new Settings(16, 8, 8, 16, 60, 8, 0.05,
+    5.0, 0.0, 1, 16, 17L, 1, 0.0, 0, false, 1, 0.0, 0.0, 1.0,
+    0.0, false);
+
+BilstmPOSModel model =
+    BilstmPOSTrainer.train(sampleStream, settings);
+BilstmPOSTagger tagger = new BilstmPOSTagger(model);
+
+String[] tags = tagger.tag(new String[] {"the", "cat", "barks"});
+// tags: DT NN VBZ]]></programlisting>
+      <para>
+        The core <code>WordTagSampleStream</code> and <code>POSEvaluator</code> work with
+        this tagger as shown for the feedforward tagger in
+        <xref linkend="tools.postagger.feedforward.usage"/>. Training reads the sample
+        stream to its end, keeps the samples in memory and does not close the stream.
+        Samples without tokens are skipped; a stream without a single token is rejected
+        with <code>IllegalArgumentException</code>. Each epoch logs its average loss, the
+        number of tokens and the learning rate at <code>INFO</code> level through SLF4J.
+      </para>
+    </section>
+
+    <section xml:id="tools.postagger.bilstm.words">
+      <title>Words and characters</title>
+      <para>
+        Words are looked up case-insensitively: <code>BilstmPOSModel.normalize</code>
+        lowercases them code point by code point with the locale-independent
+        <code>StringUtil.toLowerCase</code>, so the dotted capital I becomes a plain i in
+        every locale. A token starting with <code>*</code> is looked up as written, because
+        the vocabulary reserves that prefix for its symbols. The word vocabulary holds the
+        normalized training words that occur at least <code>wordCutoff</code> times. Its
+        first row, <code>*UNK*</code>, is the learned embedding of every other word,
+        including a literal <code>*UNK*</code> token. Training and tagging use the same
+        lookup, and so does the pretrained vector table.
+      </para>
+      <para>
+        The character vocabulary holds every code point of the training tokens as written,
+        so case reaches the network through the characters; an unseen code point maps to
+        the unknown row. The character BiLSTM reads the first <code>maxWordLength</code>
+        code points of a token, and a character outside the Basic Multilingual Plane is one
+        character. An empty token has no characters and is tagged from its context.
+        <code>BilstmPOSTrainingInputTest.testCodePointVocabulary</code>,
+        <code>BilstmInferenceValidationTest.testTokenContent</code> and
+        <code>BilstmPOSModelTest.testMaximumWordLengthCountsCodePoints</code> pin the
+        lookup; <code>BilstmPOSTrainingInputTest.testUnknownSymbol</code> pins the
+        <code>*UNK*</code> row.
+      </para>
+    </section>
+
+    <section xml:id="tools.postagger.bilstm.settings">
+      <title>Settings</title>
+      <para>
+        <code>Settings.defaults()</code> supplies a starting point; each default except
+        <code>threads</code> is also a public constant of the record, such as
+        <code>Settings.DEFAULT_EPOCHS</code>, so a caller can keep the defaults and change
+        one value. <code>BilstmPOSTrainerTest.testDefaultSettings</code> pins the defaults
+        below.
+      </para>
+      <table xml:id="tools.postagger.bilstm.settings.table">
+        <title>BiLSTM trainer settings</title>
+        <tgroup cols="4">
+          <thead>
+            <row>
+              <entry>Setting</entry>
+              <entry>Meaning</entry>
+              <entry>Valid values</entry>
+              <entry>Default</entry>
+            </row>
+          </thead>
+          <tbody>
+            <row>
+              <entry><code>wordEmbeddingSize</code></entry>
+              <entry>width of the learned word embeddings</entry>
+              <entry>positive</entry>
+              <entry>100</entry>
+            </row>
+            <row>
+              <entry><code>charEmbeddingSize</code></entry>
+              <entry>width of the character embeddings</entry>
+              <entry>positive</entry>
+              <entry>25</entry>
+            </row>
+            <row>
+              <entry><code>charHiddenSize</code></entry>
+              <entry>hidden units per direction of the character BiLSTM</entry>
+              <entry>positive, at most 536,870,911</entry>
+              <entry>50</entry>
+            </row>
+            <row>
+              <entry><code>hiddenSize</code></entry>
+              <entry>hidden units per direction of each sentence BiLSTM layer</entry>
+              <entry>positive, at most 536,870,911</entry>
+              <entry>128</entry>
+            </row>
+            <row>
+              <entry><code>epochs</code></entry>
+              <entry>passes over the training sentences</entry>
+              <entry>positive</entry>
+              <entry>20</entry>
+            </row>
+            <row>
+              <entry><code>batchSize</code></entry>
+              <entry>sentences per Adam update</entry>
+              <entry>positive</entry>
+              <entry>16</entry>
+            </row>
+            <row>
+              <entry><code>learningRate</code></entry>
+              <entry>Adam step size</entry>
+              <entry>finite and positive</entry>
+              <entry>0.001</entry>
+            </row>
+            <row>
+              <entry><code>clipNorm</code></entry>
+              <entry>bound on the global gradient norm before each update</entry>
+              <entry>finite and positive</entry>
+              <entry>5.0</entry>
+            </row>
+            <row>
+              <entry><code>dropout</code></entry>
+              <entry>probability of dropping a value of a word representation during
+                training</entry>
+              <entry>in [0, 1)</entry>
+              <entry>0.33</entry>
+            </row>
+            <row>
+              <entry><code>wordCutoff</code></entry>
+              <entry>occurrences a normalized word needs for its own embedding</entry>
+              <entry>positive</entry>
+              <entry>2</entry>
+            </row>
+            <row>
+              <entry><code>maxWordLength</code></entry>
+              <entry>leading code points of a token the character BiLSTM reads</entry>
+              <entry>positive</entry>
+              <entry>40</entry>
+            </row>
+            <row>
+              <entry><code>seed</code></entry>
+              <entry>seed for initialization, shuffling and dropout</entry>
+              <entry>any</entry>
+              <entry>17</entry>
+            </row>
+            <row>
+              <entry><code>threads</code></entry>
+              <entry>workers that compute the gradients of a batch in parallel</entry>
+              <entry>positive</entry>
+              <entry>available processors</entry>
+            </row>
+            <row>
+              <entry><code>wordDropout</code></entry>
+              <entry>probability of replacing a training token's word embedding with the
+                unknown row</entry>
+              <entry>in [0, 1)</entry>
+              <entry>0</entry>
+            </row>
+            <row>
+              <entry><code>learningRateHalfLife</code></entry>
+              <entry>epochs between halvings of the learning rate; 0 keeps it
+                constant</entry>
+              <entry>not negative</entry>
+              <entry>0</entry>
+            </row>
+            <row>
+              <entry><code>crf</code></entry>
+              <entry>linear-chain CRF output layer with Viterbi decoding</entry>
+              <entry>true or false</entry>
+              <entry>false</entry>
+            </row>
+            <row>
+              <entry><code>encoderLayers</code></entry>
+              <entry>stacked BiLSTM layers of the sentence encoder</entry>
+              <entry>1 or 2</entry>
+              <entry>1</entry>
+            </row>
+            <row>
+              <entry><code>pretrainedDropout</code></entry>
+              <entry>probability of zeroing a training token's whole pretrained vector;
+                needs word vectors</entry>
+              <entry>in [0, 1)</entry>
+              <entry>0</entry>
+            </row>
+            <row>
+              <entry><code>encoderDropout</code></entry>
+              <entry>drop probability on the encoder outputs, between the layers and
+                before the tag scorer</entry>
+              <entry>in [0, 1)</entry>
+              <entry>0</entry>
+            </row>
+            <row>
+              <entry><code>auxLossWeight</code></entry>
+              <entry>weight of the auxiliary losses of <code>trainMultiTask</code>; 0
+                drops the auxiliary heads</entry>
+              <entry>finite and not negative</entry>
+              <entry>1.0</entry>
+            </row>
+            <row>
+              <entry><code>pretrainedTuning</code></entry>
+              <entry>learning-rate multiplier of the pretrained vectors; 0 keeps them
+                frozen; needs word vectors</entry>
+              <entry>finite and not negative; 0 with <code>pretrainedAdapter</code></entry>
+              <entry>0</entry>
+            </row>
+            <row>
+              <entry><code>pretrainedAdapter</code></entry>
+              <entry>learned square projection of the pretrained vectors; needs word
+                vectors</entry>
+              <entry>true or false; false with a positive
+                <code>pretrainedTuning</code></entry>
+              <entry>false</entry>
+            </row>
+          </tbody>
+        </tgroup>
+      </table>
+      <para>
+        A value outside its range is rejected by the record with
+        <code>IllegalArgumentException</code> naming the setting, for example
+        <code>hiddenSize must be positive</code> or
+        <code>dropout must be in [0, 1)</code>;
+        <code>BilstmPOSTrainerTest.testSettingsRejectNonsenseValues</code> lists every
+        message. The record also rejects sizes whose word representation would be
+        wider than <code>Integer.MAX_VALUE</code>, and training repeats that check with the
+        vector length before it allocates parameters, as
+        <code>BilstmDimensionTest</code> shows. The settings marked as needing word vectors
+        have no effect when the model is trained without them. If a score, the loss, a
+        gradient or an optimizer update becomes non-finite during training, training stops
+        with <code>IllegalStateException</code> and returns no model;
+        <code>BilstmTrainingLossTest</code> covers these cases. Check the learning rate,
+        the clipping bound and the vector magnitudes before trying again.
+      </para>
+      <para>
+        Training is deterministic: the same samples in the same order, the same settings
+        and the same word vectors produce a byte-identical model on every platform and JVM.
+        The arithmetic follows strict IEEE 754 semantics, and the trainer and tagger
+        compute every elementary function with <code>StrictMath</code>. Dropout masks are
+        seeded per sentence, and the gradients of the workers are added in a fixed order. The worker count is one of the settings that must
+        match: another <code>threads</code> value groups the partial sums differently and
+        can change the last bits of the weights. Since <code>Settings.defaults()</code>
+        uses the number of available processors, set <code>threads</code> explicitly when
+        models have to be reproduced on other machines.
+        <code>testSameSeedTrainsTheSameModelBytes</code> in
+        <code>BilstmPOSTrainerTest</code> trains twice
+        with one and with three workers, with and without the optional parts, and compares
+        the saved bytes.
+      </para>
+      <para>
+        The model format stores a symbol in at most 65535 bytes of modified UTF-8. A
+        training word that takes more is treated like a word below the cutoff and shares
+        the unknown embedding, and such a lexicon word is skipped, so the model can still
+        be saved. A tag that takes more is rejected with
+        <code>IllegalArgumentException</code> before training starts.
+        <code>testLongTrainingWordKeepsTheModelStorable</code> and
+        <code>testTagTooLongForTheModelFormat</code> in
+        <code>BilstmPOSTrainingInputTest</code> cover these cases.
+      </para>
+    </section>
+
+    <section xml:id="tools.postagger.bilstm.crf">
+      <title>CRF output layer and a second encoder layer</title>
+      <para>
+        The <code>crf</code> setting adds tag transition scores and decodes the best tag
+        sequence with Viterbi instead of the best tag at each position;
+        <code>encoderLayers</code> stacks a second BiLSTM on the sentence encoder. Both
+        make training and tagging slower. The listing switches both on.
+        <code>testTrainThenTagWithCrfAndSecondEncoderLayer</code> in
+        <code>BilstmPOSTaggerUsageTest</code> runs this example.
+      </para>
+      <programlisting language="java"><![CDATA[// The settings above with crf = true and encoderLayers = 2.
+Settings accurate = new Settings(16, 8, 8, 16, 60, 8, 0.05,
+    5.0, 0.0, 1, 16, 17L, 1, 0.0, 0, true, 2, 0.0, 0.0, 1.0,
+    0.0, false);
+
+BilstmPOSTagger tagger = new BilstmPOSTagger(
+    BilstmPOSTrainer.train(sampleStream, accurate));
+String[] tags = tagger.tag(new String[] {"the", "cat", "barks"});
+// tags: DT NN VBZ]]></programlisting>
+    </section>
+
+    <section xml:id="tools.postagger.bilstm.probabilities">
+      <title>Tag probabilities</title>
+      <para>
+        <code>topKSequences</code> returns the tagging of <code>tag</code> as a single
+        scored <code>Sequence</code>: <code>getProbs()</code> holds the probability of each
+        assigned tag, one per token and each in the interval (0, 1], and
+        <code>getScore()</code> is the sum of the logs of those probabilities. Without a CRF
+        layer the probability is the softmax of the position's tag scores; with one it is
+        the posterior probability of the tag at that position given the whole sentence.
+        The score is therefore not the probability of the whole sequence under the
+        CRF. There are no alternative sequences, so a parser using this
+        tagger receives one tagging candidate per sentence. The
+        <code>additionalContext</code> arguments of the <code>POSTagger</code> methods are
+        ignored. <code>BilstmPOSTaggerUsageTest.testReadTaggingConfidences</code> runs this
+        example on a CRF model.
+      </para>
+      <programlisting language="java"><![CDATA[String[] sentence = {"the", "cat", "barks"};
+Sequence[] sequences = tagger.topKSequences(sentence);
+Sequence best = sequences[0];
+
+// One probability per token, each in (0, 1]:
+double[] probs = best.getProbs();]]></programlisting>
+      <para>
+        <code>BilstmCrfUsageTest</code> checks that a large offset common to all tag scores
+        leaves the tags and probabilities of a saved and loaded CRF model unchanged, and
+        <code>BilstmInferenceValidationTest.testFiniteScores</code> checks the tags and
+        probabilities of both decoders for extreme finite scores.
+      </para>
+    </section>
+
+    <section xml:id="tools.postagger.bilstm.vectors">
+      <title>Pretrained word vectors</title>
+      <para>
+        Pretrained word vectors are an opt-in. An overload of <code>train</code> takes a
+        <code>java.util.function.Function</code> that is asked once for each distinct
+        normalized training word and returns its vector, or <code>null</code> for a word
+        without one. A further overload also takes a lexicon: extra words, normalized the
+        same way, whose vectors are stored as well, so that words never seen in training
+        can be tagged with their vectors. The vectors are copied into the model, so tagging
+        needs no vector source. A word without a stored vector gets zeros in place of its
+        vector. <code>BilstmPOSTaggerUsageTest.testTrainWithWordVectors</code> runs this
+        example, where <code>vectors</code> is a map from lowercased words to vectors.
+      </para>
+      <programlisting language="java"><![CDATA[// A vector per known word, null for a word without one.
+Function<CharSequence, float[]> wordVectors =
+    word -> vectors.get(word.toString());
+
+BilstmPOSModel model = BilstmPOSTrainer.train(
+    sampleStream, settings, wordVectors, List.of("puppies"));
+
+BilstmPOSTagger tagger = new BilstmPOSTagger(model);
+String[] tags = tagger.tag(new String[] {"puppies", "bark"});
+// tags: NNS VBP]]></programlisting>
+      <para>
+        By default the stored vectors stay frozen and enter the word representation as
+        they are. Three settings change that: <code>pretrainedAdapter</code> passes them
+        through a learned square projection that starts as the identity,
+        <code>pretrainedTuning</code> updates the stored vectors at that fraction of the
+        learning rate, and <code>pretrainedDropout</code> zeroes the whole vector of a
+        training token with that probability, so the character BiLSTM learns to cope with
+        words that have no vector. The adapter and tuning cannot be combined.
+      </para>
+      <para>
+        Supplied vectors must have one consistent positive length and finite components,
+        including the vectors of lexicon words, and at least one training or lexicon word
+        must have a vector. Invalid vectors cause <code>IllegalArgumentException</code>;
+        for a non-finite value the message names the word and the component index.
+        Training copies the vectors and never modifies the supplied arrays, also when it
+        tunes them. Lexicon words the source has no vector for, words already stored and
+        words too long for the model format are skipped; a <code>null</code> lexicon entry
+        is rejected. <code>BilstmPOSTrainingInputTest</code> covers these cases, and
+        <code>testPretrainedTuningChangesStoredTable</code> in
+        <code>BilstmPOSTrainerTest</code> shows that tuning changes the stored vectors.
+      </para>
+    </section>
+
+    <section xml:id="tools.postagger.bilstm.multitask">
+      <title>Multi-task training</title>
+      <para>
+        <code>trainMultiTask</code> trains from <code>MultiTaskSample</code>s, which carry
+        the universal tags the model learns to predict and, optionally, a treebank tag and
+        a feature string per token. During training, auxiliary output layers predict these
+        columns from the shared sentence encoder, weighted by <code>auxLossWeight</code>.
+        They are dropped afterwards, so the model tags universal tags like any other model.
+        A <code>null</code> column means that a sentence does not have it.
+        <code>BilstmPOSTaggerUsageTest.testTrainMultiTask</code> runs this example.
+      </para>
+      <programlisting language="java"><![CDATA[// Tokens, universal tags, and the optional treebank tags
+// and features; null marks a column a sentence does not have.
+MultiTaskSample sample = new MultiTaskSample(
+    new String[] {"the", "dog", "barks"},
+    new String[] {"DET", "NOUN", "VERB"},
+    new String[] {"DT", "NN", "VBZ"},
+    null);
+
+BilstmPOSModel model = BilstmPOSTrainer.trainMultiTask(
+    multiTaskStream, settings, null, null);
+BilstmPOSTagger tagger = new BilstmPOSTagger(model);
+String[] tags = tagger.tag(new String[] {"the", "cat", "barks"});
+// tags: DET NOUN VERB]]></programlisting>
+      <para>
+        The last two arguments are the word vector source and the lexicon, as for
+        <code>train</code>; <code>null</code> trains without vectors. A lexicon without a
+        vector source is rejected with <code>IllegalArgumentException</code>, as
+        <code>testMultiTaskLexiconRequiresWordVectors</code> in
+        <code>BilstmPOSTrainingInputTest</code> shows. A sample copies its arrays, returns copies, and compares by content; its
+        columns must be aligned with the tokens and must not contain <code>null</code>.
+        <code>BilstmSampleOwnershipTest</code> covers these rules.
+      </para>
+    </section>
+
+    <section xml:id="tools.postagger.bilstm.models">
+      <title>Saving and loading models</title>
+      <para>
+        Save a trained model to a file and load it for tagging.
+        <code>BilstmPOSTaggerUsageTest.testSaveAndLoadFile</code> runs this example in a
+        temporary directory.
+      </para>
+      <programlisting language="java"><![CDATA[Path modelPath = Path.of("pos-bilstm.bin");
+model.serialize(modelPath);
+
+BilstmPOSTagger reloaded = new BilstmPOSTagger(
+    BilstmPOSModel.load(modelPath));
+String[] tags =
+    reloaded.tag(new String[] {"the", "cat", "barks"});]]></programlisting>
+      <para>
+        Models use a compact, versioned binary format, and the trainer writes
+        <code>ONLP-BLPT-6</code>, which records whether the model has a second encoder
+        layer, a CRF layer and an adapter. Formats <code>ONLP-BLPT-1</code> to
+        <code>ONLP-BLPT-5</code> are read as well: the first four encode the encoder depth
+        and the CRF layer in their marker, and the fifth always carries an adapter. Their
+        character table holds UTF-16 units instead of code points, so such a model reads a
+        supplementary character as two characters, as it was trained; a model is written
+        back in the format it was loaded from. Retrain a model to move it to
+        <code>ONLP-BLPT-6</code>. Loading keeps the stored vocabularies as they are.
+        <code>BilstmPOSModelValidationTest.testValidLayout</code> builds every layout of
+        the six formats, loads it, and checks that saving it again gives the same bytes;
+        <code>testLegacyCharacterTableIsReadByUtf16Unit</code> pins the character table of
+        the earlier formats.
+      </para>
+      <para>
+        Loading rejects malformed data with <code>InvalidFormatException</code>, an
+        <code>IOException</code>: data without a format marker, a foreign marker, an
+        unsupported <code>ONLP-BLPT</code> version (the message names the formats this
+        release reads), a truncated model, a malformed symbol, inconsistent dimensions,
+        invalid vocabulary rows, and non-finite weights. Storage grows as values are read,
+        so a short file declaring a large array does not allocate that array in advance.
+        <code>BilstmPOSModelValidationTest</code> covers these cases.
+      </para>
+      <para>
+        <code>serialize(OutputStream)</code> flushes the caller's stream and leaves it
+        open, and <code>serialize(Path)</code> replaces the content of the file.
+        <code>load(InputStream)</code> leaves the stream open too, but reads it through a
+        buffer and may consume bytes past the end of the model, so pass a stream that ends
+        with the model, such as a file or an archive entry. <code>load(Path)</code> closes
+        the file after loading. A <code>null</code> stream or path is rejected with
+        <code>IllegalArgumentException</code>.
+      </para>
+    </section>
+
+    <section xml:id="tools.postagger.bilstm.runtime">
+      <title>Threads, memory and errors</title>
+      <para>
+        A trained or loaded model and a tagger can be shared between threads; every tagging
+        call keeps its state local. Creating a tagger enables a representation cache on its
+        model, which all taggers of the model share. The cache maps a token, as written, to
+        its word representation and holds at most 100,000 tokens; it never evicts, so once
+        it is full, further tokens are computed without being stored. Each entry holds one
+        double per value of the representation, 200 with the default sizes and no vectors,
+        so a full cache takes about 160 MB; word vectors widen every entry by their length.
+        The cache is not saved with the model and a loaded model starts without one. Cached
+        and computed representations are identical, so the cache never changes a result.
+        <code>BilstmRepresentationCacheTest</code> covers concurrent use and, in
+        <code>testSentenceLongerThanTheCacheLimit</code>, a sentence with more distinct
+        tokens than the cache holds.
+      </para>
+      <para>
+        During training each worker holds its own gradient buffers, as large as the
+        parameters of the model, besides the samples and the model itself.
+      </para>
+      <para>
+        Every tagging method rejects a <code>null</code> sentence and a <code>null</code>
+        token with <code>IllegalArgumentException</code>; the message names the position,
+        as in <code>sentence[1] must not be null</code>. An empty sentence gives an empty
+        tagging, and an empty token is tagged from its context. If a model produces a
+        non-finite score, which arithmetic overflow can cause even with finite weights, the
+        tagging methods throw <code>IllegalStateException</code> naming the token and tag.
+        <code>BilstmInferenceValidationTest</code> and
+        <code>BilstmPOSTaggerEdgeCaseTest</code> cover these cases.
+      </para>
+    </section>
+
+    <section xml:id="tools.postagger.bilstm.evaluation">
+      <title>Evaluating on Universal Dependencies</title>
+      <para>
+        <code>ConlluPOSTaggerEvalTest</code> trains the taggers on a Universal Dependencies
+        treebank and reports the universal tag accuracy on its test split. It runs only
+        when the system property <code>opennlp.postag.ud.dir</code> names a directory with
+        the files <code>train.conllu</code> and <code>test.conllu</code>; the treebank is
+        not part of the repository, so check its license before distributing a model
+        trained on it. The test logs the accuracy and the tagging speed and appends them to
+        <code>target/postag-eval-results.csv</code>. Further properties select the BiLSTM
+        runs:
+      </para>
+      <itemizedlist>
+        <listitem><para><code>opennlp.postag.vectors</code> names a word vector file in
+          the GloVe text format and adds a run with pretrained vectors;</para></listitem>
+        <listitem><para><code>opennlp.postag.lexicon</code> names a file with one lexicon
+          word per line for that run;</para></listitem>
+        <listitem><para><code>opennlp.postag.saveModel</code> names a file the model of
+          that run is written to;</para></listitem>
+        <listitem><para><code>opennlp.postag.bilstm.multiTask</code> set to
+          <code>true</code> trains that run with <code>trainMultiTask</code>, using the
+          XPOS and FEATS columns; and</para></listitem>
+        <listitem><para><code>opennlp.postag.bilstm.</code> followed by a setting name, such
+          as <code>opennlp.postag.bilstm.epochs</code>, overrides that setting of
+          <code>Settings.defaults()</code>.</para></listitem>
+      </itemizedlist>
+      <para>
+        <code>testBilstmPipelineOnInTreeSample</code> in
+        <code>ConlluPOSTaggerEvalTest</code> always runs
+        the same pipeline on a CoNLL-U sample of twenty short sentences in the test
+        resources: it trains for two epochs, with and without the auxiliary columns, scores
+        the tagger with the core <code>POSEvaluator</code>, and checks that a saved and
+        loaded model tags every sentence the same. The script
+        <code>neural-postag/dev/fetch-fasttext-vectors.sh</code> downloads the English
+        fastText Common Crawl vectors and writes the vectors of the words of the English
+        Web Treebank and of a word list to a GloVe-format file for
+        <code>opennlp.postag.vectors</code>.
+      </para>
+    </section>
+  </section>
 </chapter>
