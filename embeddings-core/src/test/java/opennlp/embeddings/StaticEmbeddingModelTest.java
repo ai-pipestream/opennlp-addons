@@ -644,6 +644,29 @@ class StaticEmbeddingModelTest {
   }
 
   @Test
+  void testTokensThatShareAMappedRowAreEqualNeighbors(@TempDir Path dir) throws IOException {
+    // hello and cat share row 1, world uses row 0; the special rows never appear.
+    final StaticEmbeddingModel model = StaticEmbeddingModel.load(writeVocab(dir),
+        writeMappedSafetensors(dir, 0, 0, 0, 1, 0, 1), Casing.UNCASED, Normalization.NONE);
+
+    assertEquals(List.of(new Neighbor("hello", 1.0), new Neighbor("cat", 1.0),
+        new Neighbor("world", 0.0)), model.mostSimilar("cat", 3));
+  }
+
+  @Test
+  void testAMappedTableWeighsEachTokenByItsOwnWeight(@TempDir Path dir) throws IOException {
+    // hello and cat share row 1 but carry the weights 2 and 3.
+    final Path file = dir.resolve("mapped-weighted.safetensors");
+    SafetensorsTestFiles.writeWithMapping(file, new float[][] {{1f, 0f, 0f}, {0f, 1f, 0f}},
+        new float[] {1f, 1f, 1f, 2f, 1f, 3f}, new long[] {0, 0, 0, 1, 0, 1});
+    final StaticEmbeddingModel model = StaticEmbeddingModel.load(writeVocab(dir), file,
+        Casing.UNCASED, Normalization.NONE);
+
+    // (2 * [0,1,0] + 3 * [0,1,0]) / 2
+    assertArrayEquals(new float[] {0f, 2.5f, 0f}, model.embed("hello cat"), 1e-6f);
+  }
+
+  @Test
   void testLoadRejectsAMappingThatPointsOutsideTheTable(@TempDir Path dir) throws IOException {
     final Path file = writeMappedSafetensors(dir, 0, 0, 0, 1, 0, 2);
 
@@ -716,6 +739,44 @@ class StaticEmbeddingModelTest {
     final float first = (600f * 5f + 3f) / 601f;
     assertArrayEquals(new float[] {first, first * 10f, first * 100f},
         model.embed("cat ".repeat(600) + "hello"), 1e-3f);
+  }
+
+  @Test
+  void testWithMaxTokensSetsTheLimitOfAnExplicitlyLoadedModel(@TempDir Path dir)
+      throws IOException {
+    final StaticEmbeddingModel model = StaticEmbeddingModel.load(writeVocab(dir),
+        writeSafetensors(dir, false), Casing.UNCASED, Normalization.NONE);
+
+    final StaticEmbeddingModel limited = model.withMaxTokens(3);
+
+    assertEquals(512, model.maxTokens());
+    assertEquals(3, limited.maxTokens());
+    // As with max_length 3: the three cats are pooled and hello is cut.
+    assertArrayEquals(new float[] {5f, 50f, 500f}, limited.embed("cat cat cat hello"), 1e-5f);
+    // The model it came from keeps its own limit and pools all four tokens.
+    assertArrayEquals(new float[] {4.5f, 45f, 450f}, model.embed("cat cat cat hello"), 1e-5f);
+  }
+
+  @Test
+  void testWithMaxTokensOverridesTheConfiguredLimit(@TempDir Path dir) throws IOException {
+    final StaticEmbeddingModel model = loadWithMaxLength(dir, "2").withMaxTokens(Integer.MAX_VALUE);
+
+    assertEquals(Integer.MAX_VALUE, model.maxTokens());
+    final float first = (600f * 5f + 3f) / 601f;
+    assertArrayEquals(new float[] {first, first * 10f, first * 100f},
+        model.embed("cat ".repeat(600) + "hello"), 1e-3f);
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {0, -1, Integer.MIN_VALUE})
+  void testWithMaxTokensRejectsALimitThatIsNotPositive(int maxTokens, @TempDir Path dir)
+      throws IOException {
+    final StaticEmbeddingModel model = StaticEmbeddingModel.load(writeVocab(dir),
+        writeSafetensors(dir, false), Casing.UNCASED, Normalization.NONE);
+
+    final IllegalArgumentException e =
+        assertThrows(IllegalArgumentException.class, () -> model.withMaxTokens(maxTokens));
+    assertEquals("maxTokens must be positive", e.getMessage());
   }
 
   @ParameterizedTest
