@@ -63,6 +63,12 @@ class SentencePieceParityEvalTest {
   static final String MODEL_SUFFIX = ".model";
   static final String FIXTURES_SUFFIX = ".fixtures.tsv";
 
+  /** The columns of a line without pieces: the input, the piece count, the normalized form. */
+  static final int FIXED_COLUMNS = 3;
+
+  /** The columns of one piece: content, id, start, end. */
+  static final int COLUMNS_PER_PIECE = 4;
+
   /** The fixture count below which a file counts as truncated. */
   static final int MIN_FIXTURES = 30;
 
@@ -178,58 +184,112 @@ class SentencePieceParityEvalTest {
   }
 
   /**
-   * Reads a fixture file.
+   * Reads a fixture file. Empty lines are skipped and a byte order mark at the start of the
+   * file is ignored.
    *
    * @param file The fixture file.
    * @return The fixtures in file order.
+   * @throws InvalidFormatException Thrown if a line does not have the column count its piece
+   *                                count requires, a number column is not a number, a piece is
+   *                                invalid, or a cell holds an unknown or incomplete escape.
    * @throws IOException Thrown if the file cannot be read.
    */
   static List<Fixture> readFixtures(Path file) throws IOException {
-    final List<Fixture> fixtures = new ArrayList<>();
-    for (final String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
+    final List<String> lines = Files.readAllLines(file, StandardCharsets.UTF_8);
+    final List<Fixture> fixtures = new ArrayList<>(lines.size());
+    for (int n = 0; n < lines.size(); n++) {
+      final String line = n == 0 ? StringUtil.stripByteOrderMark(lines.get(n)) : lines.get(n);
       if (line.isEmpty()) {
         continue;
       }
-      final String[] cols = StringUtil.split(line, '\t');
-      final String input = unescape(cols[0]);
-      final int count = Integer.parseInt(cols[1]);
+      final String context = file + ", line " + (n + 1) + ": ";
+      final String[] cols = StringUtil.split(line, '\t', -1);
+      if (cols.length < FIXED_COLUMNS) {
+        throw new InvalidFormatException(context + "expected at least " + FIXED_COLUMNS
+            + " columns, found " + cols.length);
+      }
+      final int count = number(cols[1], "piece count", context);
+      if (count < 0) {
+        throw new InvalidFormatException(context + "piece count is negative: " + count);
+      }
+      final long expected = FIXED_COLUMNS + (long) COLUMNS_PER_PIECE * count;
+      if (cols.length != expected) {
+        throw new InvalidFormatException(context + "expected " + FIXED_COLUMNS + " + "
+            + COLUMNS_PER_PIECE + " * " + count + " = " + expected + " columns, found "
+            + cols.length);
+      }
       final List<SubwordPiece> pieces = new ArrayList<>(count);
       for (int i = 0; i < count; i++) {
-        pieces.add(new SubwordPiece(unescape(cols[2 + i * 4]),
-            Integer.parseInt(cols[3 + i * 4]), Integer.parseInt(cols[4 + i * 4]),
-            Integer.parseInt(cols[5 + i * 4])));
+        final int first = 2 + i * COLUMNS_PER_PIECE;
+        final String content = unescape(cols[first], context);
+        final int id = number(cols[first + 1], "id of piece " + i, context);
+        final int start = number(cols[first + 2], "start of piece " + i, context);
+        final int end = number(cols[first + 3], "end of piece " + i, context);
+        try {
+          pieces.add(new SubwordPiece(content, id, start, end));
+        } catch (IllegalArgumentException e) {
+          throw new InvalidFormatException(context + "piece " + i + " is invalid: "
+              + e.getMessage(), e);
+        }
       }
-      fixtures.add(new Fixture(input, pieces, unescape(cols[2 + count * 4])));
+      fixtures.add(new Fixture(unescape(cols[0], context), pieces,
+          unescape(cols[cols.length - 1], context)));
     }
     return fixtures;
+  }
+
+  /**
+   * Reads a number column.
+   *
+   * @param cell The cell.
+   * @param what The column name for the error message.
+   * @param context The file and line prefix for the error message.
+   * @return The number.
+   * @throws InvalidFormatException Thrown if the cell is not a decimal integer.
+   */
+  private static int number(String cell, String what, String context)
+      throws InvalidFormatException {
+    try {
+      return Integer.parseInt(cell);
+    } catch (NumberFormatException e) {
+      throw new InvalidFormatException(context + what + " is not a number: " + cell, e);
+    }
   }
 
   /**
    * Reverses the fixture escaping: {@code \t \n \r} are the controls, {@code \s} a space,
    * {@code \d} U+2014, {@code \e} the empty value and {@code \\} a backslash.
    *
-   * @param s The escaped cell.
+   * @param cell The escaped cell.
+   * @param context The file and line prefix for the error message.
    * @return The cell text.
-   * @throws IllegalArgumentException Thrown if the cell holds an unknown escape.
+   * @throws InvalidFormatException Thrown if the cell holds an unknown escape or ends in a
+   *                                backslash that escapes nothing.
    */
-  static String unescape(String s) {
-    final StringBuilder out = new StringBuilder(s.length());
-    for (int i = 0; i < s.length(); i++) {
-      final char c = s.charAt(i);
-      if (c == '\\' && i + 1 < s.length()) {
-        i++;
-        switch (s.charAt(i)) {
-          case 't' -> out.append('\t');
-          case 'n' -> out.append('\n');
-          case 'r' -> out.append('\r');
-          case 's' -> out.append(' ');
-          case 'd' -> out.appendCodePoint(0x2014);
-          case 'e' -> out.append("");
-          case '\\' -> out.append('\\');
-          default -> throw new IllegalArgumentException("bad escape in fixture: " + s);
-        }
-      } else {
+  private static String unescape(String cell, String context) throws InvalidFormatException {
+    final StringBuilder out = new StringBuilder(cell.length());
+    for (int i = 0; i < cell.length(); i++) {
+      final char c = cell.charAt(i);
+      if (c != '\\') {
         out.append(c);
+        continue;
+      }
+      i++;
+      if (i == cell.length()) {
+        throw new InvalidFormatException(context + "escape at the end of cell: " + cell);
+      }
+      switch (cell.charAt(i)) {
+        case 't' -> out.append('\t');
+        case 'n' -> out.append('\n');
+        case 'r' -> out.append('\r');
+        case 's' -> out.append(' ');
+        case 'd' -> out.appendCodePoint(0x2014);
+        case 'e' -> {
+          // The empty value adds no text.
+        }
+        case '\\' -> out.append('\\');
+        default -> throw new InvalidFormatException(context + "unknown escape \\"
+            + cell.charAt(i) + " in cell: " + cell);
       }
     }
     return out.toString();
