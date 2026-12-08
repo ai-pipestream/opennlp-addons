@@ -415,13 +415,41 @@ public class DocumentRegionAnnotatorTest {
     assertTrue(document.get(DocumentRegionAnnotator.REGIONS).isEmpty());
   }
 
-  @Test
-  void testUnassignedRegionalIndicatorPairDoesNotVote() {
-    final Geocoder geocoder = tableGeocoder(Map.of());
-    // the pair U+1F1FD U+1F1FD decodes to XX, which is not an assigned ISO country
-    final Document document = GeoTestUtil.locateAndVote(geocoder,
-        GeoTestUtil.withLocationEntities("status \uD83C\uDDFD\uD83C\uDDFD checked"));
+  /**
+   * Verifies that a regional indicator pair naming no assigned ISO 3166-1 country casts
+   * no vote: {@code XX} is unassigned, and the flags of the European Union and the United
+   * Nations are real emoji whose codes {@code EU} and {@code UN} are reserved, not
+   * countries.
+   *
+   * @param flag The regional indicator pair.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {
+      "\uD83C\uDDFD\uD83C\uDDFD",
+      "\uD83C\uDDEA\uD83C\uDDFA",
+      "\uD83C\uDDFA\uD83C\uDDF3"
+  })
+  void testPairNamingNoCountryDoesNotVote(String flag) {
+    final Document document = GeoTestUtil.locateAndVote(tableGeocoder(Map.of()),
+        GeoTestUtil.withLocationEntities("status " + flag + " checked"));
     assertTrue(document.get(DocumentRegionAnnotator.REGIONS).isEmpty());
+  }
+
+  /**
+   * Verifies that a flag votes wherever it sits among other supplementary characters: a
+   * CJK ideograph outside the Basic Multilingual Plane directly before the flag of Japan
+   * and an emoji directly after it leave the pair intact.
+   */
+  @Test
+  void testFlagBetweenSupplementaryCharactersVotes() {
+    final Document document = GeoTestUtil.locateAndVote(tableGeocoder(Map.of()),
+        GeoTestUtil.withLocationEntities(
+            "\uD842\uDFB7\uD83C\uDDEF\uD83C\uDDF5\uD83C\uDF63"));
+
+    final List<Annotation<RegionVote>> ballot =
+        document.get(DocumentRegionAnnotator.REGIONS);
+    assertEquals(1, ballot.size());
+    assertEquals("JP", ballot.get(0).value().countryCode());
   }
 
   @Test
