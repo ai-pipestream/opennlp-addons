@@ -1268,14 +1268,8 @@ public final class BilstmPOSTrainer {
           new LstmLayer(inputSize, settings.hiddenSize(), initRandom);
       final LstmLayer wordBackward =
           new LstmLayer(inputSize, settings.hiddenSize(), initRandom);
-      final double[][] outputWeights = new double[tags.length][2 * settings.hiddenSize()];
-      final double outputLimit =
-          StrictMath.sqrt(6.0d / (tags.length + 2.0d * settings.hiddenSize()));
-      for (int o = 0; o < tags.length; o++) {
-        for (int j = 0; j < outputWeights[o].length; j++) {
-          outputWeights[o][j] = (initRandom.nextDouble() * 2.0d - 1.0d) * outputLimit;
-        }
-      }
+      final double[][] outputWeights =
+          xavierOutput(tags.length, 2 * settings.hiddenSize(), initRandom);
       final double[] outputBias = new double[tags.length];
 
       final double[][] transitionWeights;
@@ -1425,8 +1419,9 @@ public final class BilstmPOSTrainer {
     }
 
     /**
-     * Initializes an output-layer weight matrix with the same Xavier bound the UPOS
-     * scorer uses.
+     * Initializes an output-layer weight matrix, of the tag scorer or an auxiliary
+     * head, from the uniform distribution with the Xavier bound
+     * {@code sqrt(6 / (rows + cols))}.
      *
      * @param rows The label count.
      * @param cols The encoder state width.
@@ -1434,14 +1429,7 @@ public final class BilstmPOSTrainer {
      * @return The initialized matrix. Never {@code null}.
      */
     private static double[][] xavierOutput(int rows, int cols, Random random) {
-      final double limit = StrictMath.sqrt(6.0d / (rows + (double) cols));
-      final double[][] matrix = new double[rows][cols];
-      for (int r = 0; r < rows; r++) {
-        for (int c = 0; c < cols; c++) {
-          matrix[r][c] = (random.nextDouble() * 2.0d - 1.0d) * limit;
-        }
-      }
-      return matrix;
+      return randomMatrix(rows, cols, StrictMath.sqrt(6.0d / (rows + (double) cols)), random);
     }
 
     /**
