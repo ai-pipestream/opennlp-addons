@@ -35,8 +35,9 @@ candidates by five scores:
 `LinkerWeights` combines them, 0.30, 0.20, 0.20, 0.15 and 0.15 by default.
 Country and region evidence weighs `1 / (1 + gap / 250)` for a gap counted in
 code points. A score without evidence is 0.5, so a lone mention keeps the
-population favorite, and mentions with the same folded name are no evidence for
-each other. Names are matched over the words of the text as the gazetteers fold
+population favorite, and mentions with the same folded name or the same several
+candidates, as a misspelled repeat has, are no evidence for each other. Names
+are matched over the words of the text as the gazetteers fold
 them, so a region name with an apostrophe, a name before a possessive or a
 hyphen, and a region name in a Japanese sentence are all found; a name inside a
 longer mention, such as Mexico in New Mexico, is not evidence.

@@ -21,8 +21,10 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import opennlp.tools.geo.FuzzyMetric;
 import opennlp.tools.geo.Gazetteer;
@@ -54,8 +56,9 @@ import opennlp.tools.util.Span;
  * <p>{@link LinkerWeights} combines the scores into one in {@code [0, 1]}; ties go to the
  * population prior. A context score without evidence is 0.5, so a lone mention keeps the
  * population favorite. Mentions with the same folded name are no evidence for each other,
- * neither through their candidates nor as a country or region name in the text, so a
- * repeated name cannot confirm itself.</p>
+ * neither through their candidates nor as a country or region name in the text, and neither
+ * are mentions with the same several candidates, so a repeated or misspelled name cannot
+ * confirm itself.</p>
  *
  * <p>Country and region names are matched over the words of the text as the gazetteers fold
  * them, so a name before the English possessive {@code 's} or a hyphen counts, and region
@@ -89,6 +92,9 @@ public final class GeoEntityLinker implements Geocoder {
 
   /** The weight of a country or region named by another mention's best candidate. */
   private static final double CANDIDATE_SIGNAL_WEIGHT = 0.5;
+
+  /** The candidate set number of a mention with fewer than two candidates. */
+  private static final int NO_CANDIDATE_SET = -1;
 
   private final Gazetteer gazetteer;
   private final FuzzyMetric metric;
@@ -180,7 +186,6 @@ public final class GeoEntityLinker implements Geocoder {
     final int retrieval = Math.max(maxCandidates, MIN_RETRIEVAL);
     final DocumentWords words = new DocumentWords(text, locationMentions);
     final Map<String, Integer> nameIdsByKey = new HashMap<>();
-    final List<List<Span>> mentionsByName = new ArrayList<>();
     final Map<String, List<GazetteerMatch>> hitsBySurface = new HashMap<>();
     final List<List<GazetteerMatch>> hits = new ArrayList<>(count);
     final List<List<List<String>>> regions = new ArrayList<>(count);
@@ -192,10 +197,6 @@ public final class GeoEntityLinker implements Geocoder {
       final String surface = mention.getCoveredText(text).toString();
       nameIds[m] = nameIdsByKey.computeIfAbsent(GazetteerIndex.foldKey(surface),
           unused -> nameIdsByKey.size());
-      if (nameIds[m] == mentionsByName.size()) {
-        mentionsByName.add(new ArrayList<>());
-      }
-      mentionsByName.get(nameIds[m]).add(mention);
       List<GazetteerMatch> found = hitsBySurface.get(surface);
       if (found == null) {
         found = gazetteer.lookupFuzzy(surface, metric, minSimilarity, retrieval);
@@ -219,6 +220,7 @@ public final class GeoEntityLinker implements Geocoder {
     }
 
     final double[][] geohashScores = geohash.scores(hits, nameIds);
+    final int[] candidateSetIds = candidateSetIds(hits);
     final List<List<LinkedCandidate>> linked = new ArrayList<>(count);
     for (int m = 0; m < count; m++) {
       final List<GazetteerMatch> found = hits.get(m);
@@ -227,7 +229,7 @@ public final class GeoEntityLinker implements Geocoder {
         continue;
       }
       final Span mention = locationMentions.get(m);
-      final List<Span> repeats = mentionsByName.get(nameIds[m]);
+      final List<Span> repeats = repeatsOf(m, locationMentions, nameIds, candidateSetIds);
       double maxLogPopulation = 0.0;
       for (final GazetteerMatch match : found) {
         maxLogPopulation = Math.max(maxLogPopulation, Math.log1p(match.entry().population()));
@@ -269,6 +271,50 @@ public final class GeoEntityLinker implements Geocoder {
       }
     }
     return folded;
+  }
+
+  /**
+   * Numbers the candidate sets of the mentions, so that mentions with the same several
+   * candidates, in any order, get the same number.
+   *
+   * @param hits The candidates of every mention.
+   * @return The candidate set number of every mention, {@value #NO_CANDIDATE_SET} for a
+   *     mention with fewer than two candidates.
+   */
+  private int[] candidateSetIds(List<List<GazetteerMatch>> hits) {
+    final Map<Set<GazetteerEntry>, Integer> idsBySet = new HashMap<>();
+    final int[] ids = new int[hits.size()];
+    for (int m = 0; m < ids.length; m++) {
+      final Set<GazetteerEntry> entries = new HashSet<>();
+      for (final GazetteerMatch match : hits.get(m)) {
+        entries.add(match.entry());
+      }
+      ids[m] = entries.size() < 2 ? NO_CANDIDATE_SET
+          : idsBySet.computeIfAbsent(entries, unused -> idsBySet.size());
+    }
+    return ids;
+  }
+
+  /**
+   * Finds the mentions that repeat a mention: those with its folded name, and those with
+   * its several candidates, as a misspelling of the name has.
+   *
+   * @param m               The index of the mention.
+   * @param mentions        The mention spans.
+   * @param nameIds         The folded name id of every mention.
+   * @param candidateSetIds The candidate set number of every mention.
+   * @return The spans of the repeats, the mention's own among them.
+   */
+  private List<Span> repeatsOf(int m, List<Span> mentions, int[] nameIds,
+      int[] candidateSetIds) {
+    final List<Span> repeats = new ArrayList<>();
+    for (int j = 0; j < mentions.size(); j++) {
+      if (nameIds[j] == nameIds[m] || (candidateSetIds[m] != NO_CANDIDATE_SET
+          && candidateSetIds[j] == candidateSetIds[m])) {
+        repeats.add(mentions.get(j));
+      }
+    }
+    return repeats;
   }
 
   /**
