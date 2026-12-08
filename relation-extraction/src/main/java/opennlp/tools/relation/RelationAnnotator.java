@@ -130,12 +130,21 @@ public final class RelationAnnotator implements DocumentAnnotator {
     final String[] relations = new String[tokens.size()];
     for (final Annotation<DependencyArc> arc : arcs) {
       final int dependent = arc.value().dependent();
-      if (dependent >= tokens.size() || arc.value().head() >= tokens.size()
-          || relations[dependent] != null) {
-        throw new IllegalArgumentException(
-            "dependency layer is not aligned with the token layer at " + dependent);
+      final int head = arc.value().head();
+      if (dependent >= tokens.size()) {
+        throw new IllegalArgumentException("dependency arc names token " + dependent
+            + " outside the token layer of " + tokens.size() + " tokens");
       }
-      heads[dependent] = arc.value().head();
+      if (head >= tokens.size()) {
+        throw new IllegalArgumentException("dependency arc of token " + dependent
+            + " has head " + head + " outside the token layer of " + tokens.size()
+            + " tokens");
+      }
+      if (relations[dependent] != null) {
+        throw new IllegalArgumentException(
+            "token " + dependent + " has more than one dependency arc");
+      }
+      heads[dependent] = head;
       relations[dependent] = arc.value().relation();
     }
     checkAcyclic(heads);
