@@ -75,6 +75,16 @@ class SafetensorsHeaderParserTest {
   }
 
   @Test
+  void testReadsANullMetadataSectionAsNone() throws InvalidFormatException {
+    // The reference reader declares the section optional, so it reads null as no section.
+    final SafetensorsHeaderParser.Result result = SafetensorsHeaderParser.parse(
+        "{\"__metadata__\":null,\"w\":{\"dtype\":\"F32\",\"shape\":[1],\"data_offsets\":[0,4]}}");
+
+    assertTrue(result.metadata().isEmpty());
+    assertEquals(List.of("w"), result.tensors().stream().map(TensorInfo::name).toList());
+  }
+
+  @Test
   void testDecodesEveryEscapeSequence() throws InvalidFormatException {
     final SafetensorsHeaderParser.Result result = SafetensorsHeaderParser.parse(
         "{\"__metadata__\":{\"note\":\"\\\"\\\\\\/\\b\\f\\n\\r\\t\\u0041\"}}");
