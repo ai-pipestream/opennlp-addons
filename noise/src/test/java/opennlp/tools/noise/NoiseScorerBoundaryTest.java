@@ -112,6 +112,17 @@ public class NoiseScorerBoundaryTest {
         withDictionary.score("rnx", List.of()));
   }
 
+  /** Tries the repair on cores of up to 64 code points. */
+  @Test
+  void testMaximumCoreLengthForDictionaryRepair() {
+    final String rest = "odernm".repeat(10) + "od";
+    final NoiseScorer withDictionary =
+        new StructuralNoiseScorer(Set.of("m" + rest, "m" + rest + "o")::contains);
+    assertEquals(List.of(new NoiseSpan(new Span(0, 64), NoiseSpan.SEVERITY_MISSPELLED, 0.9)),
+        withDictionary.score("rn" + rest, List.of()));
+    assertEquals(List.of(), withDictionary.score("rn" + rest + "o", List.of()));
+  }
+
   /** Lets dictionary acceptance override structural signals. */
   @Test
   void testLowercaseDictionaryAcceptancePrecedesStructuralSignals() {

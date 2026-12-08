@@ -64,8 +64,8 @@ import opennlp.tools.util.StringUtil;
  * {@link NoiseSpan#SEVERITY_GIBBERISH}. Long ASCII tokens in the base64 alphabet with
  * symbols or frequent case changes produce {@link NoiseSpan#SEVERITY_BINARYISH}.</p>
  *
- * <p>Dictionary-accepted words are omitted. For remaining tokens with no other signal,
- * an OCR substitution producing a dictionary word results in
+ * <p>Dictionary-accepted words are omitted. For remaining cores of at most 64 code points
+ * with no other signal, an OCR substitution producing a dictionary word results in
  * {@link NoiseSpan#SEVERITY_MISSPELLED}. This category requires a dictionary.</p>
  *
  * <p>Cores shaped like a URL or an e-mail address are skipped: a scheme followed by
@@ -128,6 +128,13 @@ public final class StructuralNoiseScorer implements NoiseScorer {
 
   /** The score of a single-signal finding. */
   private static final double DAMAGED_SCORE = 0.5;
+
+  /**
+   * The longest core, in code points, that the OCR repair is tried on. Each substitution
+   * builds a candidate as long as the core, so the limit keeps the repair linear in the
+   * text length.
+   */
+  private static final int MAX_REPAIR_LENGTH = 64;
 
   /** The score of a core one confusion repair away from a dictionary word. */
   private static final double MISSPELLED_SCORE = 0.9;
@@ -253,8 +260,8 @@ public final class StructuralNoiseScorer implements NoiseScorer {
   private NoiseSpan scoreToken(CharSequence text, int start, int end) {
     final int coreStart = WordCore.start(text, start, end);
     final int coreEnd = WordCore.end(text, coreStart, end);
-    if (Character.codePointCount(text, coreStart, coreEnd) < MIN_CORE_LENGTH
-        || Addresses.isAddress(text, coreStart, coreEnd)) {
+    final int coreLength = Character.codePointCount(text, coreStart, coreEnd);
+    if (coreLength < MIN_CORE_LENGTH || Addresses.isAddress(text, coreStart, coreEnd)) {
       return null;
     }
     final String core = text.subSequence(coreStart, coreEnd).toString();
@@ -271,7 +278,7 @@ public final class StructuralNoiseScorer implements NoiseScorer {
     if (structural != null) {
       return structural;
     }
-    return misspelled(lower, span);
+    return coreLength <= MAX_REPAIR_LENGTH ? misspelled(lower, span) : null;
   }
 
   /**

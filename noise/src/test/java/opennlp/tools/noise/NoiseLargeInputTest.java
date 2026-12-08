@@ -20,6 +20,7 @@ package opennlp.tools.noise;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 
@@ -30,7 +31,8 @@ import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 /**
  * Tests that scoring stays linear on large inputs. A scorer that compares each token with
- * each exclusion takes minutes on these inputs; a linear one takes milliseconds.
+ * each exclusion, or tries the OCR repair at each position of a long core, takes minutes
+ * on these inputs; a linear one takes milliseconds.
  */
 public class NoiseLargeInputTest {
 
@@ -60,5 +62,19 @@ public class NoiseLargeInputTest {
     assertEquals(new NoiseSpan(new Span(6, 59), NoiseSpan.SEVERITY_DAMAGED, 0.5), found.get(0));
     assertEquals(new NoiseSpan(new Span(text.length() - 54, text.length() - 1),
         NoiseSpan.SEVERITY_DAMAGED, 0.5), found.get(found.size() - 1));
+  }
+
+  /**
+   * A long core without other signals, with a dictionary: the repair is not tried, so the
+   * scorer does not build a candidate as long as the core at each of its positions.
+   */
+  @Test
+  void testLongCoreRepairIsLinear() {
+    final StructuralNoiseScorer withDictionary =
+        new StructuralNoiseScorer(Set.of("modern")::contains);
+    final String token = "lo".repeat(200_000);
+
+    assertEquals(List.of(),
+        assertTimeoutPreemptively(LIMIT, () -> withDictionary.score(token, List.of())));
   }
 }
