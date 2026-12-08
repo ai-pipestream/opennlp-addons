@@ -21,12 +21,15 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import opennlp.addons.eval.EvalReport;
 import opennlp.addons.eval.EvalRuns;
@@ -49,10 +52,12 @@ import opennlp.tools.tokenize.SimpleTokenizer;
 import opennlp.tools.tokenize.TokenizerAnnotator;
 import opennlp.tools.tokenize.TokenizerME;
 import opennlp.tools.tokenize.TokenizerModel;
+import opennlp.tools.util.InvalidFormatException;
 import opennlp.tools.util.Span;
 import opennlp.tools.util.StringUtil;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -87,6 +92,11 @@ class GapEvalTest {
 
   /** The columns a GAP row must have: ID through B-coref; the trailing URL may be absent. */
   static final int REQUIRED_COLUMNS = 10;
+
+  /** The first row of the fixture file, split into its columns. */
+  private static final String[] FIXTURE_ROW = {"fixture-1",
+      "Mary Brown met John Smith in Paris. She smiled at him.", "She", "36", "Mary Brown", "0",
+      "TRUE", "John Smith", "15", "FALSE", "https://example.org/fixture-1"};
 
   /** True positive, false positive and false negative counts of one group. */
   static final class Counts {
@@ -228,6 +238,49 @@ class GapEvalTest {
     assertEquals(1.0, reports.get(2).value(), 1e-12);
     assertEquals(2.0, reports.get(3).value(), 1e-12);
     assertEquals(3.0, reports.get(4).value());
+  }
+
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', value = {
+      "2|it|Pronoun is not one of he, him, his, she, her, hers: it",
+      "3|x|Pronoun-offset is not a number: x",
+      "5|3|A-offset does not mark \"Mary Brown\" in the text: 3",
+      "5|-1|A-offset does not mark \"Mary Brown\" in the text: -1",
+      "8|999|B-offset does not mark \"John Smith\" in the text: 999",
+      "6|yes|A-coref must be TRUE or FALSE: yes",
+      "9|1|B-coref must be TRUE or FALSE: 1"})
+  void testRejectsMalformedRows(int column, String value, String reason, @TempDir Path dir)
+      throws IOException {
+    final String[] row = FIXTURE_ROW.clone();
+    row[column] = value;
+    final Path file = gapFile(dir, String.join("\t", row));
+    assertEquals(file + ", line 2: " + reason,
+        assertThrows(InvalidFormatException.class, () -> readSnippets(file)).getMessage());
+  }
+
+  @Test
+  void testRejectsShortRows(@TempDir Path dir) throws IOException {
+    final Path file = gapFile(dir, String.join("\t", Arrays.copyOf(FIXTURE_ROW, 9)));
+    assertEquals(file + ", line 2: expected at least 10 columns, found 9",
+        assertThrows(InvalidFormatException.class, () -> readSnippets(file)).getMessage());
+  }
+
+  @Test
+  void testOffsetsCountCodePoints(@TempDir Path dir) throws IOException {
+    // The emoji before the names is one code point and two UTF-16 units.
+    final String text = "\ud83d\ude00 Mary Brown met John Smith. She smiled.";
+    final Path file = gapFile(dir, String.join("\t", "cp-1", text, "She", "29", "Mary Brown",
+        "2", "TRUE", "John Smith", "17", "FALSE", ""));
+    assertEquals(List.of(new Snippet("cp-1", text, "She", new Span(30, 33), new Span(3, 13),
+        true, new Span(18, 28), false)), readSnippets(file));
+  }
+
+  /** {@return a GAP file holding the header and one row} */
+  private static Path gapFile(Path dir, String row) throws IOException {
+    final Path file = dir.resolve(FILE);
+    Files.writeString(file, "ID\tText\tPronoun\tPronoun-offset\tA\tA-offset\tA-coref\tB"
+        + "\tB-offset\tB-coref\tURL\n" + row + "\n", StandardCharsets.UTF_8);
+    return file;
   }
 
   /** {@return a chains annotation} */
