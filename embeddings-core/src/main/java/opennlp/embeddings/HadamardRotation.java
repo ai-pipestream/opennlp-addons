@@ -24,7 +24,7 @@ import opennlp.tools.util.ParamChecks;
  * before {@link GaussianQuantizer} encodes each coordinate independently.
  *
  * <p>The transform is orthonormal, so it preserves norms and inner products within floating-point
- * rounding): two vectors rotated with the same instance have the same dot product as the
+ * rounding: two vectors rotated with the same instance have the same dot product as the
  * originals, which lets similarity calculations remain in rotated space without an inverse.
  * Writing {@code S} for the sign flip and {@code H} for the normalized Walsh-Hadamard matrix
  * (which is its own inverse), the rotation is {@code H·S} and its inverse is {@code S·H}: the

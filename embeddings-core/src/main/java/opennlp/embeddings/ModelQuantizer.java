@@ -39,6 +39,8 @@ import opennlp.tools.util.java.Experimental;
  * reconstruction quality actually on disk.</p>
  *
  * <p>Warning: Experimental new feature; the API might change in a later release.</p>
+ *
+ * @since 3.0.0
  */
 @Experimental
 public final class ModelQuantizer {
@@ -70,7 +72,9 @@ public final class ModelQuantizer {
   }
 
   /**
-   * Quantizes the model directory's matrix and writes {@code model.quantized}.
+   * Quantizes the model directory's matrix and writes {@code model.quantized}, replacing a
+   * {@code model.quantized} that is already there. The source is checked as the loader checks
+   * it before anything is written.
    *
    * @param modelDirectory The model directory. Must not be {@code null}, must be a directory,
    *                       and must hold a {@code model.safetensors}.
@@ -80,8 +84,10 @@ public final class ModelQuantizer {
    *                       file bytes.
    * @return Statistics for the written quantized matrix.
    * @throws IllegalArgumentException Thrown if an argument is invalid.
-   * @throws InvalidFormatException Thrown if the directory has no safetensors file or its
-   *     tensors do not have the required shapes.
+   * @throws InvalidFormatException Thrown if the directory has no safetensors file, the matrix
+   *     has no rows or no columns or holds a non-finite value, the mapping maps no token or
+   *     names a row outside the matrix, or the weights are not 1-D, have the wrong length or
+   *     hold a non-finite value.
    * @throws IOException Thrown if reading or writing fails.
    */
   public static Result quantize(Path modelDirectory, int bits, long seed) throws IOException {

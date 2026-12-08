@@ -150,6 +150,34 @@ class QuantizedEmbeddingMatrixTest {
     assertEquals(Math.sqrt(1 - distortion), cosineSum / rows, 0.003);
   }
 
+  /**
+   * The rotation is fixed by the seed, so a row that it maps onto a single coordinate is the
+   * worst case: the grid's outermost level stands for that coordinate and the levels nearest
+   * zero for all others. At 256 dimensions the cosine between the row and its decoded row is
+   * {@code L/sqrt(L^2 + 255 l^2)} for the outermost level {@code L} and innermost {@code l}:
+   * about 0.20, 0.48 and 0.80 for 2, 3 and 4 bits.
+   *
+   * @param bits     The bit width.
+   * @param expected The expected cosine.
+   */
+  @ParameterizedTest
+  @CsvSource({"2, 0.2045", "3, 0.4818", "4, 0.7999"})
+  void testRowRotatedOntoOneCoordinateIsTheWorstCase(int bits, double expected) {
+    final int dimension = 256;
+    final double[] spike = new double[dimension];
+    spike[17] = 1;
+    new HadamardRotation(dimension, SEED).inverse(spike);
+    final float[] row = new float[dimension];
+    for (int d = 0; d < dimension; d++) {
+      row[d] = (float) spike[d];
+    }
+    final QuantizedEmbeddingMatrix quantized =
+        QuantizedEmbeddingMatrix.quantize(row, 1, dimension, bits, SEED);
+
+    assertEquals(expected, ModelQuantizer.cosine(row, 0, dimension, quantized.decodeRow(0)),
+        1e-3);
+  }
+
   @Test
   void testRotatedDotEqualsOriginalSpaceDot() {
     final float[] matrix = testMatrix();

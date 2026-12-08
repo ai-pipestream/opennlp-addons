@@ -25,10 +25,15 @@ import opennlp.tools.cmdline.TerminateToolException;
 import opennlp.tools.util.InvalidFormatException;
 
 /**
- * Quantizes a static embedding model directory's matrix to 2-4 bits per dimension, writing
- * {@code model.quantized} next to the {@code model.safetensors}, and prints the sizes and the
- * measured reconstruction quality. Delete {@code model.safetensors} before loading the quantized
- * deployment; a model directory containing both matrix files is rejected.
+ * Quantizes a static embedding model directory's matrix to 2 to 4 bits per dimension through
+ * {@link ModelQuantizer}, writing {@code model.quantized} next to the {@code model.safetensors},
+ * and prints three lines: the row count, dimension and bit width; the two file sizes and their
+ * ratio; and the mean cosine between original and reconstructed rows, measured on the written
+ * file. Delete {@code model.safetensors} before loading the quantized deployment; a model
+ * directory containing both matrix files is rejected. A malformed source or an invalid argument
+ * ends the tool with exit code 1, a failed read or write with -1.
+ *
+ * @since 3.0.0
  */
 public class QuantizeModelTool extends BasicCmdLineTool {
 
@@ -39,7 +44,7 @@ public class QuantizeModelTool extends BasicCmdLineTool {
   /** {@inheritDoc} */
   @Override
   public String getShortDescription() {
-    return "Quantizes a static embedding model directory's matrix to 2-4 bits per dimension";
+    return "Quantizes a static embedding model directory's matrix to 2 to 4 bits per dimension";
   }
 
   /** {@inheritDoc} */
