@@ -33,6 +33,7 @@ import javax.xml.namespace.QName;
 
 import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -45,7 +46,6 @@ import opennlp.tools.wordnet.Synset;
 import opennlp.tools.wordnet.WordNetPOS;
 import opennlp.tools.wordnet.WordNetRelation;
 
-import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -682,37 +682,16 @@ class WnLmfExtensionTest {
   }
 
   /**
-   * Rejects null arguments consistently across resolver-aware overloads.
+   * Rejects each invalid argument of the resolver-aware overloads and the extension types
+   * with its exact message.
    *
-   * @throws IOException If the test document cannot be read.
+   * @param call    The call with one invalid argument.
+   * @param message The expected message.
    */
-  @Test
-  void testResolverAwareOverloadsValidateTheirArguments() throws IOException {
-    final CatalogResolver resolver = baseResolver();
-    final Path file = tempDir.resolve("valid.xml");
-    Files.writeString(file, fixture(BASE_FIXTURE), StandardCharsets.UTF_8);
-
-    assertAll(
-        () -> assertThrows(IllegalArgumentException.class,
-            () -> WnLmfReader.read((Path) null, resolver)),
-        () -> assertThrows(IllegalArgumentException.class,
-            () -> WnLmfReader.read(file, (WnLmfResolver) null)),
-        () -> assertThrows(IllegalArgumentException.class,
-            () -> WnLmfReader.read((InputStream) null, RESOURCE_NAME, resolver)),
-        () -> assertThrows(IllegalArgumentException.class,
-            () -> WnLmfReader.read(bytes("<LexicalResource/>"), null, resolver)),
-        () -> assertThrows(IllegalArgumentException.class,
-            () -> WnLmfReader.read(bytes("<LexicalResource/>"), RESOURCE_NAME, null)),
-        () -> assertThrows(IllegalArgumentException.class,
-            () -> WnLmfReader.readResource((Path) null, resolver)),
-        () -> assertThrows(IllegalArgumentException.class,
-            () -> WnLmfReader.readResource(file, (WnLmfResolver) null)),
-        () -> assertThrows(IllegalArgumentException.class,
-            () -> WnLmfReader.readResource((InputStream) null, RESOURCE_NAME, resolver)),
-        () -> assertThrows(IllegalArgumentException.class,
-            () -> WnLmfReader.readResource(bytes("<LexicalResource/>"), null, resolver)),
-        () -> assertThrows(IllegalArgumentException.class,
-            () -> WnLmfReader.readResource(bytes("<LexicalResource/>"), RESOURCE_NAME, null)));
+  @ParameterizedTest(name = "{1}")
+  @MethodSource("invalidExtensionArguments")
+  void testExtensionArgumentsAreChecked(Executable call, String message) {
+    assertEquals(message, assertThrows(IllegalArgumentException.class, call).getMessage());
   }
 
   /**
@@ -754,34 +733,13 @@ class WnLmfExtensionTest {
         resource.lexicon("omw-it").orElseThrow().dependencies());
   }
 
-  /** Checks source names, streams and optional dependency URLs. */
+  /** Keeps a source's name and a dependency's optional url. */
   @Test
-  void testSourceAndDependencyContractsRejectInvalidComponents() {
-    assertThrows(IllegalArgumentException.class,
-        () -> new WnLmfSource(null, bytes("x")));
-    assertThrows(IllegalArgumentException.class,
-        () -> new WnLmfSource("", bytes("x")));
-    assertThrows(IllegalArgumentException.class,
-        () -> new WnLmfSource("name.xml", null));
+  void testSourceAndDependencyKeepTheirComponents() {
     assertEquals("name.xml", new WnLmfSource("name.xml", bytes("x")).name());
-
     assertEquals(Optional.empty(), new WnLmfDependency("base", "1").url());
     assertEquals(Optional.of("https://example.org/base.xml"),
         new WnLmfDependency("base", "1", Optional.of("https://example.org/base.xml")).url());
-    assertThrows(IllegalArgumentException.class,
-        () -> new WnLmfDependency("base", "1", null));
-    assertThrows(IllegalArgumentException.class,
-        () -> new WnLmfDependency("base", "1", Optional.of("")));
-  }
-
-  /** Reports the constructor parameter name when the extension reference is null. */
-  @Test
-  void testNullExtensionReferenceNamesArgument() {
-    final LexicalKnowledgeBase knowledgeBase = new InMemoryWordNetLexicon(Map.of(), Map.of());
-    final IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
-        () -> new WnLmfLexicon("ext", "ext", "en", "1", Map.of(), List.of(), null,
-            knowledgeBase));
-    assertEquals("extensionOf must not be null", error.getMessage());
   }
 
   /**
@@ -880,6 +838,65 @@ class WnLmfExtensionTest {
       assertEquals("ext-s" + i,
           kb.lookup("new" + i, WordNetPOS.NOUN).get(0).id());
     }
+  }
+
+  /**
+   * Supplies one invalid argument per call. A resolver-aware overload checks the resolver before
+   * the file or stream, so the calls with a null resolver need no readable document.
+   *
+   * @return The calls and their messages.
+   */
+  private static Stream<Arguments> invalidExtensionArguments() {
+    final WnLmfResolver resolver = reference -> {
+      throw new IOException("unused");
+    };
+    final Path missing = Path.of("missing-extension.xml");
+    final LexicalKnowledgeBase knowledgeBase = new InMemoryWordNetLexicon(Map.of(), Map.of());
+    return Stream.of(
+        Arguments.of((Executable) () -> WnLmfReader.read((Path) null, resolver),
+            "file must not be null"),
+        Arguments.of((Executable) () -> WnLmfReader.read(missing, resolver),
+            "file does not exist or is not a regular file: " + missing),
+        Arguments.of((Executable) () -> WnLmfReader.read(missing, null),
+            "resolver must not be null"),
+        Arguments.of((Executable) () -> WnLmfReader.read(null, RESOURCE_NAME, resolver),
+            "in must not be null"),
+        Arguments.of((Executable) () -> WnLmfReader.read(emptyStream(), null, resolver),
+            "resourceName must not be null"),
+        Arguments.of((Executable) () -> WnLmfReader.read(emptyStream(), RESOURCE_NAME, null),
+            "resolver must not be null"),
+        Arguments.of((Executable) () -> WnLmfReader.readResource((Path) null, resolver),
+            "file must not be null"),
+        Arguments.of((Executable) () -> WnLmfReader.readResource(missing, null),
+            "resolver must not be null"),
+        Arguments.of((Executable) () -> WnLmfReader.readResource(null, RESOURCE_NAME, resolver),
+            "in must not be null"),
+        Arguments.of((Executable) () -> WnLmfReader.readResource(emptyStream(), null, resolver),
+            "resourceName must not be null"),
+        Arguments.of((Executable) () ->
+            WnLmfReader.readResource(emptyStream(), RESOURCE_NAME, null),
+            "resolver must not be null"),
+        Arguments.of((Executable) () -> new WnLmfSource(null, emptyStream()),
+            "name must not be null or empty"),
+        Arguments.of((Executable) () -> new WnLmfSource("", emptyStream()),
+            "name must not be null or empty"),
+        Arguments.of((Executable) () -> new WnLmfSource("name.xml", null),
+            "stream must not be null"),
+        Arguments.of((Executable) () -> new WnLmfDependency("base", "1", null),
+            "url must not be null"),
+        Arguments.of((Executable) () -> new WnLmfDependency("base", "1", Optional.of("")),
+            "url must not contain an empty value"),
+        Arguments.of((Executable) () -> new WnLmfLexicon("ext", "ext", "en", "1", Map.of(),
+            List.of(), null, knowledgeBase), "extensionOf must not be null"));
+  }
+
+  /**
+   * Opens an empty stream for argument checks that never read it.
+   *
+   * @return An empty stream.
+   */
+  private static InputStream emptyStream() {
+    return new ByteArrayInputStream(new byte[0]);
   }
 
   /**

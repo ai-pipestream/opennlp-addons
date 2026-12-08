@@ -19,6 +19,8 @@ package opennlp.wordnet;
 import java.io.IOException;
 import java.io.InputStream;
 
+import opennlp.tools.util.ParamChecks;
+
 /**
  * A resolved WN-LMF document with a diagnostic name and a single-use stream.
  * {@link WnLmfReader} closes sources returned by a {@link WnLmfResolver} on
@@ -46,14 +48,8 @@ public final class WnLmfSource implements AutoCloseable {
    *         {@code stream} is {@code null}.
    */
   public WnLmfSource(String name, InputStream stream) {
-    if (name == null || name.isEmpty()) {
-      throw new IllegalArgumentException("name must not be null or empty");
-    }
-    if (stream == null) {
-      throw new IllegalArgumentException("stream must not be null");
-    }
-    this.name = name;
-    this.stream = stream;
+    this.name = ParamChecks.requireNonEmpty(name, "name");
+    this.stream = ParamChecks.requireNonNullArg(stream, "stream");
   }
 
   /** {@return the resource name used in error messages} */
