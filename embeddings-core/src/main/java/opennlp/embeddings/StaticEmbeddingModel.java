@@ -492,8 +492,8 @@ public final class StaticEmbeddingModel implements TextEmbedder {
                                                     List<String> termLines,
                                                     String termsSourceName, int maxTokens)
       throws IOException {
-    ParamChecks.requireNonNullArg(vocabularyFile, "vocabularyFile");
-    ParamChecks.requireNonNullArg(safetensorsFile, "safetensorsFile");
+    ModelFileNames.requireRegularFile(vocabularyFile, "vocabularyFile");
+    ModelFileNames.requireRegularFile(safetensorsFile, "safetensorsFile");
     ParamChecks.requireNonNullArg(casing, "casing");
     ParamChecks.requireNonNullArg(normalization, "normalization");
     final EmbeddingVocabulary vocabulary = EmbeddingVocabulary.fromVocabTxt(vocabularyFile);
@@ -615,9 +615,9 @@ public final class StaticEmbeddingModel implements TextEmbedder {
                                                         String termsSourceName,
                                                         int maxTokens)
       throws IOException {
-    ParamChecks.requireNonNullArg(sentencePieceModelFile, "sentencePieceModelFile");
-    ParamChecks.requireNonNullArg(tokenizerJsonFile, "tokenizerJsonFile");
-    ParamChecks.requireNonNullArg(safetensorsFile, "safetensorsFile");
+    ModelFileNames.requireRegularFile(sentencePieceModelFile, "sentencePieceModelFile");
+    ModelFileNames.requireRegularFile(tokenizerJsonFile, "tokenizerJsonFile");
+    ModelFileNames.requireRegularFile(safetensorsFile, "safetensorsFile");
     ParamChecks.requireNonNullArg(normalization, "normalization");
     final EmbeddingVocabulary vocabulary =
         EmbeddingVocabulary.fromTokenizerJson(tokenizerJsonFile);

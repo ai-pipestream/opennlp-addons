@@ -64,7 +64,7 @@ final class EmbeddingVocabulary {
    * @throws IOException Thrown if reading the file fails.
    */
   static EmbeddingVocabulary fromVocabTxt(Path file) throws IOException {
-    requireRegularFile(file);
+    ModelFileNames.requireRegularFile(file, "file");
     return fromLines(Files.readAllLines(file), file.toString());
   }
 
@@ -80,23 +80,8 @@ final class EmbeddingVocabulary {
    * @throws IOException Thrown if reading the file fails.
    */
   static EmbeddingVocabulary fromTokenizerJson(Path file) throws IOException {
-    requireRegularFile(file);
     final TokenizerJsonVocab.Result result = TokenizerJsonVocab.read(file);
     return fromLines(result.rows(), file.toString(), result.specialRows());
-  }
-
-  /**
-   * Requires {@code file} to be an existing regular file.
-   *
-   * @param file The file to check.
-   * @throws IllegalArgumentException Thrown if {@code file} is {@code null}, missing, or not a
-   *     regular file.
-   */
-  private static void requireRegularFile(Path file) {
-    ParamChecks.requireNonNullArg(file, "file");
-    if (!Files.isRegularFile(file)) {
-      throw new IllegalArgumentException("File does not exist or is not a regular file: " + file);
-    }
   }
 
   /**

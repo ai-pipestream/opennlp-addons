@@ -92,11 +92,7 @@ final class Model2VecUnigramTokenizer implements SubwordTokenizer {
    * @throws IOException Thrown if the configuration cannot be read or loaded.
    */
   static Model2VecUnigramTokenizer load(Path tokenizerJson) throws IOException {
-    ParamChecks.requireNonNullArg(tokenizerJson, "tokenizerJson");
-    if (!Files.isRegularFile(tokenizerJson)) {
-      throw new IllegalArgumentException(
-          "File does not exist or is not a regular file: " + tokenizerJson);
-    }
+    ModelFileNames.requireRegularFile(tokenizerJson, "tokenizerJson");
     return new Model2VecUnigramTokenizer(parse(tokenizerJson));
   }
 
