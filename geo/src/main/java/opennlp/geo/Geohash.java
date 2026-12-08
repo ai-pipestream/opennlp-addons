@@ -26,7 +26,7 @@ import opennlp.tools.geo.GeoPoint;
  */
 final class Geohash {
 
-  /** The Geohash alphabet: digits and lowercase letters without a, i, l, and o. */
+  /** The base-32 alphabet of the Geohash format: ASCII digits and lowercase letters but a, i, l, o. */
   private static final String ALPHABET = "0123456789bcdefghjkmnpqrstuvwxyz";
 
   /** The longest cell the encoder writes, about 4 cm wide. */
@@ -86,13 +86,15 @@ final class Geohash {
   /**
    * Decodes a cell to its centre.
    *
-   * @param hash The cell, in either letter case. Must not be {@code null}.
-   * @return The latitude and longitude of the cell's centre, or {@code null} when the hash
-   *     is empty or has a character outside the alphabet.
+   * @param hash A cell written by {@link #encode(GeoPoint, int)}. Must not be {@code null}
+   *             or empty.
+   * @return The centre of the cell.
+   * @throws IllegalArgumentException Thrown if {@code hash} is empty or has a character
+   *     outside the alphabet.
    */
-  static double[] decode(String hash) {
+  static GeoPoint decode(String hash) {
     if (hash.isEmpty()) {
-      return null;
+      throw new IllegalArgumentException("hash must not be empty");
     }
     double latLow = -90.0;
     double latHigh = 90.0;
@@ -100,10 +102,10 @@ final class Geohash {
     double lonHigh = 180.0;
     boolean longitude = true;
     for (int i = 0; i < hash.length(); i++) {
-      final char c = hash.charAt(i);
-      final int digit = ALPHABET.indexOf(c >= 'A' && c <= 'Z' ? (char) (c + ('a' - 'A')) : c);
+      final int digit = ALPHABET.indexOf(hash.charAt(i));
       if (digit < 0) {
-        return null;
+        throw new IllegalArgumentException("hash has a character outside the Geohash alphabet: "
+            + hash);
       }
       for (int shift = BITS_PER_CHAR - 1; shift >= 0; shift--) {
         final boolean upper = ((digit >> shift) & 1) == 1;
@@ -125,7 +127,7 @@ final class Geohash {
         longitude = !longitude;
       }
     }
-    return new double[] {0.5 * (latLow + latHigh), 0.5 * (lonLow + lonHigh)};
+    return new GeoPoint(0.5 * (latLow + latHigh), 0.5 * (lonLow + lonHigh));
   }
 
   /**

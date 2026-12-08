@@ -173,7 +173,6 @@ public final class GeoEntityLinker implements Geocoder {
     final int retrieval = Math.max(maxCandidates, MIN_RETRIEVAL);
     final Map<String, List<GazetteerMatch>> hitsBySurface = new HashMap<>();
     final List<List<GazetteerMatch>> hits = new ArrayList<>(count);
-    final List<List<String>> hashes = new ArrayList<>(count);
     final int[] keyIds = new int[count];
     final Map<String, Integer> keyIdsByKey = new HashMap<>();
     final List<Evidence<CountryProximity.Signal>> countryEvidence = new ArrayList<>();
@@ -189,10 +188,8 @@ public final class GeoEntityLinker implements Geocoder {
       hits.add(found);
       keyIds[m] = keyIdsByKey.computeIfAbsent(GazetteerIndex.foldKey(surface),
           unused -> keyIdsByKey.size());
-      final List<String> cells = new ArrayList<>(found.size());
       for (int c = 0; c < found.size(); c++) {
         final GazetteerEntry entry = found.get(c).entry();
-        cells.add(Geohash.encode(entry.location(), geohash.precision()));
         final double weight = CANDIDATE_SIGNAL_WEIGHT * found.get(c).similarity() / (1.0 + c);
         if (entry.countryCode() != null) {
           countryEvidence.add(new Evidence<>(keyIds[m],
@@ -203,10 +200,9 @@ public final class GeoEntityLinker implements Geocoder {
               new ProvinceProximity.Signal(mention, region, weight)));
         }
       }
-      hashes.add(cells);
     }
 
-    final double[][] geohashScores = geohashScores(hashes, keyIds);
+    final double[][] geohashScores = geohash.scores(hits, keyIds);
     final DocumentWords words = new DocumentWords(text, locationMentions);
     final List<CountryProximity.Signal> textCountries = country.textSignals(words);
     final List<List<LinkedCandidate>> linked = new ArrayList<>(count);
@@ -231,7 +227,7 @@ public final class GeoEntityLinker implements Geocoder {
         final double countryScore = country.score(mention, entry.countryCode(), countries, words);
         final double provinceScore =
             province.score(mention, foldAll(entry.containment()), regions, words);
-        final double populationScore = maxLogPopulation <= 0.0 ? 0.5
+        final double populationScore = maxLogPopulation <= 0.0 ? EvidenceTally.NEUTRAL
             : Math.clamp(Math.log1p(entry.population()) / maxLogPopulation, 0.0, 1.0);
         final double score = weights.combine(fuzzyScore, geohashScores[m][c], countryScore,
             provinceScore, populationScore);
@@ -243,63 +239,6 @@ public final class GeoEntityLinker implements Geocoder {
       linked.add(List.copyOf(ranked.subList(0, Math.min(maxCandidates, ranked.size()))));
     }
     return linked;
-  }
-
-  /**
-   * Scores every candidate's spatial closeness. Mentions with the same name and the same
-   * candidate cells skip the same mentions and so get the same scores; the first of them is
-   * scored and the rest share its scores.
-   *
-   * @param hashes The candidate cells of every mention.
-   * @param keyIds The folded name id of every mention.
-   * @return The scores, by mention and candidate.
-   */
-  private double[][] geohashScores(List<List<String>> hashes, int[] keyIds) {
-    final Map<String, double[]> centres = new HashMap<>();
-    for (final List<String> cells : hashes) {
-      for (final String cell : cells) {
-        centres.computeIfAbsent(cell, Geohash::decode);
-      }
-    }
-    final Map<List<String>, Integer> listIdsByList = new HashMap<>();
-    final int[] listIds = new int[hashes.size()];
-    for (int m = 0; m < hashes.size(); m++) {
-      listIds[m] = listIdsByList.computeIfAbsent(hashes.get(m), unused -> listIdsByList.size());
-    }
-    final Map<Long, double[]> scoredByGroup = new HashMap<>();
-    final double[][] scores = new double[hashes.size()][];
-    for (int m = 0; m < hashes.size(); m++) {
-      final long group = ((long) keyIds[m] << 32) | listIds[m];
-      final double[] earlier = scoredByGroup.get(group);
-      if (earlier != null) {
-        scores[m] = earlier;
-        continue;
-      }
-      final List<String> cells = hashes.get(m);
-      scores[m] = new double[cells.size()];
-      for (int c = 0; c < cells.size(); c++) {
-        final String cell = cells.get(c);
-        int others = 0;
-        double support = 0.0;
-        for (int j = 0; j < hashes.size(); j++) {
-          final List<String> other = hashes.get(j);
-          if (j == m || other.isEmpty() || keyIds[j] == keyIds[m]
-              || (other.size() > 1 && listIds[j] == listIds[m])) {
-            continue;
-          }
-          double best = 0.0;
-          for (final String otherCell : other) {
-            best = Math.max(best,
-                geohash.support(cell, centres.get(cell), otherCell, centres.get(otherCell)));
-          }
-          others++;
-          support += best;
-        }
-        scores[m][c] = geohash.mean(others, support);
-      }
-      scoredByGroup.put(group, scores[m]);
-    }
-    return scores;
   }
 
   /**

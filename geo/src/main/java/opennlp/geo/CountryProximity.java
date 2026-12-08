@@ -31,7 +31,7 @@ import opennlp.tools.util.normalizer.EmojiFlags;
 /**
  * Scores a candidate by how much country evidence near the mention names its country:
  * English country names and flag emoji in the text, and the countries of other mentions'
- * candidates. Evidence is weighed and combined as {@link ProvinceProximity} does.
+ * candidates. An {@link EvidenceTally} weighs and combines the evidence.
  *
  * <p>Country names are the English display names of the JDK for every ISO 3166-1 code,
  * matched over the {@link DocumentWords} of the text as region names are, so case,
@@ -39,9 +39,6 @@ import opennlp.tools.util.normalizer.EmojiFlags;
  * matter. Aliases such as {@code USA} do not match.</p>
  */
 final class CountryProximity {
-
-  /** The score without country evidence. */
-  static final double NEUTRAL = 0.5;
 
   /** The assigned ISO 3166-1 alpha-2 codes. */
   private static final Set<String> ISO_COUNTRIES = Set.of(Locale.getISOCountries());
@@ -77,11 +74,6 @@ final class CountryProximity {
    */
   CountryProximity(double decay) {
     this.decay = decay;
-  }
-
-  /** {@return the gap at which the weight of evidence drops to 0.5} */
-  double decay() {
-    return decay;
   }
 
   /**
@@ -162,27 +154,18 @@ final class CountryProximity {
    * @param country The candidate's ISO 3166-1 alpha-2 code, or {@code null}.
    * @param signals The country evidence.
    * @param words   The words of the document text, which measure the gaps.
-   * @return The score in {@code [0, 1]}; {@link #NEUTRAL} for a candidate without a
-   *     country or without evidence.
+   * @return The score in {@code [0, 1]}; {@link EvidenceTally#NEUTRAL} for a candidate
+   *     without a country or without evidence.
    */
   double score(Span mention, String country, Iterable<Signal> signals, DocumentWords words) {
+    final EvidenceTally tally = new EvidenceTally(mention, decay, words);
     if (country == null) {
-      return NEUTRAL;
+      return tally.score();
     }
-    double matched = 0.0;
-    double total = 0.0;
     for (final Signal signal : signals) {
-      if (ProvinceProximity.overlaps(signal.span(), mention)) {
-        continue;
-      }
-      final double weight =
-          signal.weight() / (1.0 + words.gap(mention, signal.span()) / decay);
-      total += weight;
-      if (country.equals(signal.country())) {
-        matched += weight;
-      }
+      tally.add(signal.span(), signal.weight(), country.equals(signal.country()));
     }
-    return ProvinceProximity.lean(matched, total);
+    return tally.score();
   }
 
   /**

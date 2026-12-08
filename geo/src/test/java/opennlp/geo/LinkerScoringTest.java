@@ -26,13 +26,14 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import opennlp.tools.geo.GazetteerMatch;
 import opennlp.tools.geo.GeoPoint;
 import opennlp.tools.util.Span;
 import opennlp.tools.util.StringUtil;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -60,20 +61,47 @@ class LinkerScoringTest {
   }
 
   /**
-   * Verifies that decoding yields the centre of the cell, in either letter case, and that
-   * a character outside the alphabet or an empty hash decodes to nothing.
+   * Verifies that decoding yields the centre of the cell and that the shared prefix of
+   * two cells is counted.
    */
   @Test
   void testGeohashDecoding() {
-    final double[] centre = Geohash.decode("ezs42");
-    assertEquals(42.60498046875, centre[0], EPSILON);
-    assertEquals(-5.60302734375, centre[1], EPSILON);
-    assertArrayEquals(centre, Geohash.decode("EZS42"));
-    assertNull(Geohash.decode(""));
-    assertNull(Geohash.decode("ezs4a"));
-    assertNull(Geohash.decode("ezs4é"));
+    final GeoPoint centre = Geohash.decode("ezs42");
+    assertEquals(42.60498046875, centre.latitude(), EPSILON);
+    assertEquals(-5.60302734375, centre.longitude(), EPSILON);
     assertEquals(3, Geohash.sharedPrefixLength("dp0ab", "dp0zz"));
     assertEquals(0, Geohash.sharedPrefixLength("gcpvj0", "u10hb5"));
+  }
+
+  /**
+   * Verifies that decoding rejects what the encoder never writes.
+   *
+   * @param hash    The malformed cell.
+   * @param message The exception message.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = ';', value = {
+      "'';hash must not be empty",
+      "ezs4a;hash has a character outside the Geohash alphabet: ezs4a",
+      "EZS42;hash has a character outside the Geohash alphabet: EZS42",
+      "ezs4é;hash has a character outside the Geohash alphabet: ezs4é"
+  })
+  void testGeohashDecodingRejectsForeignCells(String hash, String message) {
+    final IllegalArgumentException e =
+        assertThrows(IllegalArgumentException.class, () -> Geohash.decode(hash));
+    assertEquals(message, e.getMessage());
+  }
+
+  /**
+   * {@return a candidate at a point, found with similarity 1}
+   *
+   * @param id  The record id.
+   * @param lat The latitude.
+   * @param lon The longitude.
+   */
+  private GazetteerMatch at(String id, double lat, double lon) {
+    return new GazetteerMatch(
+        GeoEntityLinkerTest.place(id, id, lat, lon, "US", List.of(), 1_000), 1.0);
   }
 
   /**
@@ -82,34 +110,45 @@ class LinkerScoringTest {
    */
   @Test
   void testGeohashFavorsTheCluster() {
-    final String springfieldIl = Geohash.encode(new GeoPoint(39.7817, -89.6501), 5);
-    final String springfieldMo = Geohash.encode(new GeoPoint(37.2153, -93.2982), 5);
-    final String decatur = Geohash.encode(new GeoPoint(39.8403, -88.9548), 5);
-    final String chicago = Geohash.encode(new GeoPoint(41.8500, -87.6500), 5);
-    assertEquals("dp", springfieldIl.substring(0, 2));
-    assertEquals("dp", chicago.substring(0, 2));
-    final GeohashScorer scorer = new GeohashScorer(5);
-    final List<List<String>> context =
-        List.of(List.of(springfieldIl, springfieldMo), List.of(decatur), List.of(chicago));
-    assertTrue(scorer.scoreInContext(0, springfieldIl, context)
-        > scorer.scoreInContext(0, springfieldMo, context));
+    final double[][] scores = new GeohashScorer(5).scores(List.of(
+        List.of(at("il", 39.7817, -89.6501), at("mo", 37.2153, -93.2982)),
+        List.of(at("decatur", 39.8403, -88.9548)),
+        List.of(at("chicago", 41.8500, -87.6500))), new int[] {0, 1, 2});
+    assertTrue(scores[0][0] > scores[0][1], scores[0][0] + " <= " + scores[0][1]);
   }
 
   /**
    * Verifies that distance support crosses a cell border: London and Greenwich share no
-   * Geohash prefix across the prime meridian but lie 9 km apart.
+   * Geohash prefix across the prime meridian but lie 9 km apart; Sydney gives no support,
+   * and a lone mention scores the middle.
    */
   @Test
   void testGeohashDistanceCrossesThePrimeMeridian() {
-    final String london = Geohash.encode(new GeoPoint(51.507, -0.128), 6);
-    final String greenwich = Geohash.encode(new GeoPoint(51.48, 0.005), 6);
-    final String sydney = Geohash.encode(new GeoPoint(-33.8688, 151.2093), 6);
     final GeohashScorer scorer = new GeohashScorer(6);
-    assertTrue(scorer.scoreInContext(0, london, List.of(List.of(london), List.of(greenwich)))
-        > 0.95);
-    assertTrue(scorer.scoreInContext(0, london, List.of(List.of(london), List.of(sydney)))
-        < 0.05);
-    assertEquals(0.5, scorer.scoreInContext(0, london, List.of(List.of(london))));
+    final GazetteerMatch london = at("london", 51.507, -0.128);
+    final int[] twoNames = {0, 1};
+    assertTrue(scorer.scores(List.of(List.of(london), List.of(at("greenwich", 51.48, 0.005))),
+        twoNames)[0][0] > 0.95);
+    assertTrue(scorer.scores(List.of(List.of(london), List.of(at("sydney", -33.8688, 151.2093))),
+        twoNames)[0][0] < 0.05);
+    assertEquals(0.5, scorer.scores(List.of(List.of(london)), new int[] {0})[0][0]);
+  }
+
+  /**
+   * Verifies the mentions that give no spatial support: one with the same name, one with
+   * the same several candidates under another name, as a misspelling has, and one without
+   * candidates.
+   */
+  @Test
+  void testGeohashSkipsRepeatedNamesAndCandidateLists() {
+    final List<GazetteerMatch> springfields =
+        List.of(at("il", 39.7817, -89.6501), at("mo", 37.2153, -93.2982));
+    final double[][] scores = new GeohashScorer(4).scores(
+        List.of(springfields, springfields, springfields, List.of()), new int[] {0, 0, 1, 2});
+    for (final double[] mention : List.of(scores[0], scores[1], scores[2])) {
+      assertArrayEquals(new double[] {0.5, 0.5}, mention);
+    }
+    assertArrayEquals(new double[] {}, scores[3]);
   }
 
   /**

@@ -60,7 +60,7 @@ class GeoEntityLinkerTest {
    * @param population The population.
    * @return The entry.
    */
-  private static GazetteerEntry place(String id, String name, double lat, double lon,
+  static GazetteerEntry place(String id, String name, double lat, double lon,
       String country, List<String> containment, long population) {
     return new GazetteerEntry("geonames", id, name, List.of(), new GeoPoint(lat, lon), country,
         containment, population, GazetteerEntry.FEATURE_CLASS_CITY, Map.of());

@@ -63,9 +63,6 @@ public final class SpatialCoherenceGeocoder implements Geocoder {
   /** Separation evidence lifts the base score to at most {@link #SINGLE_CANDIDATE_CONFIDENCE}. */
   private static final double SEPARATION_WEIGHT = 0.4;
 
-  /** The mean Earth radius used by the haversine distance. */
-  private static final double EARTH_RADIUS_KM = 6371.0;
-
   private final Gazetteer gazetteer;
 
   /**
@@ -154,19 +151,8 @@ public final class SpatialCoherenceGeocoder implements Geocoder {
   private double meanDistanceKm(GeoPoint from, List<GeoPoint> context) {
     double sum = 0.0;
     for (final GeoPoint to : context) {
-      sum += distanceKm(from, to);
+      sum += GreatCircle.distanceKm(from, to);
     }
     return sum / context.size();
-  }
-
-  /** The great-circle distance via the haversine formula. */
-  private double distanceKm(GeoPoint from, GeoPoint to) {
-    final double latDelta = Math.toRadians(to.latitude() - from.latitude());
-    final double lonDelta = Math.toRadians(to.longitude() - from.longitude());
-    final double a = Math.sin(latDelta / 2) * Math.sin(latDelta / 2)
-        + Math.cos(Math.toRadians(from.latitude())) * Math.cos(Math.toRadians(to.latitude()))
-        * Math.sin(lonDelta / 2) * Math.sin(lonDelta / 2);
-    final double bounded = Math.min(1.0, Math.max(0.0, a));
-    return 2 * EARTH_RADIUS_KM * Math.asin(Math.sqrt(bounded));
   }
 }
