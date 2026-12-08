@@ -304,11 +304,15 @@ class SafetensorsFileTest {
   }
 
   @Test
-  void testRejectsUnterminatedString(@TempDir Path dir) throws IOException {
+  void testNamesTheFileInAHeaderSyntaxError(@TempDir Path dir) throws IOException {
     final String header = "{\"w\":{\"dtype\":\"F32";
     final Path file = writeFile(dir, MODEL_FILE_NAME, header, new byte[0]);
 
-    assertThrows(InvalidFormatException.class, () -> SafetensorsFile.read(file));
+    final InvalidFormatException e =
+        assertThrows(InvalidFormatException.class, () -> SafetensorsFile.read(file));
+
+    assertEquals("Malformed safetensors header of " + file + " at offset 18: Unterminated string",
+        e.getMessage());
   }
 
   @Test
