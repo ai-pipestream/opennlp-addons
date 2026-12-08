@@ -321,6 +321,33 @@ class ModelDistillerTest {
   }
 
   /**
+   * Terms need the teacher's own segmentation, and a Unigram teacher segments through its trained
+   * SentencePiece file. Without that file the distillation fails before the teacher encodes
+   * anything, not after the whole vocabulary has run through it.
+   */
+  @Test
+  void testRejectsTermsWithoutTheSegmentationFileBeforeEncoding(@TempDir Path dir)
+      throws IOException {
+    final Path teacher = dir.resolve("teacher");
+    final List<String> vocabulary = DistillationFixtures.writeUnigramTeacher(teacher);
+    Files.delete(teacher.resolve(DistillationFixtures.SENTENCEPIECE_FILE));
+    final LookupTeacherEncoder encoder = new LookupTeacherEncoder(
+        DistillationFixtures.gaussianTable(vocabulary.size(), DIMENSION, 13));
+    FakeTeacherEncoderProvider.install(teacher, encoder);
+    final Path output = dir.resolve("output");
+    final ModelDistiller distiller = distiller(2, dir.resolve("scratch"));
+
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> distiller.distill(teacher, output, List.of("water")));
+
+    assertEquals("Teacher directory " + teacher + " has no trained SentencePiece file (one of "
+        + "sentencepiece.bpe.model, spiece.model, tokenizer.model); distilling terms needs the "
+        + "teacher's own segmentation", e.getMessage());
+    assertEquals(List.of(), encoder.batchSizes());
+    assertFalse(Files.exists(output));
+  }
+
+  /**
    * A teacher that fails part way is closed, its exception reaches the caller unchanged, and no
    * output directory is created.
    */
