@@ -423,9 +423,10 @@ results.sort(Comparator.comparingDouble(Scored::score).reversed());]]>
 		</para>
 		<para>
 			Build the index on one thread, call <code>freeze</code> once, then safely publish the
-			frozen index. Frozen indexes accept concurrent <code>topK</code> calls. Added vectors are
-			copied. Ids must be unique. Queries and indexed vectors must match the configured dimension
-			and contain finite values:
+			frozen index. Both implementations answer concurrent <code>topK</code> calls once frozen;
+			the interface itself leaves thread safety to each implementation.
+			<code>VectorIndexContractTest.testConcurrentQueriesReturnTheSameResults</code> checks that
+			eight threads answer the same queries as one thread does.
 		</para>
 		<programlisting language="java">
 			<![CDATA[
@@ -439,32 +440,135 @@ index.freeze();
 List<VectorIndex.Hit> hits = index.topK(model.embed("queen"), 5);]]>
 		</programlisting>
 		<para>
-			<code>VectorIndexUsageExampleTest</code> tests this listing. Choose
-			<code>FlatFloatIndex</code> for unquantized cosine scoring. A zero query returns no
-			results, and an indexed zero vector scores zero. A frozen, non-empty index can be
-			saved and reopened for queries. Saving replaces the index files in the selected directory:
+			<code>VectorIndexUsageExampleTest.testBuildFreezeSaveAndQuery</code> runs this listing and
+			the save and reload listing below. Choose <code>FlatFloatIndex</code> for unquantized
+			cosine scoring.
 		</para>
-		<programlisting language="java"><![CDATA[Path indexDirectory = Path.of("/path/to/index-directory");
+		<section xml:id="tools.embeddings.vector-index.contract">
+			<title>Ids, Vectors and Results</title>
+			<para>
+				<code>add</code> copies the vector, so changing the array afterwards does not change
+				the index. A vector must have the index's dimension and only finite values. An id must
+				not be blank, must not contain a carriage return or a line feed, must not contain a
+				surrogate that is not part of a pair, and must be unique within the index; these
+				rules keep every id writable as one line of a UTF-8 file. Ids are compared as
+				strings, so two spellings of the same text in different Unicode normalization forms
+				are two ids. A rejected <code>add</code> throws
+				<code>IllegalArgumentException</code> with a message that names the problem, for
+				example <code>id 'a' is already indexed</code>, and leaves the index unchanged.
+				<code>add</code> after <code>freeze</code>, and <code>topK</code> before it, throw
+				<code>IllegalStateException</code>.
+			</para>
+			<para>
+				<code>topK(query, k)</code> returns at most <code>k</code> hits, most similar first, and
+				every vector when <code>k</code> is larger than the index. <code>k</code> must be at
+				least 1, and the query must have the index's dimension and only finite values; it is
+				not modified. Hits with equal scores keep the order in which their vectors were added,
+				so the same index and query always return the same list. A zero query has no
+				direction and returns no hits, and an indexed zero vector scores zero. A nonzero vector
+				keeps its direction however small its values are, because norms are accumulated in
+				double precision. <code>VectorIndexContractTest</code> runs these rules against both
+				implementations, for example in <code>testAnInvalidAddIsRejectedAndChangesNothing</code>,
+				<code>testManyTiesBeyondKRetainInsertionOrder</code> and
+				<code>testSubnormalVectorsKeepTheirDirection</code>.
+			</para>
+			<para>
+				The interface has no delete or update operation, and an id cannot be added twice.
+				Rebuild an index when the collection changes.
+			</para>
+		</section>
+		<section xml:id="tools.embeddings.vector-index.accuracy">
+			<title>Quantized Scores</title>
+			<para>
+				<code>TurboQuantIndex.freeze</code> divides each vector by its norm and quantizes it as
+				described in <xref linkend="tools.embeddings.quantized.accuracy"/>. A query is
+				normalized and rotated once, and its score against a row is the cosine between the
+				query and the row as the quantized matrix decodes it, to float rounding. Ranking
+				errors therefore come from the quantization of the rows, not from the query.
+				<code>TurboQuantIndexTest.testScoresAreExactCosinesOfTheDecodedRows</code> checks every
+				score against a <code>FlatFloatIndex</code> over the decoded rows, and
+				<code>testRecallAgainstTheExactIndex</code> requires a recall at 10 against the exact
+				index of at least 0.85 at 4 bits and 0.6 at 2 bits on 100 random vectors of 64
+				dimensions.
+			</para>
+			<para>
+				A row of a quantized matrix holds at most <code>Integer.MAX_VALUE - 7</code> bits of
+				codes for its padded dimension, so <code>freeze</code> rejects a dimension above
+				2<superscript>28</superscript> at 4 bits, or above 2<superscript>29</superscript> at 2
+				or 3 bits, with an <code>IllegalArgumentException</code>.
+			</para>
+		</section>
+		<section xml:id="tools.embeddings.vector-index.memory">
+			<title>Capacity and Memory</title>
+			<para>
+				Freezing joins the added vectors into one float array, so an index holds at most
+				<code>(Integer.MAX_VALUE - 8) / dimension</code> vectors, about 5.6 million at 384
+				dimensions. <code>add</code> throws <code>IllegalStateException</code> once the index
+				is full, and the constructors reject a dimension above
+				<code>Integer.MAX_VALUE - 8</code>. <code>VectorBufferTest</code> checks the limit.
+			</para>
+			<para>
+				While building, either index keeps a float copy of every added vector, 4 bytes per
+				dimension. <code>freeze</code> copies them into one array, so it briefly needs at least
+				twice that. A frozen <code>FlatFloatIndex</code> keeps the 4 bytes per dimension and an
+				8-byte norm per vector. A frozen <code>TurboQuantIndex</code> releases the floats and
+				keeps the packed codes, an 8-byte scale and an 8-byte norm per vector.
+				<code>TurboQuantIndex.bytesPerVector()</code> reports that packed storage, including
+				dimension padding. A 300-dimensional vector at 4 bits uses 512 padded coordinates: 256
+				bytes of codes plus 16 bytes of metadata, or 272 bytes per vector.
+				<code>TurboQuantIndexTest.testBytesPerVectorMatchesFileGrowth</code> checks these sizes
+				against the written file. Ids, shared headers, the quantization grid, checksum files
+				and Java object overhead are excluded. Padding and metadata can exceed the coordinate
+				savings for small vectors.
+			</para>
+		</section>
+		<section xml:id="tools.embeddings.vector-index.files">
+			<title>Saving and Loading</title>
+			<para>
+				A frozen, non-empty index can be saved and reopened for queries. Saving creates the
+				directory when it is missing and replaces the index files in it:
+			</para>
+			<programlisting language="java"><![CDATA[Path indexDirectory = Path.of("/path/to/index-directory");
 index.write(indexDirectory);
 
 TurboQuantIndex loaded = TurboQuantIndex.read(indexDirectory);
 List<VectorIndex.Hit> savedHits = loaded.topK(model.embed("queen"), 5);
 double encodedBytesPerVector = loaded.bytesPerVector();]]></programlisting>
-		<para>
-			<code>FlatFloatIndex</code> also provides <code>write(Path)</code> and
-			<code>read(Path)</code>. The loaded index is frozen. A SHA-256 manifest detects changed
-			or mismatched vector and id files. Malformed or truncated index content causes
-			<code>InvalidFormatException</code>. The interface has no delete or update operation.
-			Rebuild an index when the collection changes.
-		</para>
-		<para>
-			<code>TurboQuantIndex.bytesPerVector()</code> reports packed coordinate storage,
-			including dimension padding, an 8-byte scale and an 8-byte norm. A 300-dimensional
-			vector at 4 bits uses 512 padded coordinates: 256 bytes of codes plus 16 bytes of
-			metadata, or 272 bytes per vector. Ids, shared headers, the quantization grid, checksum
-			files and Java object overhead are excluded. Padding and metadata can exceed the
-			coordinate savings for small vectors.
-		</para>
+			<para>
+				<code>FlatFloatIndex</code> also provides <code>write(Path)</code> and
+				<code>read(Path)</code>. The loaded index is frozen and returns the same hits as the
+				index that was saved. An index directory holds three files:
+			</para>
+			<itemizedlist>
+				<listitem>
+					<para><code>vectors.f32</code> for a <code>FlatFloatIndex</code>: the four ASCII
+					bytes <code>ONF1</code>, the dimension and the row count as big-endian 32-bit
+					integers, then every vector as big-endian 32-bit floats, row by row.
+					<code>vectors.onq</code> for a <code>TurboQuantIndex</code>: a quantized matrix in
+					the format of <xref linkend="tools.embeddings.quantized.format"/>.</para>
+				</listitem>
+				<listitem>
+					<para><code>ids.txt</code>: the ids in row order, UTF-8, each followed by a line
+					feed. Reading also accepts a carriage return and line feed.</para>
+				</listitem>
+				<listitem>
+					<para><code>manifest.sha256</code>: three ASCII lines, the format name
+					<code>OPENNLP-VECTOR-INDEX-1</code>, then <code>vectors=</code> and
+					<code>ids=</code>, each followed by the lower-case hexadecimal SHA-256 checksum of
+					that file.</para>
+				</listitem>
+			</itemizedlist>
+			<para>
+				The files are written under temporary names and moved into place, the manifest last,
+				so an interrupted save leaves either the old index or files that reading rejects.
+				Reading checks both checksums before it parses a file, so a changed or mismatched
+				vector or id file is rejected. Malformed or truncated content, a repeated or blank id,
+				and an id count that differs from the row count cause
+				<code>InvalidFormatException</code>. The same index writes the same bytes on every
+				platform. <code>FlatFloatIndexTest.testTheWrittenFilesFollowTheDocumentedLayout</code>
+				pins the bytes of a saved index.
+			</para>
+		</section>
 	</section>
 
 	<section xml:id="tools.embeddings.distill">

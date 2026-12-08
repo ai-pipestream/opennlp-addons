@@ -300,12 +300,16 @@ index.freeze();
 List<VectorIndex.Hit> hits = index.topK(model.embed("queen"), 5);
 ```
 
-A frozen, non-empty index can be written to a directory and loaded through the concrete class's `write(Path)` and `read(Path)` methods. The directory includes a SHA-256 manifest, so loading rejects a changed or mismatched vector or id file. Rebuild the index to add, replace, or remove a vector.
+Ids must be unique and not blank, and must not contain a carriage return, a line feed or an unpaired surrogate. `topK` returns at most `k` hits, most similar first; hits with equal scores keep the order in which their vectors were added. A zero query returns no hits, and an indexed zero vector scores zero. An index holds at most `(Integer.MAX_VALUE - 8) / dimension` vectors, because freezing joins them into one float array.
+
+A frozen, non-empty index can be written to a directory and loaded through the concrete class's `write(Path)` and `read(Path)` methods. The directory includes a SHA-256 manifest, so loading rejects a changed or mismatched vector or id file. The written files are the same on every platform. Rebuild the index to add, replace, or remove a vector.
 
 `TurboQuantIndex.bytesPerVector()` includes padded codes, an 8-byte scale and an 8-byte norm.
 At dimension 300 and width 4, this is 272 bytes per vector. Ids, shared headers and grid,
 checksum files and Java object overhead are excluded. For small vectors, padding and metadata
-can exceed the coordinate savings. The manual includes a tested save-and-reload example.
+can exceed the coordinate savings. The manual's Bounded In-Memory Vector Search section
+describes the file layout, memory use and quantized scores, and includes a tested
+save-and-reload example.
 
 ## Getting a model
 

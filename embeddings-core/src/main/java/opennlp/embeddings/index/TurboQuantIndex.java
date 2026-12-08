@@ -38,9 +38,12 @@ import opennlp.tools.util.java.Experimental;
  * After {@link #freeze()}, a safely published index answers concurrent
  * {@link #topK(float[], int)} calls from any number of threads.</p>
  *
+ * <p>It holds at most {@code (Integer.MAX_VALUE - 8) / dimension} vectors: while building, it
+ * keeps a float copy of each, and freezing joins them into one float array.</p>
+ *
  * <p>A frozen, non-empty index persists as a directory containing the quantized matrix
- * ({@value #VECTORS_FILE}), the ids in row order ({@value #IDS_FILE}), and a checksum manifest
- * ({@value #MANIFEST_FILE}); {@link #read(Path)} loads it back frozen.</p>
+ * ({@value #VECTORS_FILE}), the ids in row order ({@value #IDS_FILE}), and a SHA-256 checksum
+ * manifest ({@value #MANIFEST_FILE}); {@link #read(Path)} loads it back frozen.</p>
  *
  * <p>Warning: Experimental new feature; the API might change in a later release.</p>
  */
@@ -113,7 +116,11 @@ public final class TurboQuantIndex implements VectorIndex {
    * {@inheritDoc}
    *
    * <p>Freezing normalizes and quantizes every added vector; this is the index's one expensive
-   * step.</p>
+   * step. It releases the float copies of the vectors.</p>
+   *
+   * @throws IllegalArgumentException Thrown if the index holds a vector and its dimension is too
+   *     large to quantize at this bit width: above 2<sup>28</sup> at 4 bits, or above
+   *     2<sup>29</sup> at 2 or 3 bits.
    */
   @Override
   public void freeze() {

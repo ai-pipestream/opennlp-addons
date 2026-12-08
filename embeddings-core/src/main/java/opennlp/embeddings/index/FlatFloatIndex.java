@@ -42,10 +42,17 @@ import opennlp.tools.util.java.Experimental;
  * After {@link #freeze()}, a safely published index answers concurrent
  * {@link #topK(float[], int)} calls from any number of threads.</p>
  *
- * <p>A frozen index can be persisted: {@link #write(Path)} stores the full-precision
- * row-major floats ({@value #VECTORS_FILE}), the ids in row order ({@value #IDS_FILE}), and an
- * checksum manifest ({@value #MANIFEST_FILE}); {@link #read(Path)} loads them into a frozen
- * index with the same scores.</p>
+ * <p>A frozen index keeps 4 bytes per dimension and an 8-byte norm for each vector. It holds at
+ * most {@code (Integer.MAX_VALUE - 8) / dimension} vectors, the most one float array can
+ * hold.</p>
+ *
+ * <p>A frozen, non-empty index can be persisted: {@link #write(Path)} stores the
+ * full-precision row-major floats ({@value #VECTORS_FILE}), the ids in row order
+ * ({@value #IDS_FILE}), and a SHA-256 checksum manifest ({@value #MANIFEST_FILE});
+ * {@link #read(Path)} loads them into a frozen index with the same scores. Every file is the
+ * same on every platform: {@value #VECTORS_FILE} holds the ASCII bytes {@code ONF1}, the
+ * dimension and the row count as big-endian 32-bit integers, then the vectors as big-endian
+ * 32-bit floats, row by row.</p>
  *
  * <p>Warning: Experimental new feature; the API might change in a later release.</p>
  */
