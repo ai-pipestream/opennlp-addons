@@ -17,11 +17,13 @@
 
 package opennlp.tools.formats.glossary;
 
-import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InputStreamReader;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
 import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CharsetDecoder;
+import java.nio.charset.CoderResult;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -29,6 +31,7 @@ import java.util.List;
 
 import opennlp.tools.glossary.GlossaryEntry;
 import opennlp.tools.util.InvalidFormatException;
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.StringUtil;
 
 /**
@@ -43,8 +46,8 @@ import opennlp.tools.util.StringUtil;
  * mark is removed.</p>
  *
  * <p>Invalid UTF-8, malformed quoting, missing columns, and blank identifiers or terms
- * produce {@link InvalidFormatException}. Record errors include a line number.
- * Quoting is checked in headers and ignored columns as well as data fields.</p>
+ * produce {@link InvalidFormatException}, whose message names the physical line of the
+ * problem. Quoting is checked in headers and ignored columns as well as data fields.</p>
  *
  * <p>Configuration is immutable. Concurrent calls with separate streams are supported.</p>
  *
@@ -55,6 +58,7 @@ public final class CsvGlossaryReader implements GlossaryReader {
 
   private static final char QUOTE = '"';
   private static final char BYTE_ORDER_MARK = '\uFEFF';
+  // RFC 4180 ends records with CR and LF; other Unicode line separators are field data.
   private static final char LINE_FEED = '\n';
   private static final char CARRIAGE_RETURN = '\r';
 
@@ -92,29 +96,20 @@ public final class CsvGlossaryReader implements GlossaryReader {
   /** {@inheritDoc} */
   @Override
   public List<GlossaryEntry> read(InputStream in) throws IOException {
-    if (in == null) {
-      throw new IllegalArgumentException("in must not be null");
-    }
-    final BufferedReader reader = new BufferedReader(new InputStreamReader(in,
-        StandardCharsets.UTF_8.newDecoder()
-            .onMalformedInput(CodingErrorAction.REPORT)
-            .onUnmappableCharacter(CodingErrorAction.REPORT)));
-    try {
-      return readRecords(reader);
-    } catch (CharacterCodingException e) {
-      throw new InvalidFormatException("glossary content is not valid UTF-8", e);
-    }
+    ParamChecks.requireNonNullArg(in, "in");
+    return readRecords(new Utf8Input(in));
   }
 
   /**
-   * Parses decoded CSV records without closing the input.
+   * Parses CSV records without closing the input.
    *
-   * @param reader The decoded character stream.
+   * @param reader The decoded characters.
    * @return The entries in file order.
-   * @throws InvalidFormatException Thrown if a record has invalid quoting or fields.
+   * @throws InvalidFormatException Thrown if a record has invalid quoting or fields, or the
+   *         input is not valid UTF-8.
    * @throws IOException Thrown if reading fails.
    */
-  private List<GlossaryEntry> readRecords(BufferedReader reader) throws IOException {
+  private List<GlossaryEntry> readRecords(Utf8Input reader) throws IOException {
     final List<GlossaryEntry> entries = new ArrayList<>();
     final List<String> fields = new ArrayList<>();
     final StringBuilder field = new StringBuilder();
@@ -126,56 +121,60 @@ public final class CsvGlossaryReader implements GlossaryReader {
     int line = 1;
     int recordLine = 1;
 
-    int read = reader.read();
-    if (read == BYTE_ORDER_MARK) {
-      read = reader.read();
-    }
-    while (read >= 0) {
-      final char c = (char) read;
-      if (c == CARRIAGE_RETURN || (c == LINE_FEED && !previousCr)) {
-        line++;
+    try {
+      int read = reader.read();
+      if (read == BYTE_ORDER_MARK) {
+        read = reader.read();
       }
-      previousCr = c == CARRIAGE_RETURN;
-      if (inQuotes) {
-        if (c == QUOTE) {
-          final int next = reader.read();
-          if (next == QUOTE) {
-            field.append(QUOTE);
+      while (read >= 0) {
+        final char c = (char) read;
+        if (c == CARRIAGE_RETURN || (c == LINE_FEED && !previousCr)) {
+          line++;
+        }
+        previousCr = c == CARRIAGE_RETURN;
+        if (inQuotes) {
+          if (c == QUOTE) {
+            final int next = reader.read();
+            if (next == QUOTE) {
+              field.append(QUOTE);
+            } else {
+              inQuotes = false;
+              quoteClosed = true;
+              read = next;
+              continue;
+            }
           } else {
-            inQuotes = false;
-            quoteClosed = true;
-            read = next;
-            continue;
+            field.append(c);
           }
+        } else if (quoteClosed && c != delimiter && c != LINE_FEED && c != CARRIAGE_RETURN) {
+          throw new InvalidFormatException(
+              "unexpected character after closing quote on line " + line);
+        } else if (c == QUOTE) {
+          if (!field.isEmpty()) {
+            throw new InvalidFormatException("quote in unquoted field on line " + line);
+          }
+          inQuotes = true;
+          recordHasContent = true;
+        } else if (c == delimiter) {
+          fields.add(field.toString());
+          field.setLength(0);
+          quoteClosed = false;
+          recordHasContent = true;
+        } else if (c == LINE_FEED || c == CARRIAGE_RETURN) {
+          if (recordHasContent || !StringUtil.isUnicodeBlank(field)) {
+            headerPending = endRecord(fields, field, entries, recordLine, headerPending);
+          }
+          field.setLength(0);
+          recordHasContent = false;
+          quoteClosed = false;
+          recordLine = line;
         } else {
           field.append(c);
         }
-      } else if (quoteClosed && c != delimiter && c != LINE_FEED && c != CARRIAGE_RETURN) {
-        throw new InvalidFormatException(
-            "unexpected character after closing quote on line " + line);
-      } else if (c == QUOTE) {
-        if (!field.isEmpty()) {
-          throw new InvalidFormatException("quote in unquoted field on line " + line);
-        }
-        inQuotes = true;
-        recordHasContent = true;
-      } else if (c == delimiter) {
-        fields.add(field.toString());
-        field.setLength(0);
-        quoteClosed = false;
-        recordHasContent = true;
-      } else if (c == LINE_FEED || c == CARRIAGE_RETURN) {
-        if (recordHasContent || !StringUtil.isUnicodeBlank(field)) {
-          headerPending = endRecord(fields, field, entries, recordLine, headerPending);
-        }
-        field.setLength(0);
-        recordHasContent = false;
-        quoteClosed = false;
-        recordLine = line;
-      } else {
-        field.append(c);
+        read = reader.read();
       }
-      read = reader.read();
+    } catch (CharacterCodingException e) {
+      throw new InvalidFormatException("glossary content is not valid UTF-8 on line " + line, e);
     }
     if (inQuotes) {
       throw new InvalidFormatException(
@@ -225,6 +224,93 @@ public final class CsvGlossaryReader implements GlossaryReader {
       return false;
     } finally {
       fields.clear();
+    }
+  }
+
+  /**
+   * Decodes UTF-8 strictly, one character at a time. The characters before a malformed or
+   * truncated sequence are delivered before the error is raised, so that the reader knows
+   * the line that holds the sequence.
+   */
+  private static final class Utf8Input {
+
+    /** The size of the byte and character buffers. */
+    private static final int BUFFER_SIZE = 8192;
+
+    /** The encoded input, which this class does not close. */
+    private final InputStream in;
+
+    /** Reports, rather than replaces, malformed input. */
+    private final CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder()
+        .onMalformedInput(CodingErrorAction.REPORT)
+        .onUnmappableCharacter(CodingErrorAction.REPORT);
+
+    /** The bytes read but not yet decoded, ready to be read. */
+    private final ByteBuffer bytes = ByteBuffer.allocate(BUFFER_SIZE).flip();
+
+    /** The characters decoded but not yet delivered, ready to be read. */
+    private final CharBuffer chars = CharBuffer.allocate(BUFFER_SIZE).flip();
+
+    /** The decoding error to raise once the characters before it are delivered. */
+    private CoderResult error;
+
+    /** Whether the input stream is exhausted. */
+    private boolean endOfInput;
+
+    /**
+     * Wraps an input stream.
+     *
+     * @param in The UTF-8 encoded input.
+     */
+    private Utf8Input(InputStream in) {
+      this.in = in;
+    }
+
+    /**
+     * Reads the next UTF-16 character.
+     *
+     * @return The character, or {@code -1} at the end of the input.
+     * @throws CharacterCodingException Thrown if the next bytes are not valid UTF-8.
+     * @throws IOException Thrown if reading the input fails.
+     */
+    int read() throws IOException {
+      if (!chars.hasRemaining()) {
+        if (error == null) {
+          decode();
+        }
+        if (!chars.hasRemaining()) {
+          if (error != null) {
+            error.throwException();
+          }
+          return -1;
+        }
+      }
+      return chars.get();
+    }
+
+    /**
+     * Decodes at least one character, or up to the end of the input or the first error.
+     *
+     * @throws IOException Thrown if reading the input fails.
+     */
+    private void decode() throws IOException {
+      chars.clear();
+      CoderResult result = decoder.decode(bytes, chars, endOfInput);
+      while (result.isUnderflow() && chars.position() == 0 && !endOfInput) {
+        bytes.compact();
+        final int count = in.read(bytes.array(), bytes.position(), bytes.remaining());
+        if (count < 0) {
+          endOfInput = true;
+        } else {
+          bytes.position(bytes.position() + count);
+        }
+        bytes.flip();
+        result = decoder.decode(bytes, chars, endOfInput);
+      }
+      if (result.isError()) {
+        error = result;
+      }
+      chars.flip();
     }
   }
 }
