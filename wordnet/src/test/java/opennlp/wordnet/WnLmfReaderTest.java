@@ -196,6 +196,31 @@ public class WnLmfReaderTest {
         lexicon.related("mini-v1", WordNetRelation.DERIVATIONALLY_RELATED));
   }
 
+  /**
+   * Represents a sense relation that targets a synset, which WN-LMF allows for relations such
+   * as {@code domain_topic}, as a relation from the source sense's synset to that synset.
+   *
+   * @throws IOException If parsing fails.
+   */
+  @Test
+  void testSenseRelationToSynsetIsRepresentedAtSynsetLevel() throws IOException {
+    final LexicalKnowledgeBase lexicon = parse(wrap("""
+        <LexicalEntry id="t-bunt-v">
+          <Lemma writtenForm="bunt" partOfSpeech="v"/>
+          <Sense id="t-bunt-v-1" synset="t-v1">
+            <SenseRelation relType="domain_topic" target="t-n1"/>
+          </Sense>
+        </LexicalEntry>
+        <LexicalEntry id="t-baseball-n">
+          <Lemma writtenForm="baseball" partOfSpeech="n"/>
+          <Sense id="t-baseball-n-1" synset="t-n1"/>
+        </LexicalEntry>
+        <Synset id="t-v1" partOfSpeech="v"/>
+        <Synset id="t-n1" partOfSpeech="n"/>
+        """));
+    assertEquals(List.of("t-n1"), lexicon.related("t-v1", WordNetRelation.DOMAIN_TOPIC));
+  }
+
   @Test
   void testSatelliteNormalizesToAdjective() {
     final List<Synset> senses = fixture().lookup("large", WordNetPOS.ADJECTIVE);
