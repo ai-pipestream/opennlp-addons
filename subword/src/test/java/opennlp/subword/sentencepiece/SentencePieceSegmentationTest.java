@@ -180,4 +180,25 @@ class SentencePieceSegmentationTest {
         new SubwordPiece("#", 1, 1, 1),
         new SubwordPiece("a", 2, 2, 3)), tokenizer.encode("a#a"));
   }
+
+  /**
+   * A unigram model keeps its reserved pieces apart from the pieces it segments with, so a
+   * control piece and a normal piece may share their text, as the reference allows. The normal
+   * piece is matched in the text; {@code pieceToId} gives the control piece, as in the reference.
+   */
+  @Test
+  void testUnigramControlPieceMayShareItsTextWithANormalPiece() throws IOException {
+    final SentencePieceTokenizer tokenizer = new ModelProtoBuilder()
+        .piece("<unk>", 0, ModelProtoBuilder.UNKNOWN)
+        .piece("<s>", 0, ModelProtoBuilder.CONTROL)
+        .normal("<s>", -1)
+        .normal("a", -1)
+        .load();
+
+    assertEquals(List.of(
+        new SubwordPiece("\u2581", 0, 0, 0),
+        new SubwordPiece("a", 3, 0, 1),
+        new SubwordPiece("<s>", 2, 1, 4)), tokenizer.encode("a<s>"));
+    assertEquals(1, tokenizer.pieceToId("<s>"));
+  }
 }
