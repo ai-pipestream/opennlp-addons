@@ -286,4 +286,27 @@ public class PlaceProfilesEdgeCaseTest {
         List.of(neighbors.get(0).id(), neighbors.get(1).id()));
     Assertions.assertEquals(neighbors.get(0).similarity(), neighbors.get(1).similarity());
   }
+
+  /**
+   * Equal scores order identifiers by code point, also at the result limit: an identifier
+   * starting with the supplementary ideograph U+20BB7 follows one starting with U+FA11,
+   * although its UTF-16 surrogates sort before U+FA11.
+   *
+   * @throws IOException Thrown if the table cannot be loaded.
+   */
+  @Test
+  void testTiedIdentifiersRankByCodePoint() throws IOException {
+    final String supplementary = "\uD842\uDFB7-town";
+    final String compatibility = "\uFA11-town";
+    final PlaceProfiles profiles = load(String.join("\n",
+        "id\tm1\tm2",
+        "query\t4\t1",
+        supplementary + "\t1\t3",
+        compatibility + "\t1\t3",
+        "far\t9\t9",
+        ""));
+    Assertions.assertEquals(List.of(compatibility, supplementary, "far"),
+        profiles.mostSimilar("query", 3).stream().map(PlaceProfiles.Neighbor::id).toList());
+    Assertions.assertEquals(compatibility, profiles.mostSimilar("query", 1).getFirst().id());
+  }
 }
