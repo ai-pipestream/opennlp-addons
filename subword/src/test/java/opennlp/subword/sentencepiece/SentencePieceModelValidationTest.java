@@ -93,6 +93,22 @@ class SentencePieceModelValidationTest {
     assertEquals("The model defines no unknown piece.", e.getMessage());
   }
 
+  /**
+   * Verifies that a unigram model needs a piece to segment with: the reference refuses one whose
+   * pieces are all unknown or control pieces.
+   */
+  @Test
+  void testUnigramModelWithoutSegmentablePiecesIsRejected() {
+    final ModelProtoBuilder model = new ModelProtoBuilder()
+        .piece("<unk>", 0, ModelProtoBuilder.UNKNOWN)
+        .piece("<s>", 0, ModelProtoBuilder.CONTROL);
+
+    final InvalidFormatException e = assertThrows(InvalidFormatException.class, model::load);
+
+    assertEquals("The unigram model defines no piece of the normal, user-defined or unused type.",
+        e.getMessage());
+  }
+
   @Test
   void testMalformedPrecompiledCharsMapIsRejected() {
     // The normalizer spec contains a truncated precompiled character map.
