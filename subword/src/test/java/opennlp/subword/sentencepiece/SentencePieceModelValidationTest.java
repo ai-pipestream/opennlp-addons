@@ -31,6 +31,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import opennlp.tools.tokenize.SubwordPiece;
 import opennlp.tools.util.InvalidFormatException;
@@ -255,13 +257,17 @@ class SentencePieceModelValidationTest {
     assertEquals("The model data is malformed at byte 52: varint exceeds 64 bits.", error.getMessage());
   }
 
-  @Test
-  void testRejectsNonAsciiHexadecimalBytePiece() {
+  /**
+   * Verifies that a byte piece must be spelled as the reference writes it: {@code <0x}, two
+   * ASCII digits or upper-case letters, then {@code >}. The reference refuses lower-case digits.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"<0x\uff26F>", "<0xff>", "<0xfF>", "<0XFF>", "<0xFFF>", "<0xF>"})
+  void testRejectsBytePieceNotSpelledAsTheReferenceWritesIt(String piece) {
     final InvalidFormatException error = assertThrows(InvalidFormatException.class,
-        () -> SentencePieceTokenizer.load(new ByteArrayInputStream(
-            byteFallbackModel("<0x\uff26F>"))));
+        () -> SentencePieceTokenizer.load(new ByteArrayInputStream(byteFallbackModel(piece))));
 
-    assertEquals("The byte piece '<0x\uff26F>' is invalid.", error.getMessage());
+    assertEquals("The byte piece '" + piece + "' is invalid.", error.getMessage());
   }
 
   /**
