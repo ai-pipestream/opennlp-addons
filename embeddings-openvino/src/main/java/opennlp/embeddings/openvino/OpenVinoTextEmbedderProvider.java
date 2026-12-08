@@ -229,7 +229,26 @@ public final class OpenVinoTextEmbedderProvider implements TextEmbedderProvider 
     final EmbedderSettings settings = settings(spec);
     final WordpieceVocabulary vocabulary =
         WordpieceVocabulary.load(settings.vocabulary(), settings.lowerCase());
-    final OpenVinoLibrary library = OpenVinoLibrary.load(locateLibrary(settings.libraryDir()));
+    return open(OpenVinoLibrary.load(locateLibrary(settings.libraryDir())), model, vocabulary,
+        settings);
+  }
+
+  /**
+   * Compiles a model with loaded bindings and maps the failures to those of
+   * {@link #create(ProviderSpec)}.
+   *
+   * @param library The OpenVINO bindings.
+   * @param model The model file.
+   * @param vocabulary The vocabulary.
+   * @param settings The options.
+   * @return The embedder.
+   * @throws InvalidFormatException Thrown if the model does not have the inputs and outputs of a
+   *     sentence-transformers model, naming the model.
+   * @throws IOException Thrown if an OpenVINO call fails, naming the model, the device and the
+   *     call.
+   */
+  static TextEmbedder open(final OpenVinoLibrary library, final Path model,
+      final WordpieceVocabulary vocabulary, final EmbedderSettings settings) throws IOException {
     try {
       return OpenVinoTextEmbedder.open(library, model, vocabulary, settings);
     } catch (final InvalidFormatException e) {

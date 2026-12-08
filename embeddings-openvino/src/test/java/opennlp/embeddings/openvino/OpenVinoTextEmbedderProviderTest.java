@@ -22,6 +22,7 @@ import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
@@ -32,11 +33,13 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import opennlp.dl.vectors.OnnxTextEmbedderProvider;
 import opennlp.tools.embeddings.TextEmbedderProvider;
+import opennlp.tools.util.InvalidFormatException;
 import opennlp.tools.util.ext.ProviderSpec;
 import opennlp.tools.util.ext.Providers;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -221,5 +224,34 @@ class OpenVinoTextEmbedderProviderTest {
     final IOException e = assertThrows(IOException.class,
         () -> unavailable(dir).create(spec(model, "vocabulary", "absent.txt")));
     assertEquals(NoSuchFileException.class, e.getClass());
+  }
+
+  @Test
+  void aFailedOpenVinoCallNamesTheModelTheDeviceAndTheCall() {
+    final FakeOpenVino fake = FakeOpenVino.bert(4);
+    fake.fail("ov_core_compile_model_from_file", FakeOpenVino.GENERAL_ERROR, "no such device");
+    final IOException e = assertThrows(IOException.class, () -> OpenVinoTextEmbedderProvider.open(
+        fake.library(), FakeOpenVino.MODEL, FakeOpenVino.VOCABULARY,
+        FakeOpenVino.settings(Pooling.MEAN, true, 512, PaddingStrategy.AUTO)));
+    assertEquals("Cannot load the model model.onnx on the OpenVINO device CPU: "
+        + "ov_core_compile_model_from_file failed with status -1 (GENERAL_ERROR): no such device",
+        e.getMessage());
+    assertInstanceOf(IllegalStateException.class, e.getCause());
+    fake.verifyAndClose();
+  }
+
+  @Test
+  void aModelThatIsNotASentenceEncoderIsNamed() {
+    final FakeOpenVino fake = new FakeOpenVino(
+        List.of(FakeOpenVino.port("attention_mask", FakeOpenVino.I64, -1, -1)),
+        List.of(FakeOpenVino.port("last_hidden_state", FakeOpenVino.F32, -1, -1, 4)));
+    final InvalidFormatException e = assertThrows(InvalidFormatException.class,
+        () -> OpenVinoTextEmbedderProvider.open(fake.library(), FakeOpenVino.MODEL,
+            FakeOpenVino.VOCABULARY,
+            FakeOpenVino.settings(Pooling.MEAN, true, 512, PaddingStrategy.AUTO)));
+    assertEquals("Cannot use the model model.onnx: The model has no input_ids input",
+        e.getMessage());
+    assertInstanceOf(InvalidFormatException.class, e.getCause());
+    fake.verifyAndClose();
   }
 }

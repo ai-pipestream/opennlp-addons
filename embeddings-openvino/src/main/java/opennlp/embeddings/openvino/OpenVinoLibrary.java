@@ -251,23 +251,35 @@ final class OpenVinoLibrary {
           lookup(companion);
         }
       }
-      final SymbolLookup symbols = lookup(absolute);
-      final Linker linker = Linker.nativeLinker();
-      final Map<String, MethodHandle> handles = new HashMap<>();
-      for (final Map.Entry<String, Function> entry : FUNCTIONS.entrySet()) {
-        final Function function = entry.getValue();
-        final MemorySegment address = symbols.find(function.symbol()).orElseThrow(
-            () -> new IOException("The OpenVINO C library " + absolute + " has no function "
-                + function.symbol()));
-        handles.put(entry.getKey(), function.firstVariadic() == NOT_VARIADIC
-            ? linker.downcallHandle(address, function.descriptor())
-            : linker.downcallHandle(address, function.descriptor(),
-                Linker.Option.firstVariadicArg(function.firstVariadic())));
-      }
-      final OpenVinoLibrary library = new OpenVinoLibrary(absolute, Map.copyOf(handles));
+      final OpenVinoLibrary library = bind(absolute, lookup(absolute));
       LOADED.put(absolute, library);
       return library;
     }
+  }
+
+  /**
+   * Binds the functions this class calls to the symbols of a library that is already loaded.
+   * {@link #load(Path)} calls it for the OpenVINO C library; the tests call it for a stand-in.
+   *
+   * @param file The library file, reported by {@link #file()} and in messages.
+   * @param symbols The symbols of the library.
+   * @return The bindings.
+   * @throws IOException Thrown if a function is missing.
+   */
+  static OpenVinoLibrary bind(final Path file, final SymbolLookup symbols) throws IOException {
+    final Linker linker = Linker.nativeLinker();
+    final Map<String, MethodHandle> handles = new HashMap<>();
+    for (final Map.Entry<String, Function> entry : FUNCTIONS.entrySet()) {
+      final Function function = entry.getValue();
+      final MemorySegment address = symbols.find(function.symbol()).orElseThrow(
+          () -> new IOException("The OpenVINO C library " + file + " has no function "
+              + function.symbol()));
+      handles.put(entry.getKey(), function.firstVariadic() == NOT_VARIADIC
+          ? linker.downcallHandle(address, function.descriptor())
+          : linker.downcallHandle(address, function.descriptor(),
+              Linker.Option.firstVariadicArg(function.firstVariadic())));
+    }
+    return new OpenVinoLibrary(file, Map.copyOf(handles));
   }
 
   /**
