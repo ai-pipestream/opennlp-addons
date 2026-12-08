@@ -392,7 +392,8 @@ public final class PlaceProfiles {
   }
 
   /**
-   * Checks whether a place is profiled.
+   * Checks whether a place is profiled. Identifiers are compared exactly as loaded, without
+   * trimming, case mapping or Unicode normalization; the same holds for every query.
    *
    * @param id The place identifier. Must not be {@code null}.
    * @return {@code true} if the table lists the place.
@@ -410,7 +411,8 @@ public final class PlaceProfiles {
    * @param otherId The second place identifier. Must not be {@code null} and must be
    *                listed.
    * @return The finite cosine similarity in {@code [-1, 1]}, or zero when either
-   *         profile equals the column means for all metrics.
+   *         profile equals the column means for all metrics. Otherwise a place scores
+   *         exactly one against itself and against a place with the same measurements.
    * @throws IllegalArgumentException Thrown if an identifier is {@code null} or not
    *         listed.
    */
@@ -490,10 +492,10 @@ public final class PlaceProfiles {
   /**
    * Computes cosine for profiles rescaled to a largest absolute component of one, so both
    * squared norms lie between one and the number of metrics. Identical profiles score
-   * exactly one and opposite profiles exactly minus one: their dot product and squared norms
-   * are equal in magnitude, and the square root of a correctly rounded binary square is the
-   * value itself. Zero profiles return zero. Rounding at either endpoint is limited to
-   * [-1, 1].
+   * exactly one, and profiles that are exact negatives exactly minus one: their dot product
+   * and squared norms are equal in magnitude, and the square root of a correctly rounded
+   * binary square is the value itself. Zero profiles return zero. Rounding at either
+   * endpoint is limited to [-1, 1].
    *
    * @param a The first vector.
    * @param b The second vector, of the same length as {@code a}.
