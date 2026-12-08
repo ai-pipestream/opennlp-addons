@@ -78,6 +78,12 @@ public class FeedforwardPOSModel {
   /** Initial allocation limit when reading vector values. */
   private static final int READ_BUFFER_SIZE = 4096;
 
+  /**
+   * The longest symbol the binary format stores, in bytes of the modified UTF-8 that
+   * {@link DataOutputStream#writeUTF(String)} writes.
+   */
+  static final int MAX_SYMBOL_BYTES = 65535;
+
   /** The row marker of a word without a stored pretrained vector; scores as zeros. */
   static final int NO_VECTOR = -1;
 
@@ -472,6 +478,34 @@ public class FeedforwardPOSModel {
       return null;
     }
     return word.startsWith("*") ? word : StringUtil.toLowerCase(word);
+  }
+
+  /**
+   * Tells whether the binary format can store a symbol. Modified UTF-8 takes one byte
+   * for U+0001 to U+007F, two bytes for U+0000 and U+0080 to U+07FF, and three bytes
+   * for every other UTF-16 unit, so a supplementary character takes six bytes as two
+   * surrogates. The count therefore runs over UTF-16 units, not code points.
+   *
+   * @param symbol The symbol. Must not be {@code null}.
+   * @return {@code true} if the encoded symbol takes at most {@link #MAX_SYMBOL_BYTES}
+   *         bytes.
+   */
+  static boolean isStorable(String symbol) {
+    if (symbol.length() > MAX_SYMBOL_BYTES) {
+      return false;
+    }
+    int bytes = 0;
+    for (int i = 0; i < symbol.length(); i++) {
+      final char c = symbol.charAt(i);
+      if (c >= 0x0001 && c <= 0x007F) {
+        bytes += 1;
+      } else if (c <= 0x07FF) {
+        bytes += 2;
+      } else {
+        bytes += 3;
+      }
+    }
+    return bytes <= MAX_SYMBOL_BYTES;
   }
 
   /**

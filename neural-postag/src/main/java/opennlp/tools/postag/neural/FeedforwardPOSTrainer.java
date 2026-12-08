@@ -40,7 +40,9 @@ import opennlp.tools.util.StringUtil;
  * cross-entropy loss, cube activation, and inverted dropout on the hidden layer.
  *
  * <p>Words and suffixes below their frequency cutoffs share learned unknown embeddings;
- * positions outside the sentence share a learned padding embedding. Training is
+ * positions outside the sentence share a learned padding embedding. A word whose
+ * modified UTF-8 encoding takes more than 65535 bytes, the longest symbol the model
+ * format stores, is treated like a word below the cutoff and gets no stored vector. Training is
  * deterministic for a fixed {@link Settings#seed()} on a given platform and JVM.
  * {@link Math#exp(double)}, {@link Math#sqrt(double)} and {@link Math#log(double)}
  * can produce small numerical differences between platforms.</p>
@@ -148,7 +150,8 @@ public final class FeedforwardPOSTrainer {
 
   /**
    * Trains with pretrained vectors for normalized training words. The source is called
-   * once per distinct normalized word; {@code null} means no vector. Training copies
+   * once per distinct normalized word the model format can store; {@code null} means no
+   * vector. Training copies
    * the vectors without updating them and stores them in the model.
    *
    * @param samples The training samples. Must not be {@code null}.
@@ -180,8 +183,9 @@ public final class FeedforwardPOSTrainer {
    *                    {@code null}; must return vectors of one consistent positive
    *                    length, only finite components, and a vector for at least one training word.
    * @param lexicon Additional words to store vectors for, normalized like the training
-   *                words. Must not be {@code null} or contain {@code null}; words the
-   *                source has no vector for are skipped.
+   *                words. Must not be {@code null} or contain {@code null}; empty words,
+   *                words too long for the model format and words the source has no
+   *                vector for are skipped.
    * @return A trained model with pretrained vectors.
    * @throws IOException Thrown if reading the samples fails.
    * @throws IllegalArgumentException Thrown if a parameter is {@code null}, the
@@ -300,7 +304,8 @@ public final class FeedforwardPOSTrainer {
       wordIds.put(special, row++);
     }
     for (final Map.Entry<String, Integer> entry : wordCounts.entrySet()) {
-      if (entry.getValue() >= settings.wordCutoff() && !wordIds.containsKey(entry.getKey())) {
+      if (entry.getValue() >= settings.wordCutoff() && !wordIds.containsKey(entry.getKey())
+          && FeedforwardPOSModel.isStorable(entry.getKey())) {
         wordIds.put(entry.getKey(), row++);
       }
     }
@@ -337,6 +342,9 @@ public final class FeedforwardPOSTrainer {
     final List<float[]> pretrainedVectors = new ArrayList<>();
     if (wordVectors != null) {
       for (final String word : wordCounts.keySet()) {
+        if (!FeedforwardPOSModel.isStorable(word)) {
+          continue;
+        }
         final float[] vector = wordVectors.apply(word);
         if (vector == null) {
           continue;
@@ -355,7 +363,8 @@ public final class FeedforwardPOSTrainer {
             throw new IllegalArgumentException("lexicon must not contain null");
           }
           final String word = FeedforwardPOSModel.normalize(entry.toString());
-          if (word.isEmpty() || pretrainedIds.containsKey(word)) {
+          if (word.isEmpty() || pretrainedIds.containsKey(word)
+              || !FeedforwardPOSModel.isStorable(word)) {
             continue;
           }
           final float[] vector = wordVectors.apply(word);
