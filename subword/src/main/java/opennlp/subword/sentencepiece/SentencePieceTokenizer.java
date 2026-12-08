@@ -131,7 +131,9 @@ public final class SentencePieceTokenizer implements SubwordTokenizer, OffsetAwa
     };
 
     // Splits the vocabulary the way the reference does: pieces of the normal, user-defined, and
-    // unused types participate in segmentation, all others are reserved ids.
+    // unused types participate in segmentation, all others are reserved ids. A unigram model keeps
+    // the two in separate maps, so a reserved piece may share its text with a segmenting one; a
+    // BPE model keeps every piece in one map.
     mainPieces = new HashMap<>(count * 2);
     reservedPieces = new HashMap<>();
     final List<String> userDefined = new ArrayList<>();
@@ -158,10 +160,9 @@ public final class SentencePieceTokenizer implements SubwordTokenizer, OffsetAwa
           types[i] == TYPE_NORMAL || types[i] == TYPE_USER_DEFINED || types[i] == TYPE_UNUSED;
       final Map<String, Integer> target =
           isMain || algorithm == Algorithm.BPE ? mainPieces : reservedPieces;
-      if (mainPieces.containsKey(piece) || reservedPieces.containsKey(piece)) {
+      if (target.putIfAbsent(piece, i) != null) {
         throw new InvalidFormatException(PieceTrie.duplicatePiece(piece).getMessage());
       }
-      target.put(piece, i);
       switch (types[i]) {
         case TYPE_NORMAL -> minScore = Math.min(minScore, scores[i]);
         case TYPE_USER_DEFINED -> userDefined.add(piece);
