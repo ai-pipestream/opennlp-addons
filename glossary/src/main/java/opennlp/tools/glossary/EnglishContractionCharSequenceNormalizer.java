@@ -21,6 +21,7 @@ import java.io.Serial;
 import java.util.Arrays;
 
 import opennlp.tools.tokenize.uax29.WordSegmenter;
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.StringUtil;
 import opennlp.tools.util.normalizer.AlignedText;
 import opennlp.tools.util.normalizer.Alignment;
@@ -39,7 +40,10 @@ import opennlp.tools.util.normalizer.OffsetAwareNormalizer;
  * expanded.</p>
  *
  * <p>Ambiguous {@code 's}, {@code 'd}, and {@code ain't} forms remain unchanged.
- * This English-specific step is not included in the default normalization chain.</p>
+ * This English-specific step is not included in the default normalization chain.
+ * Contractions are recognized in ASCII letters, the spelling of the English words they
+ * stand for, in any letter case; fold fullwidth or other compatibility forms with NFKC
+ * first.</p>
  *
  * <p>With {@link #normalizeAligned(CharSequence)}, a span covering all expanded words
  * maps back to the complete original contraction, including its apostrophe.</p>
@@ -53,9 +57,6 @@ public final class EnglishContractionCharSequenceNormalizer implements OffsetAwa
 
   /** Replacement suffix for an unambiguous negative contraction. */
   private static final String NOT_SUFFIX = " not";
-
-  /** Validation message shared by both normalization entry points. */
-  private static final String TEXT_NULL_MESSAGE = "text must not be null";
 
   /** Auxiliary stems that form an unambiguous negative contraction with {@code n't}. */
   private static final String[] NEGATIVE_STEMS = {
@@ -95,9 +96,7 @@ public final class EnglishContractionCharSequenceNormalizer implements OffsetAwa
   /** {@inheritDoc} */
   @Override
   public CharSequence normalize(CharSequence text) {
-    if (text == null) {
-      throw new IllegalArgumentException(TEXT_NULL_MESSAGE);
-    }
+    ParamChecks.requireNonNullArg(text, "text");
     final Contraction first = nextContraction(text, 0);
     if (first == null) {
       return text;
@@ -123,9 +122,7 @@ public final class EnglishContractionCharSequenceNormalizer implements OffsetAwa
   /** {@inheritDoc} */
   @Override
   public AlignedText normalizeAligned(CharSequence text) {
-    if (text == null) {
-      throw new IllegalArgumentException(TEXT_NULL_MESSAGE);
-    }
+    ParamChecks.requireNonNullArg(text, "text");
     final String original = text.toString();
     final StringBuilder normalized = new StringBuilder(original.length() + 8);
     final Alignment.Builder alignment = new Alignment.Builder(original.length());
@@ -291,7 +288,7 @@ public final class EnglishContractionCharSequenceNormalizer implements OffsetAwa
    */
   private int asciiWordStart(CharSequence text, int from) {
     int start = from;
-    while (start > 0 && isAsciiLetter(text.charAt(start - 1))) {
+    while (start > 0 && StringUtil.isAsciiLetter(text.charAt(start - 1))) {
       start--;
     }
     return start;
@@ -306,7 +303,7 @@ public final class EnglishContractionCharSequenceNormalizer implements OffsetAwa
    */
   private int asciiWordEnd(CharSequence text, int from) {
     int end = from;
-    while (end < text.length() && isAsciiLetter(text.charAt(end))) {
+    while (end < text.length() && StringUtil.isAsciiLetter(text.charAt(end))) {
       end++;
     }
     return end;
@@ -323,16 +320,6 @@ public final class EnglishContractionCharSequenceNormalizer implements OffsetAwa
   }
 
   /**
-   * Checks whether a character is an ASCII letter.
-   *
-   * @param value The character to inspect.
-   * @return {@code true} for {@code A-Z} or {@code a-z}.
-   */
-  private boolean isAsciiLetter(char value) {
-    return value >= 'A' && value <= 'Z' || value >= 'a' && value <= 'z';
-  }
-
-  /**
    * Checks whether all ASCII letters in a word are uppercase.
    *
    * @param text The source text.
@@ -342,8 +329,7 @@ public final class EnglishContractionCharSequenceNormalizer implements OffsetAwa
    */
   private boolean isAllUpperAscii(CharSequence text, int start, int end) {
     for (int i = start; i < end; i++) {
-      final char value = text.charAt(i);
-      if (value >= 'a' && value <= 'z') {
+      if (StringUtil.isAsciiLowerCase(text.charAt(i))) {
         return false;
       }
     }
@@ -374,7 +360,7 @@ public final class EnglishContractionCharSequenceNormalizer implements OffsetAwa
     if (isAllUpperAscii(text, start, end)) {
       return StringUtil.toUpperCase(lower);
     }
-    if (text.charAt(start) >= 'A' && text.charAt(start) <= 'Z') {
+    if (Character.isUpperCase(text.charAt(start))) {
       return Character.toUpperCase(lower.charAt(0)) + lower.substring(1);
     }
     return lower;

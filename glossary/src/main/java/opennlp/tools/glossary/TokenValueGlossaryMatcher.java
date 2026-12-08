@@ -62,9 +62,6 @@ public final class TokenValueGlossaryMatcher {
   /** The name of the token list argument in messages. */
   private static final String TOKENS = "tokens";
 
-  /** The registered entries in registration order. */
-  private final List<GlossaryEntry> entries;
-
   /** How term values and token values are compared, code point by code point. */
   private final CaseComparison caseComparison;
 
@@ -88,17 +85,11 @@ public final class TokenValueGlossaryMatcher {
    */
   public TokenValueGlossaryMatcher(Collection<GlossaryEntry> glossary,
       Function<String, List<String>> termValues, boolean ignoreCase) {
-    ParamChecks.requireNonEmpty(glossary, "glossary");
-    for (final GlossaryEntry entry : glossary) {
-      if (entry == null) {
-        throw new IllegalArgumentException("glossary must not contain null entries");
-      }
-    }
+    final GlossaryMatchSelection selection = new GlossaryMatchSelection(glossary);
     ParamChecks.requireNonNullArg(termValues, "termValues");
-    this.entries = List.copyOf(glossary);
     this.caseComparison = CaseComparison.of(ignoreCase);
-    final List<List<String>> patterns = new ArrayList<>(entries.size());
-    for (final GlossaryEntry entry : entries) {
+    final List<List<String>> patterns = new ArrayList<>(selection.entries().size());
+    for (final GlossaryEntry entry : selection.entries()) {
       final List<String> values = termValues.apply(entry.term());
       if (values == null || values.isEmpty()) {
         throw new IllegalArgumentException(
@@ -114,7 +105,7 @@ public final class TokenValueGlossaryMatcher {
       }
       patterns.add(pattern);
     }
-    this.automaton = new TokenPhraseAutomaton(patterns);
+    this.automaton = new TokenPhraseAutomaton(patterns, selection);
   }
 
   /**
@@ -150,6 +141,6 @@ public final class TokenValueGlossaryMatcher {
         spans.add(token.span());
       }
     }
-    return automaton.match(values, spans, entries);
+    return automaton.match(values, spans);
   }
 }

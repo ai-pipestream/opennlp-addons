@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.Span;
 import opennlp.tools.util.StringUtil;
 import opennlp.tools.util.normalizer.AlignedText;
@@ -61,9 +62,6 @@ import opennlp.tools.util.normalizer.TermAnalyzer;
  * @since 3.0.0
  */
 public final class TermAnalyzingGlossaryMatcher implements GlossaryMatcher {
-
-  /** The registered entries in registration order; raw hits index into this list. */
-  private final List<GlossaryEntry> entries;
 
   /** The analyzer that tokenizes and normalizes both glossary terms and input text. */
   private final TermAnalyzer analyzer;
@@ -126,29 +124,19 @@ public final class TermAnalyzingGlossaryMatcher implements GlossaryMatcher {
   private TermAnalyzingGlossaryMatcher(Collection<GlossaryEntry> glossary,
       TermAnalyzer analyzer, OffsetAwareNormalizer preTokenizerNormalizer,
       boolean requirePreTokenizerNormalizer) {
-    if (glossary == null || glossary.isEmpty()) {
-      throw new IllegalArgumentException("glossary must not be null or empty");
-    }
-    if (analyzer == null) {
-      throw new IllegalArgumentException("analyzer must not be null");
-    }
+    final GlossaryMatchSelection selection = new GlossaryMatchSelection(glossary);
+    ParamChecks.requireNonNullArg(analyzer, "analyzer");
     if (analyzer.dimensions().contains(Dimension.LEMMA)) {
       throw new IllegalArgumentException("analyzer must not configure Dimension.LEMMA:"
           + " lemmas need part-of-speech tags, which analyze(CharSequence) cannot supply");
     }
-    if (requirePreTokenizerNormalizer && preTokenizerNormalizer == null) {
-      throw new IllegalArgumentException("preTokenizerNormalizer must not be null");
+    if (requirePreTokenizerNormalizer) {
+      ParamChecks.requireNonNullArg(preTokenizerNormalizer, "preTokenizerNormalizer");
     }
-    for (final GlossaryEntry entry : glossary) {
-      if (entry == null) {
-        throw new IllegalArgumentException("glossary must not contain null entries");
-      }
-    }
-    this.entries = List.copyOf(glossary);
     this.analyzer = analyzer;
     this.preTokenizerNormalizer = preTokenizerNormalizer;
-    final List<List<String>> patterns = new ArrayList<>(entries.size());
-    for (final GlossaryEntry entry : entries) {
+    final List<List<String>> patterns = new ArrayList<>(selection.entries().size());
+    for (final GlossaryEntry entry : selection.entries()) {
       final List<String> tokens = normalizedTokens(entry.term());
       if (tokens.isEmpty()) {
         throw new IllegalArgumentException(
@@ -157,7 +145,7 @@ public final class TermAnalyzingGlossaryMatcher implements GlossaryMatcher {
       }
       patterns.add(tokens);
     }
-    this.automaton = new TokenPhraseAutomaton(patterns);
+    this.automaton = new TokenPhraseAutomaton(patterns, selection);
   }
 
   /**
@@ -165,9 +153,7 @@ public final class TermAnalyzingGlossaryMatcher implements GlossaryMatcher {
    */
   @Override
   public List<GlossaryMatch> match(CharSequence text) {
-    if (text == null) {
-      throw new IllegalArgumentException("text must not be null");
-    }
+    ParamChecks.requireNonNullArg(text, "text");
     final AlignedText aligned = preTokenizerNormalizer == null
         ? null : preTokenizerNormalizer.normalizeAligned(text);
     final CharSequence analysisText = aligned == null ? text : aligned.normalized();
@@ -184,7 +170,7 @@ public final class TermAnalyzingGlossaryMatcher implements GlossaryMatcher {
             : aligned.toOriginalSpan(term.span().getStart(), term.span().getEnd()));
       }
     }
-    return automaton.match(values, spans, entries);
+    return automaton.match(values, spans);
   }
 
   /**

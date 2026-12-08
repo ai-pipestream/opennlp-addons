@@ -48,6 +48,9 @@ public final class GlossaryAnnotator implements DocumentAnnotator {
   public static final LayerKey<GlossaryMatch> GLOSSARY =
       Layers.key("glossary", GlossaryMatch.class);
 
+  /** The name of the matcher argument in messages. */
+  private static final String MATCHER = "matcher";
+
   /** Produces the hits this annotator records as a layer. */
   private final Function<Document, List<GlossaryMatch>> matcher;
 
@@ -61,9 +64,7 @@ public final class GlossaryAnnotator implements DocumentAnnotator {
    * @throws IllegalArgumentException Thrown if {@code matcher} is {@code null}.
    */
   public GlossaryAnnotator(GlossaryMatcher matcher) {
-    if (matcher == null) {
-      throw new IllegalArgumentException("matcher must not be null");
-    }
+    ParamChecks.requireNonNullArg(matcher, MATCHER);
     this.matcher = document -> matcher.match(document.text());
     this.requires = Set.of();
   }
@@ -78,7 +79,7 @@ public final class GlossaryAnnotator implements DocumentAnnotator {
    *         {@code null}.
    */
   public GlossaryAnnotator(TokenValueGlossaryMatcher matcher, LayerKey<String> valueLayer) {
-    ParamChecks.requireNonNullArg(matcher, "matcher");
+    ParamChecks.requireNonNullArg(matcher, MATCHER);
     ParamChecks.requireNonNullArg(valueLayer, "valueLayer");
     this.matcher = document -> {
       DocumentAnnotators.requireLayers(document, valueLayer);
@@ -95,9 +96,7 @@ public final class GlossaryAnnotator implements DocumentAnnotator {
    */
   @Override
   public Document annotate(Document document) {
-    if (document == null) {
-      throw new IllegalArgumentException("document must not be null");
-    }
+    ParamChecks.requireNonNullArg(document, "document");
     if (document.layers().contains(GLOSSARY)) {
       throw new IllegalArgumentException("layer is already present: " + GLOSSARY);
     }

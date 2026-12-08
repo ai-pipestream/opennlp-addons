@@ -21,6 +21,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
 
+import org.junit.jupiter.api.function.Executable;
+
 import opennlp.tools.document.Annotation;
 import opennlp.tools.stemmer.snowball.SnowballStemmer;
 import opennlp.tools.stemmer.snowball.SnowballStemmerFactory;
@@ -28,8 +30,20 @@ import opennlp.tools.util.Span;
 import opennlp.tools.util.StringUtil;
 import opennlp.tools.util.normalizer.TermAnalyzer;
 
-/** Shared analyzer and token fixtures for glossary tests. */
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+/** Shared analyzer, token, and argument check fixtures for glossary tests. */
 final class GlossaryTestSupport {
+
+  /** The message for a missing or empty glossary. */
+  static final String GLOSSARY_EMPTY = "glossary must not be null or empty";
+
+  /** The message for a glossary holding {@code null}. */
+  static final String GLOSSARY_NULL_ENTRY = "glossary must not contain null entries";
+
+  /** The message for missing input text. */
+  static final String TEXT_NULL = "text must not be null";
 
   /** Splits a registered term on Unicode whitespace and lower-cases each word. */
   static final Function<String, List<String>> WORDS = term -> {
@@ -54,6 +68,16 @@ final class GlossaryTestSupport {
         .caseFold()
         .stem(new SnowballStemmerFactory(SnowballStemmer.ALGORITHM.ENGLISH))
         .build();
+  }
+
+  /**
+   * Asserts that a call throws {@link IllegalArgumentException} with a message.
+   *
+   * @param message The expected message.
+   * @param call The call to run.
+   */
+  static void assertRejected(String message, Executable call) {
+    assertEquals(message, assertThrows(IllegalArgumentException.class, call).getMessage());
   }
 
   /**

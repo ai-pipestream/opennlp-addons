@@ -17,8 +17,8 @@
 
 package opennlp.tools.glossary;
 
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.Span;
-import opennlp.tools.util.StringUtil;
 
 /**
  * One glossary hit in a text: the {@link Span} it covers in the original text, the
@@ -44,15 +44,9 @@ public record GlossaryMatch(Span span, String id, String term) {
    *         {@code id} or {@code term} is {@code null} or blank.
    */
   public GlossaryMatch {
-    if (span == null) {
-      throw new IllegalArgumentException("span must not be null");
-    }
-    if (StringUtil.isUnicodeBlank(id)) {
-      throw new IllegalArgumentException("id must not be null or blank");
-    }
-    if (StringUtil.isUnicodeBlank(term)) {
-      throw new IllegalArgumentException("term must not be null or blank");
-    }
+    ParamChecks.requireNonNullArg(span, "span");
+    ParamChecks.requireNonBlank(id, "id");
+    ParamChecks.requireNonBlank(term, "term");
   }
 
 }

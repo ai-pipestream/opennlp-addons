@@ -32,6 +32,7 @@ import opennlp.tools.document.Layers;
 import opennlp.tools.util.Span;
 import opennlp.tools.util.normalizer.TermAnalyzer;
 
+import static opennlp.tools.glossary.GlossaryTestSupport.assertRejected;
 import static opennlp.tools.glossary.GlossaryTestSupport.englishStemmingAnalyzer;
 
 /** Tests glossary annotation and document layer validation. */
@@ -39,6 +40,10 @@ public class GlossaryAnnotatorTest {
 
   /** City entry used in document layer tests. */
   private static final GlossaryEntry NEW_YORK_CITY = new GlossaryEntry("Q60", "New York City");
+
+  /** The message for a document that already holds the glossary layer. */
+  private static final String DUPLICATE_LAYER =
+      "layer is already present: " + GlossaryAnnotator.GLOSSARY;
 
   /**
    * Builds an annotator for {@link #NEW_YORK_CITY}.
@@ -94,7 +99,7 @@ public class GlossaryAnnotatorTest {
 
     final Document once = annotator.annotate(Document.of("New York City"));
     Assertions.assertEquals(1, once.get(GlossaryAnnotator.GLOSSARY).size());
-    Assertions.assertThrows(IllegalArgumentException.class, () -> annotator.annotate(once));
+    assertRejected(DUPLICATE_LAYER, () -> annotator.annotate(once));
   }
 
   /**
@@ -109,7 +114,7 @@ public class GlossaryAnnotatorTest {
     final GlossaryAnnotator annotator = new GlossaryAnnotator(input -> {
       throw new AssertionError("matcher must not run for a duplicate output layer");
     });
-    Assertions.assertThrows(IllegalArgumentException.class, () -> annotator.annotate(document));
+    assertRejected(DUPLICATE_LAYER, () -> annotator.annotate(document));
   }
 
   /**
@@ -117,9 +122,9 @@ public class GlossaryAnnotatorTest {
    */
   @Test
   void testInvalidArguments() {
-    Assertions.assertThrows(IllegalArgumentException.class, () -> new GlossaryAnnotator(null));
+    assertRejected("matcher must not be null", () -> new GlossaryAnnotator(null));
     final GlossaryAnnotator annotator = annotator(false);
-    Assertions.assertThrows(IllegalArgumentException.class, () -> annotator.annotate(null));
+    assertRejected("document must not be null", () -> annotator.annotate(null));
   }
 
   /** Checks the pipeline input and output layer declarations. */
@@ -167,7 +172,7 @@ public class GlossaryAnnotatorTest {
 
     final Document once = exact.annotate(Document.of("New York City"));
     Assertions.assertEquals(1, once.get(GlossaryAnnotator.GLOSSARY).size());
-    Assertions.assertThrows(IllegalArgumentException.class, () -> inflected.annotate(once));
+    assertRejected(DUPLICATE_LAYER, () -> inflected.annotate(once));
   }
 
   /**

@@ -28,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 
 import opennlp.tools.tokenize.uax29.WordSegmenter;
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.Span;
 import opennlp.tools.util.StringUtil;
 import opennlp.tools.util.normalizer.AlignedText;
@@ -76,12 +77,12 @@ public final class AhoCorasickGlossaryMatcher implements GlossaryMatcher {
   /** The index of the automaton's root state, from which every scan starts. */
   private static final int ROOT = 0;
 
-  /** The registered entries in registration order; raw hits index into this list. */
-  private final List<GlossaryEntry> entries;
+  /** The registered entries, and the selection among the hits on them. */
+  private final GlossaryMatchSelection selection;
 
   /**
-   * The term length in chars of each entry as stored in the automaton, aligned with
-   * {@link #entries} by index. A hit start in scan coordinates is the hit end minus this
+   * The term length in chars of each entry as stored in the automaton, by registration
+   * index. A hit start in scan coordinates is the hit end minus this
    * length. When a normalizer is present, the length is that of the normalized pattern.
    */
   private final int[] termLengths;
@@ -107,7 +108,7 @@ public final class AhoCorasickGlossaryMatcher implements GlossaryMatcher {
   /** The failure function: per state, the state to fall back to on a code point miss. */
   private final int[] fail;
 
-  /** Per state, the indexes into {@link #entries} of the terms that end at that state. */
+  /** Per state, the registration indexes of the terms that end at that state. */
   private final int[][] outputs;
 
   /**
@@ -162,18 +163,11 @@ public final class AhoCorasickGlossaryMatcher implements GlossaryMatcher {
    */
   private AhoCorasickGlossaryMatcher(Collection<GlossaryEntry> glossary, boolean ignoreCase,
       OffsetAwareNormalizer normalizer, boolean requireNormalizer) {
-    if (glossary == null || glossary.isEmpty()) {
-      throw new IllegalArgumentException("glossary must not be null or empty");
+    this.selection = new GlossaryMatchSelection(glossary);
+    if (requireNormalizer) {
+      ParamChecks.requireNonNullArg(normalizer, "normalizer");
     }
-    if (requireNormalizer && normalizer == null) {
-      throw new IllegalArgumentException("normalizer must not be null");
-    }
-    for (final GlossaryEntry entry : glossary) {
-      if (entry == null) {
-        throw new IllegalArgumentException("glossary must not contain null entries");
-      }
-    }
-    this.entries = List.copyOf(glossary);
+    final List<GlossaryEntry> entries = selection.entries();
     this.caseComparison = CaseComparison.of(ignoreCase);
     this.normalizer = normalizer;
     this.termLengths = new int[entries.size()];
@@ -252,9 +246,7 @@ public final class AhoCorasickGlossaryMatcher implements GlossaryMatcher {
    */
   @Override
   public List<GlossaryMatch> match(CharSequence text) {
-    if (text == null) {
-      throw new IllegalArgumentException("text must not be null");
-    }
+    ParamChecks.requireNonNullArg(text, "text");
     final CharSequence scanText;
     final AlignedText aligned;
     if (normalizer != null) {
@@ -454,16 +446,14 @@ public final class AhoCorasickGlossaryMatcher implements GlossaryMatcher {
   }
 
   /**
-   * Checks the ASCII classes that UAX&#160;#29 joins into words.
+   * Checks the ASCII classes that UAX&#160;#29 joins into words: ALetter, Numeric, and the
+   * ExtendNumLet low line.
    *
    * @param value The character to classify.
    * @return {@code true} for an ASCII letter, digit, or connector underscore.
    */
   private boolean isAsciiWordCharacter(char value) {
-    return value >= 'A' && value <= 'Z'
-        || value >= 'a' && value <= 'z'
-        || value >= '0' && value <= '9'
-        || value == '_';
+    return StringUtil.isAsciiLetter(value) || StringUtil.isAsciiDigit(value) || value == '_';
   }
 
   /**
@@ -494,6 +484,6 @@ public final class AhoCorasickGlossaryMatcher implements GlossaryMatcher {
       }
       return Integer.compare(a[2], b[2]);
     });
-    return GlossaryMatchSelection.select(hits, entries);
+    return selection.select(hits);
   }
 }

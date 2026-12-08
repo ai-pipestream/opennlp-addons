@@ -160,7 +160,8 @@ public class CsvGlossaryReaderTest {
   void testTooFewColumnsFailsWithLineNumber() {
     final InvalidFormatException ex = Assertions.assertThrows(InvalidFormatException.class,
         () -> new CsvGlossaryReader().read(utf8("Q1,hot dog\nQ2\n")));
-    Assertions.assertTrue(ex.getMessage().contains("line 2"), ex.getMessage());
+    Assertions.assertEquals("expected at least an id and a term column on line 2, found 1 column(s)",
+        ex.getMessage());
   }
 
   /** Reports blank identifiers and terms with the record's line number. */
@@ -168,11 +169,11 @@ public class CsvGlossaryReaderTest {
   void testBlankIdOrTermFailsWithLineNumber() {
     final InvalidFormatException blankId = Assertions.assertThrows(InvalidFormatException.class,
         () -> new CsvGlossaryReader().read(utf8(" ,hot dog\n")));
-    Assertions.assertTrue(blankId.getMessage().contains("line 1"), blankId.getMessage());
+    Assertions.assertEquals("blank id on line 1", blankId.getMessage());
 
     final InvalidFormatException blankTerm = Assertions.assertThrows(InvalidFormatException.class,
         () -> new CsvGlossaryReader().read(utf8("Q1,hot dog\nQ2,\"\"\n")));
-    Assertions.assertTrue(blankTerm.getMessage().contains("line 2"), blankTerm.getMessage());
+    Assertions.assertEquals("blank term on line 2", blankTerm.getMessage());
   }
 
   /**
@@ -189,11 +190,11 @@ public class CsvGlossaryReaderTest {
       final InvalidFormatException blankId = Assertions.assertThrows(
           InvalidFormatException.class,
           () -> new CsvGlossaryReader().read(utf8("\u0085,hot dog\n")));
-      Assertions.assertTrue(blankId.getMessage().contains("line 1"), blankId.getMessage());
+      Assertions.assertEquals("blank id on line 1", blankId.getMessage());
       final InvalidFormatException blankTerm = Assertions.assertThrows(
           InvalidFormatException.class,
           () -> new CsvGlossaryReader().read(utf8("Q1,hot dog\nQ2,\u0085\n")));
-      Assertions.assertTrue(blankTerm.getMessage().contains("line 2"), blankTerm.getMessage());
+      Assertions.assertEquals("blank term on line 2", blankTerm.getMessage());
     } finally {
       WhitespaceMode.setActive(previous);
     }
@@ -202,8 +203,10 @@ public class CsvGlossaryReaderTest {
   /** Rejects an unclosed quoted field. */
   @Test
   void testUnclosedQuoteFailsLoud() {
-    Assertions.assertThrows(InvalidFormatException.class,
-        () -> new CsvGlossaryReader().read(utf8("Q1,\"never closed\n")));
+    final InvalidFormatException ex = Assertions.assertThrows(InvalidFormatException.class,
+        () -> new CsvGlossaryReader().read(utf8("Q0,valid\nQ1,\"never closed\n")));
+    Assertions.assertEquals("unclosed quoted field in record starting on line 2",
+        ex.getMessage());
   }
 
   /**
@@ -217,16 +220,26 @@ public class CsvGlossaryReaderTest {
     Assertions.assertTrue(new CsvGlossaryReader(',', true).read(utf8("id,term\n")).isEmpty());
   }
 
-  /** Rejects invalid delimiters and a null input stream. */
+  /**
+   * Rejects a delimiter that would make records ambiguous.
+   *
+   * @param delimiter The invalid delimiter.
+   */
+  @ParameterizedTest
+  @ValueSource(chars = {'"', '\n', '\r'})
+  void testInvalidDelimiter(char delimiter) {
+    final IllegalArgumentException ex = Assertions.assertThrows(IllegalArgumentException.class,
+        () -> new CsvGlossaryReader(delimiter, false));
+    Assertions.assertEquals("delimiter must not be the quote character or a line break",
+        ex.getMessage());
+  }
+
+  /** Rejects a null input stream. */
   @Test
-  void testInvalidArguments() {
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> new CsvGlossaryReader('"', false));
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> new CsvGlossaryReader('\n', false));
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> new CsvGlossaryReader('\r', false));
+  void testNullInput() {
     final CsvGlossaryReader reader = new CsvGlossaryReader();
-    Assertions.assertThrows(IllegalArgumentException.class, () -> reader.read(null));
+    final IllegalArgumentException ex = Assertions.assertThrows(IllegalArgumentException.class,
+        () -> reader.read(null));
+    Assertions.assertEquals("in must not be null", ex.getMessage());
   }
 }

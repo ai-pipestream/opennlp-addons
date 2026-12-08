@@ -35,6 +35,10 @@ import opennlp.tools.util.normalizer.CharSequenceNormalizer;
 import opennlp.tools.util.normalizer.Dimension;
 import opennlp.tools.util.normalizer.TermAnalyzer;
 
+import static opennlp.tools.glossary.GlossaryTestSupport.GLOSSARY_EMPTY;
+import static opennlp.tools.glossary.GlossaryTestSupport.GLOSSARY_NULL_ENTRY;
+import static opennlp.tools.glossary.GlossaryTestSupport.TEXT_NULL;
+import static opennlp.tools.glossary.GlossaryTestSupport.assertRejected;
 import static opennlp.tools.glossary.GlossaryTestSupport.englishStemmingAnalyzer;
 
 /**
@@ -166,7 +170,7 @@ public class TermAnalyzingGlossaryMatcherTest {
         List.of(new GlossaryEntry("FOOD", "hot dog")), englishStemmingAnalyzer());
     Assertions.assertTrue(matcher.match("").isEmpty());
     Assertions.assertTrue(matcher.match("nothing tasty here").isEmpty());
-    Assertions.assertThrows(IllegalArgumentException.class, () -> matcher.match(null));
+    assertRejected(TEXT_NULL, () -> matcher.match(null));
   }
 
   /**
@@ -175,15 +179,15 @@ public class TermAnalyzingGlossaryMatcherTest {
   @Test
   void testInvalidConstructorArguments() {
     final TermAnalyzer analyzer = englishStemmingAnalyzer();
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> new TermAnalyzingGlossaryMatcher(null, analyzer));
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> new TermAnalyzingGlossaryMatcher(List.of(), analyzer));
-    Assertions.assertThrows(IllegalArgumentException.class,
+    final List<GlossaryEntry> glossary = List.of(new GlossaryEntry("FOOD", "hot dog"));
+    assertRejected(GLOSSARY_EMPTY, () -> new TermAnalyzingGlossaryMatcher(null, analyzer));
+    assertRejected(GLOSSARY_EMPTY, () -> new TermAnalyzingGlossaryMatcher(List.of(), analyzer));
+    assertRejected(GLOSSARY_NULL_ENTRY,
         () -> new TermAnalyzingGlossaryMatcher(Collections.singletonList(null), analyzer));
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> new TermAnalyzingGlossaryMatcher(
-            List.of(new GlossaryEntry("FOOD", "hot dog")), null));
+    assertRejected("analyzer must not be null",
+        () -> new TermAnalyzingGlossaryMatcher(glossary, null));
+    assertRejected("analyzer must not be null", () -> new TermAnalyzingGlossaryMatcher(
+        glossary, null, EnglishContractionCharSequenceNormalizer.getInstance()));
   }
 
   /**
@@ -245,11 +249,10 @@ public class TermAnalyzingGlossaryMatcherTest {
         })
         .build();
 
-    final IllegalArgumentException ex = Assertions.assertThrows(
-        IllegalArgumentException.class,
+    assertRejected("analyzer must not configure Dimension.LEMMA: lemmas need part-of-speech"
+        + " tags, which analyze(CharSequence) cannot supply",
         () -> new TermAnalyzingGlossaryMatcher(
             List.of(new GlossaryEntry("FOOD", "hot dog")), lemmatizing));
-    Assertions.assertTrue(ex.getMessage().contains("LEMMA"), ex.getMessage());
   }
 
   /**
@@ -265,10 +268,11 @@ public class TermAnalyzingGlossaryMatcherTest {
         .stem(new SnowballStemmerFactory(SnowballStemmer.ALGORITHM.ENGLISH))
         .build();
 
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejected("glossary term token must not normalize to blank: \"zap\" in \"zap\"",
         () -> new TermAnalyzingGlossaryMatcher(
             List.of(new GlossaryEntry("Z", "zap")), blanking));
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejected(
+        "glossary term token must not normalize to blank: \"zap\" in \"hot zap dog\"",
         () -> new TermAnalyzingGlossaryMatcher(
             List.of(new GlossaryEntry("Z2", "hot zap dog")), blanking));
 
@@ -299,7 +303,8 @@ public class TermAnalyzingGlossaryMatcherTest {
     final WhitespaceMode previous = WhitespaceMode.current();
     try {
       WhitespaceMode.setActive(WhitespaceMode.LEGACY);
-      Assertions.assertThrows(IllegalArgumentException.class,
+      assertRejected(
+          "glossary term token must not normalize to blank: \"zap\" in \"hot zap dog\"",
           () -> new TermAnalyzingGlossaryMatcher(
               List.of(new GlossaryEntry("Z", "hot zap dog")), blanking));
       final TermAnalyzingGlossaryMatcher matcher = new TermAnalyzingGlossaryMatcher(
@@ -372,7 +377,7 @@ public class TermAnalyzingGlossaryMatcherTest {
   /** The explicit pre-tokenization normalizer is required on the three-argument path. */
   @Test
   void testRejectsNullPreTokenizationNormalizer() {
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejected("preTokenizerNormalizer must not be null",
         () -> new TermAnalyzingGlossaryMatcher(
             List.of(new GlossaryEntry("TERM", "term")), englishStemmingAnalyzer(), null));
   }

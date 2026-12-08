@@ -39,8 +39,9 @@ public class TbxGlossaryReaderStructureTest {
   /** A namespaced metadata attribute cannot supply the term-entry identifier. */
   @Test
   void testNamespacedIdDoesNotReplaceEntryId() {
-    assertThrows(InvalidFormatException.class,
-        () -> new TbxGlossaryReader("en").read(input("meta:id=\"META\"")));
+    assertEquals("term entry must have a nonblank id attribute on line 1, column 73",
+        assertThrows(InvalidFormatException.class,
+            () -> new TbxGlossaryReader("en").read(input("meta:id=\"META\""))).getMessage());
   }
 
   /**
@@ -139,8 +140,10 @@ public class TbxGlossaryReaderStructureTest {
   /** XML inside ignored metadata must still be well formed. */
   @Test
   void testMalformedIgnoredContentRejected() {
-    assertThrows(InvalidFormatException.class, () -> new TbxGlossaryReader("en")
-        .read(utf8("<tbx><tbxHeader><note></tbxHeader></tbx>")));
+    assertEquals("malformed TBX content on line 1, column 25: The element type \"note\" must be"
+        + " terminated by the matching end-tag \"</note>\".",
+        assertThrows(InvalidFormatException.class, () -> new TbxGlossaryReader("en")
+            .read(utf8("<tbx><tbxHeader><note></tbxHeader></tbx>"))).getMessage());
   }
 
   /**
@@ -165,8 +168,11 @@ public class TbxGlossaryReaderStructureTest {
   /** An unrelated XML vocabulary cannot identify itself as TBX by its local root name. */
   @Test
   void testUnsupportedRootNamespaceRejected() {
-    assertThrows(InvalidFormatException.class, () -> new TbxGlossaryReader("en")
-        .read(utf8("<tbx xmlns='urn:unrelated'><text><body/></text></tbx>")));
+    assertEquals("expected a TBX martif or tbx root element, found: {urn:unrelated}tbx"
+        + " on line 1, column 28", assertThrows(InvalidFormatException.class,
+            () -> new TbxGlossaryReader("en")
+                .read(utf8("<tbx xmlns='urn:unrelated'><text><body/></text></tbx>")))
+        .getMessage());
   }
 
   /**

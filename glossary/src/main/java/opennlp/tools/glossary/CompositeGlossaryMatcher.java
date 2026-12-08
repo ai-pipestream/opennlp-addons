@@ -20,6 +20,7 @@ package opennlp.tools.glossary;
 import java.util.ArrayList;
 import java.util.List;
 
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.Span;
 
 /**
@@ -55,9 +56,7 @@ public final class CompositeGlossaryMatcher implements GlossaryMatcher {
    *         empty, or contains {@code null}.
    */
   public CompositeGlossaryMatcher(List<GlossaryMatcher> matchers) {
-    if (matchers == null || matchers.isEmpty()) {
-      throw new IllegalArgumentException("matchers must not be null or empty");
-    }
+    ParamChecks.requireNonEmpty(matchers, "matchers");
     for (final GlossaryMatcher matcher : matchers) {
       if (matcher == null) {
         throw new IllegalArgumentException("matchers must not contain null elements");
@@ -71,9 +70,7 @@ public final class CompositeGlossaryMatcher implements GlossaryMatcher {
    */
   @Override
   public List<GlossaryMatch> match(CharSequence text) {
-    if (text == null) {
-      throw new IllegalArgumentException("text must not be null");
-    }
+    ParamChecks.requireNonNullArg(text, "text");
     List<GlossaryMatch> accepted = new ArrayList<>();
     for (final GlossaryMatcher matcher : matchers) {
       final List<GlossaryMatch> candidates = matcher.match(text);

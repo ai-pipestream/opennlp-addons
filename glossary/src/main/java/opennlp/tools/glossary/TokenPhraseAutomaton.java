@@ -31,8 +31,8 @@ import opennlp.tools.util.Span;
  * analyzed tokens rather than characters.
  *
  * <p>Each pattern is a sequence of token values. A scan reports every pattern that ends
- * at each token, and {@link #select(List, List)} keeps the hits by earliest start,
- * longest source span, greatest token count, then registration order.</p>
+ * at each token and keeps the hits by earliest start, longest source span, greatest token
+ * count, then registration order.</p>
  *
  * <p>The automaton is built at construction and never changes, so a scan may run
  * concurrently with other scans.</p>
@@ -44,6 +44,9 @@ final class TokenPhraseAutomaton {
 
   /** The index of the automaton's root state, from which every scan starts. */
   private static final int ROOT = 0;
+
+  /** The registered entries the patterns stand for, and the selection among their hits. */
+  private final GlossaryMatchSelection selection;
 
   /** The token count of each pattern, by registration index. */
   private final int[] patternLengths;
@@ -62,8 +65,10 @@ final class TokenPhraseAutomaton {
    *
    * @param patterns The token value sequences, by registration index. Each must hold at
    *                 least one value. When two patterns are equal, the first one wins.
+   * @param selection The registered entries, aligned with {@code patterns} by index.
    */
-  TokenPhraseAutomaton(List<List<String>> patterns) {
+  TokenPhraseAutomaton(List<List<String>> patterns, GlossaryMatchSelection selection) {
+    this.selection = selection;
     this.patternLengths = new int[patterns.size()];
     this.transitions = new ArrayList<>();
     transitions.add(new HashMap<>());
@@ -119,12 +124,10 @@ final class TokenPhraseAutomaton {
    *
    * @param values The token values in text order.
    * @param spans The source span of each token, aligned with {@code values}.
-   * @param entries The glossary entries, by registration index.
    * @return The accepted matches in text order. Each covers the source text from its
    *         first token's start to its last token's end.
    */
-  List<GlossaryMatch> match(List<String> values, List<Span> spans,
-      List<GlossaryEntry> entries) {
+  List<GlossaryMatch> match(List<String> values, List<Span> spans) {
     final List<int[]> hits = new ArrayList<>();
     int state = ROOT;
     for (int i = 0; i < values.size(); i++) {
@@ -135,7 +138,19 @@ final class TokenPhraseAutomaton {
             pattern, patternLengths[pattern]});
       }
     }
-    return select(hits, entries);
+    hits.sort((a, b) -> {
+      if (a[0] != b[0]) {
+        return Integer.compare(a[0], b[0]);
+      }
+      if (a[1] != b[1]) {
+        return Integer.compare(b[1], a[1]);
+      }
+      if (a[3] != b[3]) {
+        return Integer.compare(b[3], a[3]);
+      }
+      return Integer.compare(a[2], b[2]);
+    });
+    return selection.select(hits);
   }
 
   /**
@@ -152,29 +167,5 @@ final class TokenPhraseAutomaton {
       next = transitions.get(state).get(token);
     }
     return next == null ? ROOT : next;
-  }
-
-  /**
-   * Selects matches by earliest start, longest source span, greatest token count,
-   * then registration order.
-   *
-   * @param hits The raw hits as {@code {start, end, pattern, tokenLength}} tuples.
-   * @param entries The glossary entries, by registration index.
-   * @return The accepted matches in text order.
-   */
-  private static List<GlossaryMatch> select(List<int[]> hits, List<GlossaryEntry> entries) {
-    hits.sort((a, b) -> {
-      if (a[0] != b[0]) {
-        return Integer.compare(a[0], b[0]);
-      }
-      if (a[1] != b[1]) {
-        return Integer.compare(b[1], a[1]);
-      }
-      if (a[3] != b[3]) {
-        return Integer.compare(b[3], a[3]);
-      }
-      return Integer.compare(a[2], b[2]);
-    });
-    return GlossaryMatchSelection.select(hits, entries);
   }
 }

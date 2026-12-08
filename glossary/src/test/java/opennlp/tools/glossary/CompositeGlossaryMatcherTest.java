@@ -28,6 +28,8 @@ import org.junit.jupiter.params.provider.CsvSource;
 
 import opennlp.tools.util.Span;
 
+import static opennlp.tools.glossary.GlossaryTestSupport.TEXT_NULL;
+import static opennlp.tools.glossary.GlossaryTestSupport.assertRejected;
 import static opennlp.tools.glossary.GlossaryTestSupport.englishStemmingAnalyzer;
 
 /**
@@ -267,11 +269,10 @@ public class CompositeGlossaryMatcherTest {
    */
   @Test
   void testInvalidConstructorArguments() {
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> new CompositeGlossaryMatcher(null));
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejected("matchers must not be null or empty", () -> new CompositeGlossaryMatcher(null));
+    assertRejected("matchers must not be null or empty",
         () -> new CompositeGlossaryMatcher(List.of()));
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejected("matchers must not contain null elements",
         () -> new CompositeGlossaryMatcher(Collections.singletonList(null)));
   }
 
@@ -282,8 +283,7 @@ public class CompositeGlossaryMatcherTest {
   void testNullTextThrows() {
     final CompositeGlossaryMatcher composite = new CompositeGlossaryMatcher(
         List.of(text -> List.of()));
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> composite.match(null));
+    assertRejected(TEXT_NULL, () -> composite.match(null));
   }
 
   /**

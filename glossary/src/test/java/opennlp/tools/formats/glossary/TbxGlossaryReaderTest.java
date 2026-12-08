@@ -29,6 +29,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import opennlp.tools.glossary.GlossaryEntry;
 import opennlp.tools.util.InvalidFormatException;
@@ -199,8 +201,11 @@ public class TbxGlossaryReaderTest {
         + "</langSet></termEntry>"
         + "</body></text></martif>";
 
-    Assertions.assertThrows(InvalidFormatException.class, () -> new TbxGlossaryReader("en")
-        .read(new ByteArrayInputStream(doc.getBytes(StandardCharsets.UTF_8))));
+    final InvalidFormatException ex = Assertions.assertThrows(InvalidFormatException.class,
+        () -> new TbxGlossaryReader("en")
+            .read(new ByteArrayInputStream(doc.getBytes(StandardCharsets.UTF_8))));
+    Assertions.assertEquals("external entity declarations are not supported: xxe"
+        + " on line 1, column 89", ex.getMessage());
   }
 
   /** Rejects a term entry without an identifier, naming the entry's location. */
@@ -273,12 +278,16 @@ public class TbxGlossaryReaderTest {
     final WhitespaceMode previous = WhitespaceMode.current();
     try {
       WhitespaceMode.setActive(WhitespaceMode.LEGACY);
-      Assertions.assertThrows(IllegalArgumentException.class,
-          () -> new TbxGlossaryReader("\u0085"));
-      Assertions.assertThrows(InvalidFormatException.class, () -> new TbxGlossaryReader("en")
-          .read(new ByteArrayInputStream(blankId.getBytes(StandardCharsets.UTF_8))));
-      Assertions.assertThrows(InvalidFormatException.class, () -> new TbxGlossaryReader("en")
-          .read(new ByteArrayInputStream(blankTerm.getBytes(StandardCharsets.UTF_8))));
+      Assertions.assertEquals("languageTag must not be null or blank", Assertions.assertThrows(
+          IllegalArgumentException.class, () -> new TbxGlossaryReader("\u0085")).getMessage());
+      Assertions.assertEquals("term entry must have a nonblank id attribute on line 1, column 71",
+          Assertions.assertThrows(InvalidFormatException.class, () -> new TbxGlossaryReader("en")
+              .read(new ByteArrayInputStream(blankId.getBytes(StandardCharsets.UTF_8))))
+              .getMessage());
+      Assertions.assertEquals("blank term in entry \"c1\" on line 1, column 106",
+          Assertions.assertThrows(InvalidFormatException.class, () -> new TbxGlossaryReader("en")
+              .read(new ByteArrayInputStream(blankTerm.getBytes(StandardCharsets.UTF_8))))
+              .getMessage());
     } finally {
       WhitespaceMode.setActive(previous);
     }
@@ -290,8 +299,11 @@ public class TbxGlossaryReaderTest {
     final String doc = "<?xml version=\"1.0\"?><martif type=\"TBX\"><text><body>"
         + "<termEntry id=\"c1\"><langSet xml:lang=\"en\"><tig><term>cut off";
 
-    Assertions.assertThrows(InvalidFormatException.class, () -> new TbxGlossaryReader("en")
-        .read(new ByteArrayInputStream(doc.getBytes(StandardCharsets.UTF_8))));
+    final InvalidFormatException ex = Assertions.assertThrows(InvalidFormatException.class,
+        () -> new TbxGlossaryReader("en")
+            .read(new ByteArrayInputStream(doc.getBytes(StandardCharsets.UTF_8))));
+    Assertions.assertEquals("malformed TBX content on line 1, column 113: XML document structures must"
+        + " start and end within the same entity.", ex.getMessage());
   }
 
   /** Rejects an unsupported root element. */
@@ -307,13 +319,26 @@ public class TbxGlossaryReaderTest {
         ex.getMessage());
   }
 
-  /** Rejects missing language tags and a null input stream. */
+  /**
+   * Rejects a missing or blank language tag.
+   *
+   * @param languageTag The invalid tag.
+   */
+  @ParameterizedTest
+  @NullAndEmptySource
+  @ValueSource(strings = {" ", "\u3000"})
+  void testInvalidLanguageTag(String languageTag) {
+    final IllegalArgumentException ex = Assertions.assertThrows(IllegalArgumentException.class,
+        () -> new TbxGlossaryReader(languageTag));
+    Assertions.assertEquals("languageTag must not be null or blank", ex.getMessage());
+  }
+
+  /** Rejects a null input stream. */
   @Test
-  void testInvalidArguments() {
-    Assertions.assertThrows(IllegalArgumentException.class, () -> new TbxGlossaryReader(null));
-    Assertions.assertThrows(IllegalArgumentException.class, () -> new TbxGlossaryReader(""));
-    Assertions.assertThrows(IllegalArgumentException.class, () -> new TbxGlossaryReader(" "));
+  void testNullInput() {
     final TbxGlossaryReader reader = new TbxGlossaryReader("en");
-    Assertions.assertThrows(IllegalArgumentException.class, () -> reader.read(null));
+    final IllegalArgumentException ex = Assertions.assertThrows(IllegalArgumentException.class,
+        () -> reader.read(null));
+    Assertions.assertEquals("in must not be null", ex.getMessage());
   }
 }

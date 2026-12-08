@@ -17,7 +17,7 @@
 
 package opennlp.tools.glossary;
 
-import opennlp.tools.util.StringUtil;
+import opennlp.tools.util.ParamChecks;
 
 /**
  * One glossary entry: a surface form to find in text and the stable identifier it
@@ -40,12 +40,8 @@ public record GlossaryEntry(String id, String term) {
    *         {@code null} or blank.
    */
   public GlossaryEntry {
-    if (StringUtil.isUnicodeBlank(id)) {
-      throw new IllegalArgumentException("id must not be null or blank");
-    }
-    if (StringUtil.isUnicodeBlank(term)) {
-      throw new IllegalArgumentException("term must not be null or blank");
-    }
+    ParamChecks.requireNonBlank(id, "id");
+    ParamChecks.requireNonBlank(term, "term");
   }
 
 }

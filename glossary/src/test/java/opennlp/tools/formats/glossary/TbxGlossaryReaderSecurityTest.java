@@ -65,8 +65,10 @@ public class TbxGlossaryReaderSecurityTest {
         + "<martif><text><body><termEntry id=\"c1\"><langSet xml:lang=\"en\">"
         + "<tig><term>" + term + "</term></tig>"
         + "</langSet></termEntry></body></text></martif>";
-    assertThrows(InvalidFormatException.class, () -> new TbxGlossaryReader("en")
-        .read(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8))));
+    final InvalidFormatException error = assertThrows(InvalidFormatException.class,
+        () -> new TbxGlossaryReader("en").read(utf8(xml)));
+    assertEquals("external entity declarations are not supported: external on line 1, column 94",
+        error.getMessage());
   }
 
   /**

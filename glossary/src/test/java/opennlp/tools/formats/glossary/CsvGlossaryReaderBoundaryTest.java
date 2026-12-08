@@ -25,6 +25,7 @@ import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -34,7 +35,6 @@ import opennlp.tools.util.InvalidFormatException;
 import static opennlp.tools.formats.glossary.GlossaryTestSupport.utf8;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Checks CSV field boundaries, encoding errors, and physical line numbers. */
 public class CsvGlossaryReaderBoundaryTest {
@@ -43,24 +43,30 @@ public class CsvGlossaryReaderBoundaryTest {
    * Rejects unescaped quotes and content following a closing quote.
    *
    * @param record The malformed record.
+   * @param expected The expected message.
    */
   @ParameterizedTest
-  @ValueSource(strings = {
-      "Q1,unquoted\"term", "Q\"1,term", "Q1,\"term\"suffix",
-      "Q1,\"term\" ", "Q1, \"term\"", "Q1,term,\"metadata\"suffix",
-      "\"Q1\"suffix,term"
+  @CsvSource(delimiter = '|', value = {
+      "Q1,unquoted\"term|quote in unquoted field on line 2",
+      "Q\"1,term|quote in unquoted field on line 2",
+      "Q1, \"term\"|quote in unquoted field on line 2",
+      "Q1,\"term\"suffix|unexpected character after closing quote on line 2",
+      "'Q1,\"term\" '|unexpected character after closing quote on line 2",
+      "Q1,term,\"metadata\"suffix|unexpected character after closing quote on line 2",
+      "\"Q1\"suffix,term|unexpected character after closing quote on line 2"
   })
-  void testMalformedQuotes(String record) {
+  void testMalformedQuotes(String record, String expected) {
     final InvalidFormatException error = assertThrows(InvalidFormatException.class,
         () -> new CsvGlossaryReader().read(utf8("Q0,valid\n" + record)));
-    assertTrue(error.getMessage().contains("line 2"), error.getMessage());
+    assertEquals(expected, error.getMessage());
   }
 
   /** Validates CSV quoting even when the header's values are ignored. */
   @Test
   void testMalformedHeader() {
-    assertThrows(InvalidFormatException.class, () -> new CsvGlossaryReader(',', true)
-        .read(utf8("\"id\"suffix,term\nQ1,valid")));
+    final InvalidFormatException error = assertThrows(InvalidFormatException.class,
+        () -> new CsvGlossaryReader(',', true).read(utf8("\"id\"suffix,term\nQ1,valid")));
+    assertEquals("unexpected character after closing quote on line 1", error.getMessage());
   }
 
   /**
@@ -89,7 +95,8 @@ public class CsvGlossaryReaderBoundaryTest {
     final String content = "Q1,\"first" + newline + "last\"" + newline + "Q2";
     final InvalidFormatException error = assertThrows(InvalidFormatException.class,
         () -> new CsvGlossaryReader().read(utf8(content)));
-    assertTrue(error.getMessage().contains("line 3"), error.getMessage());
+    assertEquals("expected at least an id and a term column on line 3, found 1 column(s)",
+        error.getMessage());
   }
 
   /**

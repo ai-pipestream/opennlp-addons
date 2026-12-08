@@ -26,14 +26,20 @@ import org.junit.jupiter.params.provider.ValueSource;
 import opennlp.tools.util.Span;
 import opennlp.tools.util.WhitespaceMode;
 
+import static opennlp.tools.glossary.GlossaryTestSupport.assertRejected;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /** Tests public glossary record validation and value preservation. */
 class GlossaryRecordsTest {
 
   private static final Span SPAN = new Span(2, 8);
+
+  /** The message for a missing or blank identifier. */
+  private static final String ID_BLANK = "id must not be null or blank";
+
+  /** The message for a missing or blank term. */
+  private static final String TERM_BLANK = "term must not be null or blank";
 
   /**
    * Rejects missing and whitespace-only identifiers and terms on both records.
@@ -44,10 +50,10 @@ class GlossaryRecordsTest {
   @NullAndEmptySource
   @ValueSource(strings = {" ", "\t\r\n", "\u00A0", "\u2003", "\u202F", "\u3000"})
   void testInvalidText(String invalid) {
-    assertThrows(IllegalArgumentException.class, () -> new GlossaryEntry(invalid, "term"));
-    assertThrows(IllegalArgumentException.class, () -> new GlossaryEntry("ID", invalid));
-    assertThrows(IllegalArgumentException.class, () -> new GlossaryMatch(SPAN, invalid, "term"));
-    assertThrows(IllegalArgumentException.class, () -> new GlossaryMatch(SPAN, "ID", invalid));
+    assertRejected(ID_BLANK, () -> new GlossaryEntry(invalid, "term"));
+    assertRejected(TERM_BLANK, () -> new GlossaryEntry("ID", invalid));
+    assertRejected(ID_BLANK, () -> new GlossaryMatch(SPAN, invalid, "term"));
+    assertRejected(TERM_BLANK, () -> new GlossaryMatch(SPAN, "ID", invalid));
   }
 
   /**
@@ -61,11 +67,10 @@ class GlossaryRecordsTest {
     final WhitespaceMode previous = WhitespaceMode.current();
     try {
       WhitespaceMode.setActive(WhitespaceMode.LEGACY);
-      assertThrows(IllegalArgumentException.class, () -> new GlossaryEntry("\u0085", "term"));
-      assertThrows(IllegalArgumentException.class, () -> new GlossaryEntry("ID", "\u0085"));
-      assertThrows(IllegalArgumentException.class,
-          () -> new GlossaryMatch(SPAN, "\u0085", "term"));
-      assertThrows(IllegalArgumentException.class, () -> new GlossaryMatch(SPAN, "ID", "\u0085"));
+      assertRejected(ID_BLANK, () -> new GlossaryEntry("\u0085", "term"));
+      assertRejected(TERM_BLANK, () -> new GlossaryEntry("ID", "\u0085"));
+      assertRejected(ID_BLANK, () -> new GlossaryMatch(SPAN, "\u0085", "term"));
+      assertRejected(TERM_BLANK, () -> new GlossaryMatch(SPAN, "ID", "\u0085"));
     } finally {
       WhitespaceMode.setActive(previous);
     }
@@ -74,7 +79,7 @@ class GlossaryRecordsTest {
   /** A match requires an original-text span. */
   @Test
   void testMissingSpan() {
-    assertThrows(IllegalArgumentException.class, () -> new GlossaryMatch(null, "ID", "term"));
+    assertRejected("span must not be null", () -> new GlossaryMatch(null, "ID", "term"));
   }
 
   /**

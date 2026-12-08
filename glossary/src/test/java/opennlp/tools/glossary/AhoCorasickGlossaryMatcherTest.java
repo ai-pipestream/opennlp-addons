@@ -36,6 +36,11 @@ import opennlp.tools.util.normalizer.OffsetAwareNormalizer;
 import opennlp.tools.util.normalizer.TextNormalizer;
 import opennlp.tools.util.normalizer.WhitespaceCharSequenceNormalizer;
 
+import static opennlp.tools.glossary.GlossaryTestSupport.GLOSSARY_EMPTY;
+import static opennlp.tools.glossary.GlossaryTestSupport.GLOSSARY_NULL_ENTRY;
+import static opennlp.tools.glossary.GlossaryTestSupport.TEXT_NULL;
+import static opennlp.tools.glossary.GlossaryTestSupport.assertRejected;
+
 /** Tests character matching, word boundaries, and normalized source offsets. */
 public class AhoCorasickGlossaryMatcherTest {
 
@@ -567,7 +572,7 @@ public class AhoCorasickGlossaryMatcherTest {
   @Test
   void testThreeArgumentConstructorRejectsNullNormalizer() {
     final List<GlossaryEntry> glossary = List.of(new GlossaryEntry("ML", "machine learning"));
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejected("normalizer must not be null",
         () -> new AhoCorasickGlossaryMatcher(glossary, true, null));
     Assertions.assertFalse(
         new AhoCorasickGlossaryMatcher(glossary, true).match("Machine Learning").isEmpty());
@@ -594,11 +599,11 @@ public class AhoCorasickGlossaryMatcherTest {
    */
   @Test
   void testRejectsTermThatNormalizesToBlank() {
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejected("glossary term must not normalize to blank: \"\u200B\"",
         () -> new AhoCorasickGlossaryMatcher(
             List.of(new GlossaryEntry("Z", "\u200B")), false,
             InvisibleCharSequenceNormalizer.getInstance()));
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejected("glossary term must not normalize to blank: \"\u200B\u200B\u200B\"",
         () -> new AhoCorasickGlossaryMatcher(
             List.of(new GlossaryEntry("Z2", "\u200B\u200B\u200B")), false,
             InvisibleCharSequenceNormalizer.getInstance()));
@@ -615,7 +620,7 @@ public class AhoCorasickGlossaryMatcherTest {
     final WhitespaceMode previous = WhitespaceMode.current();
     try {
       WhitespaceMode.setActive(WhitespaceMode.LEGACY);
-      Assertions.assertThrows(IllegalArgumentException.class,
+      assertRejected("term must not be null or blank",
           () -> new AhoCorasickGlossaryMatcher(
               List.of(new GlossaryEntry("Z", "\u0085")), false));
     } finally {
@@ -629,15 +634,13 @@ public class AhoCorasickGlossaryMatcherTest {
   @Test
   void testThreeArgumentConstructorValidatesGlossaryAndText() {
     final OffsetAwareNormalizer fold = GermanUmlautCharSequenceNormalizer.getInstance();
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> new AhoCorasickGlossaryMatcher(null, false, fold));
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> new AhoCorasickGlossaryMatcher(List.of(), false, fold));
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejected(GLOSSARY_EMPTY, () -> new AhoCorasickGlossaryMatcher(null, false, fold));
+    assertRejected(GLOSSARY_EMPTY, () -> new AhoCorasickGlossaryMatcher(List.of(), false, fold));
+    assertRejected(GLOSSARY_NULL_ENTRY,
         () -> new AhoCorasickGlossaryMatcher(Collections.singletonList(null), false, fold));
     final AhoCorasickGlossaryMatcher matcher = new AhoCorasickGlossaryMatcher(
         List.of(new GlossaryEntry("ST", "strasse")), false, fold);
-    Assertions.assertThrows(IllegalArgumentException.class, () -> matcher.match(null));
+    assertRejected(TEXT_NULL, () -> matcher.match(null));
   }
 
   /**
@@ -985,48 +988,10 @@ public class AhoCorasickGlossaryMatcherTest {
    */
   @Test
   void testInvalidMatcherArguments() {
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> new AhoCorasickGlossaryMatcher(null, false));
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> new AhoCorasickGlossaryMatcher(List.of(), false));
-    Assertions.assertThrows(IllegalArgumentException.class,
+    assertRejected(GLOSSARY_EMPTY, () -> new AhoCorasickGlossaryMatcher(null, false));
+    assertRejected(GLOSSARY_EMPTY, () -> new AhoCorasickGlossaryMatcher(List.of(), false));
+    assertRejected(GLOSSARY_NULL_ENTRY,
         () -> new AhoCorasickGlossaryMatcher(Collections.singletonList(null), false));
-    Assertions.assertThrows(IllegalArgumentException.class, () -> CAT_MATCHER.match(null));
-  }
-
-  /**
-   * Rejects missing or blank entry fields.
-   */
-  @Test
-  void testInvalidGlossaryEntryArguments() {
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> new GlossaryEntry(null, "term"));
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> new GlossaryEntry("", "term"));
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> new GlossaryEntry(" ", "term"));
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> new GlossaryEntry("id", null));
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> new GlossaryEntry("id", ""));
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> new GlossaryEntry("id", " "));
-  }
-
-  /**
-   * Rejects missing spans and missing or blank match fields.
-   */
-  @Test
-  void testInvalidGlossaryMatchArguments() {
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> new GlossaryMatch(null, "id", "term"));
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> new GlossaryMatch(new Span(0, 4), null, "term"));
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> new GlossaryMatch(new Span(0, 4), " ", "term"));
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> new GlossaryMatch(new Span(0, 4), "id", null));
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> new GlossaryMatch(new Span(0, 4), "id", " "));
+    assertRejected(TEXT_NULL, () -> CAT_MATCHER.match(null));
   }
 }

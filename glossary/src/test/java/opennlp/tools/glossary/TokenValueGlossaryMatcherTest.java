@@ -28,7 +28,10 @@ import opennlp.tools.document.Annotation;
 import opennlp.tools.util.Span;
 import opennlp.tools.util.StringUtil;
 
+import static opennlp.tools.glossary.GlossaryTestSupport.GLOSSARY_EMPTY;
+import static opennlp.tools.glossary.GlossaryTestSupport.GLOSSARY_NULL_ENTRY;
 import static opennlp.tools.glossary.GlossaryTestSupport.WORDS;
+import static opennlp.tools.glossary.GlossaryTestSupport.assertRejected;
 import static opennlp.tools.glossary.GlossaryTestSupport.tokens;
 
 /**
@@ -127,11 +130,9 @@ public class TokenValueGlossaryMatcherTest {
   @Test
   void testConstructionRejectsInvalidArguments() {
     final List<GlossaryEntry> glossary = List.of(new GlossaryEntry("FOOD", "hot dog"));
-    assertRejected("glossary must not be null or empty",
-        () -> new TokenValueGlossaryMatcher(null, WORDS, false));
-    assertRejected("glossary must not be null or empty",
-        () -> new TokenValueGlossaryMatcher(List.of(), WORDS, false));
-    assertRejected("glossary must not contain null entries",
+    assertRejected(GLOSSARY_EMPTY, () -> new TokenValueGlossaryMatcher(null, WORDS, false));
+    assertRejected(GLOSSARY_EMPTY, () -> new TokenValueGlossaryMatcher(List.of(), WORDS, false));
+    assertRejected(GLOSSARY_NULL_ENTRY,
         () -> new TokenValueGlossaryMatcher(Arrays.asList(glossary.get(0), null), WORDS, false));
     assertRejected("termValues must not be null",
         () -> new TokenValueGlossaryMatcher(glossary, null, false));
@@ -158,17 +159,5 @@ public class TokenValueGlossaryMatcherTest {
     assertRejected("tokens must be in text order: tokens[1] starts at 0 before 4",
         () -> matcher.match(List.of(new Annotation<>(new Span(4, 8), "dog"),
             new Annotation<>(new Span(0, 3), "hot"))));
-  }
-
-  /**
-   * Asserts that a call throws {@link IllegalArgumentException} with a message.
-   *
-   * @param message The expected message.
-   * @param call The call to run.
-   */
-  private static void assertRejected(String message, Runnable call) {
-    final IllegalArgumentException e =
-        Assertions.assertThrows(IllegalArgumentException.class, call::run);
-    Assertions.assertEquals(message, e.getMessage());
   }
 }

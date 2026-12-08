@@ -28,6 +28,9 @@ import opennlp.tools.util.normalizer.AlignedText;
 import opennlp.tools.util.normalizer.OffsetAwareNormalizer;
 import opennlp.tools.util.normalizer.TextNormalizer;
 
+import static opennlp.tools.glossary.GlossaryTestSupport.TEXT_NULL;
+import static opennlp.tools.glossary.GlossaryTestSupport.assertRejected;
+
 /** Tests supported expansions, ambiguous forms, and the aligned builder. */
 public class EnglishContractionCharSequenceNormalizerTest {
 
@@ -109,8 +112,7 @@ public class EnglishContractionCharSequenceNormalizerTest {
   /** Rejects a null input on both normalization entry points. */
   @Test
   void testRejectsNullText() {
-    Assertions.assertThrows(IllegalArgumentException.class, () -> normalizer.normalize(null));
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> normalizer.normalizeAligned(null));
+    assertRejected(TEXT_NULL, () -> normalizer.normalize(null));
+    assertRejected(TEXT_NULL, () -> normalizer.normalizeAligned(null));
   }
 }

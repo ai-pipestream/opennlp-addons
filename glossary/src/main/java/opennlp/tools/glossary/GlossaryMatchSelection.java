@@ -18,26 +18,52 @@
 package opennlp.tools.glossary;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 
+import opennlp.tools.util.ParamChecks;
 import opennlp.tools.util.Span;
 
-/** Shared overlap selection for character and token matchers. */
+/**
+ * The registered entries of a matcher, and the selection of non-overlapping matches among
+ * the hits on them, shared by the character and token matchers.
+ */
 final class GlossaryMatchSelection {
 
-  /** Prevents construction of this utility. */
-  private GlossaryMatchSelection() {
+  /** The registered entries in registration order; hits index into this list. */
+  private final List<GlossaryEntry> entries;
+
+  /**
+   * Validates and copies the registered entries.
+   *
+   * @param glossary The entries to match. Must not be {@code null} or empty, and no entry
+   *                 may be {@code null}.
+   * @throws IllegalArgumentException Thrown if {@code glossary} is {@code null}, empty, or
+   *         contains {@code null}.
+   */
+  GlossaryMatchSelection(Collection<GlossaryEntry> glossary) {
+    ParamChecks.requireNonEmpty(glossary, "glossary");
+    for (final GlossaryEntry entry : glossary) {
+      if (entry == null) {
+        throw new IllegalArgumentException("glossary must not contain null entries");
+      }
+    }
+    this.entries = List.copyOf(glossary);
+  }
+
+  /** {@return the registered entries in registration order} */
+  List<GlossaryEntry> entries() {
+    return entries;
   }
 
   /**
-   * Selects non-overlapping matches from candidates already sorted by start and priority.
+   * Selects non-overlapping matches from hits already sorted by start and priority.
    * Zero-length spans use {@link Span#intersects(Span)} like other spans.
    *
-   * @param hits The sorted candidates with start, end, and registration index in positions 0 to 2.
-   * @param entries The registrations referenced by the candidates.
+   * @param hits The sorted hits with start, end, and registration index in positions 0 to 2.
    * @return The accepted matches in source order.
    */
-  static List<GlossaryMatch> select(List<int[]> hits, List<GlossaryEntry> entries) {
+  List<GlossaryMatch> select(List<int[]> hits) {
     final List<GlossaryMatch> matches = new ArrayList<>();
     int lastEnd = 0;
     for (final int[] hit : hits) {
