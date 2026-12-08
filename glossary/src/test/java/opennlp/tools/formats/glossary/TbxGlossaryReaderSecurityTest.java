@@ -18,6 +18,8 @@
 package opennlp.tools.formats.glossary;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -29,6 +31,8 @@ import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -39,7 +43,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-/** Checks rejection of external entity declarations in TBX input. */
+/** Checks rejection of external entities and malformed encodings in TBX input. */
 public class TbxGlossaryReaderSecurityTest {
 
   /**
@@ -100,15 +104,31 @@ public class TbxGlossaryReaderSecurityTest {
     }
   }
 
-  /** Rejects malformed UTF-8 as invalid XML content, not an input transport failure. */
+  /**
+   * Rejects malformed UTF-8 as invalid XML content with its location, not as an input
+   * transport failure, and reports it through the exception alone: the XML parser writes
+   * nothing to standard error.
+   */
   @Test
+  @ResourceLock(Resources.SYSTEM_ERR)
   void testMalformedUtf8() {
     final byte[] prefix = "<martif><text><body>".getBytes(StandardCharsets.UTF_8);
     final byte[] content = new byte[prefix.length + 2];
     System.arraycopy(prefix, 0, content, 0, prefix.length);
     content[prefix.length] = (byte) 0xC3;
     content[prefix.length + 1] = 0x28;
-    assertThrows(InvalidFormatException.class, () -> new TbxGlossaryReader("en")
-        .read(new ByteArrayInputStream(content)));
+    final ByteArrayOutputStream standardError = new ByteArrayOutputStream();
+    final PrintStream previous = System.err;
+    final InvalidFormatException error;
+    try {
+      System.setErr(new PrintStream(standardError, true, StandardCharsets.UTF_8));
+      error = assertThrows(InvalidFormatException.class, () -> new TbxGlossaryReader("en")
+          .read(new ByteArrayInputStream(content)));
+    } finally {
+      System.setErr(previous);
+    }
+    assertEquals("", standardError.toString(StandardCharsets.UTF_8));
+    assertEquals("malformed TBX content on line 1, column 21:"
+        + " Invalid byte 2 of 2-byte UTF-8 sequence.", error.getMessage());
   }
 }

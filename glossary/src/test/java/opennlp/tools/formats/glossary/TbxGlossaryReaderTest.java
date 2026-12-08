@@ -161,7 +161,7 @@ public class TbxGlossaryReaderTest {
         .read(new ByteArrayInputStream(doc.getBytes(StandardCharsets.UTF_8))));
   }
 
-  /** Rejects a term entry without an identifier. */
+  /** Rejects a term entry without an identifier, naming the entry's location. */
   @Test
   void testMissingEntryIdFailsLoud() {
     final String doc = "<?xml version=\"1.0\"?>"
@@ -174,7 +174,8 @@ public class TbxGlossaryReaderTest {
     final InvalidFormatException ex = Assertions.assertThrows(InvalidFormatException.class,
         () -> new TbxGlossaryReader("en")
             .read(new ByteArrayInputStream(doc.getBytes(StandardCharsets.UTF_8))));
-    Assertions.assertTrue(ex.getMessage().contains("id"), ex.getMessage());
+    Assertions.assertEquals("term entry must have a nonblank id attribute on line 1, column 64",
+        ex.getMessage());
   }
 
   /**
@@ -197,18 +198,20 @@ public class TbxGlossaryReaderTest {
     Assertions.assertEquals("hot dog", entries.get(0).term());
   }
 
-  /** Rejects a blank term in a selected language. */
+  /** Rejects a blank term in a selected language, naming the term's location. */
   @Test
   void testBlankTermFailsLoud() {
     final String doc = "<?xml version=\"1.0\"?>"
-        + "<martif type=\"TBX\"><text><body>"
-        + "<termEntry id=\"c1\"><langSet xml:lang=\"en\">"
+        + "<martif type=\"TBX\"><text><body>\n"
+        + "<termEntry id=\"c1\"><langSet xml:lang=\"en\">\n"
         + "<tig><term>   </term></tig>"
         + "</langSet></termEntry>"
         + "</body></text></martif>";
 
-    Assertions.assertThrows(InvalidFormatException.class, () -> new TbxGlossaryReader("en")
-        .read(new ByteArrayInputStream(doc.getBytes(StandardCharsets.UTF_8))));
+    final InvalidFormatException ex = Assertions.assertThrows(InvalidFormatException.class,
+        () -> new TbxGlossaryReader("en")
+            .read(new ByteArrayInputStream(doc.getBytes(StandardCharsets.UTF_8))));
+    Assertions.assertEquals("blank term in entry \"c1\" on line 3, column 12", ex.getMessage());
   }
 
   /**
@@ -257,8 +260,9 @@ public class TbxGlossaryReaderTest {
     final InvalidFormatException ex = Assertions.assertThrows(InvalidFormatException.class,
         () -> new TbxGlossaryReader("en")
             .read(new ByteArrayInputStream(doc.getBytes(StandardCharsets.UTF_8))));
-    Assertions.assertTrue(ex.getMessage().contains("martif")
-        || ex.getMessage().contains("tbx"), ex.getMessage());
+    Assertions.assertEquals(
+        "expected a TBX martif or tbx root element, found: html on line 1, column 28",
+        ex.getMessage());
   }
 
   /** Rejects missing language tags and a null input stream. */
