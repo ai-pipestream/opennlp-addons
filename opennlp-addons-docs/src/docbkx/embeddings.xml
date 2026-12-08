@@ -962,8 +962,10 @@ Assembled and verified a WordPiece model: 5 rows, dimension 3]]>
 			</para>
 			<para>
 				A text that embeds to a zero vector has no search direction, so the evaluator
-				does not index or query it. The report distinguishes total inputs from
-				indexable passage and headword embeddings. Fidelity recall divides by the
+				does not index it. Its retrieval query still counts, as a miss, so a model that
+				cannot embed part of the corpus scores lower for it. The report distinguishes
+				total inputs from indexable passage and headword embeddings, and each retrieval
+				table reports how many queries were zero vectors. Fidelity recall divides by the
 				number of exact results actually returned, so it remains valid when the
 				requested depth exceeds the index size.
 				Index build time includes construction, vector insertion and
@@ -1096,8 +1098,12 @@ Files.writeString(Path.of("report.tsv"), report.toTsv());]]></programlisting>
 				worked out by hand, including a depth beyond the corpus size.
 			</para>
 			<para>
-				A query that embeds to the zero vector has no direction and is not counted; the
-				report's query count shows how many were. Hits with equal scores keep the order in
+				Every query counts, as in BEIR and <code>trec_eval</code>. A query that embeds to
+				the zero vector, for example a definition made only of words the model does not
+				know, has no direction to search with and scores as a miss; the report's
+				zero-vector query count shows how many there were. A definition whose headword
+				cannot be embedded, or a passage that cannot be indexed, also scores as a miss,
+				because its target is not in the index. Hits with equal scores keep the order in
 				which the ids were added, while <code>trec_eval</code> breaks such ties by
 				descending document id. Nothing is sampled, and with the same model, inputs, bit
 				width, seed and depth every metric repeats from run to run; only the build times and

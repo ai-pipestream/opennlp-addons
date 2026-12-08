@@ -162,6 +162,7 @@ class HnswBaselineTest {
                 List.of(DICTIONARY.get(0), duplicateHeadword), 2)).getMessage());
   }
 
+  /** As in SearchEvaluator, the definition of an unindexed headword still counts, as a miss. */
   @Test
   void testHeadwordsWithoutEmbeddingsAreNotIndexed() {
     final HnswBaseline.Report report = HnswBaseline.run(model, PASSAGES,
@@ -169,7 +170,8 @@ class HnswBaselineTest {
 
     assertEquals(1, report.headwordCount());
     assertEquals(0, report.indexedHeadwordCount());
-    assertEquals(0, report.definitionToHeadword().queries());
+    assertEquals(1, report.definitionToHeadword().queries());
+    assertEquals(0, report.definitionToHeadword().zeroVectorQueries());
     assertEquals(0.0, report.definitionToHeadword().recallAtK());
   }
 
@@ -182,7 +184,7 @@ class HnswBaselineTest {
     final SearchEvaluator.IndexMetrics emptyExact =
         new SearchEvaluator.IndexMetrics("exact", 0, 0.0, 0, 0.0);
     final SearchEvaluator.RetrievalMetrics noQueries =
-        new SearchEvaluator.RetrievalMetrics("hnsw", 0, 0.0, 0.0, 0.0);
+        new SearchEvaluator.RetrievalMetrics("hnsw", 0, 0, 0.0, 0.0, 0.0);
 
     assertThrows(IllegalArgumentException.class, () -> new HnswBaseline.Report(
         1, 1, 0, 0, 2, 1, emptyExact, oneRowHnsw,

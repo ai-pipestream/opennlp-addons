@@ -141,6 +141,8 @@ class SearchEvaluatorTest {
     assertTrue(tsv.contains("fidelity.queries\t3"), tsv);
     assertTrue(markdown.contains("3 passages (3 indexable)"), markdown);
     assertTrue(tsv.contains("definitionToHeadword.exact.mrr\t1.000"), tsv);
+    assertTrue(tsv.contains("definitionToHeadword.exact.zeroVectorQueries\t0"), tsv);
+    assertTrue(markdown.contains("| index | queries | zero-vector queries | MRR@2 |"), markdown);
   }
 
   @Test
@@ -190,6 +192,11 @@ class SearchEvaluatorTest {
     assertEquals(1.0, report.fidelityAgreement(), 1e-12);
   }
 
+  /**
+   * A passage that embeds to the zero vector is not indexed and is left out of fidelity, which
+   * measures quantization loss on indexed vectors. Its half-passage query still counts, as a
+   * zero-vector miss, so a model that cannot embed a passage scores lower for it.
+   */
   @Test
   void testZeroPassageEmbeddingsAreNotIndexedOrCountedForFidelity() {
     final List<CasePassage> passages = List.of(
@@ -204,8 +211,18 @@ class SearchEvaluatorTest {
     assertEquals(1, report.indexedPassageCount());
     assertEquals(1.0, report.fidelityRecallAtK(), 1e-12);
     assertEquals(1.0, report.fidelityAgreement(), 1e-12);
+    for (final SearchEvaluator.RetrievalMetrics metrics : report.halfPassage()) {
+      assertEquals(2, metrics.queries(), metrics.name());
+      assertEquals(1, metrics.zeroVectorQueries(), metrics.name());
+      assertEquals(0.5, metrics.recallAt1(), 1e-12, metrics.name());
+      assertEquals(0.5, metrics.mrr(), 1e-12, metrics.name());
+    }
   }
 
+  /**
+   * A headword that embeds to the zero vector cannot be found, so its definition query counts
+   * as a miss instead of disappearing from the means.
+   */
   @Test
   void testZeroHeadwordEmbeddingsAreNotRetrievalCandidates() {
     final List<DictionaryEntry> dictionary =
@@ -217,7 +234,8 @@ class SearchEvaluatorTest {
     assertEquals(2, report.definitionToHeadword().size());
     assertEquals(0, report.indexedHeadwordCount());
     for (final SearchEvaluator.RetrievalMetrics metrics : report.definitionToHeadword()) {
-      assertEquals(0, metrics.queries(), metrics.name());
+      assertEquals(1, metrics.queries(), metrics.name());
+      assertEquals(0, metrics.zeroVectorQueries(), metrics.name());
       assertEquals(0.0, metrics.mrr(), 1e-12, metrics.name());
       assertEquals(0.0, metrics.recallAt1(), 1e-12, metrics.name());
     }
@@ -275,7 +293,7 @@ class SearchEvaluatorTest {
   @Test
   void testReportCopiesRetrievalMetricLists() {
     final List<SearchEvaluator.RetrievalMetrics> mutable = new ArrayList<>();
-    mutable.add(new SearchEvaluator.RetrievalMetrics("exact", 1, 1.0, 1.0, 1.0));
+    mutable.add(new SearchEvaluator.RetrievalMetrics("exact", 1, 0, 1.0, 1.0, 1.0));
     final SearchEvaluator.IndexMetrics flat =
         new SearchEvaluator.IndexMetrics("exact", 1, 8.0, 0, 1.0);
     final SearchEvaluator.IndexMetrics quantized =
@@ -298,17 +316,21 @@ class SearchEvaluatorTest {
     assertMessage("queriesPerSecond must be finite and nonnegative: Infinity",
         () -> new SearchEvaluator.IndexMetrics("exact", 1, 8.0, 0, Double.POSITIVE_INFINITY));
     assertMessage("mrr must be between 0 and 1: 1.1",
-        () -> new SearchEvaluator.RetrievalMetrics("exact", 1, 1.1, 1.0, 1.0));
+        () -> new SearchEvaluator.RetrievalMetrics("exact", 1, 0, 1.1, 1.0, 1.0));
     assertMessage("name must not contain a tab, carriage return, line feed, or pipe",
-        () -> new SearchEvaluator.RetrievalMetrics("bad\tname", 1, 1.0, 1.0, 1.0));
+        () -> new SearchEvaluator.RetrievalMetrics("bad\tname", 1, 0, 1.0, 1.0, 1.0));
     assertMessage("name must not contain a tab, carriage return, line feed, or pipe",
-        () -> new SearchEvaluator.RetrievalMetrics("bad|name", 1, 1.0, 1.0, 1.0));
+        () -> new SearchEvaluator.RetrievalMetrics("bad|name", 1, 0, 1.0, 1.0, 1.0));
     assertMessage("metrics must be zero when queries is zero",
-        () -> new SearchEvaluator.RetrievalMetrics("exact", 0, 1.0, 1.0, 1.0));
+        () -> new SearchEvaluator.RetrievalMetrics("exact", 0, 0, 1.0, 1.0, 1.0));
     assertMessage("metrics must satisfy recallAt1 <= mrr <= recallAtK",
-        () -> new SearchEvaluator.RetrievalMetrics("exact", 1, 0.4, 0.5, 0.8));
+        () -> new SearchEvaluator.RetrievalMetrics("exact", 1, 0, 0.4, 0.5, 0.8));
     assertMessage("metrics must satisfy recallAt1 <= mrr <= recallAtK",
-        () -> new SearchEvaluator.RetrievalMetrics("exact", 1, 0.9, 0.5, 0.8));
+        () -> new SearchEvaluator.RetrievalMetrics("exact", 1, 0, 0.9, 0.5, 0.8));
+    assertMessage("zeroVectorQueries must not exceed queries: 2 > 1",
+        () -> new SearchEvaluator.RetrievalMetrics("exact", 1, 2, 0, 0, 0));
+    assertMessage("recallAtK must not exceed the share of queries with a direction",
+        () -> new SearchEvaluator.RetrievalMetrics("exact", 2, 1, 1.0, 1.0, 1.0));
   }
 
   /**
@@ -322,7 +344,9 @@ class SearchEvaluatorTest {
     assertMessage("buildMillis must not be negative",
         () -> new SearchEvaluator.IndexMetrics("exact", 1, 8.0, -5, 1.0));
     assertMessage("queries must not be negative",
-        () -> new SearchEvaluator.RetrievalMetrics("exact", -2, 0, 0, 0));
+        () -> new SearchEvaluator.RetrievalMetrics("exact", -2, 0, 0, 0, 0));
+    assertMessage("zeroVectorQueries must not be negative",
+        () -> new SearchEvaluator.RetrievalMetrics("exact", 1, -1, 0, 0, 0));
     assertMessage("embedMillis must not be negative",
         () -> new SearchEvaluator.Report(1, 1, 0, 0, 2, 8, 0, 4, 1, -3,
             new SearchEvaluator.IndexMetrics("exact", 1, 8.0, 0, 1.0),
@@ -357,7 +381,7 @@ class SearchEvaluatorTest {
     assertThrows(IllegalArgumentException.class,
         () -> new SearchEvaluator.IndexMetrics(space, 1, 8.0, 0, 1.0));
     assertThrows(IllegalArgumentException.class,
-        () -> new SearchEvaluator.RetrievalMetrics(space, 1, 1.0, 1.0, 1.0));
+        () -> new SearchEvaluator.RetrievalMetrics(space, 1, 0, 1.0, 1.0, 1.0));
   }
 
   @Test

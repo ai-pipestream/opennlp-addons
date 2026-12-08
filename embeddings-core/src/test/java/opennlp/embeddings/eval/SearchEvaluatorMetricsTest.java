@@ -42,8 +42,9 @@ class SearchEvaluatorMetricsTest {
 
   /**
    * Six queries over a four-document index, told apart by their first coordinate. Their
-   * targets rank 1, 2, 3 and 4 in the full ranking; the fifth query embeds to zero and is not
-   * counted; the sixth query's target is not in the index and scores zero.
+   * targets rank 1, 2, 3 and 4 in the full ranking; the fifth query embeds to zero, has no
+   * direction to search with and scores zero; the sixth query's target is not in the index and
+   * scores zero.
    */
   private static final List<float[]> QUERIES = List.of(
       new float[] {1f, 1f}, new float[] {2f, 1f}, new float[] {3f, 1f},
@@ -57,40 +58,51 @@ class SearchEvaluatorMetricsTest {
       6f, List.of("a", "b", "c", "d")));
 
   /**
-   * Five queries count. Their reciprocal ranks within depth k are 1, 1/2, 1/3, 1/4 and 0,
-   * each cut to zero past k:
+   * All six queries count, as BEIR and {@code trec_eval} count a query that retrieves nothing.
+   * Their reciprocal ranks within depth k are 1, 1/2, 1/3, 1/4, 0 and 0, each cut to zero past
+   * k:
    * <ul>
-   *   <li>k = 1: MRR = 1 / 5 = 0.2, recall@1 = 1/5, recall@k = 1/5;</li>
-   *   <li>k = 2: MRR = (1 + 1/2) / 5 = 0.3, recall@k = 2/5;</li>
-   *   <li>k = 3: MRR = (1 + 1/2 + 1/3) / 5 = 11/30, recall@k = 3/5;</li>
-   *   <li>k = 10, beyond the four documents: MRR = (1 + 1/2 + 1/3 + 1/4) / 5 = 5/12,
-   *   recall@k = 4/5.</li>
+   *   <li>k = 1: MRR = 1 / 6, recall@1 = 1/6, recall@k = 1/6;</li>
+   *   <li>k = 2: MRR = (1 + 1/2) / 6 = 0.25, recall@k = 2/6;</li>
+   *   <li>k = 3: MRR = (1 + 1/2 + 1/3) / 6 = 11/36, recall@k = 3/6;</li>
+   *   <li>k = 10, beyond the four documents: MRR = (1 + 1/2 + 1/3 + 1/4) / 6 = 25/72,
+   *   recall@k = 4/6.</li>
    * </ul>
    */
   @ParameterizedTest
   @CsvSource({
-      "1, 0.2, 0.2",
-      "2, 0.3, 0.4",
-      "3, 0.36666666666666667, 0.6",
-      "10, 0.41666666666666667, 0.8"})
+      "1, 0.16666666666666667, 0.16666666666666667",
+      "2, 0.25, 0.33333333333333333",
+      "3, 0.30555555555555556, 0.5",
+      "10, 0.34722222222222222, 0.66666666666666667"})
   void testRetrievalMatchesHandComputedValues(int k, double mrr, double recallAtK) {
     final SearchEvaluator.RetrievalMetrics metrics =
         SearchEvaluator.retrieval("ranked", RANKED, QUERIES, TARGETS, k);
 
     assertEquals("ranked", metrics.name());
-    assertEquals(5, metrics.queries());
+    assertEquals(6, metrics.queries());
+    assertEquals(1, metrics.zeroVectorQueries());
     assertEquals(mrr, metrics.mrr(), DELTA);
-    assertEquals(0.2, metrics.recallAt1(), DELTA);
+    assertEquals(1.0 / 6, metrics.recallAt1(), DELTA);
     assertEquals(recallAtK, metrics.recallAtK(), DELTA);
   }
 
-  /** Without a query that has a direction there is nothing to average, and every value is 0. */
+  /** A query that embeds to the zero vector still counts, as a miss, and is reported. */
   @Test
-  void testRetrievalWithoutUsableQueriesIsZero() {
+  void testZeroVectorQueriesCountAsMisses() {
     final SearchEvaluator.RetrievalMetrics metrics = SearchEvaluator.retrieval(
         "ranked", RANKED, List.of(new float[] {0f, 0f}), List.of("a"), 3);
 
-    assertEquals(new SearchEvaluator.RetrievalMetrics("ranked", 0, 0, 0, 0), metrics);
+    assertEquals(new SearchEvaluator.RetrievalMetrics("ranked", 1, 1, 0, 0, 0), metrics);
+  }
+
+  /** Without any query there is nothing to average, and every value is 0. */
+  @Test
+  void testRetrievalWithoutQueriesIsZero() {
+    final SearchEvaluator.RetrievalMetrics metrics =
+        SearchEvaluator.retrieval("ranked", RANKED, List.of(), List.of(), 3);
+
+    assertEquals(new SearchEvaluator.RetrievalMetrics("ranked", 0, 0, 0, 0, 0), metrics);
   }
 
   /**

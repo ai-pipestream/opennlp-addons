@@ -58,9 +58,10 @@ import opennlp.tools.util.java.Experimental;
  * definitions of the reciprocal rank cut at {@code k} and of recall at {@code k}. A depth
  * beyond the index size ranks every indexed id.</p>
  *
- * <p>A query that embeds to the zero vector has no direction, so it is not counted: it adds
- * nothing to the means and nothing to their denominator, and
- * {@link RetrievalMetrics#queries()} reports how many queries were counted. Hits with equal
+ * <p>Every query counts, as in BEIR and {@code trec_eval}. A query that embeds to the zero
+ * vector has no direction to search with, so it scores as a miss, and
+ * {@link RetrievalMetrics#zeroVectorQueries()} reports how many there were. A target that
+ * embeds to the zero vector is not indexed, so its query also scores as a miss. Hits with equal
  * scores keep the index order, so the id added first ranks first; {@code trec_eval} breaks
  * such ties by descending document id instead.</p>
  *
@@ -119,14 +120,17 @@ public final class SearchEvaluator {
    * The outcome of one retrieval evaluation on one index.
    *
    * @param name      The index's display name.
-   * @param queries   The number of queries with a usable (non-zero) embedding.
-   * @param mrr       The mean reciprocal rank at the evaluated depth; a target beyond the depth
-   *                  contributes zero.
-   * @param recallAt1 The share of queries whose target ranked first.
-   * @param recallAtK The share of queries whose target ranked within the evaluated depth.
+   * @param queries           The number of queries, all of which count in the means.
+   * @param zeroVectorQueries The number of queries that embedded to the zero vector and so
+   *                          scored as misses.
+   * @param mrr               The mean reciprocal rank at the evaluated depth; a target beyond
+   *                          the depth contributes zero.
+   * @param recallAt1         The share of queries whose target ranked first.
+   * @param recallAtK         The share of queries whose target ranked within the evaluated
+   *                          depth.
    */
-  public record RetrievalMetrics(String name, int queries, double mrr, double recallAt1,
-                                 double recallAtK) {
+  public record RetrievalMetrics(String name, int queries, int zeroVectorQueries, double mrr,
+                                 double recallAt1, double recallAtK) {
 
     /**
      * Validates one retrieval measurement.
@@ -136,6 +140,11 @@ public final class SearchEvaluator {
     public RetrievalMetrics {
       requireName(name);
       ParamChecks.requireNonNegative(queries, "queries");
+      ParamChecks.requireNonNegative(zeroVectorQueries, "zeroVectorQueries");
+      if (zeroVectorQueries > queries) {
+        throw new IllegalArgumentException("zeroVectorQueries must not exceed queries: "
+            + zeroVectorQueries + " > " + queries);
+      }
       requireRatio(mrr, "mrr");
       requireRatio(recallAt1, "recallAt1");
       requireRatio(recallAtK, "recallAtK");
@@ -145,6 +154,11 @@ public final class SearchEvaluator {
       if (recallAt1 > mrr || mrr > recallAtK) {
         throw new IllegalArgumentException(
             "metrics must satisfy recallAt1 <= mrr <= recallAtK");
+      }
+      // A small slack absorbs rounding in withinK / queries * queries.
+      if (queries > 0 && recallAtK * queries > queries - zeroVectorQueries + 1e-9 * queries) {
+        throw new IllegalArgumentException(
+            "recallAtK must not exceed the share of queries with a direction");
       }
     }
   }
@@ -265,12 +279,13 @@ public final class SearchEvaluator {
     private void appendRetrieval(StringBuilder md, String title,
                                  List<RetrievalMetrics> metrics) {
       md.append("## ").append(title).append("\n\n");
-      md.append("| index | queries | MRR@").append(topK)
+      md.append("| index | queries | zero-vector queries | MRR@").append(topK)
           .append(" | recall@1 | recall@").append(topK).append(" |\n");
-      md.append("|---|---|---|---|---|\n");
+      md.append("|---|---|---|---|---|---|\n");
       for (final RetrievalMetrics m : metrics) {
         md.append("| ").append(m.name())
             .append(" | ").append(m.queries())
+            .append(" | ").append(m.zeroVectorQueries())
             .append(" | ").append(format(m.mrr()))
             .append(" | ").append(format(m.recallAt1()))
             .append(" | ").append(format(m.recallAtK()))
@@ -321,6 +336,7 @@ public final class SearchEvaluator {
      */
     private void retrievalLines(StringBuilder tsv, String prefix, RetrievalMetrics m) {
       line(tsv, prefix + ".queries", m.queries());
+      line(tsv, prefix + ".zeroVectorQueries", m.zeroVectorQueries());
       line(tsv, prefix + ".mrr", format(m.mrr()));
       line(tsv, prefix + ".recallAt1", format(m.recallAt1()));
       line(tsv, prefix + ".recallAtK", format(m.recallAtK()));
@@ -434,25 +450,21 @@ public final class SearchEvaluator {
       final FlatFloatIndex flatHeadwords = new FlatFloatIndex(model.dimension());
       final TurboQuantIndex quantizedHeadwords =
           new TurboQuantIndex(model.dimension(), bits, seed);
-      final List<DictionaryEntry> indexedHeadwords = new ArrayList<>(dictionary.size());
+      final List<String> targets = new ArrayList<>(dictionary.size());
+      final List<float[]> queries = new ArrayList<>(dictionary.size());
       for (final DictionaryEntry entry : dictionary) {
         final float[] vector = model.embed(entry.headword());
-        if (!hasDirection(vector)) {
-          continue;
+        if (hasDirection(vector)) {
+          flatHeadwords.add(entry.headword(), vector);
+          quantizedHeadwords.add(entry.headword(), vector);
+          indexedHeadwordCount++;
         }
-        flatHeadwords.add(entry.headword(), vector);
-        quantizedHeadwords.add(entry.headword(), vector);
-        indexedHeadwords.add(entry);
-      }
-      flatHeadwords.freeze();
-      quantizedHeadwords.freeze();
-      indexedHeadwordCount = indexedHeadwords.size();
-      final List<String> targets = new ArrayList<>(indexedHeadwordCount);
-      final List<float[]> queries = new ArrayList<>(indexedHeadwordCount);
-      for (final DictionaryEntry entry : indexedHeadwords) {
+        // A headword that cannot be indexed still has its query: it can only miss.
         queries.add(model.embed(entry.definition()));
         targets.add(entry.headword());
       }
+      flatHeadwords.freeze();
+      quantizedHeadwords.freeze();
       definitionToHeadword.add(
           retrieval(EXACT_INDEX_NAME, flatHeadwords, queries, targets, topK));
       definitionToHeadword.add(
@@ -462,11 +474,8 @@ public final class SearchEvaluator {
     // Half passage: the first half of each passage queries the passage index.
     final List<String> passageTargets = new ArrayList<>(passages.size());
     final List<float[]> halfQueries = new ArrayList<>(passages.size());
-    for (int i = 0; i < passages.size(); i++) {
-      if (!indexedPassages[i]) {
-        continue;
-      }
-      final CasePassage passage = passages.get(i);
+    for (final CasePassage passage : passages) {
+      // A passage that cannot be indexed still has its query: it can only miss.
       halfQueries.add(model.embed(firstHalf(passage.text())));
       passageTargets.add(passage.id());
     }
@@ -582,8 +591,8 @@ public final class SearchEvaluator {
 
   /**
    * Scores one retrieval evaluation: each query's target contributes its reciprocal rank when
-   * it appears in the index's top {@code topK}, zero when it does not. Queries whose embedding
-   * is all zero are not counted: they are left out of the means and of the query count.
+   * it appears in the index's top {@code topK}, zero when it does not. Every query counts in the
+   * means; a query whose embedding is all zero is not searched and scores as a miss.
    *
    * @param name    The index's display name.
    * @param index   The index to query.
@@ -594,16 +603,17 @@ public final class SearchEvaluator {
    */
   static RetrievalMetrics retrieval(String name, VectorIndex index,
                                     List<float[]> queries, List<String> targets, int topK) {
-    int usable = 0;
+    int zeroVectorQueries = 0;
     double reciprocalRankSum = 0;
     int atOne = 0;
     int withinK = 0;
     for (int i = 0; i < queries.size(); i++) {
       final float[] query = queries.get(i);
       if (!hasDirection(query)) {
+        // No direction to search with: the query counts and scores as a miss.
+        zeroVectorQueries++;
         continue;
       }
-      usable++;
       final List<VectorIndex.Hit> hits = index.topK(query, topK);
       final String target = targets.get(i);
       for (int rank = 0; rank < hits.size(); rank++) {
@@ -617,9 +627,9 @@ public final class SearchEvaluator {
         }
       }
     }
-    final double denominator = Math.max(usable, 1);
-    return new RetrievalMetrics(name, usable, reciprocalRankSum / denominator,
-        atOne / denominator, withinK / denominator);
+    final double denominator = Math.max(queries.size(), 1);
+    return new RetrievalMetrics(name, queries.size(), zeroVectorQueries,
+        reciprocalRankSum / denominator, atOne / denominator, withinK / denominator);
   }
 
   /**

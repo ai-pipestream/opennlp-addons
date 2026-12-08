@@ -115,7 +115,7 @@ Index build time includes construction, vector insertion and `freeze()`.
 Text embedding and queries are excluded. The TSV field `index.buildScope`
 contains `construction,insertion,freeze`.
 
-Inputs that embed to a zero vector have no search direction and are not indexed or evaluated. The report records total and indexable passage and headword counts, so this coverage remains visible. Fidelity recall uses the number of exact results actually returned, including when `topK` exceeds the index size.
+Inputs that embed to a zero vector have no search direction and are not indexed. Every retrieval query still counts, as BEIR and `trec_eval` count it: a zero-vector query, or a query whose target was not indexed, scores as a miss. The report records total and indexable passage and headword counts, and each retrieval result reports its zero-vector queries, so this coverage remains visible. Fidelity recall uses the number of exact results actually returned, including when `topK` exceeds the index size.
 
 Each retrieval query has one relevant answer, so MRR@k is the mean of `1/rank` for answers within the top k (zero otherwise) and recall@k is the share of queries whose answer is within the top k, as `trec_eval` and BEIR define them for one relevant document. Tied scores keep the order in which the ids were added. The manual's "Evaluating Retrieval" section has the full definitions.
 
