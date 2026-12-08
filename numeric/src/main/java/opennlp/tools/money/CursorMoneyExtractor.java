@@ -585,7 +585,7 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
       }
       final NumberScan.Result unscaled = scan.parse(text, digitIndex, false);
       if (unscaled != null && unscaled.end() == number.end()
-          && PoundWeight.isWeight(scan, text, digitIndex, end)) {
+          && new PoundWeight(scan, text).isWeight(digitIndex, end)) {
         return null;
       }
     }
