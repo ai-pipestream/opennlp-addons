@@ -25,6 +25,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
@@ -163,6 +164,42 @@ class GazetteerFuzzyLookupTest {
     assertEquals("large", hits.get(0).entry().recordId());
   }
 
+  /** Places named in other scripts, one of them with a combining vowel sign. */
+  private static final InMemoryGazetteer OTHER_SCRIPTS = InMemoryGazetteer.fromEntries(List.of(
+      place("moscow", "Москва", List.of(), 12_600_000),
+      place("athens", "Αθήνα", List.of(), 640_000),
+      place("cairo", "القاهرة", List.of(), 10_000_000),
+      place("delhi", "दिल्ली", List.of(), 16_800_000),
+      place("yoshino", "吉野町", List.of(), 6_000)));
+
+  /**
+   * Verifies that names of other scripts are compared by folded code points: Greek
+   * accents and case fold away, a combining vowel sign is one code point, and a
+   * supplementary ideograph is one code point, not two UTF-16 units. Japanese names fold to
+   * one word per ideograph, so the key of 吉野町 is {@code 吉 野 町}, five code points with
+   * the separators, and the variant 𠮷 for 吉 is one substitution in five.
+   *
+   * @param query      The misspelled or variant query.
+   * @param recordId   The record it finds.
+   * @param similarity The normalized Levenshtein similarity of the folded names.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = ';', value = {
+      "Масква;moscow;0.8333333333333334",
+      "ΑΘΗΝΑ;athens;1.0",
+      "Αθινα;athens;0.8",
+      "القاهره;cairo;0.8571428571428572",
+      "देल्ली;delhi;0.8333333333333334",
+      "𠮷野町;yoshino;0.8"
+  })
+  void testOtherScriptsCompareFoldedCodePoints(String query, String recordId,
+      double similarity) throws IOException {
+    final List<GazetteerMatch> hits =
+        OTHER_SCRIPTS.lookupFuzzy(query, FuzzyMetric.NORMALIZED_LEVENSHTEIN, 0.8, 5);
+    assertEquals(List.of(recordId), hits.stream().map(h -> h.entry().recordId()).toList());
+    assertEquals(similarity, hits.get(0).similarity(), 1e-12);
+  }
+
   /**
    * Verifies the bundled table: a misspelled London still reaches London, England first.
    */
@@ -202,6 +239,21 @@ class GazetteerFuzzyLookupTest {
     final List<GazetteerMatch> hits =
         overlay.lookupFuzzy("Springfeild", FuzzyMetric.COMBINED, 0.8, 10);
     assertEquals(List.of("ma"), hits.stream().map(h -> h.entry().recordId()).toList());
+  }
+
+  /**
+   * Verifies that a base record replaced by an addition with the same (source, record id)
+   * stays hidden from the fuzzy lookup, also when the addition carries another name that
+   * the query does not reach.
+   */
+  @Test
+  void testOverlayHidesARecordReplacedUnderAnotherName() throws IOException {
+    final InMemoryGazetteer additions = InMemoryGazetteer.fromEntries(
+        List.of(place("il", "Springfield Township", List.of(), 114_394)));
+    final OverlayGazetteer overlay = new OverlayGazetteer(springfields(), additions, List.of());
+    final List<GazetteerMatch> hits =
+        overlay.lookupFuzzy("Springfeild", FuzzyMetric.COMBINED, 0.8, 10);
+    assertEquals(List.of("mo"), hits.stream().map(h -> h.entry().recordId()).toList());
   }
 
   /**
