@@ -45,11 +45,19 @@ import opennlp.tools.util.normalizer.OffsetAwareNormalizer;
 
 /**
  * A pure-Java {@link SubwordTokenizer} for trained SentencePiece {@code .model} files. It supports
- * unigram and byte-pair encoding models and applies the normalizer stored in the model.
+ * unigram and byte-pair encoding models, user-defined symbols and byte fallback, and applies the
+ * normalizer stored in the model. Its pieces, ids and normalized text match those of the
+ * reference sentencepiece library for the same model, and its offsets are the reference's in
+ * UTF-16 units; the manual lists the few differences.
  *
  * <p>Each result includes its exact range in the caller's original text, mapped back
  * through the model's own normalizer, which is also exposed through {@link OffsetAwareNormalizer}
  * for reuse outside tokenization.</p>
+ *
+ * <p>Loading checks the model as the reference does and throws
+ * {@link InvalidFormatException} for one it refuses. It also refuses some models the reference
+ * runs: word and character models, pieces that are not UTF-8 or whose type the format does not
+ * define, and known fields with an unexpected wire type.</p>
  *
  * <p>Instances are immutable after loading and safe for concurrent use by multiple threads.</p>
  *
@@ -293,7 +301,8 @@ public final class SentencePieceTokenizer implements SubwordTokenizer, OffsetAwa
 
   /**
    * Serializes this tokenizer to the given {@link OutputStream} using Java object serialization.
-   * The resulting stream can be read back with {@link #deserialize(InputStream)}.
+   * The resulting stream can be read back with {@link #deserialize(InputStream)}. The stream is
+   * closed when this method returns.
    *
    * @param out The {@link OutputStream} to write to; must not be null.
    * @throws IOException Thrown if IO errors occurred during serialization.
@@ -320,7 +329,7 @@ public final class SentencePieceTokenizer implements SubwordTokenizer, OffsetAwa
    * large model, use
    * {@link #deserialize(InputStream, DeserializationLimits)} to supply higher limits. The class
    * allow-list is intentionally not configurable; loosening it would defeat the purpose of the
-   * filter.</p>
+   * filter. The stream is closed when this method returns.</p>
    *
    * @param in The {@link InputStream} to read from; must not be null.
    * @return The reconstructed tokenizer.
@@ -342,7 +351,7 @@ public final class SentencePieceTokenizer implements SubwordTokenizer, OffsetAwa
    * <p>Use this overload when the {@link DeserializationLimits#DEFAULT default limits} reject a
    * legitimate model, for example one with a very large vocabulary. The class allow-list applied
    * to the stream is the same as for {@link #deserialize(InputStream)}; only the numeric limits
-   * change.</p>
+   * change. The stream is closed when this method returns.</p>
    *
    * @param in The {@link InputStream} to read from; must not be null.
    * @param limits The {@link DeserializationLimits} to apply; must not be null.
@@ -465,7 +474,17 @@ public final class SentencePieceTokenizer implements SubwordTokenizer, OffsetAwa
       "java.util.Map$Entry"
   );
 
-  /** {@inheritDoc} */
+  /**
+   * {@inheritDoc}
+   *
+   * <p>The pieces are those of the reference library. Adjacent characters that no piece covers
+   * form one piece with the unknown id, unless the model has byte fallback; then each such
+   * character becomes the pieces of its UTF-8 bytes, the last of which spans the character while
+   * the others have an empty span at its start. Control pieces are not matched in the text:
+   * {@code <s>} written there is ordinary text. The exception, as in the reference, is a control
+   * piece of one character in a BPE model, which is emitted with an empty span where that
+   * character stands.</p>
+   */
   @Override
   public List<SubwordPiece> encode(CharSequence text) {
     ParamChecks.requireNonNullArg(text, "text");
@@ -645,7 +664,9 @@ public final class SentencePieceTokenizer implements SubwordTokenizer, OffsetAwa
    * Returns the id of a piece string.
    *
    * @param piece The piece to look up; must not be {@code null}.
-   * @return The id, or the unknown id when the vocabulary does not contain the piece.
+   * @return The id, or the unknown id when the vocabulary does not contain the piece. When a
+   *     reserved piece (unknown, control or byte) and a piece of another type share the text, as
+   *     a unigram model allows, the reserved piece's id.
    * @throws IllegalArgumentException Thrown if {@code piece} is {@code null}.
    */
   public int pieceToId(String piece) {
