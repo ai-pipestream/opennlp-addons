@@ -59,13 +59,15 @@ public class BilstmPOSTaggerUsageTest {
    * @return The settings of the manual's first listing.
    */
   private static Settings settings() {
-    // wordEmbeddingSize, charEmbeddingSize, charHiddenSize, hiddenSize,
-    // epochs, batchSize, learningRate, clipNorm, dropout, wordCutoff,
-    // maxWordLength, seed, threads, wordDropout, learningRateHalfLife,
-    // crf, encoderLayers, pretrainedDropout, encoderDropout,
-    // auxLossWeight, pretrainedTuning, pretrainedAdapter
-    final Settings settings = new Settings(16, 8, 8, 16, 60, 8, 0.05, 5.0,
-        0.0, 1, 16, 17L, 1, 0.0, 0, false, 1, 0.0, 0.0, 1.0, 0.0, false);
+    // wordEmbeddingSize, charEmbeddingSize, charHiddenSize,
+    // hiddenSize, epochs, batchSize, learningRate, clipNorm,
+    // dropout, wordCutoff, maxWordLength, seed, threads,
+    // wordDropout, learningRateHalfLife, crf, encoderLayers,
+    // pretrainedDropout, encoderDropout, auxLossWeight,
+    // pretrainedTuning, pretrainedAdapter
+    final Settings settings = new Settings(16, 8, 8, 16, 60, 8, 0.05,
+        5.0, 0.0, 1, 16, 17L, 1, 0.0, 0, false, 1, 0.0, 0.0, 1.0,
+        0.0, false);
     return settings;
   }
 
@@ -128,7 +130,8 @@ public class BilstmPOSTaggerUsageTest {
         ObjectStreamUtils.createObjectStream(corpus());
     final Settings settings = settings();
 
-    final BilstmPOSModel model = BilstmPOSTrainer.train(sampleStream, settings);
+    final BilstmPOSModel model =
+        BilstmPOSTrainer.train(sampleStream, settings);
     final BilstmPOSTagger tagger = new BilstmPOSTagger(model);
 
     final String[] tags = tagger.tag(new String[] {"the", "cat", "barks"});
@@ -151,8 +154,9 @@ public class BilstmPOSTaggerUsageTest {
         ObjectStreamUtils.createObjectStream(corpus());
 
     // The settings above with crf = true and encoderLayers = 2.
-    final Settings accurate = new Settings(16, 8, 8, 16, 60, 8, 0.05, 5.0,
-        0.0, 1, 16, 17L, 1, 0.0, 0, true, 2, 0.0, 0.0, 1.0, 0.0, false);
+    final Settings accurate = new Settings(16, 8, 8, 16, 60, 8, 0.05,
+        5.0, 0.0, 1, 16, 17L, 1, 0.0, 0, true, 2, 0.0, 0.0, 1.0,
+        0.0, false);
 
     final BilstmPOSTagger tagger = new BilstmPOSTagger(
         BilstmPOSTrainer.train(sampleStream, accurate));
@@ -239,8 +243,8 @@ public class BilstmPOSTaggerUsageTest {
         ObjectStreamUtils.createObjectStream(multiTaskCorpus());
     final Settings settings = settings();
 
-    // Tokens, universal tags, and the optional treebank tags and features;
-    // null marks a column a sentence does not have.
+    // Tokens, universal tags, and the optional treebank tags
+    // and features; null marks a column a sentence does not have.
     final MultiTaskSample sample = new MultiTaskSample(
         new String[] {"the", "dog", "barks"},
         new String[] {"DET", "NOUN", "VERB"},
@@ -301,7 +305,8 @@ public class BilstmPOSTaggerUsageTest {
 
     final BilstmPOSTagger reloaded = new BilstmPOSTagger(
         BilstmPOSModel.load(modelPath));
-    final String[] tags = reloaded.tag(new String[] {"the", "cat", "barks"});
+    final String[] tags =
+        reloaded.tag(new String[] {"the", "cat", "barks"});
 
     assertArrayEquals(new String[] {"DT", "NN", "VBZ"}, tags);
   }
