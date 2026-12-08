@@ -294,6 +294,26 @@ public class CursorMoneyExtractorTest {
   }
 
   /**
+   * Verifies that the Unicode minus sign U+2212, which Swedish and other locales write
+   * before a negative number, negates an amount and signs an exponent like the ASCII
+   * hyphen-minus, and that the mention covers it.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = ';', value = {
+      "\u2212$5; -5; USD",
+      "\u2212USD 5; -5; USD",
+      "\u22125 EUR; -5; EUR",
+      "\u22121.5 million dollars; -1500000; USD",
+      "$1e\u22123; 0.001; USD"
+  })
+  void testUnicodeMinusSign(String text, String amount, String currency) {
+    final MoneyAmount mention = single(text);
+    assertEquals(new Span(0, text.length()), mention.span(), text);
+    assertEquals(0, new BigDecimal(amount).compareTo(mention.amount()), text);
+    assertEquals(currency, mention.currency(), text);
+  }
+
+  /**
    * Verifies that a hyphen before an ISO code is a minus sign only at a sign boundary:
    * in the range {@code USD 10-USD 20} and the compound {@code pre-USD 5} it is prose
    * punctuation, and both amounts stay positive.

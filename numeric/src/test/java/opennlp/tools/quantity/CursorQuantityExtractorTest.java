@@ -73,6 +73,23 @@ public class CursorQuantityExtractorTest {
     assertEquals(unit, mention.unit(), text);
   }
 
+  /**
+   * Verifies that the Unicode minus sign U+2212 negates a quantity and signs an exponent
+   * like the ASCII hyphen-minus.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = ';', value = {
+      "\u22125 kg; -5; kg",
+      "\u22122%; -2; %",
+      "2.5e\u22123kg; 0.0025; kg"
+  })
+  void testUnicodeMinusSign(String text, String value, String unit) {
+    final Quantity mention = single(text);
+    assertEquals(new Span(0, text.length()), mention.span(), text);
+    assertEquals(0, new BigDecimal(value).compareTo(mention.value()), text);
+    assertEquals(unit, mention.unit(), text);
+  }
+
   @Test
   void testMentionInsideSentenceHasExactSpan() {
     final Quantity mention = single("the route is 26.2 mi long");
