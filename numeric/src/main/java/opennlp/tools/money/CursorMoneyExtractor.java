@@ -42,8 +42,8 @@ import opennlp.tools.util.StringUtil;
  * regular expressions, recognizing the common written money shapes.
  *
  * <p>Recognized forms: a currency symbol before or after the number ({@code $1,234.56},
- * {@code 50\u20AC}), an ISO 4217 code before or after the number ({@code USD 100},
- * {@code 100 USD}), a spelled-out currency word after the number
+ * {@code 50\u20AC}, {@code 1.234,56 \u20AC}), an ISO 4217 code before or after the number
+ * ({@code USD 100}, {@code 100 USD}), a spelled-out currency word after the number
  * ({@code 1.2 million dollars}), an optional leading minus ({@code -$5},
  * {@code -USD 5}), written as a hyphen-minus or as the minus sign U+2212, and scale
  * markers, either
@@ -55,6 +55,12 @@ import opennlp.tools.util.StringUtil;
  * entirely rather than truncated to a wrong value, and the separator-adjoined tail of such
  * a number never seeds a mention of its own. A bare number without a currency marker is
  * never money.</p>
+ *
+ * <p>A symbol, code, or word may be attached to the number or separated from it by one
+ * character with the Unicode {@code White_Space} property, such as the no-break space
+ * that German or French puts between an amount and its symbol, as in
+ * {@code 1.234,56\u00A0\u20AC}. A symbol behind such a gap that is directly followed by a
+ * digit opens the next amount instead, so {@code 2 $5} is five dollars.</p>
  *
  * <p>Amounts are read in one {@link NumberNotation}, {@link NumberNotation#LATIN_US} by
  * default: {@code $1,234.56} is a little over a thousand dollars. A document written in
@@ -538,6 +544,12 @@ public final class CursorMoneyExtractor implements MoneyExtractor {
       return mention(text, start, extended, currency, negative);
     }
     if (cp != NumberScan.NO_CODE_POINT && scan.whitespaceAt(text, number.end())) {
+      final int symbol = scan.codePointAt(text, number.end() + 1);
+      final String symbolCurrency = currencyFor(symbol);
+      if (symbolCurrency != null) {
+        return mention(text, start, new NumberScan.Result(number.value(),
+            number.end() + 1 + Character.charCount(symbol)), symbolCurrency, negative);
+      }
       final String code = isoCodeAt(text, number.end() + 1);
       if (code != null) {
         return mention(text, start,

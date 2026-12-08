@@ -451,7 +451,13 @@ List<MoneyAmount> rejected = new CursorMoneyExtractor().extract("$1\u202F23");
 		<title>Currency symbols and codes</title>
 		<para>
 			An amount names its currency with a symbol before or after the number, an ISO 4217
-			code before or after it, or a spelled-out word after it. A minus sign before a
+			code before or after it, or a spelled-out word after it. The symbol, code, or word
+			is attached to the number or separated from it by one whitespace character, such
+			as the no-break space that German or French writes before a symbol after the
+			amount: <code>CursorMoneyExtractor.forRegion(Locale.GERMANY)</code> reads
+			<code>1.234,56 €</code> as the JDK formats it for Germany. A symbol behind the gap
+			that is directly followed by a digit opens the next amount, so <code>2 $5</code> is
+			five dollars. A minus sign before a
 			symbol or a code negates the amount, so <code>-$5</code> and <code>-USD 5</code>
 			are both minus five dollars. The minus may be the ASCII hyphen-minus or the
 			Unicode minus sign U+2212, which Swedish and other locales write; quantities
