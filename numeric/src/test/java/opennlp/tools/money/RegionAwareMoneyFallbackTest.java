@@ -21,6 +21,8 @@ import java.math.BigDecimal;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import opennlp.tools.document.Annotation;
 import opennlp.tools.document.Document;
@@ -66,15 +68,19 @@ public class RegionAwareMoneyFallbackTest {
   }
 
   /**
-   * Verifies the letter-symbol fallback: Switzerland wins the ballot, but the Swiss
-   * franc is conventionally written {@code CHF}, not a single currency-sign code point,
-   * so the symbol table stays at the default and {@code $5} is identified as
-   * {@code USD}, not remapped.
+   * Verifies the fallbacks of a winning code: Switzerland writes its franc {@code CHF},
+   * not a single currency sign; Antarctica has no currency; {@code ZZ} and the
+   * user-assigned {@code XK} are no ISO 3166-1 codes of the JDK; and a lower-case
+   * {@code au} is not the ISO spelling. Each keeps the default extractor, so
+   * {@code $5} is identified as {@code USD}, not remapped.
+   *
+   * @param countryCode The winning code.
    */
-  @Test
-  void testLetterSymbolCountryKeepsTheDefaultTable() {
+  @ParameterizedTest
+  @ValueSource(strings = {"CH", "AQ", "ZZ", "XK", "au"})
+  void testWinnerWithoutAQualifyingLocaleKeepsTheDefault(String countryCode) {
     final Document document = new RegionAwareMoneyAnnotator()
-        .annotate(GeoTestUtil.withRegionBallot("the invoice totals $5", "CH"));
+        .annotate(GeoTestUtil.withRegionBallot("the invoice totals $5", countryCode));
 
     final List<Annotation<MoneyAmount>> money = document.get(MoneyAnnotator.MONEY);
     assertEquals(1, money.size());
@@ -88,7 +94,7 @@ public class RegionAwareMoneyFallbackTest {
    * @param text The document text. Must not be {@code null}.
    * @return A {@link Document} with a tied region ballot. Never {@code null}.
    */
-  private static Document withTieBallot(String text) {
+  private Document withTieBallot(String text) {
     return Document.of(text).with(DocumentRegionAnnotator.REGIONS,
         List.of(Annotation.of(new RegionVote("AU", 0.5)),
             Annotation.of(new RegionVote("CA", 0.5))));
@@ -124,13 +130,11 @@ public class RegionAwareMoneyFallbackTest {
    * Verifies that an invalid minimum margin is rejected at construction rather than
    * surfacing on the first document.
    */
-  @Test
-  void testMarginOutsideTheUnitIntervalIsRejected() {
-    assertThrows(IllegalArgumentException.class,
-        () -> new RegionAwareMoneyAnnotator(-0.1));
-    assertThrows(IllegalArgumentException.class,
-        () -> new RegionAwareMoneyAnnotator(1.1));
-    assertThrows(IllegalArgumentException.class,
-        () -> new RegionAwareMoneyAnnotator(Double.NaN));
+  @ParameterizedTest
+  @ValueSource(doubles = {-0.1, 1.1, Double.NaN})
+  void testMarginOutsideTheUnitIntervalIsRejected(double minMargin) {
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> new RegionAwareMoneyAnnotator(minMargin));
+    assertEquals("minMargin must be in [0, 1]", e.getMessage());
   }
 }

@@ -198,6 +198,8 @@ public class NumberNotationTest {
    * digit never seed a scan of their own, whichever role that separator plays in the
    * notation. This is what keeps a restarted scan from reporting the tail {@code 000} of
    * {@code 1,00,000} or the {@code 3} of a version {@code 1.2.3} as a number of its own.
+   * A group of three behind a word space and a leading group of one to three digits, as
+   * in {@code 1 000}, continues a number grouped with spaces; behind a year it does not.
    */
   @Test
   void testTailOfAnEarlierNumberIsRecognizedInEachNotation() {
@@ -208,7 +210,13 @@ public class NumberNotationTest {
           notation.name());
       Assertions.assertTrue(new NumberScan(notation).continuesNumber("1.2.3", 4),
           notation.name());
-      Assertions.assertFalse(new NumberScan(notation).continuesNumber("1 000", 2),
+      Assertions.assertTrue(new NumberScan(notation).continuesNumber("1 000", 2),
+          notation.name());
+      Assertions.assertFalse(new NumberScan(notation).continuesNumber("2026 100", 5),
+          notation.name());
+      Assertions.assertFalse(new NumberScan(notation).continuesNumber("1 0000", 2),
+          notation.name());
+      Assertions.assertFalse(new NumberScan(notation).continuesNumber("1\t000", 2),
           notation.name());
       Assertions.assertFalse(new NumberScan(notation).continuesNumber(",000", 1),
           notation.name());

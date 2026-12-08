@@ -17,8 +17,8 @@
 
 package opennlp.geo;
 
-import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.Reader;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -75,9 +75,6 @@ public final class ContainmentSpine implements PlaceHierarchy {
 
   /** The number of columns of the neutral table format. */
   private static final int COLUMNS = 4;
-
-  /** The byte order mark, U+FEFF, which a UTF-8 file may carry as its first character. */
-  private static final char BYTE_ORDER_MARK = '\uFEFF';
 
   /** The prefix of the failure naming a malformed containment table line. */
   private static final String MALFORMED_LINE = "malformed containment line ";
@@ -188,27 +185,19 @@ public final class ContainmentSpine implements PlaceHierarchy {
      */
     public Builder addTable(Path table) throws IOException {
       ParamChecks.requireNonNullArg(table, "table");
-      int lineNumber = 0;
-      for (final String line : readLines(table)) {
-        lineNumber++;
-        if (StringUtil.isUnicodeBlank(line) || line.startsWith("#")) {
-          continue;
-        }
-        final String[] fields =
-            StringUtil.split(line, FIELD_SEPARATOR, GazetteerIndex.KEEP_EMPTY_FIELDS);
-        if (fields.length != COLUMNS) {
-          throw new InvalidFormatException(MALFORMED_LINE + lineNumber
-              + " in " + table);
-        }
-        final String parent = StringUtil.trimUnicodeWhitespace(fields[1]);
-        try {
-          add(StringUtil.trimUnicodeWhitespace(fields[0]), parent.isEmpty() ? null : parent,
-              StringUtil.trimUnicodeWhitespace(fields[2]),
-              StringUtil.trimUnicodeWhitespace(fields[3]));
-        } catch (IllegalArgumentException e) {
-          throw new InvalidFormatException(MALFORMED_LINE + lineNumber
-              + " in " + table + ": " + e.getMessage(), e);
-        }
+      try (InputStream in = Files.newInputStream(table)) {
+        GazetteerIndex.readDataLines(in, true, (line, lineNumber) -> {
+          final TableRow row = new TableRow(line, FIELD_SEPARATOR);
+          if (row.columns() != COLUMNS) {
+            throw new InvalidFormatException(MALFORMED_LINE + lineNumber + " in " + table);
+          }
+          try {
+            add(row.text(0), row.optional(1), row.text(2), row.text(3));
+          } catch (IllegalArgumentException e) {
+            throw new InvalidFormatException(MALFORMED_LINE + lineNumber
+                + " in " + table + ": " + e.getMessage(), e);
+          }
+        });
       }
       return this;
     }
@@ -260,25 +249,6 @@ public final class ContainmentSpine implements PlaceHierarchy {
     }
 
     /**
-     * Reads a file as UTF-8 lines, accepting {@code LF}, {@code CRLF}, or {@code CR} endings. A
-     * byte order mark at the start of the file is not part of the first line.
-     *
-     * @param file The file to read.
-     * @return The lines without their terminators.
-     * @throws IOException Thrown if reading fails.
-     */
-    private List<String> readLines(Path file) throws IOException {
-      final List<String> lines = new ArrayList<>();
-      try (BufferedReader reader = GazetteerIndex.utf8Reader(Files.newInputStream(file))) {
-        String line;
-        while ((line = reader.readLine()) != null) {
-          lines.add(lines.isEmpty() ? StringUtil.stripByteOrderMark(line) : line);
-        }
-      }
-      return lines;
-    }
-
-    /**
      * Parses a CSV file row by row, with double-quote quoting, doubled-quote escapes,
      * and quoted fields that may span lines, so a row is only ended by a line break
      * outside a quoted field. Blank lines between rows are dropped. {@code LF}, {@code CRLF} and a
@@ -297,7 +267,8 @@ public final class ContainmentSpine implements PlaceHierarchy {
      *         appears inside an unquoted field, or content follows a closing quote.
      */
     private void parseCsv(Path file, CsvRows consumer) throws IOException {
-      try (Reader in = GazetteerIndex.utf8Reader(Files.newInputStream(file))) {
+      try (InputStream stream = Files.newInputStream(file);
+           Reader in = GazetteerIndex.utf8Reader(stream)) {
         final StringBuilder field = new StringBuilder();
         List<String> fields = new ArrayList<>();
         boolean quoted = false;
@@ -307,10 +278,7 @@ public final class ContainmentSpine implements PlaceHierarchy {
         int quoteLine = 1;
         // One character of pushback covers the two lookahead cases, the CRLF pair and
         // the doubled quote.
-        int pending = in.read();
-        if (pending == BYTE_ORDER_MARK) {
-          pending = NO_PENDING;
-        }
+        int pending = NO_PENDING;
         while (true) {
           final int read = pending != NO_PENDING ? pending : in.read();
           pending = NO_PENDING;
@@ -424,6 +392,7 @@ public final class ContainmentSpine implements PlaceHierarchy {
       this.file = file;
     }
 
+    /** {@inheritDoc} */
     @Override
     public void row(int line, List<String> fields) throws InvalidFormatException {
       if (!sawHeader) {
@@ -481,23 +450,19 @@ public final class ContainmentSpine implements PlaceHierarchy {
       if (parent.isEmpty()) {
         return null;
       }
-      int digit = 0;
+      // Who's On First identifiers are integers written in ASCII decimal digits.
       final boolean negative = parent.charAt(0) == '-';
-      if (negative) {
-        digit++;
-      }
-      if (digit == parent.length()) {
+      final int firstDigit = negative ? 1 : 0;
+      if (firstDigit == parent.length()
+          || StringUtil.endOfAsciiDigits(parent, firstDigit) != parent.length()) {
         throw new IllegalArgumentException(INVALID_PARENT + parent);
       }
-      boolean nonZero = false;
-      for (; digit < parent.length(); digit++) {
-        final char c = parent.charAt(digit);
-        if (c < '0' || c > '9') {
-          throw new IllegalArgumentException(INVALID_PARENT + parent);
+      for (int i = firstDigit; i < parent.length(); i++) {
+        if (parent.charAt(i) != '0') {
+          return negative ? null : parent;
         }
-        nonZero |= c != '0';
       }
-      return negative || !nonZero ? null : parent;
+      return null;
     }
   }
 }

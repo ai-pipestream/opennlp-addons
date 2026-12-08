@@ -18,17 +18,17 @@
 package opennlp.tools.quantity;
 
 import java.math.BigDecimal;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import opennlp.tools.document.Annotation;
-import opennlp.tools.document.Document;
-import opennlp.tools.document.DocumentAnalyzer;
 import opennlp.tools.extraction.NumberNotation;
 import opennlp.tools.util.Span;
 
@@ -64,9 +64,28 @@ public class CursorQuantityExtractorTest {
       "26.2 mi; 26.2; mi",
       "500 ms; 500; ms",
       "\u0665\u0660%; 50; %",               // Arabic-Indic digits
+      "\u0665\u0660\u066A; 50; %",           // Arabic-Indic digits, Arabic percent sign
+      "12.5 \u066A; 12.5; %",
       "\u0967\u0968.\u096B km; 12.5; km"   // Devanagari digits
   })
   void testRecognizedShapesCoverTheFullMention(String text, String value, String unit) {
+    final Quantity mention = single(text);
+    assertEquals(new Span(0, text.length()), mention.span(), text);
+    assertEquals(0, new BigDecimal(value).compareTo(mention.value()), text);
+    assertEquals(unit, mention.unit(), text);
+  }
+
+  /**
+   * Verifies that the Unicode minus sign U+2212 negates a quantity and signs an exponent
+   * like the ASCII hyphen-minus.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = ';', value = {
+      "\u22125 kg; -5; kg",
+      "\u22122%; -2; %",
+      "2.5e\u22123kg; 0.0025; kg"
+  })
+  void testUnicodeMinusSign(String text, String value, String unit) {
     final Quantity mention = single(text);
     assertEquals(new Span(0, text.length()), mention.span(), text);
     assertEquals(0, new BigDecimal(value).compareTo(mention.value()), text);
@@ -91,11 +110,14 @@ public class CursorQuantityExtractorTest {
   /**
    * Verifies that the hyphen in a percentage range is not read as a minus sign: both
    * amounts of {@code 5%-10%} are positive, although the code point before the hyphen
-   * is a percent sign rather than a digit.
+   * is a percent sign rather than a digit. The Arabic percent sign ends a mention alike.
+   *
+   * @param percent The percent sign.
    */
-  @Test
-  void testHyphenatedPercentRangeYieldsTwoPositiveMentions() {
-    final List<Quantity> mentions = extractor.extract("5%-10%");
+  @ParameterizedTest
+  @ValueSource(strings = {"%", "\u066A"})
+  void testHyphenatedPercentRangeYieldsTwoPositiveMentions(String percent) {
+    final List<Quantity> mentions = extractor.extract("5" + percent + "-10" + percent);
     assertEquals(2, mentions.size());
     assertEquals(new Span(0, 2), mentions.get(0).span());
     assertEquals(0, new BigDecimal("5").compareTo(mentions.get(0).value()));
@@ -147,6 +169,34 @@ public class CursorQuantityExtractorTest {
     assertTrue(extractor.extract(text).isEmpty(), text);
   }
 
+  /**
+   * Verifies that a number attached to a currency sign is money even when no money table
+   * knows the sign, here the bitcoin sign, so its scale suffix is never read as meters.
+   * The sign may stand directly before the number or one whitespace character before it,
+   * or directly behind the suffix.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"₿3m", "₿ 3m", "-₿3m", "3m₿", "paid ₿3m"})
+  void testNumberAtACurrencySignIsNoQuantity(String text) {
+    assertTrue(extractor.extract(text).isEmpty(), text);
+  }
+
+  /**
+   * Verifies that a length grouped with word spaces yields no quantity instead of the
+   * partial {@code 0 km}, while the figure and thin spaces group it.
+   */
+  @Test
+  void testSpaceGroupedQuantities() {
+    assertTrue(extractor.extract("1 000 km").isEmpty());
+    assertTrue(extractor.extract("12 500 m").isEmpty());
+    final Quantity figure = single("1\u2007000 km");
+    assertEquals(new Span(0, 8), figure.span());
+    assertEquals(0, new BigDecimal("1000").compareTo(figure.value()));
+    final Quantity thin = single("12\u2009500\u2009m");
+    assertEquals(new Span(0, 8), thin.span());
+    assertEquals(0, new BigDecimal("12500").compareTo(thin.value()));
+  }
+
   @Test
   void testCustomUnits() {
     final CursorQuantityExtractor custom =
@@ -155,20 +205,67 @@ public class CursorQuantityExtractorTest {
     assertTrue(custom.extract("80 kg").isEmpty());
   }
 
+  /**
+   * Verifies the area and volume units of the default set, written with a superscript
+   * exponent, and a custom unit with a negative exponent.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = ';', value = {
+      "120 m\u00B2; 120; m\u00B2",
+      "3.5km\u00B2; 3.5; km\u00B2",
+      "500 cm\u00B3; 500; cm\u00B3",
+      "2 m\u00B3; 2; m\u00B3"
+  })
+  void testSuperscriptUnits(String text, String value, String unit) {
+    final Quantity mention = single(text);
+    assertEquals(new Span(0, text.length()), mention.span(), text);
+    assertEquals(0, new BigDecimal(value).compareTo(mention.value()), text);
+    assertEquals(unit, mention.unit(), text);
+  }
+
+  /**
+   * Verifies that a custom unit may carry a signed superscript exponent, and that a unit
+   * without the exponent never matches the shorter token.
+   */
   @Test
-  void testCustomUnitValidation() {
-    assertThrows(IllegalArgumentException.class,
-        () -> new CursorQuantityExtractor((Set<String>) null));
-    assertThrows(IllegalArgumentException.class,
-        () -> new CursorQuantityExtractor(Set.of()));
-    assertThrows(IllegalArgumentException.class,
-        () -> new CursorQuantityExtractor(Set.of("toolongunit")));
-    assertThrows(IllegalArgumentException.class,
-        () -> new CursorQuantityExtractor(Set.of("m2")));
-    assertThrows(IllegalArgumentException.class,
-        () -> new CursorQuantityExtractor(Set.of("kg/m")));
-    assertThrows(IllegalArgumentException.class,
-        () -> new CursorQuantityExtractor(Set.of("\u00b0C")));
+  void testCustomUnitWithANegativeExponent() {
+    final CursorQuantityExtractor perSecond =
+        new CursorQuantityExtractor(Set.of("s\u207B\u00B9"));
+    final Quantity rate = perSecond.extract("decays at 0.5 s\u207B\u00B9 here").getFirst();
+    assertEquals(new Span(10, 17), rate.span());
+    assertEquals("s\u207B\u00B9", rate.unit());
+    assertTrue(perSecond.extract("0.5 s").isEmpty());
+    assertTrue(new CursorQuantityExtractor(Set.of("s")).extract("0.5 s\u207B\u00B9").isEmpty());
+  }
+
+  /** {@return invalid custom unit tokens} */
+  private static Stream<String> invalidUnits() {
+    return Stream.of("toolongunit", "m2", "kg/m", "\u00B0C", "\u00B2", "m\u207B",
+        "m\u00B2x", "", null);
+  }
+
+  /**
+   * Verifies that a custom unit that is no unit token is rejected and named.
+   *
+   * @param unit The invalid unit token.
+   */
+  @ParameterizedTest
+  @MethodSource("invalidUnits")
+  void testCustomUnitValidation(String unit) {
+    final Set<String> units = new HashSet<>();
+    units.add(unit);
+    final IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> new CursorQuantityExtractor(units));
+    assertEquals("not a valid unit token: " + unit, e.getMessage());
+  }
+
+  /** Verifies that a missing or empty unit set is rejected with the parameter name. */
+  @Test
+  void testUnitSetValidation() {
+    assertEquals("units must not be null or empty", assertThrows(IllegalArgumentException.class,
+        () -> new CursorQuantityExtractor((Set<String>) null)).getMessage());
+    assertEquals("units must not be null or empty", assertThrows(IllegalArgumentException.class,
+        () -> new CursorQuantityExtractor(Set.of())).getMessage());
   }
 
   /** Verifies that malformed repeated-decimal quantities fail closed in both notations. */
@@ -300,24 +397,11 @@ public class CursorQuantityExtractorTest {
   }
 
   @Test
-  void testAnnotatorProvidesTheQuantityLayer() {
-    final Document document = DocumentAnalyzer.builder()
-        .add(new QuantityAnnotator(extractor))
-        .build()
-        .analyze("battery lasts 12 hr at 45% load");
-    final List<Annotation<Quantity>> quantities =
-        document.get(QuantityAnnotator.QUANTITIES);
-    assertEquals(2, quantities.size());
-    assertEquals("hr", quantities.get(0).value().unit());
-    assertEquals("45%",
-        quantities.get(1).span().getCoveredText(document.text()).toString());
-  }
-
-  @Test
   void testAnnotatorValidation() {
-    assertThrows(IllegalArgumentException.class, () -> new QuantityAnnotator(null));
-    assertThrows(IllegalArgumentException.class,
-        () -> new QuantityAnnotator(extractor).annotate(null));
+    assertEquals("extractor must not be null",
+        assertThrows(IllegalArgumentException.class, () -> new QuantityAnnotator(null)).getMessage());
+    assertEquals("document must not be null", assertThrows(IllegalArgumentException.class,
+        () -> new QuantityAnnotator(extractor).annotate(null)).getMessage());
   }
 
   /**

@@ -23,6 +23,7 @@ import java.util.Locale;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
@@ -75,6 +76,24 @@ class NaturalEarthGeneratorTest {
     assertTrue(generator.row(input).contains(";Tokyo;;47.37690;8.54170;;;0;"));
     assertEquals(1, generator.count("name_fallback"));
     assertEquals(1, generator.count("adm1_omitted_damaged"));
+  }
+
+  @ParameterizedTest
+  @CsvSource(delimiter = ';', value = {
+      "S\u00e3o Paulo;S|Sampa;Sao Paulo;Sampa;1",
+      "Le\u00f3n;Le|Leon de los Aldamas;Leon;Leon de los Aldamas;1",
+      "Fez;Fes|F;Fez;Fes;1",
+      "Antwerpen;Antwerp;Antwerpen;Antwerp;0",
+      "Mexico City;Mexico|Ciudad de Mexico;Mexico City;Mexico|Ciudad de Mexico;0"})
+  void dropsAnAlternateThatCutsTheNameInsideAWord(String name, String alternates,
+      String derivedName, String keptAlternates, int dropped) {
+    var input = feature();
+    ((ObjectNode) input.path("properties")).put("NAME", name).put("NAMEASCII", derivedName)
+        .put("NAMEALT", alternates);
+    var generator = new NaturalEarthGenerator();
+    assertTrue(generator.row(input).startsWith(
+        "naturalearth;7;" + derivedName + ";" + keptAlternates + ";"));
+    assertEquals(dropped, generator.count("alt_dropped_damaged"));
   }
 
   @ParameterizedTest

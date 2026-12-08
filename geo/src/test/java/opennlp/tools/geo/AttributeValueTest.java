@@ -17,10 +17,12 @@
 package opennlp.tools.geo;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class AttributeValueTest {
 
@@ -37,29 +39,25 @@ public class AttributeValueTest {
     assertEquals("", new AttributeValue("v", "s", "").notes());
   }
 
-  @Test
-  void testRejectsNullEmptyOrBlankValue() {
-    for (final String value : new String[] {null, "", " "}) {
-      assertMessage("value must not be null or blank",
-          assertThrows(IllegalArgumentException.class, () -> new AttributeValue(value, "s", "")));
-    }
+  @ParameterizedTest
+  @NullSource
+  @ValueSource(strings = {"", " ", "\t", "\u00A0", "\u3000", "\u2028"})
+  void testRejectsNullEmptyOrBlankValue(String value) {
+    assertEquals("value must not be null or blank", assertThrows(IllegalArgumentException.class,
+        () -> new AttributeValue(value, "s", "")).getMessage());
   }
 
-  @Test
-  void testRejectsNullEmptyOrBlankSource() {
-    for (final String source : new String[] {null, "", " "}) {
-      assertMessage("source must not be null or blank",
-          assertThrows(IllegalArgumentException.class, () -> new AttributeValue("v", source, "")));
-    }
+  @ParameterizedTest
+  @NullSource
+  @ValueSource(strings = {"", " ", "\t", "\u00A0", "\u3000", "\u2028"})
+  void testRejectsNullEmptyOrBlankSource(String source) {
+    assertEquals("source must not be null or blank", assertThrows(IllegalArgumentException.class,
+        () -> new AttributeValue("v", source, "")).getMessage());
   }
 
   @Test
   void testRejectsNullNotes() {
-    assertMessage("notes must not be null",
-        assertThrows(IllegalArgumentException.class, () -> new AttributeValue("v", "s", null)));
-  }
-
-  private static void assertMessage(String expected, IllegalArgumentException e) {
-    assertTrue(e.getMessage().startsWith(expected), e.getMessage());
+    assertEquals("notes must not be null", assertThrows(IllegalArgumentException.class,
+        () -> new AttributeValue("v", "s", null)).getMessage());
   }
 }

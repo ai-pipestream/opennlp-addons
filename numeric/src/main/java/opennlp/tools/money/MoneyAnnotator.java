@@ -17,17 +17,14 @@
 
 package opennlp.tools.money;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Set;
 
-import opennlp.tools.document.Annotation;
 import opennlp.tools.document.Document;
 import opennlp.tools.document.DocumentAnnotator;
 import opennlp.tools.document.LayerKey;
 import opennlp.tools.document.Layers;
+import opennlp.tools.extraction.MentionLayer;
 import opennlp.tools.util.ParamChecks;
-import opennlp.tools.util.Span;
 
 /**
  * Extracts monetary mentions from the original document text into {@link #MONEY}.
@@ -47,6 +44,8 @@ public final class MoneyAnnotator implements DocumentAnnotator {
   public static final LayerKey<MoneyAmount> MONEY = Layers.key("money-amounts", MoneyAmount.class);
 
   private final MoneyExtractor extractor;
+
+  private final MentionLayer<MoneyAmount> layer = new MentionLayer<>(MONEY, MoneyAmount::span);
 
   /**
    * Initializes the adapter.
@@ -69,33 +68,9 @@ public final class MoneyAnnotator implements DocumentAnnotator {
    */
   @Override
   public Document annotate(Document document) {
-    ParamChecks.requireNonNullArg(document, "document");
-    if (document.layers().contains(MONEY)) {
-      throw new IllegalArgumentException("layer is already present: " + MONEY);
-    }
+    layer.requireAbsent(document);
     final CharSequence text = document.text();
-    final int textLength = text.length();
-    final List<MoneyAmount> extracted = extractor.extract(text);
-    if (extracted == null) {
-      throw new IllegalArgumentException("extractor returned a null result");
-    }
-    final List<Annotation<MoneyAmount>> mentions = new ArrayList<>();
-    int previousEnd = 0;
-    for (final MoneyAmount amount : extracted) {
-      if (amount == null) {
-        throw new IllegalArgumentException("extractor returned a null mention");
-      }
-      final Span span = amount.span();
-      if (span.getEnd() > textLength) {
-        throw new IllegalArgumentException("extractor returned a span beyond the text: " + span);
-      }
-      if (span.getStart() < previousEnd) {
-        throw new IllegalArgumentException("extractor returned an unordered or overlapping span: " + span);
-      }
-      previousEnd = span.getEnd();
-      mentions.add(new Annotation<>(span, amount));
-    }
-    return document.with(MONEY, mentions);
+    return layer.with(document, layer.checked(extractor.extract(text), text.length()));
   }
 
   /** {@inheritDoc} */

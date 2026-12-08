@@ -195,7 +195,8 @@ public final class NaturalEarthGenerator {
         increment("alt_dropped_nonascii");
         continue;
       }
-      if (ascii(display.text()) && damagedVariant(alternate, display)) {
+      if (ascii(display.text()) && damagedVariant(alternate, display)
+          || cutInsideAWord(alternate, name, display)) {
         increment("alt_dropped_damaged");
         continue;
       }
@@ -325,6 +326,21 @@ public final class NaturalEarthGenerator {
       }
     }
     return differences == 1;
+  }
+
+  /**
+   * {@return {@code true} if {@code alternate} is {@code name} cut inside a word where the
+   * upstream distribution lost the rest of the value: at an accented letter of the display name,
+   * as in {@code S} for Sao Paulo, or after a single letter, as in {@code F} for Fez, whose
+   * accent the display name does not carry}
+   */
+  private static boolean cutInsideAWord(String alternate, String name, Fold display) {
+    if (alternate.length() >= name.length() || !name.startsWith(alternate)
+        || !Character.isLetter(name.codePointAt(alternate.length()))) {
+      return false;
+    }
+    return alternate.codePointCount(0, alternate.length()) == 1
+        || display.text().equals(name) && display.accented().get(alternate.length());
   }
 
   static String collapse(String value) {

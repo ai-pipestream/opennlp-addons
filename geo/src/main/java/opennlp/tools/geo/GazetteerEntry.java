@@ -166,10 +166,10 @@ public record GazetteerEntry(
         population, featureClass, attributes);
   }
 
-  /** {@return {@code true} if {@code code} is two ASCII uppercase letters}. */
+  /** {@return {@code true} if {@code code} is two ASCII capital letters} */
   private static boolean isAlpha2(String code) {
-    return code.length() == 2
-        && code.charAt(0) >= 'A' && code.charAt(0) <= 'Z'
-        && code.charAt(1) >= 'A' && code.charAt(1) <= 'Z';
+    // ISO 3166-1 writes its alpha-2 codes with the 26 ASCII capital letters.
+    return code.length() == 2 && code.chars()
+        .allMatch(c -> StringUtil.isAsciiLetter(c) && !StringUtil.isAsciiLowerCase(c));
   }
 }

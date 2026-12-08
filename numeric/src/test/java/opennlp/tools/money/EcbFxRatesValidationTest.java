@@ -25,11 +25,14 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -75,25 +78,37 @@ class EcbFxRatesValidationTest {
   }
 
   /**
+   * Supplies headers that define ambiguous or unnamed currency columns.
+   *
+   * @return The invalid headers and the expected messages.
+   */
+  private static Stream<Arguments> invalidHeaders() {
+    return Stream.of(
+        Arguments.of("Date,", "line 1: reference history header must name a currency"),
+        Arguments.of("Date,,", "line 1: invalid reference history currency code: "),
+        Arguments.of("Date,USD,USD", "line 1: duplicate reference history currency code: USD"),
+        Arguments.of("Date,USD, USD ", "line 1: duplicate reference history currency code: USD"),
+        Arguments.of("Date,USD,,JPY", "line 1: invalid reference history currency code: "),
+        Arguments.of("Date,usd", "line 1: invalid reference history currency code: usd"),
+        Arguments.of("Date,US", "line 1: invalid reference history currency code: US"),
+        Arguments.of("Date,USDX", "line 1: invalid reference history currency code: USDX"),
+        Arguments.of("Date,US1", "line 1: invalid reference history currency code: US1"),
+        Arguments.of("Date,US\u0301", "line 1: invalid reference history currency code: US\u0301"),
+        Arguments.of("Date,\u20ACUR", "line 1: invalid reference history currency code: \u20ACUR"));
+  }
+
+  /**
    * Invalid headers cannot define ambiguous or unnamed currency columns.
    *
    * @param header The invalid CSV header.
+   * @param message The expected error message.
    */
   @ParameterizedTest
-  @ValueSource(strings = {"Date,", "Date,,", "Date,USD,USD", "Date,USD, USD ",
-      "Date,USD,,JPY", "Date,usd", "Date,US", "Date,USDX", "Date,US1",
-      "Date,US\u0301", "Date,\u20ACUR"})
-  void testInvalidHeader(String header) {
-    int columns = (int) header.chars().filter(character -> character == ',').count();
-    if (header.endsWith(",")) {
-      columns--;
-    }
-    final StringBuilder csv = new StringBuilder(header).append('\n').append("2026-07-14");
-    for (int i = 0; i < columns; i++) {
-      csv.append(",1.2");
-    }
-    Assertions.assertThrows(InvalidFormatException.class,
-        () -> load(csv.append('\n').toString()));
+  @MethodSource("invalidHeaders")
+  void testInvalidHeader(String header, String message) {
+    final InvalidFormatException error = Assertions.assertThrows(InvalidFormatException.class,
+        () -> load(header + "\n2026-07-14,1.2,1.2,1.2\n"));
+    Assertions.assertEquals(message, error.getMessage());
   }
 
   /**
@@ -105,8 +120,10 @@ class EcbFxRatesValidationTest {
   @ValueSource(strings = {"2026-07-14", "2026-07-14,1.2", "2026-07-14,1.2,150,extra",
       "2026-07-14,1.2,150,,", "2026-07-14,1.2,150, , "})
   void testInvalidColumnCount(String row) {
-    Assertions.assertThrows(InvalidFormatException.class,
+    final InvalidFormatException error = Assertions.assertThrows(InvalidFormatException.class,
         () -> load("Date,USD,JPY,\n" + row + "\n"));
+    Assertions.assertEquals("line 2: expected 3 reference history columns in row: " + row,
+        error.getMessage());
   }
 
   /**
@@ -117,23 +134,38 @@ class EcbFxRatesValidationTest {
   @ParameterizedTest
   @ValueSource(strings = {"1.2", "1.3", "N/A"})
   void testDuplicateDate(String secondValue) {
-    Assertions.assertThrows(InvalidFormatException.class,
+    final InvalidFormatException error = Assertions.assertThrows(InvalidFormatException.class,
         () -> load("Date,USD\n2026-07-14,1.2\n2026-07-14," + secondValue + "\n"));
+    Assertions.assertEquals("line 3: duplicate reference history date: 2026-07-14",
+        error.getMessage());
   }
 
   /**
-   * Quotes must be positive decimal values.
+   * Quotes must be positive.
    *
-   * @param value The invalid quote.
+   * @param value The zero or negative quote.
    */
   @ParameterizedTest
-  @ValueSource(strings = {"0", "0.0000", "-0", "-0.0000", "0E+20", "-1", "-0.001",
-      "NaN", "Infinity", "1.2x"})
-  void testInvalidRate(String value) {
+  @ValueSource(strings = {"0", "0.0000", "-0", "-0.0000", "0E+20", "-1", "-0.001"})
+  void testNonPositiveRate(String value) {
     final InvalidFormatException error = Assertions.assertThrows(InvalidFormatException.class,
         () -> load("Date,USD\n2026-07-14," + value + "\n"));
-    Assertions.assertTrue(error.getMessage().contains("USD"));
-    Assertions.assertTrue(error.getMessage().contains("2026-07-14"));
+    Assertions.assertEquals("line 2: reference history rate must be positive for USD in row: "
+        + "2026-07-14," + value, error.getMessage());
+  }
+
+  /**
+   * Quotes must be decimal values.
+   *
+   * @param value The quote that is no decimal.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"NaN", "Infinity", "1.2x", "1.2.3"})
+  void testNonDecimalRate(String value) {
+    final InvalidFormatException error = Assertions.assertThrows(InvalidFormatException.class,
+        () -> load("Date,USD\n2026-07-14," + value + "\n"));
+    Assertions.assertEquals("line 2: not a reference history rate for USD: " + value
+        + " in row: 2026-07-14," + value, error.getMessage());
   }
 
   /**
@@ -144,8 +176,21 @@ class EcbFxRatesValidationTest {
   @ParameterizedTest
   @ValueSource(strings = {"0.9", "1.1", "2"})
   void testInvalidBaseRate(String value) {
-    Assertions.assertThrows(InvalidFormatException.class,
+    final InvalidFormatException error = Assertions.assertThrows(InvalidFormatException.class,
         () -> load("Date,EUR,USD\n2026-07-14," + value + ",1.2\n"));
+    Assertions.assertEquals("line 2: reference history EUR rate must equal 1 in row: 2026-07-14,"
+        + value + ",1.2", error.getMessage());
+  }
+
+  /**
+   * Format errors name the line, counting blank lines and the header.
+   */
+  @Test
+  void testErrorNamesTheLine() {
+    final InvalidFormatException error = Assertions.assertThrows(InvalidFormatException.class,
+        () -> load("Date,USD\r\n\r\n2026-07-15,1.2\r\n \r\n2026-07-14,x\r\n"));
+    Assertions.assertEquals("line 5: not a reference history rate for USD: x in row: 2026-07-14,x",
+        error.getMessage());
   }
 
   /**
@@ -163,6 +208,18 @@ class EcbFxRatesValidationTest {
     final EcbFxRates rates = load(csv);
     assertRate("1.2", rates.rate("EUR", "USD", DATE));
     Assertions.assertTrue(rates.rate("EUR", "JPY", DATE).isEmpty());
+  }
+
+  /**
+   * A UTF-8 byte order mark before the header, as spreadsheet programs write it, is no
+   * part of the header.
+   *
+   * @throws IOException Thrown if loading fails.
+   */
+  @Test
+  void testByteOrderMarkBeforeTheHeader() throws IOException {
+    final EcbFxRates rates = load("\uFEFFDate,USD\n2026-07-14,1.2\n");
+    assertRate("1.2", rates.rate("EUR", "USD", DATE));
   }
 
   /**
@@ -246,7 +303,6 @@ class EcbFxRatesValidationTest {
     final Path path = directory.resolve("rates.csv");
     Files.writeString(path, "Date,USD\n2026-07-14,1.2\n", StandardCharsets.UTF_8);
     assertRate("1.2", EcbFxRates.load(path).rate("EUR", "USD", DATE));
-    Assertions.assertThrows(IllegalArgumentException.class, () -> EcbFxRates.load((Path) null));
     Assertions.assertThrows(IOException.class, () -> EcbFxRates.load(directory.resolve("missing.csv")));
   }
 

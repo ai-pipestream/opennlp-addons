@@ -168,6 +168,33 @@ public class ContainmentSpineTest {
     Assertions.assertEquals("locality", chain.get(0).type());
   }
 
+  /** A byte order mark at the start of a neutral table is not part of the first id. */
+  @Test
+  void testNeutralTableIgnoresALeadingByteOrderMark(@TempDir Path dir) throws IOException {
+    final Path table = dir.resolve("containment.tsv");
+    Files.writeString(table, "\uFEFF85633793\t\tUnited States\tcountry\n"
+        + "85688543\t85633793\tNew York\tregion\n", StandardCharsets.UTF_8);
+
+    final ContainmentSpine spine = ContainmentSpine.builder().addTable(table).build();
+
+    Assertions.assertEquals(List.of(new PlaceAncestor("85633793", "United States", "country")),
+        spine.ancestors("85688543"));
+  }
+
+  /** A byte order mark at the start of a meta CSV is not part of the first header column. */
+  @Test
+  void testWofMetaCsvIgnoresALeadingByteOrderMark(@TempDir Path dir) throws IOException {
+    final Path meta = dir.resolve("wof-region-latest.csv");
+    Files.writeString(meta, "\uFEFFid,parent_id,name,placetype\n"
+        + "85688543,85633793,New York,region\n"
+        + "85633793,-1,United States,country\n", StandardCharsets.UTF_8);
+
+    final ContainmentSpine spine = ContainmentSpine.builder().addWofMeta(meta).build();
+
+    Assertions.assertEquals(List.of(new PlaceAncestor("85633793", "United States", "country")),
+        spine.ancestors("85688543"));
+  }
+
   /** Verifies that a quoted newline stays within its RFC 4180 record. */
   @Test
   void testWofMetaCsvKeepsQuotedNewlinesInOneRecord(@TempDir Path dir) throws IOException {
