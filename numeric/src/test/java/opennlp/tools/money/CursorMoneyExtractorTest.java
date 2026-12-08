@@ -18,6 +18,7 @@
 package opennlp.tools.money;
 
 import java.math.BigDecimal;
+import java.text.NumberFormat;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -866,6 +867,49 @@ public class CursorMoneyExtractorTest {
   }
 
   /**
+   * The extractor for a region reads the currency format of that region, as the JDK
+   * writes it: in much of Europe the symbol follows the number behind a no-break space.
+   *
+   * @param tag The language tag of the region.
+   * @param amount The formatted amount, rounded to the minor unit of the currency.
+   * @param currency The currency of the region.
+   */
+  @ParameterizedTest
+  @CsvSource({
+      "de-DE, 1234.56, EUR", "fr-FR, 1234.56, EUR", "it-IT, 1234.56, EUR",
+      "es-ES, 1234.56, EUR", "pt-PT, 1234.56, EUR", "nl-NL, 1234.56, EUR",
+      "ru-RU, 1234.56, RUB", "uk-UA, 1234.56, UAH", "kk-KZ, 1234.56, KZT",
+      "vi-VN, 1235, VND", "pt-BR, 1234.56, BRL", "tr-TR, 1234.56, TRY",
+      "ja-JP, 1235, JPY", "ko-KR, 1235, KRW", "en-IN, 1234.56, INR",
+      "de-CH, 1234.56, CHF", "fr-CH, 1234.56, CHF"})
+  void testRegionalCurrencyFormat(String tag, String amount, String currency) {
+    final Locale region = Locale.forLanguageTag(tag);
+    final String formatted =
+        NumberFormat.getCurrencyInstance(region).format(new BigDecimal("1234.56"));
+    final String text = "Total: " + formatted + ".";
+    final List<MoneyAmount> mentions = CursorMoneyExtractor.forRegion(region).extract(text);
+    assertEquals(1, mentions.size(), formatted);
+    assertEquals(formatted, mentions.getFirst().span().getCoveredText(text).toString());
+    assertEquals(0, new BigDecimal(amount).compareTo(mentions.getFirst().amount()), formatted);
+    assertEquals(currency, mentions.getFirst().currency());
+  }
+
+  /**
+   * A symbol behind a space that opens the next number belongs to that number.
+   *
+   * @param text The text.
+   * @param covered The text of the only mention.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = ';', value = {
+      "Buy 2 $5 tickets; $5",
+      "from 50 \u20AC10 to; \u20AC10",
+      "Rows 3 \u00A31,200; \u00A31,200"})
+  void testSymbolBeforeTheNextNumberIsNotTheSymbolOfTheLastOne(String text, String covered) {
+    assertEquals(covered, single(text).span().getCoveredText(text).toString());
+  }
+
+  /**
    * Verifies that the single gap the shapes allow between their parts may be any Unicode
    * whitespace, such as a no-break, narrow no-break, thin, or ideographic space or a tab,
    * and yields the same mention as an ASCII space.
@@ -873,8 +917,8 @@ public class CursorMoneyExtractorTest {
   @ParameterizedTest
   @ValueSource(strings = {"\u00A0", "\u202F", "\u2009", "\u3000", "\t"})
   void testUnicodeWhitespaceGapMatchesLikeASpace(String gap) {
-    for (final String shape : List.of("$ 100", "USD 100", "100 USD", "USD 1.2 million",
-        "1.2 million dollars", "$3 billion")) {
+    for (final String shape : List.of("$ 100", "100 $", "USD 100", "100 USD", "USD 1.2 million",
+        "1.2 million dollars", "$3 billion", "1,234.56 \u20AC")) {
       final MoneyAmount expected = single(shape);
       final String text = shape.replace(" ", gap);
       final MoneyAmount mention = single(text);
