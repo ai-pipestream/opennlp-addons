@@ -311,6 +311,25 @@ class SearchEvaluatorTest {
         () -> new SearchEvaluator.RetrievalMetrics("exact", 1, 0.9, 0.5, 0.8));
   }
 
+  /**
+   * A negative count or duration is reported with the {@code ParamChecks} message, not as a
+   * floating-point value.
+   */
+  @Test
+  void testNegativeCountsAndDurationsAreRejected() {
+    assertMessage("rows must not be negative",
+        () -> new SearchEvaluator.IndexMetrics("exact", -1, 8.0, 0, 1.0));
+    assertMessage("buildMillis must not be negative",
+        () -> new SearchEvaluator.IndexMetrics("exact", 1, 8.0, -5, 1.0));
+    assertMessage("queries must not be negative",
+        () -> new SearchEvaluator.RetrievalMetrics("exact", -2, 0, 0, 0));
+    assertMessage("embedMillis must not be negative",
+        () -> new SearchEvaluator.Report(1, 1, 0, 0, 2, 8, 0, 4, 1, -3,
+            new SearchEvaluator.IndexMetrics("exact", 1, 8.0, 0, 1.0),
+            new SearchEvaluator.IndexMetrics("turboquant", 1, 9.0, 0, 1.0),
+            1.0, 1.0, List.of(), List.of()));
+  }
+
   @Test
   void testRetrievalCountsUsableQueriesWhenAnIndexReturnsNoHits() {
     final FlatFloatIndex emptyIndex = new FlatFloatIndex(2);
