@@ -129,14 +129,18 @@ public final class DocumentRegionAnnotator implements DocumentAnnotator {
    * @param document The document to annotate. Must not be {@code null} and must carry
    *                 the {@link Layers#ENTITIES} layer.
    * @return The document with the {@link #REGIONS} layer added. Never {@code null}.
-   * @throws IllegalArgumentException Thrown if {@code document} is {@code null} or the
-   *         entity layer is absent.
+   * @throws IllegalArgumentException Thrown if {@code document} is {@code null}, the
+   *         entity layer is absent, or the {@link #REGIONS} layer is already present;
+   *         the geocoder is not called then.
    * @throws UncheckedIOException Thrown if the {@link Geocoder} fails with an
    *         {@link IOException}.
    */
   @Override
   public Document annotate(Document document) {
     DocumentAnnotators.requireLayers(document, Layers.ENTITIES);
+    if (document.layers().contains(REGIONS)) {
+      throw new IllegalArgumentException("layer is already present: " + REGIONS);
+    }
     final CharSequence text = document.text();
     final Map<String, Double> weights = new HashMap<>();
     final Map<Span, String> nameVotes = new HashMap<>();
