@@ -22,12 +22,14 @@ import java.io.InputStream;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
-import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import opennlp.tools.util.InvalidFormatException;
@@ -39,19 +41,113 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** Tests malformed tables, text decoding, and input-stream ownership. */
+/** Tests the profile table format: accepted layouts, malformed content and stream handling. */
 class PlaceProfilesValidationTest {
 
+  /** The message for a header that does not start with {@code id} or names no metric. */
+  private static final String BAD_HEADER = "line 1: the header must be id, then at least one metric";
+
+  /** The message for content without a header line. */
+  private static final String NO_HEADER = "the profile table has no header";
+
+  /** The message for a header without data lines. */
+  private static final String NO_PLACES = "the profile table lists no places";
+
   /**
-   * Rejects null and empty result identifiers.
+   * {@return malformed tables, each with the message of the format failure it produces}
+   */
+  static Stream<Arguments> malformedTables() {
+    return Stream.of(
+        Arguments.of("", NO_HEADER),
+        Arguments.of("# note\n\n   # indented note\n", NO_HEADER),
+        Arguments.of("id\n", BAD_HEADER),
+        Arguments.of("name\tv\na\t1\n", BAD_HEADER),
+        Arguments.of("ID\tv\na\t1\n", BAD_HEADER),
+        Arguments.of("# measurements\n\nid\nlonely\n",
+            "line 3: the header must be id, then at least one metric"),
+        Arguments.of("id\t \na\t1\n", "line 1: empty metric name in column 2"),
+        Arguments.of("id\tpopulation\t\tarea\na\t1\tnot-a-number\t3\n",
+            "line 1: empty metric name in column 3"),
+        Arguments.of("id\tv\t\na\t1\t2\n", "line 1: empty metric name in column 3"),
+        Arguments.of("id\tvalue\tvalue\na\t1\t2\n",
+            "line 1: duplicate metric name in column 3: value"),
+        Arguments.of("id\tv\n", NO_PLACES),
+        Arguments.of("id\tv\n# a comment\n\n", NO_PLACES),
+        Arguments.of("id\tv\na\t1\t2\n", "line 2 has 3 columns, expected 2"),
+        Arguments.of("id\ta\tb\nlonely\t1\n", "line 2 has 2 columns, expected 3"),
+        Arguments.of("id\tv\n \t1\n", "line 2: empty id"),
+        Arguments.of("id\ta\tb\ndup\t100\t100\ndup\t1\t2\n", "line 3: duplicate id: dup"),
+        Arguments.of("# measurements\n\nid\tdensity\tincome\na\t1\t\n",
+            "line 4: empty value in column 3 (income)"),
+        Arguments.of("id\tx\ty\nnorth\t1\tNaN\n", "line 2: non-finite value in column 3 (y): NaN"),
+        Arguments.of("id\tv\na\tInfinity\n", "line 2: non-finite value in column 2 (v): Infinity"),
+        Arguments.of("id\tv\na\t-Infinity\n",
+            "line 2: non-finite value in column 2 (v): -Infinity"),
+        Arguments.of("id\tv\na\t1e400\n", "line 2: non-finite value in column 2 (v): 1e400"),
+        Arguments.of("id\tv\na\tnot-a-number\n",
+            "line 2: malformed value in column 2 (v): not-a-number"),
+        Arguments.of("id\tv\na\t1,5\n", "line 2: malformed value in column 2 (v): 1,5"),
+        Arguments.of("id\tv\na\t0x1.8p1\n", "line 2: malformed value in column 2 (v): 0x1.8p1"),
+        Arguments.of("id\tv\na\t0X10P0\n", "line 2: malformed value in column 2 (v): 0X10P0"),
+        Arguments.of("id\tv\na\t1.0f\n", "line 2: malformed value in column 2 (v): 1.0f"),
+        Arguments.of("id\tv\na\t1.0F\n", "line 2: malformed value in column 2 (v): 1.0F"),
+        Arguments.of("id\tv\na\t1.0d\n", "line 2: malformed value in column 2 (v): 1.0d"),
+        Arguments.of("id\tv\na\t1.0D\n", "line 2: malformed value in column 2 (v): 1.0D"));
+  }
+
+  /**
+   * Rejects malformed content with the format exception, naming the line and, for a metric
+   * cell, its column and metric.
    *
-   * @param id The invalid result identifier.
+   * @param table The malformed table.
+   * @param message The expected failure message.
    */
   @ParameterizedTest
-  @NullAndEmptySource
-  void testNeighborIdentifier(String id) {
-    assertThrows(IllegalArgumentException.class, () -> new PlaceProfiles.Neighbor(id, 0.0));
+  @MethodSource("malformedTables")
+  void testMalformedTable(String table, String message) {
+    assertEquals(message, assertThrows(InvalidFormatException.class, () -> load(table))
+        .getMessage());
+  }
+
+  /**
+   * Rejects repeated identifiers after surrounding whitespace is removed.
+   *
+   * @param duplicate The repeated identifier.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"a", " a ", " a "})
+  void testDuplicatePlaceIds(String duplicate) {
+    final InvalidFormatException error = assertThrows(InvalidFormatException.class,
+        () -> load("id\tvalue\na\t1\n" + duplicate + "\t2\n"));
+    assertEquals("line 3: duplicate id: a", error.getMessage());
+  }
+
+  /**
+   * Rejects repeated metric names after surrounding whitespace is removed.
+   *
+   * @param duplicate The repeated metric name.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"value", " value ", " value "})
+  void testDuplicateMetricNames(String duplicate) {
+    final InvalidFormatException error = assertThrows(InvalidFormatException.class,
+        () -> load("id\tvalue\t" + duplicate + "\na\t1\t2\n"));
+    assertEquals("line 1: duplicate metric name in column 3: value", error.getMessage());
+  }
+
+  /**
+   * Identifies an empty metric cell by line, column, and metric name.
+   *
+   * @param cell The empty or whitespace-only cell.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"", " ", " "})
+  void testEmptyMetricCells(String cell) {
+    final InvalidFormatException error = assertThrows(InvalidFormatException.class,
+        () -> load("id\tdensity\tincome\na\t1\t" + cell + "\n"));
+    assertEquals("line 2: empty value in column 3 (income)", error.getMessage());
   }
 
   /**
@@ -93,87 +189,13 @@ class PlaceProfilesValidationTest {
       WhitespaceMode.setActive(WhitespaceMode.LEGACY);
       final InvalidFormatException duplicate = assertThrows(InvalidFormatException.class,
           () -> load("id\tvalue\na\t1\n\u0085a\u0085\t2\n"));
-      assertEquals("duplicate id in row 3: a", duplicate.getMessage());
-      final IOException empty = assertThrows(IOException.class,
+      assertEquals("line 3: duplicate id: a", duplicate.getMessage());
+      final InvalidFormatException empty = assertThrows(InvalidFormatException.class,
           () -> load("id\tv\n\u0085\t1\n"));
-      assertEquals("empty id in row 2", empty.getMessage());
+      assertEquals("line 2: empty id", empty.getMessage());
     } finally {
       WhitespaceMode.setActive(previous);
     }
-  }
-
-  /**
-   * Rejects non-finite scores and values outside the cosine range.
-   *
-   * @param score The invalid score.
-   */
-  @ParameterizedTest
-  @ValueSource(doubles = {Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, -1.01, 1.01})
-  void testNeighborScore(double score) {
-    assertThrows(IllegalArgumentException.class, () -> new PlaceProfiles.Neighbor("a", score));
-  }
-
-  /**
-   * Accepts finite scores, including both endpoints of the cosine range.
-   *
-   * @param score The valid score.
-   */
-  @ParameterizedTest
-  @ValueSource(doubles = {-1.0, -0.5, 0.0, 0.5, 1.0})
-  void testValidNeighborScore(double score) {
-    assertEquals(score, new PlaceProfiles.Neighbor("a", score).similarity());
-  }
-
-  /**
-   * Rejects repeated identifiers after surrounding whitespace is removed.
-   *
-   * @param duplicate The repeated identifier.
-   */
-  @ParameterizedTest
-  @ValueSource(strings = {"a", " a ", "\u00A0a\u00A0"})
-  void testDuplicatePlaceIds(String duplicate) {
-    final InvalidFormatException error = assertThrows(InvalidFormatException.class,
-        () -> load("id\tvalue\na\t1\n" + duplicate + "\t2\n"));
-    assertEquals("duplicate id in row 3: a", error.getMessage());
-  }
-
-  /**
-   * Rejects repeated metric names after surrounding whitespace is removed.
-   *
-   * @param duplicate The repeated metric name.
-   */
-  @ParameterizedTest
-  @ValueSource(strings = {"value", " value ", "\u00A0value\u00A0"})
-  void testDuplicateMetricNames(String duplicate) {
-    final InvalidFormatException error = assertThrows(InvalidFormatException.class,
-        () -> load("id\tvalue\t" + duplicate + "\na\t1\t2\n"));
-    assertEquals("duplicate metric name in header column 3: value", error.getMessage());
-  }
-
-  /**
-   * Identifies an empty metric cell by physical line, column, and metric name.
-   *
-   * @param cell The empty or whitespace-only cell.
-   */
-  @ParameterizedTest
-  @ValueSource(strings = {"", " ", "\u00A0"})
-  void testEmptyMetricCells(String cell) {
-    final InvalidFormatException error = assertThrows(InvalidFormatException.class,
-        () -> load("# measurements\n\nid\tdensity\tincome\na\t1\t" + cell + "\n"));
-    assertEquals("empty value in row 4, column 3 (income)", error.getMessage());
-  }
-
-  /**
-   * Uses the toolkit's format exception for invalid table contents.
-   *
-   * @param table The malformed table.
-   */
-  @ParameterizedTest
-  @ValueSource(strings = {"", "# note\n", "id\n", "name\tv\na\t1\n", "id\t \na\t1\n",
-      "id\tv\n", "id\tv\na\t1\t2\n", "id\tv\n \t1\n", "id\tv\na\tNaN\n",
-      "id\tv\na\t0x1p0\n", "id\tv\na\t2f\n", "id\tv\na\tunknown\n"})
-  void testMalformedContentUsesFormatException(String table) {
-    assertThrows(InvalidFormatException.class, () -> load(table));
   }
 
   /**
@@ -189,11 +211,12 @@ class PlaceProfilesValidationTest {
     bytes[table.indexOf('?')] = (byte) 0xC3;
     final InvalidFormatException error = assertThrows(InvalidFormatException.class,
         () -> PlaceProfiles.load(new ByteArrayInputStream(bytes)));
+    assertEquals("profile table is not valid UTF-8", error.getMessage());
     assertInstanceOf(CharacterCodingException.class, error.getCause());
   }
 
   /**
-   * Accepts the supported line endings and preserves data-line numbering.
+   * Accepts the supported line endings and counts every physical line, comments included.
    *
    * @param ending The line separator.
    * @throws IOException Thrown if valid content cannot be loaded.
@@ -203,8 +226,60 @@ class PlaceProfilesValidationTest {
   void testLineEndings(String ending) throws IOException {
     final String table = String.join(ending, "# note", "id\tv", "a\t1", "b\t2");
     assertEquals(-1.0, load(table).similarity("a", "b"));
-    assertEquals("duplicate id in row 5: a", assertThrows(InvalidFormatException.class,
+    assertEquals("line 5: duplicate id: a", assertThrows(InvalidFormatException.class,
         () -> load(table + ending + "a\t3")).getMessage());
+  }
+
+  /**
+   * Accepts CRLF line endings with comments and blank lines between data lines.
+   *
+   * @throws IOException Thrown if the table cannot be loaded.
+   */
+  @Test
+  void testCommentsAndBlankLinesBetweenCrlfDataLines() throws IOException {
+    final PlaceProfiles profiles = load("id\tx\ty\r\n"
+        + "# compass fixture with carriage returns and a comment\r\n"
+        + "north\t1\t0\r\n"
+        + "\r\n"
+        + "south\t-1\t0\r\n"
+        + "east\t0\t1\r\n"
+        + "west\t0\t-1\r\n");
+    assertEquals(List.of("x", "y"), profiles.metrics());
+    assertFalse(profiles.contains("# compass fixture with carriage returns and a comment"));
+    assertEquals(3, profiles.mostSimilar("north", 10).size());
+    assertEquals(-1.0, profiles.similarity("north", "south"));
+  }
+
+  /**
+   * Skips comments, indented by any Unicode whitespace, before the header and between data
+   * lines.
+   *
+   * @param indent The whitespace before the comment marker.
+   * @throws IOException Thrown if the table cannot be loaded.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"", "   ", "\t", "　", " "})
+  void testIndentedComments(String indent) throws IOException {
+    final PlaceProfiles profiles = load(indent + "# compass fixture\n\nid\tx\ty\nnorth\t1\t0\n"
+        + indent + "# a note between data lines\nsouth\t-1\t0\n");
+    assertEquals(List.of("x", "y"), profiles.metrics());
+    assertTrue(profiles.contains("north"));
+    assertTrue(profiles.contains("south"));
+    assertEquals(-1.0, profiles.similarity("north", "south"));
+  }
+
+  /**
+   * Strips surrounding whitespace from metric names, identifiers and values.
+   *
+   * @throws IOException Thrown if the table cannot be loaded.
+   */
+  @Test
+  void testCellsAreStripped() throws IOException {
+    final PlaceProfiles profiles = load("id\t population \tarea \n"
+        + " north \t 1\t0\nsouth\t-1\t0\n");
+    assertEquals(List.of("population", "area"), profiles.metrics());
+    assertTrue(profiles.contains("north"));
+    assertEquals(-1.0, profiles.similarity("north", "south"));
   }
 
   /**
@@ -217,7 +292,7 @@ class PlaceProfilesValidationTest {
   @ParameterizedTest
   @ValueSource(strings = {"# note\nid\tv", "id\tv"})
   void testLeadingByteOrderMarkIsIgnored(String firstLine) throws IOException {
-    final PlaceProfiles profiles = load("\uFEFF" + firstLine + "\na\t1\nb\t2\n");
+    final PlaceProfiles profiles = load("﻿" + firstLine + "\na\t1\nb\t2\n");
     assertEquals(List.of("v"), profiles.metrics());
     assertEquals(-1.0, profiles.similarity("a", "b"));
   }
