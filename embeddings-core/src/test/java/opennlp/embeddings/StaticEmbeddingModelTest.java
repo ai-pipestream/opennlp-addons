@@ -240,6 +240,21 @@ class StaticEmbeddingModelTest {
   }
 
   @Test
+  void testL2NormalizationGivesATinyVectorUnitLength(@TempDir Path dir) throws IOException {
+    final Path vocabulary = dir.resolve("tiny-vocab.txt");
+    Files.write(vocabulary, List.of("[CLS]", "[SEP]", "[UNK]", "tiny"));
+    final Path tensors = dir.resolve("tiny-model.safetensors");
+    SafetensorsTestFiles.write(tensors, SafetensorsTestFiles.matrix("embeddings", new float[][] {
+        {0f, 0f}, {0f, 0f}, {0f, 0f}, {3e-14f, 4e-14f}
+    }));
+    final StaticEmbeddingModel model = StaticEmbeddingModel.load(vocabulary, tensors,
+        Casing.UNCASED, Normalization.L2);
+
+    // The row has the length 5e-14 and a direction; normalizing keeps the direction.
+    assertArrayEquals(new float[] {0.6f, 0.8f}, model.embed("tiny"), 1e-6f);
+  }
+
+  @Test
   void testEmbedNormalizesToUnitLength(@TempDir Path dir) throws IOException {
     final StaticEmbeddingModel model =
         StaticEmbeddingModel.load(writeVocab(dir), writeSafetensors(dir, false),

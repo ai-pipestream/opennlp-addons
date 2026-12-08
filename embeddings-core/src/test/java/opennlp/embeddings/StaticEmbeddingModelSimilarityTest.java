@@ -219,6 +219,43 @@ class StaticEmbeddingModelSimilarityTest {
     assertTrue(result.stream().allMatch(neighbor -> Double.isFinite(neighbor.similarity())));
   }
 
+  /**
+   * Loads a table whose row "tiny" has the length 5e-14 and points the way "big" does.
+   *
+   * @param dir The directory to write the fixture into.
+   * @return The loaded model, without normalization.
+   * @throws IOException Thrown if writing or loading fails.
+   */
+  private StaticEmbeddingModel loadTinyRow(Path dir) throws IOException {
+    final Path vocabulary = dir.resolve("tiny-vocab.txt");
+    Files.write(vocabulary, List.of("[CLS]", "[SEP]", "[UNK]", "tiny", "big"));
+    final Path tensors = dir.resolve("tiny-model.safetensors");
+    SafetensorsTestFiles.write(tensors, SafetensorsTestFiles.matrix("embeddings", new float[][] {
+        {0f, 0f}, {0f, 0f}, {0f, 0f}, {3e-14f, 4e-14f}, {3f, 4f}
+    }));
+    return StaticEmbeddingModel.load(vocabulary, tensors, Casing.UNCASED, Normalization.NONE);
+  }
+
+  @Test
+  void testSimilarityOfTinyVectorsFollowsTheirDirection(@TempDir Path dir) throws IOException {
+    final StaticEmbeddingModel model = loadTinyRow(dir);
+
+    assertEquals(1.0, model.similarity("tiny", "tiny"), 1e-12);
+    assertEquals(1.0, model.similarity("tiny", "big"), 1e-12);
+  }
+
+  @Test
+  void testMostSimilarScoresATinyQueryAndATinyRow(@TempDir Path dir) throws IOException {
+    final StaticEmbeddingModel model = loadTinyRow(dir);
+
+    for (final String query : List.of("tiny", "big")) {
+      final List<Neighbor> result = model.mostSimilar(query, 2);
+      assertEquals(List.of("tiny", "big"), result.stream().map(Neighbor::token).toList(), query);
+      assertEquals(1.0, result.get(0).similarity(), 1e-12, query);
+      assertEquals(1.0, result.get(1).similarity(), 1e-12, query);
+    }
+  }
+
   @Test
   void testMostSimilarDoesNotOverflowFiniteRows(@TempDir Path dir) throws IOException {
     final Path vocabulary = dir.resolve("large-vocab.txt");
