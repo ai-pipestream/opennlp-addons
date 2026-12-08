@@ -70,7 +70,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@code opennlp-en-ud-ewt} sentence and token models of the 2.5.4 release,
  * {@code en-pos-maxent.bin} tagging in Penn format, the three {@code en-ner-*.bin} finders
  * and {@code en-chunker.bin}. A name counts as resolved when a non-pronoun mention of the
- * pronoun's chain overlaps its span.</p>
+ * pronoun's chain overlaps its span. The reader checks every row: ten or eleven columns, a GAP
+ * pronoun, offsets that count code points and point at their names, and labels that are
+ * {@code TRUE} or {@code FALSE}; a row that breaks a rule fails the test with the file and
+ * line.</p>
  *
  * <p>Reported: the F1 over both labels of every snippet, the F1 by the pronoun's gender and
  * their ratio, the paper's bias measure. The coref chapter reports 46.1 development F1 for the
@@ -86,6 +89,17 @@ class GapEvalTest {
   static final String TOKEN_MODEL = "opennlp-en-ud-ewt-tokens-1.3-2.5.4.bin";
   static final String POS_MODEL = "en-pos-maxent.bin";
   static final Set<String> MASCULINE = Set.of("he", "his", "him");
+  static final Set<String> FEMININE = Set.of("she", "her", "hers");
+
+  /** The pronouns of GAP, in the order the error message lists them. */
+  static final List<String> PRONOUNS = List.of("he", "him", "his", "she", "her", "hers");
+
+  /** The start of the header line of a GAP file. */
+  static final String HEADER_START = "ID\t";
+
+  /** The labels of a GAP file. */
+  static final String TRUE = "TRUE";
+  static final String FALSE = "FALSE";
 
   /** The F1 floor; the chapter's ranker figure is 0.461 on this split. */
   static final double MIN_F1 = 0.30;
@@ -289,24 +303,100 @@ class GapEvalTest {
   }
 
   /**
-   * Reads the snippets of a GAP file.
+   * Reads the snippets of a GAP file: an optional header line starting with {@code ID}, then
+   * one snippet per line. The offsets count code points, as the GAP release does; each must
+   * point at its name in the text. Empty lines are skipped and a byte order mark at the start
+   * of the file is ignored.
    *
    * @param file The GAP TSV file.
    * @return The snippets in file order.
+   * @throws InvalidFormatException Thrown if a line has too few columns, the pronoun is not a
+   *                                GAP pronoun, an offset is not a number or does not point
+   *                                at its name, or a label is not {@code TRUE} or
+   *                                {@code FALSE}.
    * @throws IOException Thrown if the file cannot be read.
    */
   static List<Snippet> readSnippets(Path file) throws IOException {
-    final List<Snippet> snippets = new ArrayList<>();
-    for (final String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
-      final String[] fields = StringUtil.split(line, '\t');
-      if (fields.length < REQUIRED_COLUMNS || "ID".equals(fields[0])) {
+    final List<String> lines = Files.readAllLines(file, StandardCharsets.UTF_8);
+    final List<Snippet> snippets = new ArrayList<>(lines.size());
+    for (int n = 0; n < lines.size(); n++) {
+      final String line = n == 0 ? StringUtil.stripByteOrderMark(lines.get(n)) : lines.get(n);
+      if (line.isEmpty() || n == 0 && line.startsWith(HEADER_START)) {
         continue;
       }
-      snippets.add(new Snippet(fields[0], fields[1], fields[2], span(fields[2], fields[3]),
-          span(fields[4], fields[5]), Boolean.parseBoolean(fields[6]),
-          span(fields[7], fields[8]), Boolean.parseBoolean(fields[9])));
+      final String context = file + ", line " + (n + 1) + ": ";
+      final String[] fields = StringUtil.split(line, '\t', -1);
+      if (fields.length < REQUIRED_COLUMNS) {
+        throw new InvalidFormatException(context + "expected at least " + REQUIRED_COLUMNS
+            + " columns, found " + fields.length);
+      }
+      final String text = fields[1];
+      final String pronoun = fields[2];
+      final String lowerCase = StringUtil.toLowerCase(pronoun);
+      if (!MASCULINE.contains(lowerCase) && !FEMININE.contains(lowerCase)) {
+        throw new InvalidFormatException(context + "Pronoun is not one of "
+            + String.join(", ", PRONOUNS) + ": " + pronoun);
+      }
+      snippets.add(new Snippet(fields[0], text, pronoun,
+          span(text, pronoun, fields[3], "Pronoun-offset", context),
+          span(text, fields[4], fields[5], "A-offset", context),
+          label(fields[6], "A-coref", context),
+          span(text, fields[7], fields[8], "B-offset", context),
+          label(fields[9], "B-coref", context)));
     }
     return snippets;
+  }
+
+  /**
+   * Reads an offset column as the span of a name.
+   *
+   * @param text The snippet text.
+   * @param name The name, or pronoun, the offset points at.
+   * @param offset The offset cell, counting code points.
+   * @param column The column name for the error message.
+   * @param context The file and line prefix for the error message.
+   * @return The name's span in UTF-16 units of the text.
+   * @throws InvalidFormatException Thrown if the offset is not a number or does not point at
+   *                                the name.
+   */
+  private static Span span(String text, String name, String offset, String column,
+      String context) throws InvalidFormatException {
+    final int codePoints;
+    try {
+      codePoints = Integer.parseInt(offset);
+    } catch (NumberFormatException e) {
+      throw new InvalidFormatException(context + column + " is not a number: " + offset, e);
+    }
+    if (name.isEmpty() || codePoints < 0
+        || codePoints > text.codePointCount(0, text.length())
+        || !text.startsWith(name, text.offsetByCodePoints(0, codePoints))) {
+      throw new InvalidFormatException(context + column + " does not mark \"" + name
+          + "\" in the text: " + offset);
+    }
+    final int start = text.offsetByCodePoints(0, codePoints);
+    return new Span(start, start + name.length());
+  }
+
+  /**
+   * Reads a label column.
+   *
+   * @param cell The cell.
+   * @param column The column name for the error message.
+   * @param context The file and line prefix for the error message.
+   * @return The label.
+   * @throws InvalidFormatException Thrown if the cell is not {@code TRUE} or {@code FALSE},
+   *                                in any case.
+   */
+  private static boolean label(String cell, String column, String context)
+      throws InvalidFormatException {
+    final String upperCase = StringUtil.toUpperCase(cell);
+    if (TRUE.equals(upperCase)) {
+      return true;
+    }
+    if (FALSE.equals(upperCase)) {
+      return false;
+    }
+    throw new InvalidFormatException(context + column + " must be TRUE or FALSE: " + cell);
   }
 
   /**
@@ -348,12 +438,6 @@ class GapEvalTest {
         EvalReport.atLeast("bias.feminine.over.masculine", DATASET, model, bias,
             EvalRuns.RECORDED),
         EvalReport.atLeast("snippets", DATASET, model, snippets.size(), 1.0));
-  }
-
-  /** {@return the character span of a GAP field from its text and offset columns} */
-  private static Span span(String text, String offset) {
-    final int start = Integer.parseInt(offset);
-    return new Span(start, start + text.length());
   }
 
   /** {@return whether a non-pronoun mention of the chain overlaps the name} */
