@@ -26,6 +26,7 @@ import java.util.Set;
 
 import opennlp.tools.lemmatizer.DictionaryLemmatizer;
 import opennlp.tools.util.InvalidFormatException;
+import opennlp.tools.util.StringUtil;
 
 /**
  * Applies ordered substitutions from Morfologik input-conversion metadata.
@@ -153,13 +154,14 @@ final class MorfologikInputConversion {
   }
 
   /**
-   * Lower-cases the query with the dictionary's lookup conversion before substitution.
+   * Lower-cases the query, substitutes it, and folds the result to the lookup key the stored
+   * forms have.
    *
    * @param token The query token.
    * @return The converted token.
    */
   private String convert(String token) {
-    return LemmatizerEntries.lookupForm(apply(LemmatizerEntries.lookupForm(token)));
+    return LemmatizerEntries.lookupForm(apply(StringUtil.toLowerCase(token)));
   }
 
   /**

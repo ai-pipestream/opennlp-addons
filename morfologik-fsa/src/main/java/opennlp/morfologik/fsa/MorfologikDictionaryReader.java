@@ -50,8 +50,9 @@ import opennlp.tools.util.StringUtil;
  * <a href="https://github.com/morfologik/morfologik-stemming/tree/2.2.0/morfologik-stemming/src/main/java/morfologik/stemming">Morfologik encoders</a>
  * for the format.</p>
  *
- * <p>Surface forms are lower-cased with {@link StringUtil#toLowerCase(String)} for both
- * stored entries and query tokens. Tags and lemmas retain their decoded contents,
+ * <p>Surface forms are composed to Unicode normalization form NFC and lower-cased with
+ * {@link StringUtil#toLowerCase(CharSequence)} for both stored entries and query tokens, so
+ * lookup ignores case and normalization. Tags and lemmas retain their decoded contents,
  * including {@code #}, tabs and line breaks. Invalid character data is rejected on load.</p>
  *
  * <p>Loading expands every entry into an in-memory lookup map. Lookup uses that map,
@@ -119,7 +120,8 @@ public final class MorfologikDictionaryReader {
    * charset, and encoder from the dictionary's UTF-8 {@code .info} metadata.
    * The separator character must encode as a single byte in the dictionary charset.
    * Optional {@code fsa.dict.input-conversion} pairs apply in metadata order after
-   * lower-casing each query token. Dictionary lookup remains case-insensitive.
+   * lower-casing each query token. Dictionary lookup remains case-insensitive and
+   * normalization-insensitive.
    * Tags and lemmas are unchanged. Spelling options do not affect lemmatizer lookup.
    * Neither stream is closed.
    *

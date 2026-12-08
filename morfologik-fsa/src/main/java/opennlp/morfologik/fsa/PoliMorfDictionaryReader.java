@@ -42,8 +42,9 @@ import opennlp.tools.util.StringUtil;
  * Columns after the tag are ignored.
  * Dictionary data is supplied by the caller; none is bundled with OpenNLP.</p>
  *
- * <p>Surface forms are lower-cased with {@link StringUtil#toLowerCase(String)} for both
- * stored entries and query tokens. Tags are unchanged and must match the part-of-speech
+ * <p>Surface forms are composed to Unicode normalization form NFC and lower-cased with
+ * {@link StringUtil#toLowerCase(CharSequence)} for both stored entries and query tokens, so
+ * lookup ignores case and normalization. Tags are unchanged and must match the part-of-speech
  * tags supplied for lookup. Invalid character data is rejected on load.</p>
  *
  * <p>This class is stateless, so its methods may be called concurrently.</p>
@@ -79,8 +80,8 @@ public final class PoliMorfDictionaryReader {
   /**
    * Reads a {@code surfaceForm\tlemma\ttag} dictionary into a {@link DictionaryLemmatizer}.
    * The stream is read to its end and not closed.
-   * Surface forms are folded to lower case with {@link StringUtil#toLowerCase(String)}, matching the
-   * conversion applied to query tokens by the returned lemmatizer.
+   * Surface forms are composed to NFC and lower-cased, as the returned lemmatizer converts
+   * query tokens.
    *
    * @param dictionary The dictionary referenced by an open {@link InputStream}. Must not be
    *                   {@code null}.

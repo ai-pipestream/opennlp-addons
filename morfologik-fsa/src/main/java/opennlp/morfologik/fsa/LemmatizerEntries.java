@@ -18,6 +18,7 @@
 package opennlp.morfologik.fsa;
 
 import java.io.IOException;
+import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -63,12 +64,13 @@ final class LemmatizerEntries {
   }
 
   /**
-   * Applies locale-independent code-point lowercase conversion.
+   * Folds a surface form to its lookup key: composed to NFC, so canonically equivalent forms
+   * share a key, then lower-cased code point by code point, independent of the locale.
    *
    * @param form The surface form.
    * @return The lookup key.
    */
   static String lookupForm(String form) {
-    return StringUtil.toLowerCase(form);
+    return StringUtil.toLowerCase(Normalizer.normalize(form, Normalizer.Form.NFC));
   }
 }
