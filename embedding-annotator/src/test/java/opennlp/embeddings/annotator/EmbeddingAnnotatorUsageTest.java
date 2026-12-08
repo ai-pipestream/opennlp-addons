@@ -127,13 +127,16 @@ public class EmbeddingAnnotatorUsageTest {
     Assertions.assertArrayEquals(new float[] {46, 0, 0}, tokens.get(5).value());
   }
 
-  /** The pipeline rejects a missing tokenizer before running any analysis. */
+  /** The pipeline rejects a missing tokenizer before running any analysis, naming the step. */
   @Test
   void testMissingPipelineInput() {
     final EmbeddingAnnotator annotator =
         new EmbeddingAnnotator(new CharSumEmbedder(), Layers.TOKENS);
-    Assertions.assertThrows(IllegalArgumentException.class,
-        () -> DocumentAnalyzer.builder().add(annotator).build());
+    final DocumentAnalyzer.Builder builder = DocumentAnalyzer.builder().add(annotator);
+    final IllegalArgumentException error =
+        Assertions.assertThrows(IllegalArgumentException.class, builder::build);
+    Assertions.assertEquals("annotator EmbeddingAnnotator requires layer "
+        + "opennlp:tokens<String>, which no earlier annotator provides", error.getMessage());
   }
 
   /** Two embedders over the same source collide under the current derived-key API. */
