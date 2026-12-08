@@ -84,7 +84,8 @@ public final class SentencePieceTokenizer implements SubwordTokenizer, OffsetAwa
   private static final int TYPE_UNUSED = ModelProtoReader.RawModel.TYPE_UNUSED;
   private static final int TYPE_BYTE = ModelProtoReader.RawModel.TYPE_BYTE;
 
-  private static final int MAX_PIECE_LENGTH = 8000;
+  // The reference refuses a piece of this many UTF-8 bytes or more.
+  private static final int MAX_PIECE_BYTES = 8000;
 
   private final Algorithm algorithm;
   private final String[] pieces;
@@ -137,9 +138,14 @@ public final class SentencePieceTokenizer implements SubwordTokenizer, OffsetAwa
     float minScore = Float.MAX_VALUE;
     for (int i = 0; i < count; i++) {
       final String piece = pieces[i];
-      if (piece.length() >= MAX_PIECE_LENGTH) {
-        throw new InvalidFormatException("The piece with id " + i + " must be shorter than "
-            + MAX_PIECE_LENGTH + " characters.");
+      // The reference limits the UTF-8 length. A UTF-16 unit takes at most three UTF-8 bytes,
+      // so only a piece of a third of the limit or more in UTF-16 units needs to be encoded.
+      if (piece.length() >= MAX_PIECE_BYTES / 3) {
+        final int bytes = piece.getBytes(StandardCharsets.UTF_8).length;
+        if (bytes >= MAX_PIECE_BYTES) {
+          throw new InvalidFormatException("The piece with id " + i + " has " + bytes
+              + " bytes in UTF-8; a piece must have fewer than " + MAX_PIECE_BYTES + ".");
+        }
       }
       if (piece.indexOf(0) >= 0) {
         throw new InvalidFormatException(
