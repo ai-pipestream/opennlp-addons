@@ -63,6 +63,11 @@ class SentencePieceParityEvalTest {
   static final String MODEL_SUFFIX = ".model";
   static final String FIXTURES_SUFFIX = ".fixtures.tsv";
 
+  /** How to get the data, for the skip messages. */
+  static final String SOURCE = "copy pre-trained SentencePiece " + MODEL_SUFFIX
+      + " files there and write a " + FIXTURES_SUFFIX + " file next to each with "
+      + "subword/src/test/resources/opennlp/subword/sentencepiece/gen_real_fixtures.py";
+
   /** The columns of a line without pieces: the input, the piece count, the normalized form. */
   static final int FIXED_COLUMNS = 3;
 
@@ -78,7 +83,8 @@ class SentencePieceParityEvalTest {
 
   @Test
   void testRealModelParity() throws IOException {
-    EvalRuns.finish(DATASET, evaluate(EvalRuns.assumeDirectory(EvalRuns.DATA.dataset(DATASET))));
+    EvalRuns.finish(DATASET,
+        evaluate(EvalRuns.assumeDirectory(EvalRuns.DATA.dataset(DATASET), SOURCE)));
   }
 
   @Test
@@ -174,7 +180,7 @@ class SentencePieceParityEvalTest {
           share(normalizedMatches, fixtures.size()), 1.0));
     }
     assumeTrue(!reports.isEmpty(), EvalRuns.SKIPPED + "no " + MODEL_SUFFIX + " file in "
-        + dataset + " has a " + FIXTURES_SUFFIX + " file next to it");
+        + dataset + " has a " + FIXTURES_SUFFIX + " file next to it; " + SOURCE);
     return reports;
   }
 

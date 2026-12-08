@@ -54,6 +54,16 @@ public final class EvalRuns {
   /** The test resource that holds the fixture eval root. */
   private static final String FIXTURE_ROOT = "/opennlp/addons/eval/data";
 
+  /** The download location of the OpenNLP 1.5 models, as core's tests use it. */
+  public static final String V15_MODELS_URL =
+      "https://downloads.sourceforge.net/project/opennlp/models-1.5/";
+
+  /** The download location of the Universal Dependencies models, as core's DownloadUtil uses it. */
+  public static final String UD_MODELS_URL = "https://dlcdn.apache.org/opennlp/models/ud-models-1.3/";
+
+  /** The file name prefix of the Universal Dependencies models. */
+  private static final String UD_MODEL_PREFIX = "opennlp-en-ud-ewt-";
+
   /** The first line of the license header that starts every text fixture. */
   static final String LICENSE_HEADER =
       "# Licensed to the Apache Software Foundation (ASF) under one or more";
@@ -128,40 +138,59 @@ public final class EvalRuns {
   }
 
   /**
-   * Skips the calling test unless the directory exists.
+   * Skips the calling test unless the directory exists, with a message that names the
+   * directory, the settings that move the eval root and how to get the data.
    *
    * @param directory The directory the evaluation needs.
+   * @param source How to get the data, for the skip message.
    * @return The directory, for chaining.
    */
-  public static Path assumeDirectory(Path directory) {
+  public static Path assumeDirectory(Path directory, String source) {
     assumeTrue(Files.isDirectory(directory),
         SKIPPED + "eval data directory not found: " + directory + " (set -D"
-            + EvalData.DIRECTORY_PROPERTY + " or " + EvalData.DIRECTORY_VARIABLE + ")");
+            + EvalData.DIRECTORY_PROPERTY + " or " + EvalData.DIRECTORY_VARIABLE + "); "
+            + source);
     return directory;
   }
 
   /**
-   * Skips the calling test unless the file exists.
+   * Skips the calling test unless the file exists, with a message that names the file and how
+   * to get it.
    *
    * @param file The file the evaluation needs.
+   * @param source How to get the file, for the skip message.
    * @return The file, for chaining.
    */
-  public static Path assumeFile(Path file) {
-    assumeTrue(Files.isRegularFile(file), SKIPPED + "eval file not found: " + file);
+  public static Path assumeFile(Path file, String source) {
+    assumeTrue(Files.isRegularFile(file), SKIPPED + "eval file not found: " + file + "; "
+        + source);
     return file;
   }
 
   /**
-   * Skips the calling test unless every named model file is in the model directory.
+   * Skips the calling test unless every named model file is in the model directory, with a
+   * message that names the first missing model and where to download it.
    *
+   * @param data The data locator whose model directory is checked.
    * @param fileNames The model file names.
    */
-  public static void assumeModels(String... fileNames) {
+  public static void assumeModels(EvalData data, String... fileNames) {
     for (final String fileName : fileNames) {
-      final Path model = DATA.model(fileName);
+      final Path model = data.model(fileName);
       assumeTrue(Files.isRegularFile(model), SKIPPED + "model not found: " + model
-          + " (download it into " + DATA.models() + ")");
+          + "; download " + modelSource(fileName) + fileName + " into " + data.models());
     }
+  }
+
+  /**
+   * Names the download location of a model: the Universal Dependencies models of the 1.3
+   * release for an {@code opennlp-en-ud-ewt} file, else the OpenNLP 1.5 models.
+   *
+   * @param fileName The model file name.
+   * @return The base URL, ending in a slash.
+   */
+  static String modelSource(String fileName) {
+    return fileName.startsWith(UD_MODEL_PREFIX) ? UD_MODELS_URL : V15_MODELS_URL;
   }
 
   /**

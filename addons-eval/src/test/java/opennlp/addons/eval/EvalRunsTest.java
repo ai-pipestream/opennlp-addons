@@ -24,10 +24,15 @@ import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.opentest4j.TestAbortedException;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class EvalRunsTest {
 
@@ -58,5 +63,66 @@ class EvalRunsTest {
     final Path fixturesFile = fixtures.dataset("sentencepiece")
         .resolve("tiny-unigram-identity.fixtures.tsv");
     assertEquals("\\e\t0\t\\e", Files.readAllLines(fixturesFile, StandardCharsets.UTF_8).get(0));
+  }
+
+  @Test
+  void testSkipNamesTheMissingDirectoryAndHowToGetIt(@TempDir Path directory) {
+    final Path missing = directory.resolve("gap");
+    final TestAbortedException e = assertThrows(TestAbortedException.class,
+        () -> EvalRuns.assumeDirectory(missing, "download it from the dataset page"));
+    assertEquals("Assumption failed: skipped: eval data directory not found: " + missing
+        + " (set -Dopennlp.addons.eval.dir or OPENNLP_ADDONS_EVAL_DIR); "
+        + "download it from the dataset page", e.getMessage());
+  }
+
+  @Test
+  void testSkipNamesTheMissingFileAndHowToGetIt(@TempDir Path directory) {
+    final Path missing = directory.resolve("gap-development.tsv");
+    final TestAbortedException e = assertThrows(TestAbortedException.class,
+        () -> EvalRuns.assumeFile(missing, "download it from the dataset page"));
+    assertEquals("Assumption failed: skipped: eval file not found: " + missing
+        + "; download it from the dataset page", e.getMessage());
+  }
+
+  @Test
+  void testExistingDataIsReturned(@TempDir Path directory) throws IOException {
+    final Path file = Files.writeString(directory.resolve("test.conllu"), "");
+    assertSame(directory, EvalRuns.assumeDirectory(directory, "unused"));
+    assertSame(file, EvalRuns.assumeFile(file, "unused"));
+  }
+
+  @Test
+  void testADirectoryIsNotAFile(@TempDir Path directory) {
+    assertThrows(TestAbortedException.class, () -> EvalRuns.assumeFile(directory, "unused"));
+  }
+
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', value = {
+      "en-chunker.bin | https://downloads.sourceforge.net/project/opennlp/models-1.5/",
+      "en-ner-person.bin | https://downloads.sourceforge.net/project/opennlp/models-1.5/",
+      "opennlp-en-ud-ewt-tokens-1.3-2.5.4.bin | https://dlcdn.apache.org/opennlp/models/ud-models-1.3/"
+  })
+  void testSkipNamesTheMissingModelAndWhereToDownloadIt(String fileName, String source,
+      @TempDir Path directory) throws IOException {
+    final EvalData data = EvalRuns.fixtures(directory);
+    final TestAbortedException e = assertThrows(TestAbortedException.class,
+        () -> EvalRuns.assumeModels(data, fileName));
+    final Path models = directory.resolve("models");
+    assertEquals("Assumption failed: skipped: model not found: " + models.resolve(fileName)
+        + "; download " + source + fileName + " into " + models, e.getMessage());
+  }
+
+  @Test
+  void testSkipNamesTheFirstMissingModel(@TempDir Path directory) throws IOException {
+    final EvalData data = EvalRuns.fixtures(directory);
+    Files.createDirectories(data.models());
+    Files.writeString(data.models().resolve("en-chunker.bin"), "");
+    assertDoesNotThrow(() -> EvalRuns.assumeModels(data, "en-chunker.bin"));
+    final TestAbortedException e = assertThrows(TestAbortedException.class,
+        () -> EvalRuns.assumeModels(data, "en-chunker.bin", "en-pos-maxent.bin", "en-token.bin"));
+    assertEquals("Assumption failed: skipped: model not found: "
+        + data.models().resolve("en-pos-maxent.bin") + "; download "
+        + "https://downloads.sourceforge.net/project/opennlp/models-1.5/en-pos-maxent.bin into "
+        + data.models(), e.getMessage());
   }
 }

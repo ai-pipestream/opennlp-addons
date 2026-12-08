@@ -59,6 +59,11 @@ class VectorSearchEvalTest {
   static final String PASSAGES_FILE = "passages.jsonl";
   static final String DICTIONARY_FILE = "dictionary.tsv";
 
+  /** How to get the data, for the skip messages. */
+  static final String SOURCE = "dev/legal-corpus/README.md shows how the fetch scripts and "
+      + "the embeddings commands NormalizeDictionary, NormalizeReporter and DistillModel write "
+      + DICTIONARY_FILE + ", " + PASSAGES_FILE + " and the " + MODEL_DIRECTORY + " directory";
+
   /** The name {@link SearchEvaluator} gives the exact index in its metrics. */
   static final String EXACT_INDEX = "exact";
   static final int BITS = 4;
@@ -81,10 +86,10 @@ class VectorSearchEvalTest {
 
   @Test
   void testExactAndQuantizedSearch() throws IOException {
-    final Path dataset = EvalRuns.assumeDirectory(EvalRuns.DATA.dataset(DATASET));
-    EvalRuns.assumeDirectory(dataset.resolve(MODEL_DIRECTORY));
-    EvalRuns.assumeFile(dataset.resolve(PASSAGES_FILE));
-    EvalRuns.assumeFile(dataset.resolve(DICTIONARY_FILE));
+    final Path dataset = EvalRuns.assumeDirectory(EvalRuns.DATA.dataset(DATASET), SOURCE);
+    EvalRuns.assumeDirectory(dataset.resolve(MODEL_DIRECTORY), SOURCE);
+    EvalRuns.assumeFile(dataset.resolve(PASSAGES_FILE), SOURCE);
+    EvalRuns.assumeFile(dataset.resolve(DICTIONARY_FILE), SOURCE);
     EvalRuns.finish(DATASET, evaluate(dataset));
   }
 

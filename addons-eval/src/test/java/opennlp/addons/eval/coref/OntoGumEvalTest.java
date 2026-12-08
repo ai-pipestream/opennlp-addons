@@ -67,18 +67,22 @@ class OntoGumEvalTest {
   static final String SUBDIRECTORY = "ontogum";
   static final String CONLLU_SUFFIX = ".conllu";
 
+  /** How to get the data, for the skip messages. */
+  static final String SOURCE = "copy the " + CONLLU_SUFFIX + " files of one split from "
+      + "coref/ontogum/conllu of a GUM checkout, https://github.com/amir-zeldes/gum";
+
   /** The CoNLL average floor; the measured value is around 0.47 on the test split. */
   static final double MIN_CONLL = 0.30;
 
   @Test
   void testRuleBasedConllAverage() throws IOException {
     final Path directory = EvalRuns.assumeDirectory(
-        EvalRuns.DATA.dataset(DIRECTORY).resolve(SUBDIRECTORY));
+        EvalRuns.DATA.dataset(DIRECTORY).resolve(SUBDIRECTORY), SOURCE);
     final List<Path> files = conlluFiles(directory);
     assumeTrue(!files.isEmpty(),
-        EvalRuns.SKIPPED + "no " + CONLLU_SUFFIX + " files in " + directory);
-    EvalRuns.assumeModels(CorefEvalModels.NER_MODELS);
-    EvalRuns.assumeModels(CorefEvalModels.CHUNKER_MODEL);
+        EvalRuns.SKIPPED + "no " + CONLLU_SUFFIX + " files in " + directory + "; " + SOURCE);
+    EvalRuns.assumeModels(EvalRuns.DATA, CorefEvalModels.NER_MODELS);
+    EvalRuns.assumeModels(EvalRuns.DATA, CorefEvalModels.CHUNKER_MODEL);
     EvalRuns.finish(DATASET, score(files,
         List.of(CorefEvalModels.entityAnnotator(), CorefEvalModels.chunkerAnnotator()),
         "rules + en-ner + en-chunker"));

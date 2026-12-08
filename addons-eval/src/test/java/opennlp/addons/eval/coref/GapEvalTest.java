@@ -101,6 +101,10 @@ class GapEvalTest {
   static final String TRUE = "TRUE";
   static final String FALSE = "FALSE";
 
+  /** How to get the data, for the skip message. */
+  static final String SOURCE = "download " + FILE
+      + " from https://github.com/google-research-datasets/gap-coreference";
+
   /** The F1 floor; the chapter's ranker figure is 0.461 on this split. */
   static final double MIN_F1 = 0.30;
 
@@ -166,10 +170,10 @@ class GapEvalTest {
   @Test
   void testRuleBasedPronounResolution() throws IOException {
     final Path file = EvalRuns.assumeFile(
-        EvalRuns.DATA.dataset(DIRECTORY).resolve(DATASET).resolve(FILE));
-    EvalRuns.assumeModels(SENTENCE_MODEL, TOKEN_MODEL, POS_MODEL);
-    EvalRuns.assumeModels(CorefEvalModels.NER_MODELS);
-    EvalRuns.assumeModels(CorefEvalModels.CHUNKER_MODEL);
+        EvalRuns.DATA.dataset(DIRECTORY).resolve(DATASET).resolve(FILE), SOURCE);
+    EvalRuns.assumeModels(EvalRuns.DATA, SENTENCE_MODEL, TOKEN_MODEL, POS_MODEL);
+    EvalRuns.assumeModels(EvalRuns.DATA, CorefEvalModels.NER_MODELS);
+    EvalRuns.assumeModels(EvalRuns.DATA, CorefEvalModels.CHUNKER_MODEL);
 
     final DocumentAnalyzer analyzer = DocumentAnalyzer.builder()
         .add(new SentenceDetectorAnnotator(new SentenceDetectorME(

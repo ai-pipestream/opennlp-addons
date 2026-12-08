@@ -61,14 +61,20 @@ class BilstmPosEvalTest {
   static final String TRAIN_FILE = "train.conllu";
   static final String TEST_FILE = "test.conllu";
 
+  /** How to get the data, for the skip messages. */
+  static final String SOURCE = "link the train and test splits of a Universal Dependencies "
+      + "treebank, such as UD_English-EWT from "
+      + "https://github.com/UniversalDependencies/UD_English-EWT, as " + TRAIN_FILE + " and "
+      + TEST_FILE;
+
   /** Far below any plausible UPOS result; it catches a broken tagger, not a weaker one. */
   static final double MIN_ACCURACY = 0.85;
 
   @Test
   void testBilstmUposAccuracy() throws IOException {
-    final Path dataset = EvalRuns.assumeDirectory(EvalRuns.DATA.dataset(DATASET));
-    final Path trainFile = EvalRuns.assumeFile(dataset.resolve(TRAIN_FILE));
-    final Path testFile = EvalRuns.assumeFile(dataset.resolve(TEST_FILE));
+    final Path dataset = EvalRuns.assumeDirectory(EvalRuns.DATA.dataset(DATASET), SOURCE);
+    final Path trainFile = EvalRuns.assumeFile(dataset.resolve(TRAIN_FILE), SOURCE);
+    final Path testFile = EvalRuns.assumeFile(dataset.resolve(TEST_FILE), SOURCE);
     EvalRuns.finish(DATASET, evaluate(trainFile, testFile, BilstmPOSTrainer.Settings.defaults()));
   }
 
