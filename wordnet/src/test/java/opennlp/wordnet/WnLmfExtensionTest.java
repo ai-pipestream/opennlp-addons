@@ -224,6 +224,34 @@ class WnLmfExtensionTest {
   }
 
   /**
+   * Links a sense relation whose target is a synset, new in the extension or declared as an
+   * ExternalSynset, from the source sense's synset to that synset, as in an ordinary lexicon.
+   *
+   * @throws IOException If the test document cannot be read.
+   */
+  @Test
+  void testSenseRelationToASynsetLinksTheSynsets() throws IOException {
+    final String document = extension(
+        "<ExternalLexicalEntry id=\"ewn-software-n\">"
+        + "<ExternalSense id=\"ewn-software-n-06581154\">"
+        + "<SenseRelation relType=\"domain_topic\" target=\"ext-2-n\"/>"
+        + "</ExternalSense></ExternalLexicalEntry>"
+        + "<LexicalEntry id=\"ext-programmer-n\">"
+        + "<Lemma writtenForm=\"programmer\" partOfSpeech=\"n\"/>"
+        + "<Sense id=\"ext-programmer-n-1\" synset=\"ext-2-n\">"
+        + "<SenseRelation relType=\"domain_topic\" target=\"ewn-06581154-n\"/>"
+        + "</Sense></LexicalEntry>"
+        + "<ExternalSynset id=\"ewn-06581154-n\"/>"
+        + "<Synset id=\"ext-2-n\" partOfSpeech=\"n\"/>");
+    final LexicalKnowledgeBase kb = compose(document, baseResolver()).knowledgeBase();
+
+    assertEquals(List.of("ext-2-n"),
+        kb.synset(SOFTWARE_SYNSET_ID).orElseThrow().related(WordNetRelation.DOMAIN_TOPIC));
+    assertEquals(List.of(SOFTWARE_SYNSET_ID),
+        kb.synset("ext-2-n").orElseThrow().related(WordNetRelation.DOMAIN_TOPIC));
+  }
+
+  /**
    * Retains the first occurrence of each relation target.
    *
    * @throws IOException If the test document cannot be read.
